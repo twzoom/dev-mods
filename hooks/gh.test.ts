@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fetchSnapshot, fillTemplate, mergeArgv, mergeWarnings, parseGitStatus, parsePrs, rollup } from './gh'
+import { fetchSnapshot, fillTemplate, mergeArgv, mergeWarnings, parseGitStatus, parseIssues, parsePrs, rollup } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -36,4 +36,9 @@ test('fetchSnapshot reports gh failing in one line', async () => {
   const snap = await fetchSnapshot(async () => ({ exitCode: 1, stdout: '', stderr: 'not logged in\nmore' }), 5)
   expect(snap.error).toBe('not logged in')
   expect(snap.repo).toBe('')
+})
+
+test('issues carry their milestone', () => {
+  const [a, b] = parseIssues(JSON.stringify([{ number: 1, title: 'a', milestone: { title: 'v1' } }, { number: 2, title: 'b', milestone: null }]))
+  expect([a.milestone, b.milestone]).toEqual(['v1', ''])
 })

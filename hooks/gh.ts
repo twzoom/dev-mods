@@ -83,6 +83,7 @@ export function parseIssues(text: string): Issue[] {
     url: r.url ?? '',
     labels: (r.labels ?? []).map((l: Raw) => l.name),
     assignees: (r.assignees ?? []).map((a: Raw) => a.login),
+    milestone: r.milestone?.title ?? '',
     createdAt: r.createdAt ?? '',
   }))
 }
@@ -140,7 +141,7 @@ export async function fetchSnapshot(run: Runner, now: number): Promise<Snapshot>
     run(['git', 'status', '-sb', '--porcelain=v1']),
     run(['gh', 'run', 'list', '--limit', '8', '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,url']),
     run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,labels,headRefName,url']),
-    run(['gh', 'issue', 'list', '--limit', '30', '--json', 'number,title,labels,assignees,url,createdAt']),
+    run(['gh', 'issue', 'list', '--limit', '30', '--json', 'number,title,labels,assignees,milestone,url,createdAt']),
   ])
   const status = parseGitStatus(git.stdout)
 

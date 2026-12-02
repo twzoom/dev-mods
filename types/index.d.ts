@@ -30,6 +30,7 @@ export type Issue = {
   url: string
   labels: string[]
   assignees: string[]
+  milestone: string
   createdAt: string
 }
 

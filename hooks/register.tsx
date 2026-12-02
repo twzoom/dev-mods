@@ -189,7 +189,7 @@ export const register: Register = (on, options) => {
               <Box key={`issue-${i.number}`} flexDirection="column">
                 <Text wrap="truncate-end">#{i.number} {i.title}{pr ? ` → PR #${pr.number}` : ''}</Text>
                 <Box>
-                  <Text dimColor wrap="truncate-end">  {i.labels.join(' · ')} </Text>
+                  <Text dimColor wrap="truncate-end">  {[i.milestone && `⚑ ${i.milestone}`, ...i.labels].filter(Boolean).join(" · ")} </Text>
                   <Button key={`work-${i.number}`} plain label="Work" onPress={() => startWork($, snap, i)} />
                   <Text> </Text>
                   <Button key={`io-${i.number}`} plain dimColor label="Open" onPress={() => openWeb($, 'issue', i.number)} />

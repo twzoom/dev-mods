@@ -33,6 +33,26 @@ async function refresh($: Api) {
   await update($, snapshot, () => (next.repo || !prev.repo ? next : { ...prev, error: next.error }))
 }
 
+// Bring the pane back to a drawn, filled state. Safe to call at any time: /clear swaps the
+// conversation without a session.start, and the pane can be left undrawn or empty.
+let reviving = false
+async function revive($: Api) {
+  if (reviving) return
+  reviving = true
+  try {
+    const saved = await $.store.get('collapsed')
+    if (Array.isArray(saved)) await update($, collapsed, () => saved.map(String))
+    const panes = await $.ui.panes()
+    if (!panes.some(p => p.id === PANE)) await $.ui.open({ id: PANE, title: 'GitHub' })
+    await refresh($)
+    $.ui.invalidate('ui.render')
+  } catch (error) {
+    await update($, note, () => `Pane refresh failed: ${String(error)}`)
+  } finally {
+    reviving = false
+  }
+}
+
 async function flash($: Api, text: string) {
   await update($, note, () => text)
   $.ui.toast(text)
@@ -115,6 +135,8 @@ export const register: Register = (on, options) => {
 
     $.clock.every(FAST_MS, async () => {
       const snap = await read($, snapshot)
+      const panes = await $.ui.panes()
+      if (!snap.repo || !panes.some(p => p.id === PANE)) return revive($)
       const isRunning = snap.runs.some(r => r.state === 'pending')
       if (isRunning || (await $.clock.now()) - snap.fetchedAt >= cfg.refreshMs) await refresh($)
     })
@@ -126,10 +148,8 @@ export const register: Register = (on, options) => {
   // bring the pane back and refill it.
   on('session.load', async ($, e, next) => {
     const result = await next(e)
-    if (!('skip' in result && result.skip)) {
-      void $.ui.open({ id: PANE, title: 'GitHub' })
-      void refresh($)
-    }
+    // Let the new conversation bind before redrawing.
+    void $.clock.after(500, () => revive($))
 
     return result
   })

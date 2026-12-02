@@ -49,7 +49,9 @@ async function openWeb($: Api, kind: 'issue' | 'pr' | 'run', id: number) {
 
 async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][number]) {
   const history = await $.session.messages()
-  if (history.length > 0) {
+  // /clear leaves its own caveat and command rows behind: they aren't real history.
+  const real = Array.isArray(history) ? history.filter(m => !/^\s*<(local-command-|command-name>)/.test(m.text ?? '')) : []
+  if (real.length > 0) {
     const answer = await $.ui.ask(
       `This session already has history. Start work on #${issue.number} here anyway?`,
       ['Start here', 'Cancel'],
@@ -99,6 +101,18 @@ export const register: Register = (on, options) => {
     })
 
     return next(e)
+  })
+
+  // /clear (and /resume, /branch) swap the conversation without a new session.start:
+  // bring the pane back and refill it.
+  on('session.load', async ($, e, next) => {
+    const result = await next(e)
+    if (!('skip' in result && result.skip)) {
+      void $.ui.open({ id: PANE, title: 'GitHub' })
+      void refresh($)
+    }
+
+    return result
   })
 
   on('command.run', { command: 'gh-status' }, async $ => {

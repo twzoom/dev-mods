@@ -59,7 +59,14 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
     if (answer !== 'Start here') return
   }
   const text = fillTemplate(cfg.workPrompt, { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
-  void $.prompt.submit({ text })
+  if (!text.trim()) return flash($, 'Work prompt is empty: set workPrompt in the plugin options')
+  try {
+    // asUser: read as the person's own words, so a skill name or slash command in the prompt works.
+    const result = await $.prompt.submit({ text, asUser: true })
+    if (result && 'drop' in result && result.drop) await flash($, `Work prompt was dropped: ${result.drop}`)
+  } catch (error) {
+    await flash($, `Work failed: ${String(error)}`)
+  }
 }
 
 async function merge($: Api, pr: Snapshot['prs'][number]) {

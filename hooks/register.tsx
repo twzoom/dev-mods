@@ -61,7 +61,19 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
   const text = fillTemplate(cfg.workPrompt, { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
   if (!text.trim()) return flash($, 'Work prompt is empty: set workPrompt in the plugin options')
   try {
-    // asUser: read as the person's own words, so a skill name or slash command in the prompt works.
+    // A prompt starting with "/" can't go through prompt.submit: run it as the command.
+    const slash = /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text.trim())
+    if (slash) {
+      try {
+        await $.command.run({ command: slash[1], args: slash[2] })
+        return
+      } catch {
+        // Unknown command: fall back to asking the model to use it as a skill.
+        await $.prompt.submit({ text: `Use the ${slash[1]} skill: ${slash[2]}`.trim(), asUser: true })
+        return
+      }
+    }
+    // asUser: read as the person's own words.
     const result = await $.prompt.submit({ text, asUser: true })
     if (result && 'drop' in result && result.drop) await flash($, `Work prompt was dropped: ${result.drop}`)
   } catch (error) {

@@ -1,0 +1,7 @@
+{
+  "name": "claude-gh-status",
+  "owner": { "name": "twzoom" },
+  "plugins": [
+    { "name": "gh-status", "source": "./", "description": "GitHub status pane: CI, open PRs and issues, with Work and squash-Merge buttons." }
+  ]
+}

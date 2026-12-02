@@ -1,0 +1,33 @@
+{
+  "name": "gh-status",
+  "version": "0.1.0",
+  "description": "A right-hand pane showing the GitHub state of the current repo: CI runs, open PRs and issues, with click actions to start work on an issue or squash-merge a PR.",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "workPrompt": {
+      "type": "string",
+      "title": "Work prompt",
+      "description": "Prompt submitted when you press Work on an issue. Placeholders: {number} {title} {url} {repo}",
+      "default": "Work GitHub issue #{number} ({title}): {url}"
+    },
+    "refreshSeconds": {
+      "type": "number",
+      "title": "Refresh interval (seconds)",
+      "description": "How often the pane re-fetches from GitHub. It polls every 15 s while a CI run is in progress.",
+      "default": 60
+    },
+    "mergeMethod": {
+      "type": "string",
+      "title": "Merge method",
+      "description": "How the Merge button merges a PR",
+      "default": "squash",
+      "options": ["squash", "merge", "rebase"]
+    },
+    "deleteBranch": {
+      "type": "boolean",
+      "title": "Delete branch after merge",
+      "description": "Pass --delete-branch to gh pr merge",
+      "default": true
+    }
+  }
+}

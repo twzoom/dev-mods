@@ -30,3 +30,7 @@ There is no local `tsc`/npm setup; `claude plugin validate` is the type and mani
 ## Git
 
 Small commits with imperative messages (see `git log`). Don't commit `node_modules/` or the generated types.
+
+## Versioning
+
+Bump `version` in `.claude-plugin/plugin.json` (patch for fixes, minor for features) in every commit that changes plugin behaviour. Plugin updates are keyed on that field, so without a bump other sessions see "same version" and never get the change.

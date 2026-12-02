@@ -10,12 +10,13 @@ const FAST_MS = 15_000
 const snapshot = atom({ plugin: 'gh-status', key: 'snapshot' } as const, EMPTY, { shape: 'snapshot-1' })
 const collapsed = atom({ plugin: 'gh-status', key: 'collapsed' } as const, [] as string[], { shape: 'collapsed-1' })
 const note = atom({ plugin: 'gh-status', key: 'note' } as const, '', { shape: 'note-1' })
+const query = atom({ plugin: 'gh-status', key: 'query' } as const, '', { shape: 'query-1' })
 
 const MARK = { pass: '✓', fail: '✗', pending: '●', none: '·' } as const
 const COLOR = { pass: 'green', fail: 'red', pending: 'yellow', none: undefined } as const
 
 // Set by `register` from the plugin's options; read by the helpers below.
-const cfg = { refreshMs: 60_000, workPrompt: '', method: 'squash', deleteBranch: true }
+const cfg = { ciRuns: 8, refreshMs: 60_000, workPrompt: '', method: 'squash', deleteBranch: true }
 
 const run = ($: Api) => async (argv: string[]) => {
   try {
@@ -26,7 +27,7 @@ const run = ($: Api) => async (argv: string[]) => {
 }
 
 async function refresh($: Api) {
-  const next = await fetchSnapshot(run($), await $.clock.now())
+  const next = await fetchSnapshot(run($), await $.clock.now(), { ciRuns: cfg.ciRuns, query: await read($, query) })
   // Keep the last good data when a refresh fails outright.
   const prev = await read($, snapshot)
   await update($, snapshot, () => (next.repo || !prev.repo ? next : { ...prev, error: next.error }))
@@ -78,6 +79,7 @@ async function merge($: Api, pr: Snapshot['prs'][number]) {
 }
 
 export const register: Register = (on, options) => {
+  cfg.ciRuns = Math.min(30, Math.max(1, Number(options.ciRuns ?? 8)))
   cfg.refreshMs = Math.max(15, Number(options.refreshSeconds ?? 60)) * 1000
   cfg.workPrompt = String(options.workPrompt ?? 'Work GitHub issue #{number} ({title}): {url}')
   cfg.method = String(options.mergeMethod ?? 'squash')
@@ -115,7 +117,8 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e)
+    const { Box, Text, Button, Input } = $.ui.resolve(e)
+    const search = await read($, query)
     const snap = await read($, snapshot)
     const closed = await read($, collapsed)
     const message = await read($, note)
@@ -174,12 +177,37 @@ export const register: Register = (on, options) => {
                 <Text dimColor wrap="truncate-end">  {[pr.conflicts && 'conflicts', pr.behind && 'behind', ...pr.labels].filter(Boolean).join(' · ')} </Text>
                 <Button key={`merge-${pr.number}`} plain label="Merge" onPress={() => merge($, pr)} />
                 <Text> </Text>
-                <Button key={`pro-${pr.number}`} plain dimColor label="Open" onPress={() => openWeb($, 'pr', pr.number)} />
+                <Button key={`pro-${pr.number}`} plain dimColor label="Link" onPress={() => openWeb($, 'pr', pr.number)} />
               </Box>
             </Box>
           ))}
 
-        {head('issues', 'Issues', snap.issues.length)}
+        {head('issues', search ? `Issues matching "${search}"` : 'Issues', snap.issues.length)}
+        {!closed.includes('issues') && (
+          <Box>
+            <Input
+              key="issue-search"
+              placeholder="Search all open issues"
+              submitLabel="search"
+              value={search}
+              onSubmit={async value => {
+                await update($, query, () => value.trim())
+                await refresh($)
+              }}
+            />
+            {search && (
+              <Button
+                key="issue-clear"
+                plain
+                label=" Clear"
+                onPress={async () => {
+                  await update($, query, () => '')
+                  await refresh($)
+                }}
+              />
+            )}
+          </Box>
+        )}
         {!closed.includes('issues') && snap.issues.length === 0 && <Text dimColor>  none open</Text>}
         {!closed.includes('issues') &&
           snap.issues.map(i => {
@@ -192,7 +220,7 @@ export const register: Register = (on, options) => {
                   <Text dimColor wrap="truncate-end">  {[i.milestone && `⚑ ${i.milestone}`, ...i.labels].filter(Boolean).join(" · ")} </Text>
                   <Button key={`work-${i.number}`} plain label="Work" onPress={() => startWork($, snap, i)} />
                   <Text> </Text>
-                  <Button key={`io-${i.number}`} plain dimColor label="Open" onPress={() => openWeb($, 'issue', i.number)} />
+                  <Button key={`io-${i.number}`} plain dimColor label="Link" onPress={() => openWeb($, 'issue', i.number)} />
                 </Box>
               </Box>
             )

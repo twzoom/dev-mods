@@ -131,7 +131,14 @@ export function mergeArgv(number: number, method: string, deleteBranch: boolean)
   return argv
 }
 
-export async function fetchSnapshot(run: Runner, now: number): Promise<Snapshot> {
+export type FetchOptions = { ciRuns?: number; query?: string }
+
+export function issueArgv(query: string): string[] {
+  const argv = ['gh', 'issue', 'list', '--limit', '30', '--json', 'number,title,labels,assignees,milestone,url,createdAt']
+  return query.trim() ? [...argv, '--search', query.trim()] : argv
+}
+
+export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions = {}): Promise<Snapshot> {
   const repo = await run(['gh', 'repo', 'view', '--json', 'nameWithOwner'])
   if (repo.exitCode !== 0) {
     const msg = (repo.stderr || repo.stdout).trim().split('\n')[0] || 'gh failed'
@@ -139,9 +146,9 @@ export async function fetchSnapshot(run: Runner, now: number): Promise<Snapshot>
   }
   const [git, runs, prs, issues] = await Promise.all([
     run(['git', 'status', '-sb', '--porcelain=v1']),
-    run(['gh', 'run', 'list', '--limit', '8', '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,url']),
+    run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? 8), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,url']),
     run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,labels,headRefName,url']),
-    run(['gh', 'issue', 'list', '--limit', '30', '--json', 'number,title,labels,assignees,milestone,url,createdAt']),
+    run(issueArgv(opts.query ?? '')),
   ])
   const status = parseGitStatus(git.stdout)
 

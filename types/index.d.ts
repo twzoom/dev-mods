@@ -53,6 +53,7 @@ declare module 'claude-code' {
       snapshot: Shaped<Snapshot>
       collapsed: Shaped<string[]>
       note: Shaped<string>
+      query: Shaped<string>
     }
   }
 }

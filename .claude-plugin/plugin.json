@@ -10,6 +10,12 @@
       "description": "Prompt submitted when you press Work on an issue. Placeholders: {number} {title} {url} {repo}",
       "default": "Work GitHub issue #{number} ({title}): {url}"
     },
+    "ciRuns": {
+      "type": "number",
+      "title": "CI runs shown",
+      "description": "How many of the latest workflow runs to list",
+      "default": 8
+    },
     "refreshSeconds": {
       "type": "number",
       "title": "Refresh interval (seconds)",

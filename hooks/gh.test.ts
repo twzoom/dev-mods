@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fetchSnapshot, fillTemplate, mergeArgv, mergeWarnings, parseGitStatus, parseIssues, parsePrs, rollup } from './gh'
+import { fetchSnapshot, issueArgv, fillTemplate, mergeArgv, mergeWarnings, parseGitStatus, parseIssues, parsePrs, rollup } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -41,4 +41,22 @@ test('fetchSnapshot reports gh failing in one line', async () => {
 test('issues carry their milestone', () => {
   const [a, b] = parseIssues(JSON.stringify([{ number: 1, title: 'a', milestone: { title: 'v1' } }, { number: 2, title: 'b', milestone: null }]))
   expect([a.milestone, b.milestone]).toEqual(['v1', ''])
+})
+
+test('issue search adds --search only for a non-empty query', () => {
+  expect(issueArgv('  ')).not.toContain('--search')
+  expect(issueArgv(' milestone:v1 bug ').slice(-2)).toEqual(['--search', 'milestone:v1 bug'])
+})
+
+test('ciRuns sets the run limit', async () => {
+  const seen: string[][] = []
+  await fetchSnapshot(
+    async argv => {
+      seen.push(argv)
+      return { exitCode: 0, stdout: '{"nameWithOwner":"a/b"}', stderr: '' }
+    },
+    1,
+    { ciRuns: 12 },
+  )
+  expect(seen.find(a => a[1] === 'run')?.[4]).toBe('12')
 })

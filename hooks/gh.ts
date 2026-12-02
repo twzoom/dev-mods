@@ -26,6 +26,12 @@ function json(text: string): any {
   }
 }
 
+/** Parses a JSON array; anything else (empty output, an object, bad JSON) is no rows. */
+function list(text: string): Raw[] {
+  const value = json(text)
+  return Array.isArray(value) ? value : []
+}
+
 export function rollup(items: Raw[] | undefined): Check {
   if (!items || items.length === 0) return 'none'
   let pending = false
@@ -38,7 +44,7 @@ export function rollup(items: Raw[] | undefined): Check {
 }
 
 export function parseRuns(text: string): Run[] {
-  const rows: Raw[] = json(text) ?? []
+  const rows = list(text)
   return rows.map(r => {
     const state: Run['state'] =
       r.status !== 'completed'
@@ -59,7 +65,7 @@ export function parseRuns(text: string): Run[] {
 }
 
 export function parsePrs(text: string): Pr[] {
-  const rows: Raw[] = json(text) ?? []
+  const rows = list(text)
   return rows.map(r => ({
     number: r.number,
     title: r.title ?? '',
@@ -76,7 +82,7 @@ export function parsePrs(text: string): Pr[] {
 }
 
 export function parseIssues(text: string): Issue[] {
-  const rows: Raw[] = json(text) ?? []
+  const rows = list(text)
   return rows.map(r => ({
     number: r.number,
     title: r.title ?? '',

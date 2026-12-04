@@ -1,7 +1,7 @@
 {
-  "name": "claude-gh-status",
+  "name": "claude-mods",
   "owner": { "name": "twzoom" },
   "plugins": [
-    { "name": "gh-status", "source": "./", "description": "GitHub status pane: CI, open PRs and issues, with Work and squash-Merge buttons." }
+    { "name": "gh-status", "source": "./plugins/gh-status", "description": "GitHub status pane: CI, open PRs and issues, with Work and squash-Merge buttons." }
   ]
 }

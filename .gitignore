@@ -1,3 +1,7 @@
 node_modules/
-.claude-plugin/types/
+**/.claude-plugin/types/
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/
 tsconfig.json

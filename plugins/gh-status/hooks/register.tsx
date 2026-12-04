@@ -178,7 +178,7 @@ export const register: Register = (on, options) => {
   // Refresh right after anything that changes GitHub's state.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const ran = await next(e)
-    if (/\b(git\s+(push|merge|pull)|gh\s|pr_flow)/.test(String((e as { command?: string }).command ?? ''))) void refresh($)
+    if (/\b(git\s+(push|merge|pull)|gh\s|pr[-_]flow)/.test(String((e as { command?: string }).command ?? ''))) void refresh($)
 
     return ran
   })

@@ -13,9 +13,11 @@ A Claude Code mod: a right-hand pane showing the GitHub state of the current rep
 
 ## Develop
 
-    claude plugin validate .
-    claude plugin test .
-    claude --plugin-dir .
+Paths here are relative to `plugins/gh-status/`; run these from the repo root:
+
+    claude plugin validate plugins/gh-status
+    claude plugin test plugins/gh-status
+    claude --plugin-dir plugins/gh-status
 
 There is no local `tsc`/npm setup; `claude plugin validate` is the type and manifest check.
 

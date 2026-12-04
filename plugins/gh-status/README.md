@@ -8,7 +8,8 @@ the working folder and stores no tokens.
 
 ## Install
 
-    /plugin install gh-status --marketplace <owner>/claude-gh-status
+    /plugin marketplace add twzoom/claude-mods
+    /plugin install gh-status@claude-mods
 
 Open it with `/gh-status`; it also opens at session start.
 
@@ -50,10 +51,12 @@ They are left out of the Issues list below, except in search results.
 | `mergeMethod` | squash | squash, merge or rebase |
 | `deleteBranch` | true | Pass `--delete-branch` |
 
-The pane also refreshes after Bash calls that run `git push`, `gh` or `pr_flow`.
+The pane also refreshes after Bash calls that run `git push`, `gh` or `pr-flow`.
 
 ## Develop
 
-    claude plugin validate .
-    claude plugin test .
-    claude --plugin-dir .
+From the repo root:
+
+    claude plugin validate plugins/gh-status
+    claude plugin test plugins/gh-status
+    claude --plugin-dir plugins/gh-status

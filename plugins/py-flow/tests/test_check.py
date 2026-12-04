@@ -129,7 +129,7 @@ def test_select_importers_of_changed_module(tmp_path: Path) -> None:
             "tests/a/test_name.py": "from sample_app.domain import items\n",
             "tests/a/test_other.py": ("from sample_app.domain import flags\n"),
             "tests/a/test_script.py": "from scripts import fetch_items\n",
-            "tests/a/test_helper.py": "from tests.factories import card\n",
+            "tests/a/test_helper.py": "from tests.factories import item\n",
             "tests/a/test_report.py": "from tests.report import report_checks\n",
         },
     )

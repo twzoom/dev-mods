@@ -6,43 +6,198 @@ A Claude Code plugin marketplace and the setup of the machines that use it.
 | --- | --- |
 | [`plugins/gh-status`](plugins/gh-status/README.md) | A pane showing the repo's CI runs, PRs and issues, with Work and Merge buttons. Usable alone. |
 | [`plugins/py-flow`](plugins/py-flow/README.md) | The issue-to-PR workflow for uv Python projects: skills, reviewer agents, commands and hooks. |
-| [`setup`](#machine-setup) | Shared user settings, machine profiles, a status line and a bootstrap script. |
+| [`setup`](#bootstrap-options) | Shared user settings, machine profiles, a status line and a bootstrap script. |
 
-## Install the plugins
+## Set up a new project
+
+Steps 1 to 3 are once per machine; steps 4 to 7 are once per project. Lines starting with `/` are typed in Claude
+Code; the other commands go in a terminal.
+
+### 1. Install the tools
+
+You need [Claude Code](https://code.claude.com/docs), [uv](https://docs.astral.sh/uv/), git and the
+[GitHub CLI](https://cli.github.com/). Then log in to GitHub:
+
+    gh auth login
+
+- macOS: `brew install uv git gh`.
+- Windows: `winget install astral-sh.uv Git.Git GitHub.cli`. The filetree plugin's `nerd` glyphs need a
+  [Nerd Font](https://www.nerdfonts.com/) in the terminal.
+- Enterprise GitHub: `gh auth login --hostname <host>`. `pr-flow` and gh-status work in the repository's own host.
+
+### 2. Apply the machine settings (optional)
+
+Skip this to keep your user settings as they are and only install the plugins. Otherwise, clone this repository,
+preview the changes, then apply them:
+
+    git clone https://github.com/twzoom/claude-mods
+    cd claude-mods
+    uv run --no-project setup/bootstrap.py --profile personal --dry-run
+    uv run --no-project setup/bootstrap.py --profile personal
+
+`--dry-run` writes nothing: run the second command to apply. See [Bootstrap options](#bootstrap-options). The report
+ends with the steps left to you.
+
+### 3. Install the plugins
 
     /plugin marketplace add twzoom/claude-mods
     /plugin install gh-status@claude-mods
     /plugin install py-flow@claude-mods
 
-Turn on auto-update for `claude-mods` in `/plugin` -> Marketplaces. Coming from the old `claude-gh-status`
-marketplace: `/plugin marketplace remove claude-gh-status` first.
+Turn on auto-update for `claude-mods` in `/plugin` -> Marketplaces; it is off for third-party marketplaces. Coming
+from the old `claude-gh-status` marketplace: `/plugin marketplace remove claude-gh-status` first.
 
-Then, in each Python project, run `/py-flow:init`. To have gh-status's **Work** button start the workflow, set its
-`workPrompt` option to `/py-flow:issue-work #{number}`.
+| Plugin | What it does | Needed? |
+| --- | --- | --- |
+| `py-flow` | The issue-to-PR workflow. Its hooks apply in **every** project while it is enabled: they block bare `python`, `pytest`, `pip`, `ruff` and the like, keep the main session's shell out of worktrees, and ruff-fix edited Python files of projects with a `pyproject.toml`. | For the steps below |
+| `gh-status` | A pane with the repository's CI runs, PRs and issues | Optional |
 
-## Machine setup
+### 4. Create the project and its GitHub repository
 
-You need [uv](https://docs.astral.sh/uv/), git and the [GitHub CLI](https://cli.github.com/). Preview, then apply:
+`my-app` is a placeholder name.
 
-    uv run --no-project setup/bootstrap.py --profile personal --dry-run
-    uv run --no-project setup/bootstrap.py --profile personal
+    uv init --package my-app
+    cd my-app
+    git branch -M main
+    git add -A
+    git commit -m "Start the project"
+    gh repo create my-app --private --source . --push
 
-The bootstrap backs up `~/.claude/settings.json` before changing it and never removes a key. `setup/settings.base.json`
-only adds what is missing; a profile's values are set even over existing ones. It ends with the steps left to you.
+- `--package` creates the `src/my_app/` layout and `[project].name`, which `py-check` expects.
+- The workflow branches from `origin/main`, so the branch must be named `main` and be pushed.
+- Use `--public` instead of `--private` for a public repository.
+- With an existing repository, skip this step.
+
+### 5. Initialize the workflow
+
+Start `claude` in the project folder and run:
+
+    /py-flow:init
+
+It copies only what is missing, asks before it changes your own files or adds dependencies, creates the `merge:auto`
+and `merge:manual` labels and adds the local workflow folders to `.gitignore`.
+
+| File | What to do with it |
+| --- | --- |
+| `.claude/workflow.toml` | Script settings; see [Project settings](#project-settings) |
+| `.claude/workflow.md` | Your project's rules; see [Project rules](#project-rules) |
+| `CLAUDE.md` | Describe the project and fill any `<...>` placeholder left |
+| `pyproject.toml` | Gets the ruff, pyrefly and pytest sections, and the dev dependencies `prek pyrefly pytest pytest-xdist ruff typos` |
+| `prek.toml`, `_typos.toml` | Git hooks and spell checker settings |
+| `.github/workflows/ci.yml` | Runs the hooks and the full test suite on each pull request |
+
+### 6. Check everything, then commit
+
+The ruff settings enable every rule, so the code `uv init` generated does not pass them, and pytest fails while there
+are no tests. In a new project `/py-flow:init` offers to replace that code and adds a smoke test.
+
+Install the git hook, check everything, and push:
+
+    uv run prek install
+    git add -A
+    uv run prek run --all-files
+    uv run pytest -n auto
+    git commit -m "Set up the issue workflow"
+    git push
+
+### 7. Work the first issue
+
+In Claude Code, one session per issue, with `/clear` in between:
+
+| Command | What it does |
+| --- | --- |
+| `/py-flow:issue-creation` | Turns your description of a bug or feature into a GitHub issue |
+| `/py-flow:issue-work <number>` | Your decisions, plan, worktree, code and review |
+| `/py-flow:pr-creation` | Full test suite, push and pull request; `issue-work` ends with it |
+
+With gh-status, `/gh-status` opens the pane, and its **Work** button starts the workflow once `workPrompt` is set
+(see [gh-status options](#gh-status-options)).
+
+## Options
+
+### Bootstrap options
+
+| Option | Meaning |
+| --- | --- |
+| `--profile personal` or `work` | Required: which machine profile to apply |
+| `--dry-run` | Only report what would change |
+| `--claude-dir <folder>` | Settings folder; default `$CLAUDE_CONFIG_DIR`, else `~/.claude` |
 
 | Profile | Status line | cache-tax auto keepwarm |
 | --- | --- | --- |
-| `personal` | installs `setup/statusline.py` (model, context, rate limits, git) | on |
+| `personal` | installs `setup/statusline.py` (model, context, rate limits, git), replacing the one you have | on |
 | `work` | never touched | off |
 
 The work profile suits API billing, where the prompt cache lasts five minutes by default. cache-tax assumes a
 one-hour cache; setting Claude Code's `promptCacheTtl` to `"1h"` is an option there, which the bootstrap leaves to you.
 
-### Windows and macOS
+`setup/settings.base.json` holds the shared marketplaces, plugins (skins, filetree, cache-tax, subagent-progress,
+gh-status, py-flow) and their options. It only adds what is missing; a profile's values are set even over existing
+ones. No key is ever removed, and a file is backed up before it changes. If you delete an old status line script, do
+it after the new status line shows.
 
-- Windows: the filetree plugin's `nerd` glyphs need a Nerd Font in the terminal.
-- macOS: install the tools with `brew install uv git gh`.
-- Enterprise GitHub: `gh auth login --hostname <host>`. `pr-flow` and gh-status work in the repository's own host.
+### Project settings
+
+`.claude/workflow.toml`. Every key is optional, but keep the starter file's `default_merge` unless every issue gets a
+merge label. Paths are relative with forward slashes; commands are lists of words. The scripts read the main
+checkout's file, never a branch's.
+
+| Key | If not set | Meaning |
+| --- | --- | --- |
+| `default_merge` | an issue without a merge label fails (the starter file sets `"manual"`) | Merge mode of such an issue. `"auto"`: the PR merges once the local full suite passes. `"manual"`: you merge it |
+| `[worktree] copy` | nothing | Files or folders copied from the main checkout into a new worktree, such as local config |
+| `[worktree] setup` | nothing | Commands run in a new worktree before `uv sync`; placeholders `{root}`, `{worktree}` |
+| `[worktree] sync` | `["--all-extras"]` | Arguments after `uv sync` |
+| `[test] env` | nothing | Environment variables of the full test suite |
+| `[check] tests` | nothing | Extra tests to run for a changed path: `{ "<path>" = ["tests/..."] }` |
+| `[visible] paths` | no UI check | Changes under these paths need a UI check before merging |
+| `[visible] app` | no review app | Command starting your app for review; placeholders `{worktree}`, `{port}` |
+| `[visible] screenshots` | none | Screenshot script used by `pr-flow check` |
+
+The comments in the file describe each key in full.
+
+### Project rules
+
+`.claude/workflow.md` is read by the skills and the reviewer. Replace the defaults with your rules, or delete a section
+to keep the default behavior. Keep the headings: they are referred to by name.
+
+| Section | What to write |
+| --- | --- |
+| Spec | Where the project's behavior is described |
+| Plan review | Which issues need their plan reviewed before coding |
+| Privacy | What must never appear in issues, PRs, commits or tests |
+| Issues | What an issue must contain |
+| Worktree | Anything to know about setting up a worktree |
+| Agent check | How to check visible changes, if `[visible]` is set |
+| Stacked PR | Extra steps for a branch built on an unmerged PR |
+| Review checks | What the reviewer must check |
+
+### gh-status options
+
+Change them in `/plugin`, or under `pluginConfigs."gh-status@claude-mods".options` in `~/.claude/settings.json`.
+
+| Option | Plugin default | Shared settings | Meaning |
+| --- | --- | --- | --- |
+| `workPrompt` | `Work GitHub issue #{number} ({title}): {url}` | `/py-flow:issue-work #{number}` | Prompt the **Work** button submits; placeholders `{number} {title} {url} {repo}` |
+| `ciRuns` | 8 | 4 | How many CI runs to list |
+| `refreshSeconds` | 60 | 10 | Refresh interval in seconds |
+| `mergeMethod` | `squash` | `squash` | `squash`, `merge` or `rebase` |
+| `deleteBranch` | true | true | Delete the branch when the **Merge** button merges |
+
+"Shared settings" is what the bootstrap adds where you have no value of your own.
+
+### Permissions
+
+A plugin cannot ship allow rules. The py-flow skills allow `pr-flow` and `py-check` themselves; to allow them outside
+the skills too (such as for the reviewer agent), add to the project's `.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": ["Bash(pr-flow *)", "Bash(py-check *)"]
+  }
+}
+```
 
 ## Develop
 

@@ -20,7 +20,7 @@ set a status any other way.
    head), pushes, opens the PR against `main` (or reuses the open one) with the issue's merge label, then merges a
    `merge:auto` PR or starts the review app for `merge:manual`. It does not wait for CI: `sweep` reports the PR's CI
    at the next session start, and a red run gets its own fix. Run `ship` again to push later fixes. Outcomes:
-   - Merged: `ship` squash-merged and cleaned up (worktree, branches, `.claude/plans/<n>*.md`).
+   - Merged: `ship` squash-merged and cleaned up (worktree, branches, `.claude/plans/<n>.md` and `<n>-*.md`).
    - `merge:manual`: the PR is open; with a review app it prints the review link `http://localhost:<port>`. The app
      keeps running until `cleanup` or `pr-flow stop <n>`.
    - `open, not merged: <why>` (exit 1): GitHub's rules refused the merge (reviews, branch protection, merge queue);

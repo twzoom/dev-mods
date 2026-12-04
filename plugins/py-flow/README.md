@@ -34,8 +34,8 @@ Run `/py-flow:init` in the repository. It copies only what is missing (`.claude/
 - `.claude/workflow.toml`: settings the scripts read; every key is explained in the file.
 - `.claude/workflow.md`: the project's own rules, which the skills and the reviewer read first.
 
-`py-check` and the test selection expect `[project].name` in `pyproject.toml`, the package under `src/` and tests
-under `tests/`.
+`py-check` and the test selection expect `[project].name` in `pyproject.toml` and the package under `src/`. Test
+files are those under `tests/` and under pytest's `testpaths` of `pyproject.toml`.
 
 ## Permissions
 

@@ -206,6 +206,127 @@ def test_select_reports_files_without_tests(tmp_path: Path) -> None:
     assert [path.as_posix() for path in selection.untested] == untested
 
 
+def _pytest_config(root: Path, text: str) -> None:
+    _tree(root, {"pyproject.toml": f'[project]\nname = "sample-app"\n{text}'})
+
+
+def _testpaths(root: Path, value: str) -> None:
+    _pytest_config(root, f"[tool.pytest.ini_options]\ntestpaths = {value}\n")
+
+
+def test_select_in_configured_testpaths(tmp_path: Path) -> None:
+    _testpaths(tmp_path, '["pkgs/a/tests", "setup/tests"]')
+    _tree(
+        tmp_path,
+        {
+            "pkgs/a/tests/conftest.py": "",
+            "pkgs/a/tests/test_one.py": "",
+            "pkgs/a/tests/test_user.py": "import sample_app.items\n",
+            "setup/tests/test_two.py": "",
+            "other/tests/test_three.py": "",
+        },
+    )
+    assert _selected(
+        tmp_path, "pkgs/a/tests/test_one.py", "setup/tests/test_two.py"
+    ) == [
+        "pkgs/a/tests/test_one.py",
+        "setup/tests/test_two.py",
+    ]
+    assert _selected(tmp_path, f"{SRC}/items.py") == ["pkgs/a/tests/test_user.py"]
+    assert _selected(tmp_path, "pkgs/a/tests/conftest.py") == [
+        "pkgs/a/tests/test_one.py",
+        "pkgs/a/tests/test_user.py",
+    ]
+    assert _selected(tmp_path, "other/tests/test_three.py") == []
+    gone = check.select_tests(tmp_path, ["setup/tests/test_gone.py"])
+    assert gone == ([], [])
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        '[tool.pytest.ini_options]\ntestpaths = ["a/tests", "b/tests/"]\n',
+        "[tool.pytest.ini_options]\ntestpaths = \"./a/tests 'b/tests'\"\n",
+        '[tool.pytest]\ntestpaths = ["a/tests", "b/tests"]\n',
+    ],
+)
+def test_testpaths_forms(tmp_path: Path, config: str) -> None:
+    _pytest_config(tmp_path, config)
+    changed = ["a/tests/test_a.py", "b/tests/test_b.py"]
+    _tree(tmp_path, dict.fromkeys(changed, ""))
+    assert _selected(tmp_path, *changed) == changed
+
+
+def test_testpaths_entries(tmp_path: Path) -> None:
+    _testpaths(tmp_path, '["pkgs/*/tests", "smoke/test_smoke.py"]')
+    changed = ["pkgs/a/tests/sub/test_a.py", "smoke/test_smoke.py"]
+    _tree(tmp_path, dict.fromkeys(changed, ""))
+    assert _selected(tmp_path, *changed) == changed
+    gone = check.select_tests(tmp_path, ["pkgs/gone/tests/test_gone.py"])
+    assert gone == ([], [])
+
+    _testpaths(tmp_path, '["."]')
+    skipped = ["venv/test_v.py", "build/test_b.py", ".cache/test_c.py", "env/test_e.py"]
+    _tree(tmp_path, dict.fromkeys(["conftest.py", "env/pyvenv.cfg", *skipped], ""))
+    assert _selected(tmp_path, "conftest.py") == changed
+
+
+@pytest.mark.parametrize(
+    "config", ["", '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n']
+)
+def test_testpaths_default(tmp_path: Path, config: str) -> None:
+    _pytest_config(tmp_path, config)
+    _tree(tmp_path, {"tests/build/test_a.py": "", "other/test_b.py": ""})
+    changed = ["tests/build/test_a.py", "other/test_b.py"]
+    selection = check.select_tests(tmp_path, changed)
+    assert [path.as_posix() for path in selection.tests] == ["tests/build/test_a.py"]
+    assert [path.as_posix() for path in selection.untested] == ["other/test_b.py"]
+
+
+def test_testpaths_keeps_root_tests(tmp_path: Path) -> None:
+    _testpaths(tmp_path, '["tests/unit", "other/tests"]')
+    _tree(
+        tmp_path,
+        {
+            "tests/integration/test_x.py": "",
+            "tests/integration/test_user.py": "import sample_app.items\n",
+        },
+    )
+    assert _selected(tmp_path, "tests/integration/test_x.py", f"{SRC}/items.py") == [
+        "tests/integration/test_user.py",
+        "tests/integration/test_x.py",
+    ]
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        "[tool.pytest.ini_options]\ntestpaths = 3\n",
+        "[tool.pytest.ini_options]\ntestpaths = [3]\n",
+        '[tool.pytest.ini_options]\ntestpaths = ["/x"]\n',
+        '[tool.pytest.ini_options]\ntestpaths = ["C:/x"]\n',
+        '[tool.pytest.ini_options]\ntestpaths = "\'x"\n',
+        "[tool]\npytest = 3\n",
+    ],
+)
+def test_wrong_testpaths(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], config: str
+) -> None:
+    _pytest_config(tmp_path, config)
+    assert check.main([], git=_git(tmp_path), run=Tools()) == 2
+    error = capsys.readouterr().err
+    assert error.startswith("check: pyproject.toml: ")
+    assert len(error.splitlines()) == 1
+
+
+def test_select_in_this_repository() -> None:
+    changed = [
+        "plugins/py-flow/tests/test_plugin_text.py",
+        "setup/tests/test_bootstrap.py",
+    ]
+    assert _selected(Path(__file__).parents[3], *changed) == changed
+
+
 def _git(
     root: Path, listings: dict[str, list[str]] | None = None
 ) -> Callable[[Path, list[str]], str]:

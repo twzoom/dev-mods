@@ -1,0 +1,309 @@
+"""Tests for the scripted PR flow (git, gh and uv are stubbed)."""
+
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+SCRIPT = Path(__file__).parents[1] / "scripts" / "pr_flow.py"
+_spec = importlib.util.spec_from_file_location("pr_flow", SCRIPT)
+assert _spec is not None
+assert _spec.loader is not None
+pr_flow = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pr_flow)
+
+# A sample project's settings, with every section filled in.
+PROJECT_CONFIG = Path(__file__).parent / "fixtures" / "workflow.toml"
+HEAD = "abc12345" * 5
+PR_URL = "https://github.com/example/repo/pull/7"
+ORIGIN = "https://github.com/example/repo.git"
+API = "gh api --hostname github.com"
+ISSUE = '{"number": 7, "status": null}'  # a repository with issue statuses
+
+
+class Stub:
+    """Fake subprocess.run: records calls, answers by command."""
+
+    def __init__(self, root: Path) -> None:
+        """Set the defaults the stubbed tools report."""
+        self.root = root
+        self.dirty = False
+        self.labels = "merge:auto"
+        self.suite_rc = 0
+        self.existing_pr = ""
+        self.issue_out: str | None = None
+        self.cwds: list[object] = []
+        self.calls: list[list[str]] = []
+        self.envs: list[dict[str, str] | None] = []
+
+    def __call__(
+        self,
+        args: list[str],
+        env: dict[str, str] | None = None,
+        cwd: object = None,
+        **_: object,
+    ) -> subprocess.CompletedProcess[str]:
+        """Record the call and answer it."""
+        self.calls.append(args)
+        self.envs.append(env)
+        self.cwds.append(cwd)
+        out, rc, err = "", 0, ""
+        if args[0] == "git" and "status" in args:
+            out = " M file.py\n" if self.dirty else ""
+        elif (known := self.repository_answer(args)) is not None:
+            out = known
+        elif args[0] == "git" and args[-1] == "HEAD":
+            out = f"{HEAD}\n"
+        elif args[0] == "git" and "branch" in args:
+            out = "issue/7-thing\n"
+        elif args[:3] == ["gh", "issue", "view"]:
+            out = self.issue_out
+            if out is None:
+                out = "FEATURE: A thing\n" + self.labels
+        elif args[:3] == ["gh", "pr", "list"]:
+            out = self.existing_pr
+        elif args[:3] == ["gh", "pr", "create"]:
+            out = PR_URL + "\n"
+        elif "pytest" in args:
+            rc = self.suite_rc
+            out = "1 failed in 3s\n" if rc else ""
+            err = "uv: warning: noise\n" if rc else ""
+        return subprocess.CompletedProcess(args, rc, out, err)
+
+    def repository_answer(self, args: list[str]) -> str | None:
+        """Answer the questions about the repository and its issue statuses."""
+        if "--absolute-git-dir" in args:
+            return f"{self.root / 'gitdir'}\n"
+        if "get-url" in args:
+            return f"{ORIGIN}\n"
+        if "--git-common-dir" in args:
+            return f"{self.root / 'common'}\n"
+        if args[:2] == ["gh", "api"] and "--method" not in args:
+            return ISSUE
+        return None
+
+
+def make_worktree(root: Path, number: int = 7) -> Path:
+    """Create an issue's worktree folder as git does: with a `.git` file."""
+    wt = root / ".claude" / "worktrees" / str(number)
+    wt.mkdir(parents=True, exist_ok=True)
+    admin = root / "admin"
+    admin.mkdir(exist_ok=True)
+    (wt / ".git").write_text(f"gitdir: {admin}\n", encoding="utf-8")
+    return wt
+
+
+def use_project_config(root: Path) -> None:
+    """Give a test root the sample project's `.claude/workflow.toml`."""
+    target = root / ".claude" / "workflow.toml"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(PROJECT_CONFIG.read_bytes())
+
+
+@pytest.fixture
+def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    make_worktree(tmp_path)
+    (tmp_path / "gitdir").mkdir()
+    use_project_config(tmp_path)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture
+def install(monkeypatch: pytest.MonkeyPatch, root: Path) -> Callable[..., Stub]:
+    def _install(**options: str | bool | None) -> Stub:
+        """Patch subprocess.run with a stub; `options` override its attributes."""
+        stub = Stub(root)
+        for name, value in options.items():
+            assert hasattr(stub, name)
+            setattr(stub, name, value)
+        monkeypatch.setattr(pr_flow.subprocess, "run", stub)
+        return stub
+
+    return _install
+
+
+def test_test_records_head_on_pass(root: Path, install: Callable[..., Stub]) -> None:
+    stub = install()
+    assert pr_flow.main(["test", "7"]) == 0
+    assert (root / "gitdir" / "pr-flow-full-suite-ok").read_text(
+        encoding="utf-8"
+    ) == HEAD
+    suite = next(i for i, c in enumerate(stub.calls) if "pytest" in c)
+    env = stub.envs[suite]
+    assert env is not None
+    assert env["FAB_REQUIRE_CARD_DATA"] == "1"
+
+
+def test_test_runs_full_suite_in_parallel(
+    root: Path, install: Callable[..., Stub]
+) -> None:
+    stub = install()
+    assert pr_flow.main(["test", "7"]) == 0
+    suite = next(c for c in stub.calls if "pytest" in c)
+    worktree = root / ".claude" / "worktrees" / "7"
+    assert suite == [
+        *("uv", "run", "--directory", str(worktree), "pytest"),
+        *("-m", "slow or not slow", "-n", "auto", "-q"),
+    ]
+
+
+def test_test_no_record_on_fail(
+    root: Path, install: Callable[..., Stub], capsys: pytest.CaptureFixture[str]
+) -> None:
+    record = root / "gitdir" / "pr-flow-full-suite-ok"
+    record.write_text("old", encoding="utf-8")
+    install(suite_rc=1)
+    assert pr_flow.main(["test", "7"]) == 1
+    assert not record.exists()
+    assert "full suite failed: 1 failed in 3s" in capsys.readouterr().err
+
+
+def test_test_refuses_dirty_worktree(root: Path, install: Callable[..., Stub]) -> None:
+    stub = install(dirty=True)
+    assert pr_flow.main(["test", "7"]) == 1
+    assert not any("pytest" in c for c in stub.calls)
+    assert not (root / "gitdir" / "pr-flow-full-suite-ok").exists()
+
+
+def test_open_pushes_and_labels(
+    root: Path, install: Callable[..., Stub], capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub = install()
+    assert pr_flow.main(["open", "7", "--body", "body.md"]) == 0
+    assert capsys.readouterr().out.strip() == PR_URL
+    push = next(c for c in stub.calls if "push" in c)
+    assert push[-3:] == ["-u", "origin", "issue/7-thing"]
+    create = next(c for c in stub.calls if c[:3] == ["gh", "pr", "create"])
+    assert create[create.index("--title") + 1] == "#7: FEATURE: A thing"
+    assert create[create.index("--base") + 1] == "main"
+    assert create[create.index("--body-file") + 1] == str(Path("body.md").resolve())
+    assert all(
+        cwd == root
+        for cwd, c in zip(stub.cwds, stub.calls, strict=True)
+        if c[0] == "gh"
+    )
+    assert ["gh", "pr", "edit", PR_URL, "--add-label", "merge:auto"] in stub.calls
+
+
+@pytest.mark.parametrize(
+    ("label", "status"),
+    [("merge:auto", "In progress"), ("merge:manual", "In review")],
+)
+def test_open_sets_status_by_merge_label(
+    install: Callable[..., Stub], label: str, status: str
+) -> None:
+    stub = install(labels=label)
+    assert pr_flow.main(["open", "7", "--body", "body.md"]) == 0
+    assert " ".join(stub.calls[-1]) == (
+        f"{API} --method PATCH -f status={status} --silent repos/example/repo/issues/7"
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "labels"),
+    [
+        ("", ""),  # no default: an issue without a label fails
+        ("", "merge:auto\nmerge:manual"),
+        ('default_merge = "manual"\n', "merge:auto\nmerge:manual"),
+    ],
+)
+def test_open_requires_one_merge_label(
+    root: Path, install: Callable[..., Stub], config: str, labels: str
+) -> None:
+    (root / ".claude" / "workflow.toml").write_text(config, encoding="utf-8")
+    stub = install(labels=labels)
+    assert pr_flow.main(["open", "7", "--body", "body.md"]) == 1
+    assert not any("push" in c for c in stub.calls)
+
+
+@pytest.mark.parametrize("default", ["auto", "manual"])
+def test_open_uses_default_merge_without_a_label(
+    root: Path, install: Callable[..., Stub], default: str
+) -> None:
+    (root / ".claude" / "workflow.toml").write_text(
+        f'default_merge = "{default}"\n', encoding="utf-8"
+    )
+    stub = install(labels="")
+    assert pr_flow.main(["open", "7", "--body", "body.md"]) == 0
+    label = f"merge:{default}"
+    assert ["gh", "pr", "edit", PR_URL, "--add-label", label] in stub.calls
+    assert not any(c[:3] == ["gh", "issue", "edit"] for c in stub.calls)
+
+
+def test_open_refuses_dirty_worktree(install: Callable[..., Stub]) -> None:
+    stub = install(dirty=True)
+    assert pr_flow.main(["open", "7", "--body", "body.md"]) == 1
+    assert not any("push" in c for c in stub.calls)
+
+
+def test_open_reuses_existing_pr(
+    install: Callable[..., Stub], capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub = install(existing_pr=PR_URL + "\n")
+    assert pr_flow.main(["open", "7", "--body", "body.md"]) == 0
+    assert capsys.readouterr().out.strip() == PR_URL
+    assert not any(c[:3] == ["gh", "pr", "create"] for c in stub.calls)
+    assert ["gh", "pr", "edit", PR_URL, "--add-label", "merge:auto"] in stub.calls
+
+
+def test_open_empty_issue_output_is_one_line(
+    install: Callable[..., Stub], capsys: pytest.CaptureFixture[str]
+) -> None:
+    install(issue_out="")
+    assert pr_flow.main(["open", "7", "--body", "body.md"]) == 1
+    assert (
+        capsys.readouterr().err.strip()
+        == "gh issue view failed: no title returned for issue #7"
+    )
+
+
+def test_project_root_from_common_dir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    common = tmp_path / "main" / ".git"
+    monkeypatch.setattr(pr_flow, "run", lambda _step, _args, **_: f"{common}\n")
+    assert pr_flow.project_root() == common.parent
+
+
+def test_pr_flow_runs_from_outside_the_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scripts elsewhere (a plugin cache); the project and its config come from the cwd."""
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    tools = tmp_path / "plugin"
+    tools.mkdir()
+    for script in SCRIPT.parent.glob("*.py"):
+        shutil.copy2(script, tools / script.name)
+    repo = tmp_path / "repo"
+    (repo / ".claude").mkdir(parents=True)
+    (repo / "sub").mkdir()
+    (repo / ".claude" / "workflow.toml").write_text(
+        "[worktree]\nsynk = []\n", encoding="utf-8"
+    )
+    pr_flow.run("git init", ["git", "init", "-q", str(repo)])
+    env = {
+        key: value for key, value in os.environ.items() if key != "CLAUDE_PROJECT_DIR"
+    }
+    done = subprocess.run(
+        [sys.executable, str(tools / "pr_flow.py"), "start", "7", "a-thing"],
+        cwd=repo / "sub",
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert (done.returncode, done.stderr.strip()) == (
+        1,
+        "config failed: .claude/workflow.toml: worktree.synk: unknown key",
+    )
+    assert not (repo / ".claude" / "worktrees").exists()

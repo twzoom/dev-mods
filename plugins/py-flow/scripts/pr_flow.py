@@ -985,8 +985,10 @@ def cmd_cleanup(root: Path, number: int) -> str:
             "git push --delete",
             ["git", "-C", str(root), "push", "origin", "--delete", branch],
         )
-    for plan in (root / ".claude" / "plans").glob(f"{number}-*.md"):
-        plan.unlink()
+    plans = root / ".claude" / "plans"
+    # Not "<n>*.md": that would take issue 50's files along with issue 5's.
+    for plan in (plans / f"{number}.md", *plans.glob(f"{number}-*.md")):
+        plan.unlink(missing_ok=True)
     run("git fetch", ["git", "-C", str(root), "fetch", "origin"])
     current = run(
         "git branch", ["git", "-C", str(root), "branch", "--show-current"]

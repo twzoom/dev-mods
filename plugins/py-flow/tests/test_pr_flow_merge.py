@@ -266,6 +266,17 @@ def test_merge_squashes_then_cleans_up(
     assert not list((root / ".claude" / "plans").glob("7-*.md"))
 
 
+def test_cleanup_deletes_only_this_issues_plans(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    plans = root / ".claude" / "plans"
+    for name in ("7.md", "7-review.md", "70.md", "70-review.md"):
+        (plans / name).write_text("plan", encoding="utf-8")
+    fake.then("gh pr list", (0, pr_json("MERGED"), ""))
+    assert run_cmd("cleanup", "7")[0] == 0
+    assert sorted(path.name for path in plans.iterdir()) == ["70-review.md", "70.md"]
+
+
 def test_cleanup_refuses_unmerged(
     fake: Fake, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:

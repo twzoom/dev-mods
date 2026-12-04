@@ -32,9 +32,39 @@ the Bash tool's `PATH`.
    `<templates>/pyproject-tools.toml` that are missing, leaving existing sections alone. Name the missing dev
    dependencies and add them with `uv add --dev ...` after the owner's yes. `py-check` expects `[project].name` and
    the package in the `src` folder.
-5. **GitHub.** Run `pr-flow init`: it creates the merge labels, adds the `.gitignore` entries and writes the starter
+5. **Starter code.** A fresh `uv init --package` fails the checks: its generated `main` breaks the ruff rules, and
+   pytest fails without tests. `<package>` is the folder under `src`.
+   - Only when the `__init__.py` of `<package>` still holds nothing but the generated `main` that prints a greeting: ask the
+     owner, then replace it, keeping the greeting's text:
+
+     ```python
+     """The <package> package."""
+
+     import sys
+
+
+     def main() -> None:
+         """Greet."""
+         sys.stdout.write("<greeting>\n")
+     ```
+
+   - Only when the project has no tests: add `tests/__init__.py`, holding `"""Tests."""`, and
+     `tests/test_<package>.py`, a smoke test of something the package really defines. For the generated `main`:
+
+     ```python
+     """Smoke test of the package."""
+
+     import <package>
+
+
+     def test_main() -> None:
+         assert callable(<package>.main)
+     ```
+
+   Then, if either was done, run `py-check --full` and report what still fails.
+6. **GitHub.** Run `pr-flow init`: it creates the merge labels, adds the `.gitignore` entries and writes the starter
    `workflow.toml` if still missing. If it fails (no GitHub remote, `gh` not logged in), report its line and the fix
    (`gh auth login`, for an enterprise host `gh auth login --hostname <host>`); the files above stay.
-6. **Report** what was added, what was left alone and why, and what remains for the owner: fill in
+7. **Report** what was added, what was left alone and why, and what remains for the owner: fill in
    `.claude/workflow.md`, set `default_merge` and other keys in `.claude/workflow.toml`, `uv run prek install`,
    and commit.

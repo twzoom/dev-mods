@@ -28,7 +28,8 @@ The hooks are on in every project while the plugin is enabled.
 Run `/py-flow:init` in the repository. It copies only what is missing (`.claude/workflow.toml`,
 `.claude/workflow.md`, `prek.toml`, `_typos.toml`, the `pyproject.toml` tool sections, a CI workflow and a
 `CLAUDE.md` skeleton), proposes the differences where the repository has its own tooling, and runs `pr-flow init`
-(merge labels and `.gitignore` entries).
+(merge labels and `.gitignore` entries). In a fresh `uv init --package` project it also offers to replace the generated
+`main`, which fails the ruff rules, and adds a smoke test when there are no tests.
 
 - `.claude/workflow.toml`: settings the scripts read; every key is explained in the file.
 - `.claude/workflow.md`: the project's own rules, which the skills and the reviewer read first.

@@ -50,12 +50,12 @@ Write the review file: the overall status (PASS | MINOR_FIXES | BLOCKING), then 
 from the file alone. Return only the status, the number of findings per severity, the file's path and any
 `needs-owner` finding in one line.
 
-The review file is a deliverable your task explicitly asks for: a general rule against writing report or review
-`.md` files does not apply to it.
-
 Per finding, most severe first: severity, `file:line`, problem, failure scenario, fix, `needs-owner: yes` when it's a
 product decision.
 
 - BLOCKING: wrong behavior, a broken rule, a missing requirement or test.
 - MINOR: should be fixed, small and local.
 - NIT: optional. Never the reason for another round.
+
+The review file is a deliverable your task explicitly asks for: a general rule against writing report or review
+`.md` files does not apply to it.

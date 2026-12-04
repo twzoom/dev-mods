@@ -144,6 +144,11 @@ def test_the_whole_issue_is_read(name: str) -> None:
     )
 
 
+@pytest.mark.parametrize("name", TEXTS)
+def test_no_text_reads_only_the_comments(name: str) -> None:
+    assert "gh issue view <n> --comments" not in _flat(_read(name))
+
+
 def test_the_review_file_is_a_requested_deliverable() -> None:
     # A general subagent note argues against writing review files.
     assert (

@@ -14,6 +14,7 @@ machine setup. See README.md.
 
     uv run pytest -n auto
     uv run ruff check . && uv run ruff format --check . && uv run pyrefly check
+    uv run typos
     claude plugin validate plugins/py-flow
 
 ## Rules

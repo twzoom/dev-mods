@@ -1,0 +1,152 @@
+"""Tests for `pr-flow init` (gh is stubbed)."""
+
+import json
+import tomllib
+from typing import TYPE_CHECKING
+
+import pytest
+
+from tests.test_pr_flow import pr_flow
+from tests.test_pr_flow_merge import Fake
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+repo_init = pr_flow.repo_init
+ENTRIES = ".claude/worktrees/, .claude/plans/, .claude/mockups/, .claude/apps/"
+XDIST = (
+    "init: pytest-xdist is missing, the full suite needs it: uv add --dev pytest-xdist"
+)
+PYPROJECT = '[dependency-groups]\ndev = ["pytest", "pytest-xdist>=3"]\n'
+
+
+@pytest.fixture
+def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    (tmp_path / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.fixture
+def fake(root: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
+    stub = Fake(root)
+    stub.on("gh label list", out="[]")
+    monkeypatch.setattr(pr_flow.subprocess, "run", stub)
+    return stub
+
+
+@pytest.fixture
+def init(capsys: pytest.CaptureFixture[str]) -> Callable[[], list[str]]:
+    def _init() -> list[str]:
+        assert pr_flow.main(["init"]) == 0, capsys.readouterr().err
+        return capsys.readouterr().out.splitlines()
+
+    return _init
+
+
+def labels(*names: str) -> str:
+    return json.dumps([{"name": name} for name in names])
+
+
+def test_init_adds_everything_once(
+    root: Path, fake: Fake, init: Callable[[], list[str]]
+) -> None:
+    assert init() == [
+        "init: created the label merge:auto",
+        "init: created the label merge:manual",
+        f"init: added to .gitignore: {ENTRIES}",
+        "init: wrote a starter .claude/workflow.toml",
+    ]
+    assert fake.ran("gh label create merge:auto --color")
+    ignored = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ignored == ["# Issue workflow (local only)", *ENTRIES.split(", ")]
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    fake.on("gh label list", out=labels("merge:auto", "Merge:Manual"))
+    fake.calls.clear()
+    assert init() == ["init: nothing to change"]
+    assert not fake.ran("gh label create")
+    assert {p: p.read_bytes() for p in root.rglob("*") if p.is_file()} == before
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_init_keeps_existing_lines_and_files(
+    root: Path, fake: Fake, init: Callable[[], list[str]], newline: bytes
+) -> None:
+    fake.on("gh label list", out=labels("merge:auto", "merge:manual"))
+    old = newline.join([b"build/", b"/.claude/worktrees/", b".claude/plans"])
+    (root / ".gitignore").write_bytes(old)
+    (root / ".claude").mkdir()
+    (root / ".claude" / "workflow.toml").write_text("[broken\n", encoding="utf-8")
+    assert init() == ["init: added to .gitignore: .claude/mockups/, .claude/apps/"]
+    added = [b"# Issue workflow (local only)", b".claude/mockups/", b".claude/apps/"]
+    assert (root / ".gitignore").read_bytes() == (
+        old + newline * 2 + newline.join(added) + newline
+    )
+    config = (root / ".claude" / "workflow.toml").read_text(encoding="utf-8")
+    assert config == "[broken\n"
+
+
+def test_init_forgets_the_statuses_answer(
+    root: Path, fake: Fake, init: Callable[[], list[str]]
+) -> None:
+    cached = root / "common" / "pr-flow-statuses.json"
+    cached.parent.mkdir()
+    cached.write_text("{}", encoding="utf-8")
+    assert "init: forgot whether the repository has issue statuses" in init()
+    assert not cached.exists()
+
+
+@pytest.mark.parametrize(
+    "pyproject",
+    [
+        PYPROJECT,
+        '[project]\ndependencies = ["pytest_xdist"]\n',
+        '[project.optional-dependencies]\ntest = ["pytest-xdist[psutil]"]\n',
+    ],
+)
+def test_init_finds_xdist(
+    root: Path, fake: Fake, init: Callable[[], list[str]], pyproject: str
+) -> None:
+    (root / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    assert XDIST not in init()
+
+
+@pytest.mark.parametrize(
+    "pyproject",
+    ['[dependency-groups]\ndev = ["pytest-xdist-extra"]\n', "[project\n", None],
+)
+def test_init_names_the_command_adding_xdist(
+    root: Path, fake: Fake, init: Callable[[], list[str]], pyproject: str | None
+) -> None:
+    path = root / "pyproject.toml"
+    if pyproject is None:
+        path.unlink()
+    else:
+        path.write_text(pyproject, encoding="utf-8")
+    assert XDIST in init()
+    assert not fake.ran("uv add")
+
+
+def test_init_changes_no_file_when_github_cannot_be_reached(
+    root: Path, fake: Fake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake.on("gh label list", rc=1, err="gh auth login required\n")
+    assert pr_flow.main(["init"]) == 1
+    assert capsys.readouterr().err.strip() == (
+        "init failed: gh label list: gh auth login required"
+    )
+    assert not (root / ".gitignore").exists()
+    assert not (root / ".claude").exists()
+
+
+def test_starter_config_is_valid_and_documents_every_key() -> None:
+    text = repo_init.STARTER.read_text(encoding="utf-8")
+    loaded = pr_flow.workflow_config.parse(text)
+    assert loaded == pr_flow.workflow_config.Config(default_merge="manual")
+    assert tomllib.loads(text) == {"default_merge": "manual"}
+    assert "pytest-xdist" in text
+    for section, keys in pr_flow.workflow_config.SECTIONS.items():
+        assert f"# [{section}]" in text
+        for key in keys:
+            assert f"#   {key} " in text

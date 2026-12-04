@@ -1,36 +1,29 @@
-# gh-status
+# claude-mods
 
-A Claude Code mod: a right-hand pane showing the GitHub state of the current repo (CI runs, PRs, issues, local branch state) with Work / Merge / Link actions. See README.md for user-facing behaviour and options.
+A public Claude Code plugin marketplace (`.claude-plugin/marketplace.json`) with two separate plugins and the owner's
+machine setup. See README.md.
 
 ## Layout
 
-- `hooks/register.tsx`: the plugin entry. Atoms (`snapshot`, `collapsed`, `note`, `query`, `started`), event hooks, the `ui.render` pane, and the actions (`startWork`, `merge`, `openWeb`).
-- `hooks/gh.ts`: pure logic with no engine imports: `gh`/`git` argv builders, parsers (`parsePrs`, `parseIssues`, `parseGitStatus`), `fetchSnapshot`, `fillTemplate`, `mergeStatus`, `workSignals`. Keep new logic here so it is testable.
-- `hooks/gh.test.ts`: tests for `gh.ts`.
-- `types/index.d.ts`: `Snapshot` types and the `PluginState` declaration for the atoms. Add a new atom here too.
-- `.claude-plugin/plugin.json`: manifest and `userConfig` options. A new option goes here, in `register()`'s `cfg`, and in the README table.
-- `.claude-plugin/types/`, `tsconfig.json`: generated engine typings, gitignored. Don't edit or commit.
+- `plugins/gh-status/`: a mod (TypeScript). Read its `CLAUDE.md` before changing it.
+- `plugins/py-flow/`: the issue workflow. `scripts/` (stdlib), `bin/` wrappers (`sh` and `.cmd`), `hooks/`, `skills/`,
+  `agents/`, `templates/`, `tests/`.
+- `setup/`: `bootstrap.py` merges `settings.base.json` and `profiles/*.json` into the user settings; `statusline.py`.
 
 ## Develop
 
-    claude plugin validate .
-    claude plugin test .
-    claude --plugin-dir .
+    uv run pytest -n auto
+    uv run ruff check . && uv run ruff format --check . && uv run pyrefly check
+    claude plugin validate plugins/py-flow
 
-There is no local `tsc`/npm setup; `claude plugin validate` is the type and manifest check.
+## Rules
 
-## Gotchas
-
-- `session.start` fires once per process, never on `/clear`. Anything that must survive a conversation swap (`/clear`, `/resume`, `/branch`) belongs in a `session.load` hook, which reopens the pane and refreshes.
-- `/clear` leaves `<local-command-caveat>` and `<command-name>/clear` rows in `$.session.messages()`. Filter them before treating the session as having history (see `startWork`).
-- `gh` output may not be an array; parsers must tolerate that. A failed refresh keeps the last good snapshot.
-- Pane buttons need unique `key`s; the pane runs `gh` through `$.process.run` with a 30 s timeout.
-- Windows is the primary dev platform; keep argv arrays (no shell strings).
-
-## Git
-
-Small commits with imperative messages (see `git log`). Don't commit `node_modules/` or the generated types.
-
-## Versioning
-
-Bump `version` in `.claude-plugin/plugin.json` (patch for fixes, minor for features) in every commit that changes plugin behaviour. Plugin updates are keyed on that field, so without a bump other sessions see "same version" and never get the change.
+- **Nothing work-related** (host names, company, repository names) ever goes into this public repo.
+- Skills, agents and templates are project-independent: a project's rules live in its `.claude/workflow.md`. A test
+  holds a list of words they may not contain.
+- Scripts and hooks: stdlib only, Python 3.14 syntax, run with `uv run --no-project --python ">=3.14"`. UTF-8
+  explicitly (cp1252 on Windows). Runs on Windows and macOS.
+- Never write state under `${CLAUDE_PLUGIN_ROOT}`: it changes with each version.
+- uv only; no `# noqa` or `# pyrefly: ignore`.
+- Bump a plugin's `version` in its `.claude-plugin/plugin.json` with every change of its behavior.
+- Small commits with imperative messages.

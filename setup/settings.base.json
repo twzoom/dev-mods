@@ -1,0 +1,94 @@
+{
+  "extraKnownMarketplaces": {
+    "hellosverre-mods": {
+      "source": {
+        "source": "github",
+        "repo": "hellosverre/claude-skins"
+      }
+    },
+    "claude-code-filetree": {
+      "source": {
+        "source": "github",
+        "repo": "data-goblin/claude-code-filetree"
+      }
+    },
+    "claude-code-mods": {
+      "source": {
+        "source": "github",
+        "repo": "karanb192/claude-code-mods"
+      }
+    },
+    "afterever-mods": {
+      "source": {
+        "source": "github",
+        "repo": "afterever/claude-mods"
+      }
+    },
+    "claude-mods": {
+      "source": {
+        "source": "github",
+        "repo": "twzoom/claude-mods"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "skins@hellosverre-mods": true,
+    "filetree@claude-code-filetree": true,
+    "cache-tax@claude-code-mods": true,
+    "subagent-progress@afterever-mods": true,
+    "gh-status@claude-mods": true,
+    "py-flow@claude-mods": true
+  },
+  "pluginConfigs": {
+    "filetree@claude-code-filetree": {
+      "options": {
+        "activity": "reads and writes",
+        "shimmer": "on",
+        "glyphs": "nerd",
+        "follow": "on",
+        "jump": "tree and Claude",
+        "copy": "relative",
+        "work": "off",
+        "start": "on",
+        "focus": "on",
+        "column": "date",
+        "dates": "year-month-day",
+        "clock": "24h",
+        "remote": "off",
+        "hints": "on",
+        "collapse": "on",
+        "headers": "on",
+        "spacing": "on",
+        "shortcuts": "auto",
+        "binaries": "Open with",
+        "groups": "folder",
+        "target": "auto",
+        "split": "bottom",
+        "treemap": "auto",
+        "palette": ""
+      }
+    },
+    "cache-tax@claude-code-mods": {
+      "options": {
+        "headless": "guard",
+        "display": "band"
+      }
+    },
+    "subagent-progress@afterever-mods": {
+      "options": {
+        "language": "auto",
+        "palette": "follow",
+        "animation": "follow"
+      }
+    },
+    "gh-status@claude-mods": {
+      "options": {
+        "workPrompt": "/py-flow:issue-work #{number}",
+        "mergeMethod": "squash",
+        "deleteBranch": true,
+        "refreshSeconds": 10,
+        "ciRuns": 4
+      }
+    }
+  }
+}

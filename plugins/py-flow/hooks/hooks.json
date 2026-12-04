@@ -1,0 +1,30 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/enforce_uv.py\""
+          },
+          {
+            "type": "command",
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/guard_worktree_cd.py\""
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/ruff_after_edit.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,93 @@
+# The repository's own development setup: the plugins and `setup/` are stdlib only.
+[project]
+name = "claude-mods"
+version = "0.1.0"
+description = "Claude Code plugins and machine setup"
+license = "MIT"
+requires-python = ">=3.14"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[dependency-groups]
+dev = [
+    "pyrefly>=1.5.2",
+    "pytest>=9.2.0",
+    "pytest-xdist>=3.8.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 88
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "CPY001", # missing copyright notice
+    "D213", # multiline docstring second line (conflicts with D212)
+    "FIX002", # line contains TODO
+    "TD002", # missing TODO author
+    "TD003", # missing TODO link
+
+    # ruff formatter conflicts
+    "W191",
+    "E111",
+    "E114",
+    "E117",
+    "D203",
+    "D206",
+    "D300",
+    "Q000",
+    "Q001",
+    "Q002",
+    "Q003",
+    "Q004",
+    "COM812",
+    "COM819",
+    "E501",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"plugins/py-flow/hooks/*.py" = [
+    "INP001", # standalone scripts run with `uv run --no-project`
+    "S603", # hooks shell out to uv with fixed argument lists
+    "S607", # "uv" resolved from PATH on purpose
+]
+"plugins/py-flow/scripts/*.py" = [
+    "INP001",
+    "S603", # runs git, gh and uv with fixed argument lists
+    "S607", # git, gh and uv resolved from PATH on purpose
+]
+"setup/*.py" = [
+    "INP001",
+    "S603", # runs git with a fixed argument list
+    "S607",
+]
+"**/tests/**/*.py" = [
+    "INP001", # `setup/tests` is not a package
+    "S101", # assert is needed in tests
+    "S603", # runs the repository's own scripts
+    "S607",
+    "PLR2004", # magic values are fine in tests
+    "D103", # undocumented test function
+    "ARG001", # arguments that only request a fixture
+    "ARG002",
+    "SLF001", # tests may use private attributes
+]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pyrefly]
+project-includes = ["plugins/py-flow", "setup"]
+search-path = ["plugins/py-flow", "plugins/py-flow/scripts"]
+python-version = "3.14"
+# One platform for every machine: the POSIX-only calls sit behind `sys.platform` checks.
+python-platform = "linux"
+
+[tool.pytest.ini_options]
+testpaths = ["plugins/py-flow/tests", "setup/tests"]
+addopts = ["-ra", "--strict-markers", "--strict-config"]
+markers = ["slow: long tests"]

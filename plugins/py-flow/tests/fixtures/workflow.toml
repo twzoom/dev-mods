@@ -1,0 +1,42 @@
+# A sample project's `.claude/workflow.toml` with every section filled in, for the tests. The keys are explained in
+# `scripts/workflow.starter.toml`.
+
+default_merge = "auto"
+
+[worktree]
+setup = [["uv", "run", "--no-project", "scripts/copy_data.py", "{root}", "{worktree}"]]
+sync = ["--all-extras"]
+
+[test]
+env = { SAMPLE_REQUIRE_DATA = "1" }
+
+[check]
+[check.tests]
+# The assets are data of `domain/theme.py`; their tests live with the app's.
+"src/sample_app/domain/assets/" = ["tests/ui/test_theme.py"]
+".claude/workflow.toml" = [
+    "tests/hooks/test_workflow_config.py",
+    "tests/hooks/test_pr_flow_start.py",
+    "tests/hooks/test_pr_flow_ship.py",
+    "tests/scripts/test_check.py",
+]
+".claude/workflow.md" = ["tests/hooks/test_workflow_text.py"]
+".claude/skills/" = ["tests/hooks/test_workflow_text.py"]
+".claude/agents/" = ["tests/hooks/test_workflow_text.py"]
+
+[visible]
+paths = [
+    "src/sample_app/ui/",
+    "src/sample_app/report/",
+    "src/sample_app/domain/assets/",
+    "src/sample_app/domain/theme.py",
+    ".webserver/",
+]
+app = [
+    "webserver", "run", "{worktree}/src/sample_app/ui/app.py",
+    "--server.port", "{port}",
+    "--server.address", "127.0.0.1",
+    "--server.headless", "true",
+    "--", "--test-data",
+]
+screenshots = "scripts/screenshots.py"

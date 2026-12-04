@@ -1,0 +1,162 @@
+"""The skills, agents and templates are project-independent."""
+
+import re
+import tomllib
+from pathlib import Path
+
+import pytest
+
+PLUGIN = Path(__file__).parents[1]
+TEXTS = sorted(
+    path.relative_to(PLUGIN).as_posix()
+    for folder in ("skills", "agents", "templates")
+    for path in (PLUGIN / folder).rglob("*")
+    if path.is_file()
+)
+ISSUE_WORK = "skills/issue-work/SKILL.md"
+ISSUE_CREATION = "skills/issue-creation/SKILL.md"
+PR_CREATION = "skills/pr-creation/SKILL.md"
+INIT = "skills/init/SKILL.md"
+REVIEWER = "agents/reviewer.md"
+WORKFLOW_SKILLS = (ISSUE_WORK, ISSUE_CREATION, PR_CREATION)
+# What only one project would say: the sample project's names, its layout and an account.
+PROJECT_WORDS = (
+    "sample_app",
+    "sample-app",
+    "sample data",
+    "data/items",
+    "copy_data",
+    "screenshots.py",
+    "webserver",
+    "spec.md",
+    "docs/",
+    "src/",
+    "domain/",
+    "fixture",
+    "icon",
+    "pdf",
+    "all-extras",
+    "twzoom",
+)
+# Which sections of `workflow.md` each file sends its reader to.
+REFERENCES = {
+    ISSUE_WORK: {"Spec", "Plan review", "Worktree", "Privacy"},
+    ISSUE_CREATION: {"Issues", "Privacy"},
+    "skills/issue-creation/bug.md": {"Issues"},
+    "skills/issue-creation/feature.md": {"Spec"},
+    PR_CREATION: {"Agent check", "Stacked PR", "Privacy"},
+    REVIEWER: {"Spec", "Review checks", "Privacy"},
+}
+# Generic uses of listed words: uv's `--all-extras` and the src layout.
+ALLOWED = {
+    "templates/ci.yml": {"all-extras"},
+    "scripts/workflow.starter.toml": {"all-extras", "src/"},
+}
+REFERENCE = re.compile(r'workflow\.md`\s+"([^"]+)"')
+TEMPLATE_PATH = re.compile(
+    r"(?:<templates>|\$\{CLAUDE_(?:SKILL_DIR|PLUGIN_ROOT)\})/[\w./-]+"
+)
+
+
+def _read(name: str) -> str:
+    return (PLUGIN / name).read_text(encoding="utf-8")
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_the_texts_are_found() -> None:
+    assert {*REFERENCES, INIT, "agents/researcher.md", "templates/ci.yml"} <= set(TEXTS)
+
+
+@pytest.mark.parametrize("name", TEXTS)
+def test_no_project_words(name: str) -> None:
+    text = _flat(_read(name)).lower()
+    found = {word for word in PROJECT_WORDS if word in text}
+
+    assert found <= ALLOWED.get(name, set())
+
+
+def test_the_starter_config_names_no_project() -> None:
+    test_no_project_words("scripts/workflow.starter.toml")
+
+
+@pytest.mark.parametrize("name", [*WORKFLOW_SKILLS, REVIEWER])
+def test_reads_workflow_md(name: str) -> None:
+    assert "`.claude/workflow.md`, the project's own rules" in _flat(_read(name))
+
+
+@pytest.mark.parametrize("name", [text for text in TEXTS if text != INIT])
+def test_referenced_sections(name: str) -> None:
+    assert set(REFERENCE.findall(_read(name))) == REFERENCES.get(name, set())
+
+
+def test_template_workflow_md_has_every_referenced_section() -> None:
+    sections = re.findall(r"^## (.+)$", _read("templates/workflow.md"), re.MULTILINE)
+
+    assert set().union(*REFERENCES.values()) <= {x.strip() for x in sections}
+
+
+@pytest.mark.parametrize("name", WORKFLOW_SKILLS)
+def test_skills_allow_the_plugin_commands(name: str) -> None:
+    frontmatter = _read(name).split("---")[1]
+
+    assert "allowed-tools: Bash(pr-flow *), Bash(py-check *)" in frontmatter
+
+
+@pytest.mark.parametrize("name", [x for x in TEXTS if x.endswith("/SKILL.md")])
+def test_skill_name_is_its_folder(name: str) -> None:
+    assert f"\nname: {Path(name).parent.name}\n" in _read(name)
+
+
+@pytest.mark.parametrize("name", TEXTS)
+def test_commands_and_names_are_the_plugin_ones(name: str) -> None:
+    text = _read(name)
+
+    assert (
+        re.findall(r"pr_flow|py_check|scripts/check\.py|uv run [^`\n]*\.claude/", text)
+        == []
+    )
+    # Skills and agent types need their namespace.
+    assert re.findall(r"`/(?:issue-work|issue-creation|pr-creation|init)\b", text) == []
+    assert "A fresh `reviewer`" not in _flat(text)
+
+
+@pytest.mark.parametrize("name", [x for x in TEXTS if x.startswith("skills/")])
+def test_referenced_files_exist(name: str) -> None:
+    folders = {
+        "<templates>": PLUGIN / "templates",
+        "${CLAUDE_PLUGIN_ROOT}": PLUGIN,
+        "${CLAUDE_SKILL_DIR}": (PLUGIN / name).parent,
+    }
+    for path in TEMPLATE_PATH.findall(_read(name)):
+        head, _, tail = path.partition("/")
+
+        assert (folders[head] / tail.rstrip(".")).exists(), path
+
+
+@pytest.mark.parametrize("name", [ISSUE_WORK, PR_CREATION, REVIEWER])
+def test_check_runs_in_the_worktree(name: str) -> None:
+    # Without `-C` the check would look at the clean main checkout and pass.
+    assert re.search(r"`py-check -C <\w+>", _flat(_read(name)))
+
+
+def test_issue_assignee_is_the_current_user() -> None:
+    # Quoted: PowerShell reads a bare @me as splatting.
+    assert '--assignee "@me"' in _read(ISSUE_CREATION)
+
+
+@pytest.mark.parametrize("name", WORKFLOW_SKILLS)
+def test_both_status_modes_described(name: str) -> None:
+    text = _flat(_read(name))
+
+    assert "repository has issue statuses" in text.lower()
+    assert "only open or closed" in text
+    assert "Never set a status any other way." in text
+
+
+def test_pyproject_template_is_valid_toml() -> None:
+    tools = tomllib.loads(_read("templates/pyproject-tools.toml"))["tool"]
+
+    assert {"ruff", "pyrefly", "pytest"} <= set(tools)

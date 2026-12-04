@@ -34,7 +34,7 @@ import workflow_config
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-# pytest's default `norecursedirs`: not searched when the whole checkout is a test folder.
+# pytest's default `norecursedirs`: not searched below an entry of `testpaths`.
 NO_RECURSE = (
     "*.egg",
     ".*",
@@ -117,6 +117,10 @@ def _test_folders(project: dict[str, Any]) -> tuple[str, ...]:
         section = project.get("tool", {}).get("pytest", {})
         value = section.get("ini_options", section).get("testpaths", [])
         entries = shlex.split(value) if isinstance(value, str) else value
+        if isinstance(entries, list):
+            entries = [
+                x.replace("\\", "/") if isinstance(x, str) else x for x in entries
+            ]
     except (AttributeError, ValueError) as error:
         message = f"pyproject.toml: [tool.pytest] can't be read: {error}"
         raise SettingsError(message) from error
@@ -269,9 +273,9 @@ def _in_test_folders(path: Path, settings: Settings) -> bool:
     )
 
 
-def _walk_tests(root: Path) -> Iterable[Path]:
-    """Find the test files of a whole checkout, leaving out what pytest skips."""
-    for folder, folders, files in root.walk():
+def _walk_tests(top: Path) -> Iterable[Path]:
+    """Find the test files below a `testpaths` folder, leaving out what pytest skips."""
+    for folder, folders, files in top.walk():
         folders[:] = [
             name
             for name in folders
@@ -281,16 +285,27 @@ def _walk_tests(root: Path) -> Iterable[Path]:
         yield from (folder / name for name in files if fnmatch(name, "test_*.py"))
 
 
+def _passed_over(match: Path, pattern: str) -> bool:
+    """Tell whether a wildcard led into a folder pytest does not search."""
+    named = PurePosixPath(pattern).parts
+    return any(
+        part not in named and any(fnmatch(part, skip) for skip in NO_RECURSE)
+        for part in match.parts
+    )
+
+
 def _test_files(root: Path, settings: Settings) -> set[Path]:
     """List the test files of the test folders."""
-    found: set[Path] = set()
+    # Root `tests/` is searched whole, whether `testpaths` names it or not.
+    found = set((root / "tests").rglob("test_*.py"))
     for pattern in settings.test_folders:
-        if pattern == ".":
-            found.update(_walk_tests(root))
+        if pattern == "tests":
             continue
-        for match in root.glob(pattern):
+        for match in [root] if pattern == "." else root.glob(pattern):
+            if _passed_over(match.relative_to(root), pattern):
+                continue
             if match.is_dir():
-                found.update(match.rglob("test_*.py"))
+                found.update(_walk_tests(match))
             elif match.suffix == ".py":
                 found.add(match)  # a file `testpaths` names itself
     return found

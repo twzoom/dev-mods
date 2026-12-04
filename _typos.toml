@@ -1,7 +1,7 @@
 [files]
 # Hidden files such as `.github/` are checked too, as `py-check --full` does.
 ignore-hidden = false
-extend-exclude = [".git/", "uv.lock"]
+extend-exclude = [".git", "uv.lock"]
 
 [default]
 locale = "en-us"

@@ -1,6 +1,7 @@
 """Tests for `pr-flow init` (gh is stubbed)."""
 
 import json
+import os
 import subprocess
 import tomllib
 from pathlib import Path
@@ -157,7 +158,9 @@ def test_this_repository_ignores_the_local_workflow_folders() -> None:
     repository = Path(__file__).parents[3]
 
     def ignored(path: str) -> bool:
-        command = ["git", "check-ignore", "--no-index", "-q", path]
+        # Only the repository's own rules count, not the machine's global excludes.
+        git = ["git", "-c", f"core.excludesFile={os.devnull}"]
+        command = [*git, "check-ignore", "--no-index", "-q", path]
         code = subprocess.run(command, cwd=repository, check=False).returncode
         assert code in {0, 1}
         return code == 0

@@ -271,6 +271,25 @@ def test_testpaths_entries(tmp_path: Path) -> None:
     assert _selected(tmp_path, "conftest.py") == changed
 
 
+@pytest.mark.parametrize("entry", ["**/tests", "pkg"])
+def test_testpaths_skip_what_pytest_skips(tmp_path: Path, entry: str) -> None:
+    _testpaths(tmp_path, f'["{entry}"]')
+    skipped = [
+        ".venv/dep/tests/test_dep.py",
+        "pkg/node_modules/x/tests/test_nm.py",
+        "pkg/.venv/tests/test_venv.py",
+    ]
+    kept = "pkg/tests/test_ok.py"
+    _tree(tmp_path, dict.fromkeys([*skipped, kept], "import sample_app.items\n"))
+    assert _selected(tmp_path, f"{SRC}/items.py") == [kept]
+
+
+def test_testpaths_with_backslashes(tmp_path: Path) -> None:
+    _testpaths(tmp_path, r"['a\tests']")
+    gone = check.select_tests(tmp_path, ["a/tests/test_gone.py"])
+    assert gone == ([], [])
+
+
 @pytest.mark.parametrize(
     "config", ["", '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n']
 )

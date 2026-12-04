@@ -1,7 +1,10 @@
 """Tests for `pr-flow init` (gh is stubbed)."""
 
 import json
+import os
+import subprocess
 import tomllib
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -11,7 +14,6 @@ from tests.test_pr_flow_merge import Fake
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 repo_init = pr_flow.repo_init
 ENTRIES = ".claude/worktrees/, .claude/plans/, .claude/mockups/, .claude/apps/"
@@ -150,3 +152,19 @@ def test_starter_config_is_valid_and_documents_every_key() -> None:
         assert f"# [{section}]" in text
         for key in keys:
             assert f"#   {key} " in text
+
+
+def test_this_repository_ignores_the_local_workflow_folders() -> None:
+    repository = Path(__file__).parents[3]
+
+    def ignored(path: str) -> bool:
+        # Only the repository's own rules count, not the machine's global excludes.
+        git = ["git", "-c", f"core.excludesFile={os.devnull}"]
+        command = [*git, "check-ignore", "--no-index", "-q", path]
+        code = subprocess.run(command, cwd=repository, check=False).returncode
+        assert code in {0, 1}
+        return code == 0
+
+    assert all(ignored(f"{folder}file") for folder in repo_init.IGNORED)
+    assert ignored(".claude/plans/sweep-state.txt")
+    assert not ignored(".claude/workflow.toml")

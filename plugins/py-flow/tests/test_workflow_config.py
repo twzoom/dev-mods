@@ -136,3 +136,7 @@ def test_unreadable_config_fails_with_one_line(tmp_path: Path) -> None:
         config.load(tmp_path)
     assert str(raised.value).startswith(".claude/workflow.toml: ")
     assert "\n" not in str(raised.value)
+
+
+def test_this_repository_merges_automatically() -> None:
+    assert config.load(Path(__file__).parents[3]).default_merge == "auto"

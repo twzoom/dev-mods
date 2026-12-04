@@ -1,5 +1,10 @@
 [files]
-extend-exclude = ["uv.lock"]
+# Hidden files such as `.github/` are checked too, as `py-check --full` does.
+ignore-hidden = false
+extend-exclude = [".git", "uv.lock"]
+
+[default]
+locale = "en-us"
 
 [default.extend-words]
 # ruff's flake8-copyright rule prefix.

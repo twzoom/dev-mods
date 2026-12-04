@@ -1,6 +1,6 @@
 # gh-status
 
-A Claude Code mod: a right-hand pane showing the GitHub state of the current repo (CI runs, PRs, issues, local branch state) with Work / Merge / Link actions. See README.md for user-facing behaviour and options.
+A Claude Code mod: a right-hand pane showing the GitHub state of the current repo (CI runs, PRs, issues, local branch state) with Work / Merge / Link actions. See README.md for user-facing behavior and options.
 
 ## Layout
 
@@ -35,4 +35,4 @@ Small commits with imperative messages (see `git log`). Don't commit `node_modul
 
 ## Versioning
 
-Bump `version` in `.claude-plugin/plugin.json` (patch for fixes, minor for features) in every commit that changes plugin behaviour. Plugin updates are keyed on that field, so without a bump other sessions see "same version" and never get the change.
+Bump `version` in `.claude-plugin/plugin.json` (patch for fixes, minor for features) in every commit that changes plugin behavior. Plugin updates are keyed on that field, so without a bump other sessions see "same version" and never get the change.

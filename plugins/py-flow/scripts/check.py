@@ -6,8 +6,9 @@
 
 Works on the git checkout of DIR (default: the current directory). Prints one line per step and the
 failing tool's output for failed steps only; exits 1 when a step failed. The changed
-files select the tests by name, by import and by the `[check] tests` of `.claude/workflow.toml`; the package is
-`src/<[project].name>` of `pyproject.toml`. A missing name or a wrong config fails with one line, exit 2.
+files select the tests by name, by import and by the `[check] tests` of `.claude/workflow.toml`. Test files are
+those below `tests/` and pytest's `testpaths`; the package is `src/<[project].name>`, both of `pyproject.toml`. A
+missing name or a wrong config fails with one line, exit 2.
 The script lives outside the project: it imports `workflow_config.py` from its own folder and runs the project's
 tools with `uv run`.
 """
@@ -17,11 +18,13 @@ import ast
 import hashlib
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tomllib
-from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from fnmatch import fnmatch
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 # The tests load this file by path, so its folder is not on the path by itself.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -31,6 +34,18 @@ import workflow_config
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+# pytest's default `norecursedirs`: not searched below an entry of `testpaths`.
+NO_RECURSE = (
+    "*.egg",
+    ".*",
+    "_darcs",
+    "build",
+    "CVS",
+    "dist",
+    "node_modules",
+    "venv",
+    "{arch}",
+)
 # A selection of more test files than this runs in parallel: for a few files,
 # starting pytest-xdist's workers costs more than it saves.
 PARALLEL_ABOVE = 5
@@ -82,11 +97,13 @@ class SettingsError(Exception):
 
 
 class Settings(NamedTuple):
-    """What differs between projects: the package folder, extra test mappings, the suite's env."""
+    """What differs between projects: package and test folders, extra mappings, the suite's env."""
 
     package: str
     tests: dict[str, tuple[str, ...]]
     env: dict[str, str]
+    # Root `tests/` and pytest's `testpaths`: paths or glob patterns.
+    test_folders: tuple[str, ...]
 
     @property
     def package_dir(self) -> tuple[str, str]:
@@ -94,8 +111,31 @@ class Settings(NamedTuple):
         return ("src", self.package)
 
 
+def _test_folders(project: dict[str, Any]) -> tuple[str, ...]:
+    """Add pytest's `testpaths` of a parsed `pyproject.toml` to root `tests/`."""
+    try:
+        section = project.get("tool", {}).get("pytest", {})
+        value = section.get("ini_options", section).get("testpaths", [])
+        entries = shlex.split(value) if isinstance(value, str) else value
+        if isinstance(entries, list):
+            entries = [
+                x.replace("\\", "/") if isinstance(x, str) else x for x in entries
+            ]
+    except (AttributeError, ValueError) as error:
+        message = f"pyproject.toml: [tool.pytest] can't be read: {error}"
+        raise SettingsError(message) from error
+    # A leading "/" or a drive: absolute on one platform or the other.
+    if not isinstance(entries, list) or not all(
+        isinstance(x, str) and not x.startswith("/") and ":" not in x for x in entries
+    ):
+        message = "pyproject.toml: pytest's testpaths must list relative paths"
+        raise SettingsError(message)
+    folders = [PurePosixPath(x).as_posix() for x in entries if x]
+    return tuple(dict.fromkeys(["tests", *folders]))
+
+
 def load_settings(root: Path) -> Settings:
-    """Read the package from `pyproject.toml` and the rest from `.claude/workflow.toml`."""
+    """Read package and test folders from `pyproject.toml`, the rest from `workflow.toml`."""
     try:
         project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
@@ -111,7 +151,8 @@ def load_settings(root: Path) -> Settings:
         raise SettingsError(str(error)) from error
     # The import name uv_build derives from the project name.
     package = re.sub(r"[-.]", "_", name.lower())
-    return Settings(package, config.check_tests, config.test_env)
+    folders = _test_folders(project)
+    return Settings(package, config.check_tests, config.test_env, folders)
 
 
 if TYPE_CHECKING:
@@ -223,8 +264,55 @@ def _imports(path: Path) -> set[str]:
     return names
 
 
+def _in_test_folders(path: Path, settings: Settings) -> bool:
+    """Match a changed path, which may be gone, against the test folders."""
+    posix = PurePosixPath(path.as_posix())
+    return any(
+        folder == "." or posix.full_match(folder) or posix.full_match(f"{folder}/**")
+        for folder in settings.test_folders
+    )
+
+
+def _walk_tests(top: Path) -> Iterable[Path]:
+    """Find the test files below a `testpaths` folder, leaving out what pytest skips."""
+    for folder, folders, files in top.walk():
+        folders[:] = [
+            name
+            for name in folders
+            if not any(fnmatch(name, pattern) for pattern in NO_RECURSE)
+            and not (folder / name / "pyvenv.cfg").is_file()
+        ]
+        yield from (folder / name for name in files if fnmatch(name, "test_*.py"))
+
+
+def _passed_over(match: Path, pattern: str) -> bool:
+    """Tell whether a wildcard led into a folder pytest does not search."""
+    named = PurePosixPath(pattern).parts
+    return any(
+        part not in named and any(fnmatch(part, skip) for skip in NO_RECURSE)
+        for part in match.parts
+    )
+
+
+def _test_files(root: Path, settings: Settings) -> set[Path]:
+    """List the test files of the test folders."""
+    # Root `tests/` is searched whole, whether `testpaths` names it or not.
+    found = set((root / "tests").rglob("test_*.py"))
+    for pattern in settings.test_folders:
+        if pattern == "tests":
+            continue
+        for match in [root] if pattern == "." else root.glob(pattern):
+            if _passed_over(match.relative_to(root), pattern):
+                continue
+            if match.is_dir():
+                found.update(_walk_tests(match))
+            elif match.suffix == ".py":
+                found.add(match)  # a file `testpaths` names itself
+    return found
+
+
 def _is_source(path: Path, settings: Settings) -> bool:
-    if path.parts[0] == "tests" and path.name.startswith("test_"):
+    if path.name.startswith("test_") and _in_test_folders(path, settings):
         return False
     if path.suffix == ".py":
         return True
@@ -242,7 +330,7 @@ def select_tests(
     """
     if settings is None:
         settings = load_settings(root)
-    imports = {test: _imports(test) for test in (root / "tests").rglob("test_*.py")}
+    imports = {test: _imports(test) for test in _test_files(root, settings)}
     selected: set[Path] = set()
     untested: set[Path] = set()
     for path in map(Path, changed):
@@ -253,7 +341,7 @@ def select_tests(
         module = _module_name(path, settings)
         if module is not None:
             found.update(test for test, names in imports.items() if module in names)
-        if path.parts[0] == "tests" and path.name == "conftest.py":
+        if path.name == "conftest.py" and _in_test_folders(path, settings):
             folder = root / path.parent
             found.update(test for test in imports if test.is_relative_to(folder))
         selected |= found

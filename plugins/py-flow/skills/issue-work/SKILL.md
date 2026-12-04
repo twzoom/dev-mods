@@ -16,8 +16,9 @@ it.
 
 ## Steps
 
-1. **Issue.** `gh issue view <n> --comments`. New work: `/py-flow:issue-creation` first. At most one
-   merge label (none: `default_merge` of `.claude/workflow.toml`).
+1. **Issue.** `gh issue view <n> --json title,body,labels,state,comments` (`--comments` alone drops the
+   body). New work: `/py-flow:issue-creation` first. At most one merge label (none: `default_merge` of
+   `.claude/workflow.toml`).
    Read the spec sections (`workflow.md` "Spec") and the code it touches. Ask every open decision in one round
    (AskUserQuestion, recommended option first, each question self-contained) and post the answers as one issue comment
    headed "Owner decisions". UI work: draw the mockups (`.claude/mockups/<n>-mockups.html`) and get them approved

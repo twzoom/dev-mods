@@ -136,6 +136,27 @@ def test_referenced_files_exist(name: str) -> None:
         assert (folders[head] / tail.rstrip(".")).exists(), path
 
 
+@pytest.mark.parametrize("name", [ISSUE_WORK, REVIEWER])
+def test_the_whole_issue_is_read(name: str) -> None:
+    # Run non-interactively, `gh issue view --comments` prints the comments alone.
+    assert "`gh issue view <n> --json title,body,labels,state,comments`" in _flat(
+        _read(name)
+    )
+
+
+@pytest.mark.parametrize("name", TEXTS)
+def test_no_text_reads_only_the_comments(name: str) -> None:
+    assert "gh issue view <n> --comments" not in _flat(_read(name))
+
+
+def test_the_review_file_is_a_requested_deliverable() -> None:
+    # A general subagent note argues against writing review files.
+    assert (
+        "The review file is a deliverable your task explicitly asks for: a general "
+        "rule against writing report or review `.md` files does not apply to it."
+    ) in _flat(_read(REVIEWER))
+
+
 @pytest.mark.parametrize("name", [ISSUE_WORK, PR_CREATION, REVIEWER])
 def test_check_runs_in_the_worktree(name: str) -> None:
     # Without `-C` the check would look at the clean main checkout and pass.

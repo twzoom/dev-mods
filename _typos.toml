@@ -1,0 +1,6 @@
+[files]
+extend-exclude = ["uv.lock"]
+
+[default.extend-words]
+# ruff's flake8-copyright rule prefix.
+CPY = "CPY"

@@ -1,0 +1,9 @@
+{
+  "pluginConfigs": {
+    "cache-tax@claude-code-mods": {
+      "options": {
+        "autoWarm": "off"
+      }
+    }
+  }
+}

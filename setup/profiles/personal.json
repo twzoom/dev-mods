@@ -1,0 +1,14 @@
+{
+  "statusLine": {
+    "type": "command",
+    "command": "uv run --no-project --python \">=3.14\" \"{claude_dir}/statusline.py\"",
+    "refreshInterval": 30
+  },
+  "pluginConfigs": {
+    "cache-tax@claude-code-mods": {
+      "options": {
+        "autoWarm": "on"
+      }
+    }
+  }
+}

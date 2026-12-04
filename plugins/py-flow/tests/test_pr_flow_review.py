@@ -86,7 +86,7 @@ def run_cmd(capsys: pytest.CaptureFixture[str]) -> Callable[..., tuple[int, str]
     return _run
 
 
-def test_review_starts_app_on_test_db_and_prints_link(
+def test_review_starts_app_on_test_data_and_prints_link(
     root: Path,
     started: list[list[str]],
     run_cmd: Callable[..., tuple[int, str]],
@@ -95,7 +95,7 @@ def test_review_starts_app_on_test_db_and_prints_link(
     assert code == 0
     assert f"http://localhost:{PORT}" in message
     command = started[0]
-    assert command[-2:] == ["--", "--test-db"]
+    assert command[-2:] == ["--", "--test-data"]
     assert str(root / ".claude" / "worktrees" / "7") in command
     record = json.loads((root / ".claude" / "apps" / "7.json").read_text("utf-8"))
     assert record == {"pid": PID, "port": PORT}

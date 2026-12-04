@@ -14,14 +14,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 NEW_HEAD = "def67890" * 5
-SHOTS = "ui_screenshots.py run"
+SHOTS = "screenshots.py run"
 
 
 @pytest.fixture
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     wt = make_worktree(tmp_path)
     (wt / "scripts").mkdir()
-    (wt / "scripts" / "ui_screenshots.py").write_text("", encoding="utf-8")
+    (wt / "scripts" / "screenshots.py").write_text("", encoding="utf-8")
     (tmp_path / "gitdir").mkdir()
     use_project_config(tmp_path)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
@@ -86,7 +86,7 @@ def test_check_runs_screenshots_and_stops_app(
     wt = root / ".claude" / "worktrees" / "7"
     shots = next(call for call in fake.calls if SHOTS in call)
     assert shots == (
-        f"uv --directory {wt} run python scripts/ui_screenshots.py run --issue 7 "
+        f"uv --directory {wt} run python scripts/screenshots.py run --issue 7 "
         f"--steps {Path('steps.json').resolve()} --out {Path('shots').resolve()}"
     )
     assert killed == [PID]
@@ -99,11 +99,11 @@ def test_check_stops_app_when_screenshots_fail(
     killed: list[int],
     run_cmd: Callable[..., tuple[int, str]],
 ) -> None:
-    fake.on(SHOTS, rc=1, err="uv: noise\nui_screenshots: step 2 (click): gone\n")
+    fake.on(SHOTS, rc=1, err="uv: noise\nscreenshots: step 2 (click): gone\n")
     code, message = run_cmd(*check_args(root))
     assert code == 1
     assert message == (
-        "screenshots failed: ui_screenshots: step 2 (click): gone; app stopped"
+        "screenshots failed: screenshots: step 2 (click): gone; app stopped"
     )
     assert killed == [PID]
     assert not app_record(root).exists()
@@ -133,7 +133,7 @@ def test_check_stops_app_when_app_does_not_start(
 def test_check_falls_back_to_main_checkout_script(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:
-    (root / ".claude" / "worktrees" / "7" / "scripts" / "ui_screenshots.py").unlink()
+    (root / ".claude" / "worktrees" / "7" / "scripts" / "screenshots.py").unlink()
     code, _message = run_cmd(*check_args(root))
     assert code == 0
     shots = next(call for call in fake.calls if SHOTS in call)
@@ -161,7 +161,7 @@ def test_check_counts_only_numbered_screenshots(
 ) -> None:
     out = root / "shots"
     out.mkdir()
-    for name in ("01-home.png", "02-deck.png", "error.png", "mockup.png", "03-x.txt"):
+    for name in ("01-home.png", "02-page.png", "error.png", "mockup.png", "03-x.txt"):
         (out / name).write_bytes(b"")
     code, message = run_cmd(*check_args(root))
     assert code == 0

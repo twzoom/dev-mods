@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 NEW_HEAD = "f" * 40
 SHIP = ("ship", "7", "--body", "body.md")
 REVIEW = "#7: review app at http://localhost:1234"
-UI_DIFF = "src/fab_sideboard_companion/ui/app.py\n"
+UI_DIFF = "src/sample_app/ui/app.py\n"
 # Not the bare tool name: pytest's own tmp folder, part of the git calls, contains it.
 SUITE = "pytest -m"
 
@@ -91,11 +91,11 @@ def call_index(fake: Fake, text: str) -> int:
 @pytest.mark.parametrize(
     "path",
     [
-        "src/fab_sideboard_companion/ui/app.py",
-        "src/fab_sideboard_companion/pdf/templates/a.html",
-        ".streamlit/config.toml",
-        "src/fab_sideboard_companion/domain/icons.py",
-        "src/fab_sideboard_companion/domain/icon_art/axe.svg",
+        "src/sample_app/ui/app.py",
+        "src/sample_app/report/templates/a.html",
+        ".webserver/config.toml",
+        "src/sample_app/domain/theme.py",
+        "src/sample_app/domain/assets/logo.svg",
     ],
 )
 def test_check_needed_for_ui_paths(root: Path, fake: Fake, path: str) -> None:
@@ -107,7 +107,7 @@ def test_check_needed_for_ui_paths(root: Path, fake: Fake, path: str) -> None:
 def test_check_not_needed_elsewhere(root: Path, fake: Fake) -> None:
     fake.on(
         "diff --name-only",
-        out="src/fab_sideboard_companion/domain/loadout.py\ndocs/x.md\n",
+        out="src/sample_app/domain/model.py\ndocs/x.md\n",
     )
     wt = root / ".claude" / "worktrees" / "7"
     assert not pr_flow.ui_check_needed(root, wt, HEAD, visible=False)

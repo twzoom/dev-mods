@@ -13,7 +13,7 @@ assert _spec.loader is not None
 config = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(config)
 
-PACKAGE = "src/fab_sideboard_companion"
+PACKAGE = "src/sample_app"
 
 
 def test_no_file_gives_the_defaults(tmp_path: Path) -> None:
@@ -38,19 +38,19 @@ def test_a_filled_in_config() -> None:
     assert loaded.worktree.sync == ("--all-extras",)
     assert loaded.worktree.setup == (
         (
-            *("uv", "run", "--no-project", "scripts/copy_card_data.py"),
+            *("uv", "run", "--no-project", "scripts/copy_data.py"),
             *("{root}", "{worktree}"),
         ),
     )
-    assert loaded.test_env == {"FAB_REQUIRE_CARD_DATA": "1"}
+    assert loaded.test_env == {"SAMPLE_REQUIRE_DATA": "1"}
     assert loaded.default_merge == "auto"
-    assert loaded.check_tests[f"{PACKAGE}/domain/icon_art/"] == (
-        "tests/ui/test_icons.py",
+    assert loaded.check_tests[f"{PACKAGE}/domain/assets/"] == (
+        "tests/ui/test_theme.py",
     )
     visible = loaded.visible
     assert visible is not None
-    assert visible.app[:2] == ("streamlit", "run")
-    assert visible.app[-2:] == ("--", "--test-db")
+    assert visible.app[:2] == ("webserver", "run")
+    assert visible.app[-2:] == ("--", "--test-data")
 
 
 def test_the_starter_file_gives_a_manual_default() -> None:
@@ -59,10 +59,10 @@ def test_the_starter_file_gives_a_manual_default() -> None:
 
 
 def test_visible_matches_folders_by_prefix_and_files_exactly() -> None:
-    visible = config.Visible(paths=("a/ui/", "a/icons.py"))
+    visible = config.Visible(paths=("a/ui/", "a/theme.py"))
     assert visible.matches("a/ui/x/y.py")
-    assert visible.matches("a/icons.py")
-    assert not visible.matches("a/icons.py.bak")
+    assert visible.matches("a/theme.py")
+    assert not visible.matches("a/theme.py.bak")
     assert not visible.matches("a/uix.py")
     assert not config.Visible().matches("a/ui/x.py")
 

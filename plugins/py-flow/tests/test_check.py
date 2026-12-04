@@ -19,7 +19,7 @@ assert _spec.loader is not None
 check = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(check)
 
-SRC = "src/fab_sideboard_companion"
+SRC = "src/sample_app"
 
 
 @pytest.fixture(autouse=True)
@@ -28,7 +28,7 @@ def project(tmp_path: Path) -> None:
     _tree(
         tmp_path,
         {
-            "pyproject.toml": '[project]\nname = "fab-sideboard-companion"\n',
+            "pyproject.toml": '[project]\nname = "sample-app"\n',
             ".claude/workflow.toml": PROJECT_CONFIG.read_text(encoding="utf-8"),
         },
     )
@@ -49,16 +49,16 @@ def test_select_maps_module_to_tests(tmp_path: Path) -> None:
     _tree(
         tmp_path,
         {
-            f"{SRC}/pdf/render.py": "",
-            "tests/pdf/test_render.py": "",
-            "tests/pdf/test_render_long.py": "",
-            "tests/pdf/test_sheet.py": "",
+            f"{SRC}/report/render.py": "",
+            "tests/report/test_render.py": "",
+            "tests/report/test_render_long.py": "",
+            "tests/report/test_sheet.py": "",
             "tests/store/test_render.py": "",
         },
     )
-    assert _selected(tmp_path, f"{SRC}/pdf/render.py") == [
-        "tests/pdf/test_render.py",
-        "tests/pdf/test_render_long.py",
+    assert _selected(tmp_path, f"{SRC}/report/render.py") == [
+        "tests/report/test_render.py",
+        "tests/report/test_render_long.py",
     ]
 
 
@@ -66,24 +66,24 @@ def test_select_nested_package(tmp_path: Path) -> None:
     _tree(
         tmp_path,
         {
-            "tests/importers/test_fabrary_text.py": "",
-            "tests/importers/test_fabrary_pdf.py": "",
+            "tests/importers/test_vendor_text.py": "",
+            "tests/importers/test_vendor_file.py": "",
             "tests/importers/test_importers.py": "",
-            "tests/ui/test_screens_decks.py": "",
+            "tests/ui/test_screens_pages.py": "",
         },
     )
-    assert _selected(tmp_path, f"{SRC}/importers/fabrary/text.py") == [
-        "tests/importers/test_fabrary_text.py"
+    assert _selected(tmp_path, f"{SRC}/importers/vendor/text.py") == [
+        "tests/importers/test_vendor_text.py"
     ]
-    assert _selected(tmp_path, f"{SRC}/importers/fabrary/__init__.py") == [
-        "tests/importers/test_fabrary_pdf.py",
-        "tests/importers/test_fabrary_text.py",
+    assert _selected(tmp_path, f"{SRC}/importers/vendor/__init__.py") == [
+        "tests/importers/test_vendor_file.py",
+        "tests/importers/test_vendor_text.py",
     ]
     assert _selected(tmp_path, f"{SRC}/importers/__init__.py") == [
         "tests/importers/test_importers.py"
     ]
-    assert _selected(tmp_path, f"{SRC}/ui/screens/decks.py") == [
-        "tests/ui/test_screens_decks.py"
+    assert _selected(tmp_path, f"{SRC}/ui/screens/pages.py") == [
+        "tests/ui/test_screens_pages.py"
     ]
 
 
@@ -91,15 +91,15 @@ def test_select_scripts_and_hooks(tmp_path: Path) -> None:
     _tree(
         tmp_path,
         {
-            "tests/scripts/test_fetch_cards.py": "",
+            "tests/scripts/test_fetch_items.py": "",
             "tests/hooks/test_pr_flow.py": "",
             "tests/hooks/test_pr_flow_merge.py": "",
             "tests/hooks/test_enforce_uv.py": "",
             "tests/hooks/test_statusline.py": "",
         },
     )
-    assert _selected(tmp_path, "scripts/fetch_cards.py") == [
-        "tests/scripts/test_fetch_cards.py"
+    assert _selected(tmp_path, "scripts/fetch_items.py") == [
+        "tests/scripts/test_fetch_items.py"
     ]
     assert _selected(tmp_path, ".claude/scripts/pr_flow.py") == [
         "tests/hooks/test_pr_flow.py",
@@ -124,39 +124,37 @@ def test_select_importers_of_changed_module(tmp_path: Path) -> None:
     _tree(
         tmp_path,
         {
-            "tests/a/test_plain.py": "import fab_sideboard_companion.domain.cards\n",
-            "tests/a/test_from.py": (
-                "from fab_sideboard_companion.domain.cards import Card\n"
-            ),
-            "tests/a/test_name.py": "from fab_sideboard_companion.domain import cards\n",
-            "tests/a/test_other.py": (
-                "from fab_sideboard_companion.domain import flags\n"
-            ),
-            "tests/a/test_script.py": "from scripts import fetch_cards\n",
+            "tests/a/test_plain.py": "import sample_app.domain.items\n",
+            "tests/a/test_from.py": ("from sample_app.domain.items import Item\n"),
+            "tests/a/test_name.py": "from sample_app.domain import items\n",
+            "tests/a/test_other.py": ("from sample_app.domain import flags\n"),
+            "tests/a/test_script.py": "from scripts import fetch_items\n",
             "tests/a/test_helper.py": "from tests.factories import card\n",
-            "tests/a/test_pdf.py": "from tests.pdf import pdf_checks\n",
+            "tests/a/test_report.py": "from tests.report import report_checks\n",
         },
     )
-    assert _selected(tmp_path, f"{SRC}/domain/cards.py") == [
+    assert _selected(tmp_path, f"{SRC}/domain/items.py") == [
         "tests/a/test_from.py",
         "tests/a/test_name.py",
         "tests/a/test_plain.py",
     ]
-    assert _selected(tmp_path, "scripts/fetch_cards.py") == ["tests/a/test_script.py"]
+    assert _selected(tmp_path, "scripts/fetch_items.py") == ["tests/a/test_script.py"]
     assert _selected(tmp_path, "tests/factories.py") == ["tests/a/test_helper.py"]
-    assert _selected(tmp_path, "tests/pdf/pdf_checks.py") == ["tests/a/test_pdf.py"]
+    assert _selected(tmp_path, "tests/report/report_checks.py") == [
+        "tests/a/test_report.py"
+    ]
 
 
 def test_select_importers_with_parenthesized_import(tmp_path: Path) -> None:
     text = (
         "def test_x() -> None:\n"
-        "    from fab_sideboard_companion.domain import (\n"
+        "    from sample_app.domain import (\n"
         "        flags,\n"
-        "        cards,\n"
+        "        items,\n"
         "    )\n"
     )
     _tree(tmp_path, {"tests/a/test_multi.py": text})
-    assert _selected(tmp_path, f"{SRC}/domain/cards.py") == ["tests/a/test_multi.py"]
+    assert _selected(tmp_path, f"{SRC}/domain/items.py") == ["tests/a/test_multi.py"]
 
 
 def test_select_conftest_folder(tmp_path: Path) -> None:
@@ -180,7 +178,7 @@ def test_select_deleted_module_still_selects_tests(tmp_path: Path) -> None:
         tmp_path,
         {
             "tests/domain/test_gone.py": "",
-            "tests/a/test_user.py": "import fab_sideboard_companion.domain.gone\n",
+            "tests/a/test_user.py": "import sample_app.domain.gone\n",
         },
     )
     assert _selected(tmp_path, f"{SRC}/domain/gone.py") == [
@@ -189,21 +187,21 @@ def test_select_deleted_module_still_selects_tests(tmp_path: Path) -> None:
     ]
 
 
-def test_select_icon_art_runs_the_icon_tests(tmp_path: Path) -> None:
+def test_select_asset_folder_runs_the_theme_tests(tmp_path: Path) -> None:
     """A deleted art file too: the selection only looks at its path."""
-    _tree(tmp_path, {"tests/ui/test_icons.py": ""})
-    art = f"{SRC}/domain/icon_art/axe.svg"
-    assert _selected(tmp_path, art) == ["tests/ui/test_icons.py"]
+    _tree(tmp_path, {"tests/ui/test_theme.py": ""})
+    art = f"{SRC}/domain/assets/logo.svg"
+    assert _selected(tmp_path, art) == ["tests/ui/test_theme.py"]
 
 
 def test_select_reports_files_without_tests(tmp_path: Path) -> None:
-    _tree(tmp_path, {"tests/domain/test_cards.py": ""})
+    _tree(tmp_path, {"tests/domain/test_items.py": ""})
     untested = [
-        f"{SRC}/pdf/templates/sheet.html",
+        f"{SRC}/report/templates/sheet.html",
         f"{SRC}/store/migrations/script.py.mako",
         f"{SRC}/ui/screens/x.py",
     ]
-    changed = [*untested, f"{SRC}/domain/cards.py", "docs/README.md"]
+    changed = [*untested, f"{SRC}/domain/items.py", "docs/README.md"]
     selection = check.select_tests(tmp_path, changed)
     assert [path.as_posix() for path in selection.untested] == untested
 
@@ -255,8 +253,8 @@ class Tools:
 
 
 def _changed_module(root: Path) -> Callable[[Path, list[str]], str]:
-    _tree(root, {f"{SRC}/domain/cards.py": "", "tests/domain/test_cards.py": ""})
-    return _git(root, {"unstaged": [f"{SRC}/domain/cards.py"]})
+    _tree(root, {f"{SRC}/domain/items.py": "", "tests/domain/test_items.py": ""})
+    return _git(root, {"unstaged": [f"{SRC}/domain/items.py"]})
 
 
 def test_changed_files_combines_committed_staged_unstaged_untracked(
@@ -325,7 +323,7 @@ def test_check_all_ok_prints_summary_only(
         "uv",
         "run",
         "pytest",
-        "tests/domain/test_cards.py",
+        "tests/domain/test_items.py",
         "-m",
         "slow or not slow",
         "-q",
@@ -333,7 +331,7 @@ def test_check_all_ok_prints_summary_only(
     ]
     assert tools.command("typos")[3:] == [
         "--force-exclude",
-        f"{SRC}/domain/cards.py",
+        f"{SRC}/domain/items.py",
     ]
 
 
@@ -395,13 +393,13 @@ def test_check_changed_mode_runs_only_whole_file_rules_and_writes_nothing(
 ) -> None:
     tools = Tools()
     assert check.main(flags, git=_changed_module(tmp_path), run=tools) == 0
-    module = f"{SRC}/domain/cards.py"
+    module = f"{SRC}/domain/items.py"
     assert [x[2:] for x in tools.commands if x[2] == "ruff"] == [
         ["ruff", "check", "--no-fix", "--select", "F401,F821,F841", module],
     ]
 
 
-def test_check_full_runs_full_suite_with_card_data(
+def test_check_full_runs_full_suite_with_sample_data(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     tools = Tools(pytest=(0, "3 passed, 1 skipped in 130.00s (0:02:10)\n"))
@@ -413,7 +411,7 @@ def test_check_full_runs_full_suite_with_card_data(
         ["typos", "--force-exclude", "--hidden", "--exclude", ".git"],
         ["pytest", "-m", "slow or not slow", "-q", "--tb=short", "-n", "auto"],
     ]
-    assert tools.envs["pytest"] == {"FAB_REQUIRE_CARD_DATA": "1"}
+    assert tools.envs["pytest"] == {"SAMPLE_REQUIRE_DATA": "1"}
     assert "tests: 3 passed, 1 skipped\ncheck: ok" in capsys.readouterr().out
 
 
@@ -441,13 +439,13 @@ def test_check_pytest_without_failure_section_shows_tail(
 def test_run_tool_merges_streams_adds_env_and_strips_codes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("FAB_INHERITED", "kept")
+    monkeypatch.setenv("SAMPLE_INHERITED", "kept")
     child = r"""
 import os, sys
 link = '\x1b]8;;file:///x\x1b\\name\x1b]8;;\x1b\\'
 print('\x1b[31mERROR\x1b[0m ' + link, flush=True)
 print('on stderr', file=sys.stderr, flush=True)
-print(os.environ['X'], os.environ['FAB_INHERITED'], flush=True)
+print(os.environ['X'], os.environ['SAMPLE_INHERITED'], flush=True)
 sys.stdout.buffer.write(b'bad \xff byte\n')
 sys.exit(3)
 """

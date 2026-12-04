@@ -11,17 +11,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-VERSION = "vault-2026-01-01-0123abcd"
+VERSION = "snapshot-2026-01-01-0123abcd"
 BRANCH = "issue/7-a-thing"
 SWAP = "--remove-label merge:auto --add-label merge:manual"
 
 
 @pytest.fixture
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    cards = tmp_path / "data" / "cards"
-    (cards / VERSION).mkdir(parents=True)
-    (cards / VERSION / "card.csv").write_text("cards", encoding="utf-8")
-    (cards / "VERSION").write_text(f"{VERSION}\n", encoding="utf-8")
+    items = tmp_path / "data" / "items"
+    (items / VERSION).mkdir(parents=True)
+    (items / VERSION / "item.csv").write_text("items", encoding="utf-8")
+    (items / "VERSION").write_text(f"{VERSION}\n", encoding="utf-8")
     use_project_config(tmp_path)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     return tmp_path
@@ -45,18 +45,18 @@ def run_cmd(capsys: pytest.CaptureFixture[str]) -> Callable[..., tuple[int, str]
     return _run
 
 
-SETUP = "uv run --no-project scripts/copy_card_data.py"
+SETUP = "uv run --no-project scripts/copy_data.py"
 
 
 def test_start_creates_worktree_runs_setup_and_syncs(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:
-    fake.on(SETUP, out=f"noise\ncard data {VERSION}\n")
+    fake.on(SETUP, out=f"noise\nsample data {VERSION}\n")
     code, message = run_cmd("start", "7", "a-thing")
     assert code == 0
     assert message == (
         f"#7: worktree .claude/worktrees/7 on {BRANCH} at {HEAD[:8]}, "
-        f"card data {VERSION}"
+        f"sample data {VERSION}"
     )
     wt = root / ".claude" / "worktrees" / "7"
     steps = [call for call in fake.calls if "branch --list" not in call]
@@ -108,10 +108,8 @@ def test_start_refuses_existing_branch(
 def test_start_setup_failure_removes_the_new_worktree_and_branch(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:
-    """Missing card data leaves nothing behind, as before the setup was configured."""
-    error = (
-        "card data: C:/x/data/cards/VERSION does not exist: run scripts/fetch_cards.py"
-    )
+    """Missing sample data leaves nothing behind, as before the setup was configured."""
+    error = "sample data: C:/x/data/items/VERSION does not exist: run scripts/fetch_items.py"
     fake.on(SETUP, rc=1, err=f"uv: noise\n{error}\n")
     code, message = run_cmd("start", "7", "a-thing")
     assert code == 1
@@ -131,7 +129,7 @@ def test_start_removes_the_worktree_when_setup_cannot_launch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def launch(args: list[str], **options: object) -> object:
-        if "scripts/copy_card_data.py" in args:
+        if "scripts/copy_data.py" in args:
             message = "not\nfound"
             raise FileNotFoundError(message)
         return fake(args, **options)
@@ -150,12 +148,12 @@ def test_start_removes_the_worktree_when_setup_cannot_launch(
 def test_start_reports_a_failed_removal(
     fake: Fake, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:
-    fake.on(SETUP, rc=1, err="card data: missing\n")
+    fake.on(SETUP, rc=1, err="sample data: missing\n")
     fake.on("worktree remove", rc=1, err="fatal: in use\n")
     code, message = run_cmd("start", "7", "a-thing")
     assert code == 1
     assert message == (
-        "setup failed: card data: missing; "
+        "setup failed: sample data: missing; "
         "could not remove the new worktree and branch: fatal: in use"
     )
 
@@ -201,11 +199,11 @@ def test_start_without_config_only_syncs_all_extras(
 def test_start_copies_configured_files_and_folders(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:
-    write_config(root, '[worktree]\ncopy = ["data/cards", ".env.local"]\nsync = []\n')
+    write_config(root, '[worktree]\ncopy = ["data/items", ".env.local"]\nsync = []\n')
     (root / ".env.local").write_text("A=1", encoding="utf-8")
     assert run_cmd("start", "7", "a-thing")[0] == 0
     wt = root / ".claude" / "worktrees" / "7"
-    assert (wt / "data" / "cards" / VERSION / "card.csv").is_file()
+    assert (wt / "data" / "items" / VERSION / "item.csv").is_file()
     assert (wt / ".env.local").read_text(encoding="utf-8") == "A=1"
     assert f"uv --directory {wt} sync" in fake.calls
 
@@ -230,12 +228,12 @@ def test_start_copy_failure_removes_the_new_worktree(
         message = "disk\nfull"
         raise OSError(message)
 
-    write_config(root, '[worktree]\ncopy = ["data/cards"]\n')
+    write_config(root, '[worktree]\ncopy = ["data/items"]\n')
     monkeypatch.setattr(pr_flow.shutil, "copytree", copytree)
     code, message = run_cmd("start", "7", "a-thing")
     assert code == 1
     assert message == (
-        "copy failed: data/cards: disk full; the new worktree and branch were removed"
+        "copy failed: data/items: disk full; the new worktree and branch were removed"
     )
     assert not fake.ran("sync")
 

@@ -151,10 +151,7 @@ def test_merge_refuses_stale_suite_record(
     assert not fake.ran("gh pr merge")
 
 
-UI_DIFF = (
-    "src/fab_sideboard_companion/ui/app.py\n"
-    "src/fab_sideboard_companion/pdf/templates/a.html\n"
-)
+UI_DIFF = "src/sample_app/ui/app.py\nsrc/sample_app/report/templates/a.html\n"
 
 
 def write_check_record(root: Path, head: str) -> None:
@@ -212,7 +209,7 @@ def test_merge_with_matching_check_record_merges(
 def test_merge_without_ui_change_needs_no_record(
     fake: Fake, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:
-    fake.on("diff --name-only", out="src/fab_sideboard_companion/domain/loadout.py\n")
+    fake.on("diff --name-only", out="src/sample_app/domain/model.py\n")
     fake.then("gh pr list", (0, pr_json(), ""), (0, pr_json("MERGED"), ""))
     code, _message = run_cmd("merge", "7")
     assert code == 0
@@ -456,7 +453,7 @@ def test_cleanup_stops_and_probes_before_removing_an_intact_worktree(
     assert run_cmd("cleanup", "7")[0] == 0
     remove = next(i for i, call in enumerate(fake.calls) if "worktree remove" in call)
     assert fake.calls.index("stop_processes") < fake.calls.index("probe_free") < remove
-    assert programs == [("streamlit", "run")]  # the configured review app
+    assert programs == [("webserver", "run")]  # the configured review app
 
 
 def test_cleanup_prunes_when_the_folder_is_gone(

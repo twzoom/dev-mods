@@ -140,7 +140,7 @@ def test_test_records_head_on_pass(root: Path, install: Callable[..., Stub]) -> 
     suite = next(i for i, c in enumerate(stub.calls) if "pytest" in c)
     env = stub.envs[suite]
     assert env is not None
-    assert env["FAB_REQUIRE_CARD_DATA"] == "1"
+    assert env["SAMPLE_REQUIRE_DATA"] == "1"
 
 
 def test_test_runs_full_suite_in_parallel(

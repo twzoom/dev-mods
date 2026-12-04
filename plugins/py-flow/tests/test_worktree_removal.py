@@ -170,7 +170,7 @@ def proc(pid: int, parent: int, exe: str, command: str, created: int = 0) -> obj
     return Process(pid, parent, created or pid, exe, command)
 
 
-APP = ("streamlit", "run")
+APP = ("webserver", "run")
 
 
 @pytest.mark.parametrize(
@@ -185,10 +185,10 @@ APP = ("streamlit", "run")
         ("C:\\uv.exe", 'uv run --directory="C:/repo/.claude/worktrees/4/" pytest'),
         ("", "uv --project C:/repo/.claude/worktrees/4 run x"),
         (
-            "C:\\main\\.venv\\Scripts\\streamlit.exe",
-            "streamlit run C:\\repo\\.claude\\worktrees\\4\\src\\app.py --x",
+            "C:\\main\\.venv\\Scripts\\webserver.exe",
+            "webserver run C:\\repo\\.claude\\worktrees\\4\\src\\app.py --x",
         ),
-        (BASE_PYTHON, "python -m streamlit run C:/repo/.claude/worktrees/4/src/app.py"),
+        (BASE_PYTHON, "python -m webserver run C:/repo/.claude/worktrees/4/src/app.py"),
     ],
 )
 def test_worktree_processes_selects_what_runs_from_it(exe: str, command: str) -> None:
@@ -198,13 +198,13 @@ def test_worktree_processes_selects_what_runs_from_it(exe: str, command: str) ->
 
 @pytest.mark.parametrize(
     ("app", "found"),
-    [((), False), (APP, True), (("streamlit.exe", "run"), True), (("x", "run"), False)],
+    [((), False), (APP, True), (("webserver.exe", "run"), True), (("x", "run"), False)],
 )
 def test_worktree_processes_finds_only_the_configured_app_program(
     app: tuple[str, ...], *, found: bool
 ) -> None:
     process = proc(
-        10, 1, BASE_PYTHON, "python -m streamlit run C:/repo/.claude/worktrees/4/a.py"
+        10, 1, BASE_PYTHON, "python -m webserver run C:/repo/.claude/worktrees/4/a.py"
     )
     assert removal.worktree_processes([process], WT, app) == (
         [process] if found else []
@@ -214,13 +214,13 @@ def test_worktree_processes_finds_only_the_configured_app_program(
 @pytest.mark.parametrize(
     "command",
     [
-        "streamlit run C:/repo/.claude/worktrees/43/a.py",
-        "streamlit run C:/elsewhere/a.py",
-        "streamlit",
-        "edit C:/repo/.claude/worktrees/4/a.py streamlit",
-        "rg streamlit C:/repo/.claude/worktrees/4/src",
-        "streamlit config show C:/repo/.claude/worktrees/4/x",
-        "streamlit run --x C:/repo/.claude/worktrees/4/a.py",
+        "webserver run C:/repo/.claude/worktrees/43/a.py",
+        "webserver run C:/elsewhere/a.py",
+        "webserver",
+        "edit C:/repo/.claude/worktrees/4/a.py webserver",
+        "rg webserver C:/repo/.claude/worktrees/4/src",
+        "webserver config show C:/repo/.claude/worktrees/4/x",
+        "webserver run --x C:/repo/.claude/worktrees/4/a.py",
     ],
 )
 def test_worktree_processes_needs_the_program_then_a_path_inside(command: str) -> None:

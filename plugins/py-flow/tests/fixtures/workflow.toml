@@ -1,47 +1,19 @@
-# Per-project settings of the issue workflow (`.claude/scripts/pr_flow.py`, `scripts/check.py`).
-# Every key and section is optional; without this file the defaults suit a plain src-layout uv project.
-# Paths are relative, with forward slashes; a path ending in "/" is a folder and covers everything below it.
-# Commands are lists of words; a word may hold only the placeholders named for its key (no other braces).
-# A wrong key fails with one line naming it. `pr_flow` reads the main checkout's file, never a branch's.
-# The workflow needs pytest-xdist: the full suite and larger test selections run with `-n auto`.
-#
-# default_merge  "auto" or "manual": the merge label of an issue that has none (`merge:auto`: the PR merges once the
-#            local full suite passes; `merge:manual`: a person merges). Without it, such an issue fails.
-# [worktree]  how `pr_flow start` sets up a new worktree, in this order:
-#   copy     files or folders copied from the main checkout (default: none)
-#   setup    commands run in the new worktree, before `uv sync`, so without the project environment
-#            (`uv run --no-project`); placeholders {root} (main checkout) and {worktree}. The last line each
-#            command prints joins `start`'s result. A failed copy or setup removes the new worktree and branch.
-#   sync     arguments after `uv sync` (default: ["--all-extras"])
-# [test]
-#   env      environment of the full suite: `pr_flow test` and `check.py --full` (default: none)
-# [check]
-#   tests    extra tests `check.py` runs for changed paths: { "<path>" = ["tests/..."] }, beside the ones named
-#            after the file or importing it; a listed test that does not exist is skipped
-# [visible]   the agent UI check (`docs/ui_check.md`); without this section no check is ever due
-#   paths    changes under these paths need the check before merging
-#   app      the review app, run from the main checkout as `uv run --directory {worktree} <app>`;
-#            placeholders {worktree} and {port}. Its words before the first placeholder, followed by a path in
-#            the worktree, also find the app's leftover processes when a worktree is removed. Without it,
-#            `review` and `check` fail.
-#   screenshots  the screenshot script for `pr_flow check`, run as
-#            `uv run python <script> run --issue N --steps FILE --out DIR` in the worktree (in the main checkout
-#            when the branch does not have it yet); it finds the app's port in `.claude/apps/<N>.json` and saves
-#            numbered `NN-name.png` files. Without it, `check` fails.
+# A sample project's `.claude/workflow.toml` with every section filled in, for the tests. The keys are explained in
+# `scripts/workflow.starter.toml`.
 
 default_merge = "auto"
 
 [worktree]
-setup = [["uv", "run", "--no-project", "scripts/copy_card_data.py", "{root}", "{worktree}"]]
+setup = [["uv", "run", "--no-project", "scripts/copy_data.py", "{root}", "{worktree}"]]
 sync = ["--all-extras"]
 
 [test]
-env = { FAB_REQUIRE_CARD_DATA = "1" }
+env = { SAMPLE_REQUIRE_DATA = "1" }
 
 [check]
 [check.tests]
-# The icon art is data of `domain/icons.py`; its tests live with the app's.
-"src/fab_sideboard_companion/domain/icon_art/" = ["tests/ui/test_icons.py"]
+# The assets are data of `domain/theme.py`; their tests live with the app's.
+"src/sample_app/domain/assets/" = ["tests/ui/test_theme.py"]
 ".claude/workflow.toml" = [
     "tests/hooks/test_workflow_config.py",
     "tests/hooks/test_pr_flow_start.py",
@@ -54,18 +26,17 @@ env = { FAB_REQUIRE_CARD_DATA = "1" }
 
 [visible]
 paths = [
-    "src/fab_sideboard_companion/ui/",
-    "src/fab_sideboard_companion/pdf/",
-    "src/fab_sideboard_companion/domain/icon_art/",
-    "src/fab_sideboard_companion/domain/icons.py",
-    ".streamlit/",
+    "src/sample_app/ui/",
+    "src/sample_app/report/",
+    "src/sample_app/domain/assets/",
+    "src/sample_app/domain/theme.py",
+    ".webserver/",
 ]
 app = [
-    "streamlit", "run", "{worktree}/src/fab_sideboard_companion/ui/app.py",
+    "webserver", "run", "{worktree}/src/sample_app/ui/app.py",
     "--server.port", "{port}",
     "--server.address", "127.0.0.1",
     "--server.headless", "true",
-    "--browser.gatherUsageStats", "false",
-    "--", "--test-db",
+    "--", "--test-data",
 ]
-screenshots = "scripts/ui_screenshots.py"
+screenshots = "scripts/screenshots.py"

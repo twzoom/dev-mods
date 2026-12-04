@@ -16,6 +16,7 @@ dev = [
     "pytest>=9.2.0",
     "pytest-xdist>=3.8.0",
     "ruff>=0.17.6",
+    "typos>=1.53.0",
 ]
 
 [tool.ruff]

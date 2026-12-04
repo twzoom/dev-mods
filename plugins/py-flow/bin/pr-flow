@@ -1,0 +1,2 @@
+#!/bin/sh
+exec uv run --no-project --python '>=3.14' "$(dirname "$0")/../scripts/pr_flow.py" "$@"

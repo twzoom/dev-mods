@@ -1,0 +1,473 @@
+"""Check a worktree: unused-name ruff rules, pyrefly, typos and the changed files' tests.
+
+`--full` runs all of ruff (fix, then format) on the whole project instead.
+
+    py-check [-C DIR] [--base REF] [--no-fix] [--full]
+
+Works on the git checkout of DIR (default: the current directory). Prints one line per step and the
+failing tool's output for failed steps only; exits 1 when a step failed. The changed
+files select the tests by name, by import and by the `[check] tests` of `.claude/workflow.toml`; the package is
+`src/<[project].name>` of `pyproject.toml`. A missing name or a wrong config fails with one line, exit 2.
+The script lives outside the project: it imports `workflow_config.py` from its own folder and runs the project's
+tools with `uv run`.
+"""
+
+import argparse
+import ast
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
+
+# The tests load this file by path, so its folder is not on the path by itself.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import workflow_config
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+
+# A selection of more test files than this runs in parallel: for a few files,
+# starting pytest-xdist's workers costs more than it saves.
+PARALLEL_ABOVE = 5
+# Lines of pytest output shown when it has no failures or errors section.
+TAIL_LINES = 40
+# The ruff rules the plugin's `ruff_after_edit` hook skips: an edit often resolves them.
+WHOLE_FILE_RULES = "F401,F821,F841"
+# Color codes and terminal hyperlinks (a forced-color shell makes the tools use them).
+ANSI = re.compile(r"\x1b(?:\[[0-9;]*m|\]8;;[^\x1b\x07]*(?:\x1b\\|\x07))")
+# typos skips hidden folders such as `.claude/` unless told otherwise.
+WHOLE_PROJECT_TYPOS = ["--hidden", "--exclude", ".git"]
+FAILURE_SECTION = re.compile(r"^=+ (?:ERRORS|FAILURES) =+$")
+SUMMARY_LINE = re.compile(r" in \d+(?:\.\d+)?s\b")
+COUNTS = re.compile(r"\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed)\b")
+
+
+class Result(NamedTuple):
+    """A finished tool call: exit code and its combined output."""
+
+    code: int
+    output: str
+
+
+class ChangedFile(NamedTuple):
+    """A changed path, relative to the checkout, with forward slashes."""
+
+    path: str
+    deleted: bool
+
+
+class Selection(NamedTuple):
+    """The tests for the changed files, and the source files that selected none."""
+
+    tests: list[Path]
+    untested: list[Path]
+
+
+class Step(NamedTuple):
+    """One step's outcome: its summary and, when it failed, the output to show."""
+
+    name: str
+    ok: bool
+    summary: str
+    output: str = ""
+
+
+class SettingsError(Exception):
+    """The project's name or workflow settings can't be read; the message says which."""
+
+
+class Settings(NamedTuple):
+    """What differs between projects: the package folder, extra test mappings, the suite's env."""
+
+    package: str
+    tests: dict[str, tuple[str, ...]]
+    env: dict[str, str]
+
+    @property
+    def package_dir(self) -> tuple[str, str]:
+        """Return the package folder's parts (src layout)."""
+        return ("src", self.package)
+
+
+def load_settings(root: Path) -> Settings:
+    """Read the package from `pyproject.toml` and the rest from `.claude/workflow.toml`."""
+    try:
+        project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        message = f"pyproject.toml: {' '.join(str(error).split())}"
+        raise SettingsError(message) from error
+    name = project.get("project", {}).get("name")
+    if not isinstance(name, str) or not name:
+        message = "pyproject.toml: [project].name is missing"
+        raise SettingsError(message)
+    try:
+        config = workflow_config.load(root)
+    except workflow_config.ConfigError as error:
+        raise SettingsError(str(error)) from error
+    # The import name uv_build derives from the project name.
+    package = re.sub(r"[-.]", "_", name.lower())
+    return Settings(package, config.check_tests, config.test_env)
+
+
+if TYPE_CHECKING:
+    type Git = Callable[[Path, list[str]], str]
+    type Run = Callable[[Path, list[str], dict[str, str]], Result]
+
+
+def run_git(cwd: Path, args: list[str]) -> str:
+    """Run git in `cwd` and return its standard output."""
+    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=True)
+    return done.stdout.decode("utf-8")
+
+
+def run_tool(root: Path, command: list[str], env: dict[str, str]) -> Result:
+    """Run a tool in `root`, with `env` added to the environment."""
+    done = subprocess.run(
+        command,
+        cwd=root,
+        env={**os.environ, **env},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    output = done.stdout.decode("utf-8", errors="replace")
+    return Result(done.returncode, ANSI.sub("", output))
+
+
+def _listed(output: str) -> list[str]:
+    return [path for path in output.split("\0") if path]
+
+
+def changed_files(root: Path, base: str, git: Git) -> list[ChangedFile]:
+    """List the files changed since `base`: committed, staged, unstaged, untracked."""
+    merge_base = git(root, ["merge-base", base, "HEAD"]).strip()
+    diff = ["diff", "--name-only", "--no-renames", "-z"]
+    commands = (
+        [*diff, merge_base, "HEAD"],
+        [*diff, "--cached"],
+        diff,
+        ["ls-files", "--others", "--exclude-standard", "-z"],
+    )
+    paths = {path for command in commands for path in _listed(git(root, command))}
+    return [ChangedFile(path, not (root / path).is_file()) for path in sorted(paths)]
+
+
+def _configured_tests(root: Path, path: Path, settings: Settings) -> list[Path]:
+    """Find the existing test files `[check] tests` maps a changed path to."""
+    posix = path.as_posix()
+    return [
+        root / test
+        for source, tests in settings.tests.items()
+        if (posix.startswith(source) if source.endswith("/") else posix == source)
+        for test in tests
+        if (root / test).is_file()
+    ]
+
+
+def _mapped_tests(root: Path, path: Path, settings: Settings) -> list[Path]:
+    """Find the test files named after a changed source file."""
+    if path.suffix != ".py":
+        return []
+    if path.parts[:2] == settings.package_dir:
+        folders = path.parts[2:-1]
+        names = [*folders, path.stem]
+        if path.stem == "__init__":
+            names.pop()  # a package's `__init__.py` is named after the package
+        # The first folder names the test folder, the rest name the test file.
+        folder = Path("tests", *folders[:1])
+        stem = "_".join(names[1:] or names) or settings.package
+    elif path.parent == Path("scripts"):
+        folder, stem = Path("tests", "scripts"), path.stem
+    elif path.parts[0] == ".claude":
+        folder, stem = Path("tests", "hooks"), path.stem
+    else:
+        return []
+    return list((root / folder).glob(f"test_{stem}*.py"))
+
+
+def _module_name(path: Path, settings: Settings) -> str | None:
+    """Name the module a changed file is imported as, if tests can import it."""
+    parts = path.with_suffix("").parts
+    if path.suffix != ".py":
+        return None
+    if path.parts[:2] == settings.package_dir:
+        parts = parts[1:]
+    elif (parts[0] == "tests" and path.name.startswith("test_")) or parts[0] not in {
+        "scripts",
+        "tests",
+    }:
+        return None
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def _imports(path: Path) -> set[str]:
+    """Collect the module names a file may import."""
+    try:
+        tree = ast.parse(path.read_bytes())
+    except SyntaxError:
+        return set()  # ruff and pytest report it when the file is checked
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            names.add(node.module)
+            names.update(f"{node.module}.{alias.name}" for alias in node.names)
+    return names
+
+
+def _is_source(path: Path, settings: Settings) -> bool:
+    if path.parts[0] == "tests" and path.name.startswith("test_"):
+        return False
+    if path.suffix == ".py":
+        return True
+    return path.parts[:2] == settings.package_dir and bool(
+        {"templates", "migrations"} & set(path.parts[:-1])
+    )
+
+
+def select_tests(
+    root: Path, changed: Iterable[str], settings: Settings | None = None
+) -> Selection:
+    """Select the test files for the changed paths (relative to `root`).
+
+    `settings` default to `root`'s own (`load_settings`).
+    """
+    if settings is None:
+        settings = load_settings(root)
+    imports = {test: _imports(test) for test in (root / "tests").rglob("test_*.py")}
+    selected: set[Path] = set()
+    untested: set[Path] = set()
+    for path in map(Path, changed):
+        found = set(_mapped_tests(root, path, settings))
+        found.update(_configured_tests(root, path, settings))
+        if root / path in imports:
+            found.add(root / path)
+        module = _module_name(path, settings)
+        if module is not None:
+            found.update(test for test, names in imports.items() if module in names)
+        if path.parts[0] == "tests" and path.name == "conftest.py":
+            folder = root / path.parent
+            found.update(test for test in imports if test.is_relative_to(folder))
+        selected |= found
+        if not found and _is_source(path, settings):
+            untested.add(path)
+    return Selection(
+        sorted(test.relative_to(root) for test in selected), sorted(untested)
+    )
+
+
+def _digests(root: Path, files: list[str]) -> list[bytes]:
+    return [hashlib.sha256((root / file).read_bytes()).digest() for file in files]
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+def ruff_step(
+    root: Path, files: list[str], targets: list[str], *, fix: bool, run: Run
+) -> Step:
+    """Run ruff's linter and formatter on `targets`; `files` are what may change."""
+    commands = (
+        ["uv", "run", "ruff", "check", *(["--fix"] if fix else []), *targets],
+        ["uv", "run", "ruff", "format", *([] if fix else ["--check"]), *targets],
+    )
+    before = _digests(root, files)
+    failed = [
+        result for command in commands if (result := run(root, command, {})).code != 0
+    ]
+    fixed = sum(
+        old != new for old, new in zip(before, _digests(root, files), strict=True)
+    )
+    summary = "failed" if failed else "ok"
+    if fixed:
+        summary += f", {_plural(fixed, 'file')} fixed"
+    output = "".join(result.output for result in failed)
+    return Step("ruff", not failed, summary, output)
+
+
+def whole_file_ruff_step(root: Path, files: list[str], *, run: Run) -> Step:
+    """Run only the ruff rules the edit hook neither fixes nor reports; fix nothing."""
+    command = ["uv", "run", "ruff", "check", "--no-fix", "--select", WHOLE_FILE_RULES]
+    result = run(root, [*command, *files], {})
+    if result.code == 0:
+        return Step("ruff", ok=True, summary="ok")
+    return Step("ruff", ok=False, summary="failed", output=result.output)
+
+
+def pyrefly_step(root: Path, *, run: Run) -> Step:
+    """Type check the project."""
+    result = run(root, ["uv", "run", "pyrefly", "check"], {})
+    if result.code == 0:
+        return Step("pyrefly", ok=True, summary="ok")
+    count = sum(line.startswith("ERROR ") for line in result.output.splitlines())
+    summary = _plural(count, "error") if count else "failed"
+    return Step("pyrefly", ok=False, summary=summary, output=result.output)
+
+
+def typos_step(root: Path, targets: list[str], *, run: Run) -> Step:
+    """Spell check `targets`."""
+    result = run(root, ["uv", "run", "typos", "--force-exclude", *targets], {})
+    if result.code == 0:
+        return Step("typos", ok=True, summary="ok")
+    count = sum(line.startswith("error") for line in result.output.splitlines())
+    summary = _plural(count, "error") if count else "failed"
+    return Step("typos", ok=False, summary=summary, output=result.output)
+
+
+def _failure_output(output: str) -> str:
+    """Cut pytest's output to its failures; without such a section, to its end."""
+    lines = output.splitlines()
+    for index, line in enumerate(lines):
+        if FAILURE_SECTION.match(line):
+            return "\n".join(lines[index:])
+    return "\n".join(lines[-TAIL_LINES:])
+
+
+def pytest_step(
+    root: Path, files: list[str], *, parallel: bool, env: dict[str, str], run: Run
+) -> Step:
+    """Run pytest on `files` (none: the whole suite), slow tests included."""
+    command = ["uv", "run", "pytest", *files]
+    command += ["-m", "slow or not slow", "-q", "--tb=short"]
+    if parallel:
+        command += ["-n", "auto"]
+    result = run(root, command, env)
+    ok = result.code == 0
+    summaries = [x for x in result.output.splitlines() if SUMMARY_LINE.search(x)]
+    counts = COUNTS.findall(summaries[-1]) if summaries else []
+    summary = ", ".join(counts)
+    if not ok and not any("failed" in x or "error" in x for x in counts):
+        summary = ", ".join([f"failed with exit code {result.code}", *counts])
+    summary = summary or "ok"
+    if files:
+        summary += f" ({_plural(len(files), 'file')})"
+    output = "" if ok else _failure_output(result.output)
+    return Step("tests", ok, summary, output)
+
+
+def _untested_note(untested: list[Path], settings: Settings) -> str:
+    if not untested:
+        return ""
+    package = Path(*settings.package_dir)
+    names = [
+        (x.relative_to(package) if x.is_relative_to(package) else x).as_posix()
+        for x in untested
+    ]
+    return f"; no tests for: {', '.join(names)}"
+
+
+def full_steps(
+    root: Path, settings: Settings, *, fix: bool, git: Git, run: Run
+) -> Iterable[Step]:
+    """Check the whole project and run the full suite."""
+    listing = git(
+        root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]
+    )
+    python = [x for x in _listed(listing) if x.endswith(".py") and (root / x).is_file()]
+    yield ruff_step(root, python, ["."], fix=fix, run=run)
+    yield pyrefly_step(root, run=run)
+    yield typos_step(root, WHOLE_PROJECT_TYPOS, run=run)
+    yield pytest_step(root, [], parallel=True, env=settings.env, run=run)
+
+
+def changed_steps(
+    root: Path, changed: list[ChangedFile], settings: Settings, *, run: Run
+) -> Iterable[Step]:
+    """Check the changed files and run their tests.
+
+    Ruff has other jobs here: the edit hook formats and fixes, the commit hook and CI enforce.
+    """
+    present = [x.path for x in changed if not x.deleted]
+    python = [path for path in present if path.endswith(".py")]
+    if python:
+        yield whole_file_ruff_step(root, python, run=run)
+    else:
+        yield Step("ruff", ok=True, summary="no Python files")
+    yield pyrefly_step(root, run=run)
+    if present:
+        yield typos_step(root, present, run=run)
+    else:
+        yield Step("typos", ok=True, summary="no files")
+    selection = select_tests(root, [x.path for x in changed], settings)
+    tests = [path.as_posix() for path in selection.tests]
+    if tests:
+        parallel = len(tests) > PARALLEL_ABOVE
+        step = pytest_step(root, tests, parallel=parallel, env={}, run=run)
+    else:
+        step = Step("tests", ok=True, summary="no tests selected")
+    note = _untested_note(selection.untested, settings)
+    yield step._replace(summary=step.summary + note)
+
+
+def _write(text: str) -> None:
+    """Print UTF-8, whatever the locale (cp1252 on Windows) says."""
+    sys.stdout.flush()
+    sys.stdout.buffer.write(f"{text}\n".encode())
+    sys.stdout.buffer.flush()
+
+
+def main(
+    argv: list[str] | None = None, *, git: Git = run_git, run: Run = run_tool
+) -> int:
+    """Run the check; return a process exit code."""
+    parser = argparse.ArgumentParser(description=__doc__.partition("\n")[0])
+    parser.add_argument(
+        "-C",
+        "--directory",
+        type=Path,
+        help="check the git checkout of this folder, not of the current one",
+    )
+    parser.add_argument(
+        "--base", default="origin/main", help="changed files are those since this ref"
+    )
+    parser.add_argument(
+        "--no-fix", action="store_true", help="only report: write no file"
+    )
+    parser.add_argument(
+        "--full", action="store_true", help="whole project and the full test suite"
+    )
+    args = parser.parse_args(argv)
+    fix = not args.no_fix
+    start = Path.cwd() if args.directory is None else args.directory
+    if not start.is_dir():
+        sys.stderr.buffer.write(f"check: {start} is not a folder\n".encode())
+        return 2
+    try:
+        root = Path(git(start, ["rev-parse", "--show-toplevel"]).strip())
+        settings = load_settings(root)
+        if args.full:
+            steps = full_steps(root, settings, fix=fix, git=git, run=run)
+        else:
+            changed = changed_files(root, args.base, git)
+            if not changed:
+                _write(f"no changed files since {args.base}\ncheck: ok")
+                return 0
+            steps = changed_steps(root, changed, settings, run=run)
+        failed: list[str] = []
+        for step in steps:
+            _write(f"{step.name}: {step.summary}")
+            if not step.ok:
+                failed.append(step.name)
+                _write(step.output.rstrip())
+    except subprocess.CalledProcessError as error:
+        message = error.stderr.decode("utf-8", errors="replace").strip()
+        sys.stderr.write(f"check: git failed: {message}\n")
+        return 2
+    except SettingsError as error:
+        sys.stderr.buffer.write(f"check: {error}\n".encode())
+        return 2
+    _write(f"check: failed ({', '.join(failed)})" if failed else "check: ok")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

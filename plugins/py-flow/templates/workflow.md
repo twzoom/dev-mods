@@ -1,0 +1,38 @@
+# Project rules of the issue workflow
+
+The `py-flow` skills and the reviewer agent are project-independent; they read this file first and refer to its
+sections by name. Settings that scripts read are in `workflow.toml`. Replace the defaults below with this project's
+rules, or delete a section to keep the default behavior.
+
+## Spec
+
+`README.md` describes what the project does and how to set it up.
+
+## Plan review
+
+Needed when the issue changes public APIs or stored data, or needs more than one commit.
+
+## Privacy
+
+- No secrets, credentials or personal data in issues, PRs, commits or tests.
+- Tests and checks use made-up data, never real user data.
+
+## Issues
+
+- A bug's "Context" names the commit or version and the operating system.
+
+## Worktree
+
+`pr-flow start` sets up the worktree as `[worktree]` of `workflow.toml` says, then runs `uv sync`.
+
+## Agent check
+
+None: `workflow.toml` has no `[visible]` section.
+
+## Stacked PR
+
+No steps beyond the ones in the skill.
+
+## Review checks
+
+- The project's rules in `CLAUDE.md`.

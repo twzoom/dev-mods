@@ -2,6 +2,7 @@
   "name": "claude-mods",
   "owner": { "name": "twzoom" },
   "plugins": [
-    { "name": "gh-status", "source": "./plugins/gh-status", "description": "GitHub status pane: CI, open PRs and issues, with Work and squash-Merge buttons." }
+    { "name": "gh-status", "source": "./plugins/gh-status", "description": "GitHub status pane: CI, open PRs and issues, with Work and squash-Merge buttons." },
+    { "name": "py-flow", "source": "./plugins/py-flow", "description": "An issue-to-PR workflow for uv Python projects: skills, reviewer agents, pr-flow and py-check, and uv, ruff and worktree hooks." }
   ]
 }

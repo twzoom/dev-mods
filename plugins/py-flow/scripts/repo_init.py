@@ -1,0 +1,152 @@
+"""`pr-flow init`: prepare a repository for the issue workflow (stdlib only).
+
+It adds only what is missing, so running it again changes nothing: the merge labels, the `.gitignore` entries of the
+local workflow files and a starter `.claude/workflow.toml` (`workflow.starter.toml` beside this file). It forgets the
+cached answer about issue statuses, and names the command adding pytest-xdist when the project lacks it; it never
+edits dependencies.
+"""
+
+import json
+import re
+import subprocess
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import github_repo
+import workflow_config
+
+STARTER = Path(__file__).resolve().with_name("workflow.starter.toml")
+LABELS = {
+    "merge:auto": ("0e8a16", "Squash-merged once the local full suite passes"),
+    "merge:manual": ("d93f0b", "The owner reviews and merges"),
+}
+IGNORED = (".claude/worktrees/", ".claude/plans/", ".claude/mockups/", ".claude/apps/")
+IGNORE_HEADING = "# Issue workflow (local only)"
+XDIST = re.compile(r"pytest[-_.]xdist(?![\w.-])", re.IGNORECASE)
+XDIST_HINT = (
+    "pytest-xdist is missing, the full suite needs it: uv add --dev pytest-xdist"
+)
+
+
+class InitError(Exception):
+    """A step failed; the message says which and why."""
+
+
+def _gh(root: Path, *args: str) -> str:
+    try:
+        result = subprocess.run(
+            ["gh", *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=root,
+            check=False,
+        )
+    except OSError as error:
+        message = f"gh: {' '.join(str(error).split())}"
+        raise InitError(message) from error
+    if result.returncode != 0:
+        lines = (result.stderr or result.stdout).strip().splitlines()
+        message = f"gh {args[0]} {args[1]}: {lines[-1] if lines else result.returncode}"
+        raise InitError(message)
+    return result.stdout
+
+
+def add_labels(root: Path) -> list[str]:
+    """Create the merge labels the repository lacks."""
+    out = _gh(
+        root, "label", "list", "--search", "merge:", "--json", "name", "--limit", "100"
+    )
+    try:
+        found = {item["name"].lower() for item in json.loads(out or "[]")}
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        message = "gh label list: unreadable answer"
+        raise InitError(message) from error
+    changes = []
+    for name, (color, description) in LABELS.items():
+        if name in found:
+            continue
+        _gh(
+            root,
+            "label",
+            "create",
+            name,
+            "--color",
+            color,
+            "--description",
+            description,
+        )
+        changes.append(f"created the label {name}")
+    return changes
+
+
+def add_ignores(root: Path) -> list[str]:
+    """Add the missing entries of the local workflow folders to `.gitignore`."""
+    path = root / ".gitignore"
+    data = path.read_bytes() if path.exists() else b""
+    lines = data.decode("utf-8", errors="surrogateescape").splitlines()
+    present = {line.strip().strip("/") for line in lines}
+    missing = [entry for entry in IGNORED if entry.strip("/") not in present]
+    if not missing:
+        return []
+    newline = b"\r\n" if b"\r\n" in data else b"\n"
+    block = newline.join(x.encode() for x in (IGNORE_HEADING, *missing)) + newline
+    if data:
+        separator = newline if data.endswith(b"\n") else newline * 2
+        block = data + separator + block
+    path.write_bytes(block)
+    return [f"added to .gitignore: {', '.join(missing)}"]
+
+
+def add_config(root: Path) -> list[str]:
+    """Write the starter `.claude/workflow.toml` when there is none."""
+    path = root / workflow_config.CONFIG
+    if path.exists():
+        return []
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(STARTER.read_bytes())
+    return [f"wrote a starter {workflow_config.CONFIG.as_posix()}"]
+
+
+def _requirements(data: dict[str, Any]) -> list[object]:
+    """Return the requirement strings of a parsed `pyproject.toml`."""
+    project = data.get("project", {})
+    groups = [
+        project.get("dependencies", []),
+        *project.get("optional-dependencies", {}).values(),
+        *data.get("dependency-groups", {}).values(),
+        data.get("tool", {}).get("uv", {}).get("dev-dependencies", []),
+    ]
+    return [item for group in groups for item in group]
+
+
+def has_xdist(root: Path) -> bool:
+    """Return whether the project's `pyproject.toml` requires pytest-xdist."""
+    try:
+        data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        requirements = _requirements(data)
+    except OSError, UnicodeError, tomllib.TOMLDecodeError, AttributeError, TypeError:
+        return False
+    return any(isinstance(x, str) and XDIST.match(x.strip()) for x in requirements)
+
+
+def init(root: Path) -> str:
+    """Prepare the repository; return one line per change, then any hint."""
+    try:
+        # Labels first: when GitHub can't be reached, no file has changed yet.
+        changes = add_labels(root)
+        changes += add_ignores(root)
+        changes += add_config(root)
+        if github_repo.forget(root):
+            changes.append("forgot whether the repository has issue statuses")
+    except OSError as error:
+        message = f"{error.filename or root}: {error.strerror or error}"
+        raise InitError(message) from error
+    except github_repo.RepoError as error:
+        raise InitError(str(error)) from error
+    lines = [f"init: {change}" for change in changes] or ["init: nothing to change"]
+    if not has_xdist(root):
+        lines.append(f"init: {XDIST_HINT}")
+    return "\n".join(lines)

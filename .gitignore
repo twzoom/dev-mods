@@ -5,3 +5,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 tsconfig.json
+
+# Issue workflow (local only)
+.claude/worktrees/
+.claude/plans/
+.claude/mockups/
+.claude/apps/

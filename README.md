@@ -16,9 +16,29 @@ Open it with `/gh-status`; it also opens at session start.
 
 - **Work** on an issue submits a prompt to the current session (template below).
 - **Merge** on a PR asks for confirmation, then runs `gh pr merge --squash --delete-branch`.
-  Drafts, failing or running checks and conflicts show a warning in the confirmation.
+  Blocked PRs have no Merge button; waiting ones show a warning in the confirmation.
 - **Link** opens the issue, PR or CI run in the browser. Section headers collapse.
 - **Search** box under Issues: type a query and press Enter to search all open issues with GitHub's search syntax (`milestone:v1 label:bug`); Clear returns to the latest 30.
+
+## Merge status
+
+Each PR shows one of:
+
+- **ready to merge**
+- **waiting**: checks are running, or GitHub has not worked out mergeability yet.
+- **blocked**: draft, conflicts, failing checks, changes requested, behind the base branch, or held by
+  branch protection (such as a required review). The reasons are listed.
+
+## Issues in work
+
+The **In work** section lists open issues (out of the latest 100) that have any of these:
+
+- an open PR that closes them, mentions `#n` in its title, or has a branch named for them
+- a local or remote branch named for them (`42-fix`, `feature/42_fix`, `issue-42`)
+- an assignee
+- a **Work** press in the current session
+
+They are left out of the Issues list below, except in search results.
 
 ## Options
 

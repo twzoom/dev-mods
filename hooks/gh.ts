@@ -12,6 +12,8 @@ export const EMPTY: Snapshot = {
   runs: [],
   prs: [],
   issues: [],
+  open: [],
+  branches: [],
   fetchedAt: 0,
   error: '',
 }
@@ -77,6 +79,8 @@ export function parsePrs(text: string): Pr[] {
     checks: rollup(r.statusCheckRollup),
     conflicts: r.mergeable === 'CONFLICTING' || r.mergeStateStatus === 'DIRTY',
     behind: r.mergeStateStatus === 'BEHIND',
+    mergeState: r.mergeStateStatus ?? '',
+    closes: (r.closingIssuesReferences ?? []).map((i: Raw) => i.url),
     labels: (r.labels ?? []).map((l: Raw) => l.name),
   }))
 }
@@ -119,15 +123,48 @@ export function ago(iso: string, now: number): string {
   return `${Math.floor(s / 86400)}d`
 }
 
-/** Why a PR should not be merged without a second look; empty when it is clean. */
-export function mergeWarnings(pr: Pr): string[] {
-  const out: string[] = []
-  if (pr.isDraft) out.push('it is a draft')
-  if (pr.checks === 'fail') out.push('checks are failing')
-  if (pr.checks === 'pending') out.push('checks are still running')
-  if (pr.conflicts) out.push('it has merge conflicts')
-  if (pr.behind) out.push('it is behind its base branch')
-  if (pr.review === 'CHANGES_REQUESTED') out.push('changes were requested')
+export type MergeStatus = { state: 'ready' | 'waiting' | 'blocked'; reasons: string[] }
+
+/** Whether a PR can be merged: blocked PRs get no Merge button, waiting ones ask for a second look. */
+export function mergeStatus(pr: Pr): MergeStatus {
+  const blocked: string[] = []
+  if (pr.isDraft) blocked.push('draft')
+  if (pr.conflicts) blocked.push('conflicts')
+  if (pr.checks === 'fail') blocked.push('checks failing')
+  if (pr.review === 'CHANGES_REQUESTED') blocked.push('changes requested')
+  if (pr.behind) blocked.push('behind base branch')
+  if (pr.mergeState === 'BLOCKED') {
+    if (pr.review === 'REVIEW_REQUIRED') blocked.push('review required')
+    if (pr.checks === 'pending') blocked.push('required checks not finished')
+    if (blocked.length === 0) blocked.push('branch protection')
+  }
+  if (blocked.length) return { state: 'blocked', reasons: blocked }
+
+  const waiting: string[] = []
+  if (pr.checks === 'pending') waiting.push('checks running')
+  if (pr.mergeState === 'UNKNOWN' || pr.mergeState === '') waiting.push('mergeability not known yet')
+  return { state: waiting.length ? 'waiting' : 'ready', reasons: waiting }
+}
+
+/** True for branch names such as `42-fix`, `feature/42_fix` or `issue-42`. */
+export function isIssueBranch(branch: string, number: number): boolean {
+  return new RegExp(`((^|/)${number}([-_]|$)|(^|[-_/])(issue|gh)[-_/]?${number}(?!\\d))`, 'i').test(branch)
+}
+
+/** Why an issue counts as being in work; empty when nothing says it is. */
+export function workSignals(issue: Issue, snap: Pick<Snapshot, 'prs' | 'branches'>, started: number[] = []): string[] {
+  const mention = new RegExp(`#${issue.number}\\b`)
+  const prs = snap.prs.filter(
+    p => p.closes.includes(issue.url) || mention.test(`${p.title} ${p.branch}`) || isIssueBranch(p.branch, issue.number),
+  )
+  const out = prs.map(p => `PR #${p.number}`)
+  if (prs.length === 0) {
+    // `git branch -a` lists a pushed branch twice: as itself and under its remote.
+    const branch = snap.branches.find(b => isIssueBranch(b, issue.number))
+    if (branch) out.push(`branch ${branch}`)
+  }
+  out.push(...issue.assignees.map(a => `@${a}`))
+  if (started.includes(issue.number)) out.push('started here')
   return out
 }
 
@@ -139,8 +176,11 @@ export function mergeArgv(number: number, method: string, deleteBranch: boolean)
 
 export type FetchOptions = { ciRuns?: number; query?: string }
 
-export function issueArgv(query: string): string[] {
-  const argv = ['gh', 'issue', 'list', '--limit', '30', '--json', 'number,title,labels,assignees,milestone,url,createdAt']
+const ISSUES_SHOWN = 30
+const ISSUES_SCANNED = 100
+
+export function issueArgv(query: string, limit = ISSUES_SHOWN): string[] {
+  const argv = ['gh', 'issue', 'list', '--limit', String(limit), '--json', 'number,title,labels,assignees,milestone,url,createdAt']
   return query.trim() ? [...argv, '--search', query.trim()] : argv
 }
 
@@ -150,11 +190,14 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
     const msg = (repo.stderr || repo.stdout).trim().split('\n')[0] || 'gh failed'
     return { ...EMPTY, fetchedAt: now, error: msg }
   }
-  const [git, runs, prs, issues] = await Promise.all([
+  const query = opts.query?.trim() ?? ''
+  const [git, branches, runs, prs, open, found] = await Promise.all([
     run(['git', 'status', '-sb', '--porcelain=v1']),
+    run(['git', 'branch', '-a', '--format=%(refname:short)']),
     run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? 8), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,url']),
-    run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,labels,headRefName,url']),
-    run(issueArgv(opts.query ?? '')),
+    run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,labels,headRefName,url,closingIssuesReferences']),
+    run(issueArgv('', ISSUES_SCANNED)),
+    query ? run(issueArgv(query)) : undefined,
   ])
   const status = parseGitStatus(git.stdout)
 
@@ -163,8 +206,10 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
     ...status,
     runs: parseRuns(runs.stdout),
     prs: parsePrs(prs.stdout),
-    issues: parseIssues(issues.stdout),
+    issues: found ? parseIssues(found.stdout) : parseIssues(open.stdout).slice(0, ISSUES_SHOWN),
+    open: parseIssues(open.stdout),
+    branches: branches.stdout.split('\n').map(b => b.trim()).filter(Boolean),
     fetchedAt: now,
-    error: [runs, prs, issues].find(r => r.exitCode !== 0)?.stderr.trim().split('\n')[0] ?? '',
+    error: [runs, prs, open, found].find(r => r && r.exitCode !== 0)?.stderr.trim().split('\n')[0] ?? '',
   }
 }

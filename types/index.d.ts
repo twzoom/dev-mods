@@ -21,6 +21,10 @@ export type Pr = {
   checks: Check
   conflicts: boolean
   behind: boolean
+  /** GitHub's mergeStateStatus, e.g. CLEAN, BLOCKED, UNKNOWN. */
+  mergeState: string
+  /** URLs of the issues this PR closes when merged. */
+  closes: string[]
   labels: string[]
 }
 
@@ -42,7 +46,12 @@ export type Snapshot = {
   dirty: number
   runs: Run[]
   prs: Pr[]
+  /** The issues listed in the pane: the latest ones, or the search results. */
   issues: Issue[]
+  /** Open issues regardless of the search, used to find the ones in work. */
+  open: Issue[]
+  /** Local and remote branch names. */
+  branches: string[]
   fetchedAt: number
   error: string
 }
@@ -54,6 +63,7 @@ declare module 'claude-code' {
       collapsed: Shaped<string[]>
       note: Shaped<string>
       query: Shaped<string>
+      started: Shaped<number[]>
     }
   }
 }

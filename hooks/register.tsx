@@ -2,18 +2,24 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { EMPTY, ago, fetchSnapshot, fillTemplate, mergeArgv, mergeWarnings } from './gh'
+import { EMPTY, ago, fetchSnapshot, fillTemplate, mergeArgv, mergeStatus, workSignals } from './gh'
 
 const PANE = 'gh-status'
 const FAST_MS = 15_000
 
-const snapshot = atom({ plugin: 'gh-status', key: 'snapshot' } as const, EMPTY, { shape: 'snapshot-1' })
+const snapshot = atom({ plugin: 'gh-status', key: 'snapshot' } as const, EMPTY, { shape: 'snapshot-2' })
 const collapsed = atom({ plugin: 'gh-status', key: 'collapsed' } as const, [] as string[], { shape: 'collapsed-1' })
 const note = atom({ plugin: 'gh-status', key: 'note' } as const, '', { shape: 'note-1' })
 const query = atom({ plugin: 'gh-status', key: 'query' } as const, '', { shape: 'query-1' })
+const started = atom({ plugin: 'gh-status', key: 'started' } as const, [] as number[], { shape: 'started-1' })
 
 const MARK = { pass: '✓', fail: '✗', pending: '●', none: '·' } as const
 const COLOR = { pass: 'green', fail: 'red', pending: 'yellow', none: undefined } as const
+const MERGE = {
+  ready: { color: 'green', text: '✓ ready to merge' },
+  waiting: { color: 'yellow', text: '● waiting' },
+  blocked: { color: 'red', text: '✗ blocked' },
+} as const
 
 // Set by `register` from the plugin's options; read by the helpers below.
 const cfg = { ciRuns: 8, refreshMs: 60_000, workPrompt: '', method: 'squash', deleteBranch: true }
@@ -80,6 +86,8 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
   }
   const text = fillTemplate(cfg.workPrompt, { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
   if (!text.trim()) return flash($, 'Work prompt is empty: set workPrompt in the plugin options')
+  await update($, started, l => (l.includes(issue.number) ? l : [...l, issue.number]))
+  const unmark = () => update($, started, l => l.filter(n => n !== issue.number))
   try {
     // A prompt starting with "/" can't go through prompt.submit: run it as the command.
     const slash = /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text.trim())
@@ -95,14 +103,19 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
     }
     // asUser: read as the person's own words.
     const result = await $.prompt.submit({ text, asUser: true })
-    if (result && 'drop' in result && result.drop) await flash($, `Work prompt was dropped: ${result.drop}`)
+    if (result && 'drop' in result && result.drop) {
+      await unmark()
+      await flash($, `Work prompt was dropped: ${result.drop}`)
+    }
   } catch (error) {
+    await unmark()
     await flash($, `Work failed: ${String(error)}`)
   }
 }
 
 async function merge($: Api, pr: Snapshot['prs'][number]) {
-  const warnings = mergeWarnings(pr)
+  const { state: readiness, reasons: warnings } = mergeStatus(pr)
+  if (readiness === 'blocked') return flash($, `#${pr.number} is blocked: ${warnings.join(', ')}`)
   const what = `${cfg.method} merge #${pr.number} "${pr.title}"${cfg.deleteBranch ? ' and delete its branch' : ''}`
   const question = warnings.length
     ? `Warning: ${warnings.join(', ')}. Really ${what}?`
@@ -137,7 +150,8 @@ export const register: Register = (on, options) => {
       const snap = await read($, snapshot)
       const panes = await $.ui.panes()
       if (!snap.repo || !panes.some(p => p.id === PANE)) return revive($)
-      const isRunning = snap.runs.some(r => r.state === 'pending')
+      // GitHub works out mergeability lazily, so poll quickly until it answers.
+      const isRunning = snap.runs.some(r => r.state === 'pending') || snap.prs.some(p => p.mergeState === 'UNKNOWN')
       if (isRunning || (await $.clock.now()) - snap.fetchedAt >= cfg.refreshMs) await refresh($)
     })
 
@@ -175,6 +189,7 @@ export const register: Register = (on, options) => {
     const snap = await read($, snapshot)
     const closed = await read($, collapsed)
     const message = await read($, note)
+    const mine = await read($, started)
     const now = await $.clock.now()
 
     if (snap.error && !snap.repo) {
@@ -189,6 +204,24 @@ export const register: Register = (on, options) => {
 
     const head = (id: string, label: string, count: number) => (
       <Button key={`sec-${id}`} plain label={`${closed.includes(id) ? '▸' : '▾'} ${label} (${count})`} onPress={() => toggle($, id)} />
+    )
+
+    const inWork = snap.open.filter(i => workSignals(i, snap, mine).length > 0)
+    // Issues in work have their own section; search results show every match.
+    const listed = search ? snap.issues : snap.issues.filter(i => workSignals(i, snap, mine).length === 0)
+
+    // `section` keeps button keys unique when a search result is also listed under In work.
+    const issueRow = (section: string, i: Snapshot['issues'][number], signals: string[]) => (
+      <Box key={`${section}-${i.number}`} flexDirection="column">
+        <Text wrap="truncate-end">#{i.number} {i.title}</Text>
+        {signals.length > 0 && <Text color="cyan" wrap="truncate-end">  ▶ {signals.join(' · ')}</Text>}
+        <Box>
+          <Text dimColor wrap="truncate-end">  {[i.milestone && `⚑ ${i.milestone}`, ...i.labels].filter(Boolean).join(' · ')} </Text>
+          <Button key={`${section}-go-${i.number}`} plain label="Work" onPress={() => startWork($, snap, i)} />
+          <Text> </Text>
+          <Button key={`${section}-link-${i.number}`} plain dimColor label="Link" onPress={() => openWeb($, 'issue', i.number)} />
+        </Box>
+      </Box>
     )
 
     return (
@@ -219,23 +252,36 @@ export const register: Register = (on, options) => {
         {head('prs', 'Pull requests', snap.prs.length)}
         {!closed.includes('prs') && snap.prs.length === 0 && <Text dimColor>  none open</Text>}
         {!closed.includes('prs') &&
-          snap.prs.map(pr => (
-            <Box key={`pr-${pr.number}`} flexDirection="column">
-              <Text wrap="truncate-end">
-                <Text color={COLOR[pr.checks]}>{MARK[pr.checks]}</Text> #{pr.number} {pr.isDraft ? '[draft] ' : ''}
-                {pr.title}
-                {pr.branch === snap.branch ? ' ◀' : ''}
-              </Text>
-              <Box>
-                <Text dimColor wrap="truncate-end">  {[pr.conflicts && 'conflicts', pr.behind && 'behind', ...pr.labels].filter(Boolean).join(' · ')} </Text>
-                <Button key={`merge-${pr.number}`} plain label="Merge" onPress={() => merge($, pr)} />
-                <Text> </Text>
-                <Button key={`pro-${pr.number}`} plain dimColor label="Link" onPress={() => openWeb($, 'pr', pr.number)} />
-              </Box>
-            </Box>
-          ))}
+          snap.prs.map(pr => {
+            const merging = mergeStatus(pr)
+            const extra = [pr.behind && !merging.reasons.includes('behind base branch') && 'behind', ...pr.labels].filter(Boolean)
 
-        {head('issues', search ? `Issues matching "${search}"` : 'Issues', snap.issues.length)}
+            return (
+              <Box key={`pr-${pr.number}`} flexDirection="column">
+                <Text wrap="truncate-end">
+                  <Text color={COLOR[pr.checks]}>{MARK[pr.checks]}</Text> #{pr.number} {pr.isDraft ? '[draft] ' : ''}
+                  {pr.title}
+                  {pr.branch === snap.branch ? ' ◀' : ''}
+                </Text>
+                <Text color={MERGE[merging.state].color} wrap="truncate-end">
+                  {'  '}{MERGE[merging.state].text}
+                  {merging.reasons.length ? `: ${merging.reasons.join(', ')}` : ''}
+                </Text>
+                <Box>
+                  <Text dimColor wrap="truncate-end">  {extra.join(' · ')} </Text>
+                  {merging.state !== 'blocked' && <Button key={`merge-${pr.number}`} plain label="Merge" onPress={() => merge($, pr)} />}
+                  {merging.state !== 'blocked' && <Text> </Text>}
+                  <Button key={`pro-${pr.number}`} plain dimColor label="Link" onPress={() => openWeb($, 'pr', pr.number)} />
+                </Box>
+              </Box>
+            )
+          })}
+
+        {head('work', 'In work', inWork.length)}
+        {!closed.includes('work') && inWork.length === 0 && <Text dimColor>  nothing in work</Text>}
+        {!closed.includes('work') && inWork.map(i => issueRow('work', i, workSignals(i, snap, mine)))}
+
+        {head('issues', search ? `Issues matching "${search}"` : 'Issues', listed.length)}
         {!closed.includes('issues') && (
           <Box>
             <Input
@@ -261,23 +307,9 @@ export const register: Register = (on, options) => {
             )}
           </Box>
         )}
-        {!closed.includes('issues') && snap.issues.length === 0 && <Text dimColor>  none open</Text>}
+        {!closed.includes('issues') && listed.length === 0 && <Text dimColor>  {search ? 'no matches' : 'none waiting'}</Text>}
         {!closed.includes('issues') &&
-          snap.issues.map(i => {
-            const pr = snap.prs.find(p => new RegExp(`#${i.number}\\b`).test(`${p.title} ${p.branch}`))
-
-            return (
-              <Box key={`issue-${i.number}`} flexDirection="column">
-                <Text wrap="truncate-end">#{i.number} {i.title}{pr ? ` → PR #${pr.number}` : ''}</Text>
-                <Box>
-                  <Text dimColor wrap="truncate-end">  {[i.milestone && `⚑ ${i.milestone}`, ...i.labels].filter(Boolean).join(" · ")} </Text>
-                  <Button key={`work-${i.number}`} plain label="Work" onPress={() => startWork($, snap, i)} />
-                  <Text> </Text>
-                  <Button key={`io-${i.number}`} plain dimColor label="Link" onPress={() => openWeb($, 'issue', i.number)} />
-                </Box>
-              </Box>
-            )
-          })}
+          listed.map(i => issueRow('issues', i, workSignals(i, snap, mine)))}
       </Box>
     )
   })

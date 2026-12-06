@@ -283,16 +283,32 @@ def _is_helper(path: Path, settings: Settings) -> bool:
         path.suffix == ".py"
         and path.name != "conftest.py"
         and not path.name.startswith("test_")
-        and path.parts[0] not in SOURCE_FOLDERS
         and _in_test_folders(path, settings)
+        and (path.parts[0] not in SOURCE_FOLDERS or _in_nested_folder(path, settings))
     )
+
+
+def _in_nested_folder(path: Path, settings: Settings) -> bool:
+    """Tell whether `testpaths` names a test folder inside a source folder around a path.
+
+    Inside `src/` that is a folder below the package folder.
+    """
+    top = path.parts[0]
+    depth = 2 if top == "src" else 1
+    nested = tuple(
+        folder
+        for folder in settings.test_folders
+        if (parts := PurePosixPath(folder).parts)[:1] == (top,) and len(parts) > depth
+    )
+    return _in_test_folders(path, settings._replace(test_folders=nested))
 
 
 def _helper_names(root: Path, path: Path) -> dict[str, Path]:
     """Name a helper as it may be imported, each name with the folder its importers are in.
 
-    From the root, or as pytest's `prepend` import mode does: from the first folder above
-    that is no package, which only the files below that folder are taken to see.
+    From the root, or as pytest's `prepend` import mode allows: from the first folder
+    above that is no package, or from any folder above that one (namespace packages).
+    Only the files below that folder are taken to see such a name.
     """
     parts = path.with_suffix("").parts
     if parts[-1] == "__init__":
@@ -300,11 +316,12 @@ def _helper_names(root: Path, path: Path) -> dict[str, Path]:
     base = path.parent
     while base.parts and (root / base / "__init__.py").is_file():
         base = base.parent
-    names = {".".join(parts): Path()}
-    short = ".".join(parts[len(base.parts) :])
-    if short:
-        names.setdefault(short, base)
-    return names
+    # Every folder's name for the helper differs; the root's comes last.
+    return {
+        ".".join(parts[len(folder.parts) :]): folder
+        for folder in (base, *base.parents)
+        if len(parts) > len(folder.parts)
+    }
 
 
 def _importers(

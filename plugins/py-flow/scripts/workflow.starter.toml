@@ -17,7 +17,8 @@
 #   env      environment of the full suite: `pr-flow test` and `py-check --full` (default: none)
 # [check]
 #   tests    extra tests `py-check` runs for changed paths: { "<path>" = ["tests/..."] }, beside the ones named
-#            after the file or importing it (also through test helpers, not `conftest.py`); a listed test that does not exist is skipped
+#            after the file or importing it (also through test helpers,
+#            not `conftest.py`); a listed test that does not exist is skipped
 # [visible]   the agent UI check; without this section no check is ever due
 #   paths    changes under these paths need the check before merging
 #   app      the review app, run from the main checkout as `uv run --directory {worktree} <app>`;

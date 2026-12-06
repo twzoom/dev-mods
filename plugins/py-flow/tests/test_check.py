@@ -224,6 +224,38 @@ def test_select_helpers_imported_from_their_folder(tmp_path: Path) -> None:
     assert _selected(tmp_path, "b/tests/helpers.py") == ["b/tests/test_b.py"]
 
 
+def test_select_helpers_in_namespace_subfolder(tmp_path: Path) -> None:
+    _tree(
+        tmp_path,
+        {
+            "tests/helpers/db.py": "from sample_app import items\n",
+            "tests/test_a.py": "from helpers.db import items\n",
+        },
+    )
+    assert _selected(tmp_path, f"{SRC}/items.py") == ["tests/test_a.py"]
+    assert _selected(tmp_path, "tests/helpers/db.py") == ["tests/test_a.py"]
+
+
+def test_select_importers_of_deleted_helper_package(tmp_path: Path) -> None:
+    _tree(tmp_path, {"tests/test_a.py": "import helpers\n"})
+    assert _selected(tmp_path, "tests/helpers/__init__.py") == ["tests/test_a.py"]
+
+
+def test_select_through_helpers_inside_the_package(tmp_path: Path) -> None:
+    folder = f"{SRC}/tests"
+    _testpaths(tmp_path, f'["{folder}"]')
+    _tree(
+        tmp_path,
+        {
+            f"{folder}/helpers.py": "from sample_app import items\n",
+            f"{folder}/test_a.py": "from sample_app.tests.helpers import items\n",
+        },
+    )
+    expected = [f"{folder}/test_a.py"]
+    assert _selected(tmp_path, f"{SRC}/items.py") == expected
+    assert _selected(tmp_path, f"{folder}/helpers.py") == expected
+
+
 def test_select_does_not_follow_conftest_or_sources(tmp_path: Path) -> None:
     _testpaths(tmp_path, '["."]')
     _tree(

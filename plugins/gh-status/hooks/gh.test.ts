@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fetchSnapshot, issueArgv, fillTemplate, isIssueBranch, mergeArgv, mergeStatus, parseGitStatus, parseIssues, parsePrs, rollup, workSignals } from './gh'
+import { fetchSnapshot, issueArgv, fillTemplate, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, parseGitStatus, parseIssues, parsePrs, rollup, workSignals } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -72,6 +72,11 @@ test('merge status: ready, waiting and blocked', () => {
   expect(status({ mergeStateStatus: 'BLOCKED' }).reasons).toEqual(['branch protection'])
 })
 
+test('merge labels come first, the rest keep their order', () => {
+  expect(mergeFirst(['bug', 'merge:auto', 'ui'])).toEqual(['merge:auto', 'bug', 'ui'])
+  expect(mergeFirst([])).toEqual([])
+})
+
 test('issue branch names', () => {
   for (const name of ['42-fix', 'feature/42_fix', 'origin/issue-42', 'gh-42', 'fix-issue42']) expect(isIssueBranch(name, 42)).toBe(true)
   for (const name of ['main', '420-fix', 'issue-421', 'v1.42', 'release-42']) expect(isIssueBranch(name, 42)).toBe(false)
@@ -86,7 +91,7 @@ test('work signals come from PRs, branches, assignees and the Work button', () =
     ]),
   )
   const snap = { prs: parsePrs(JSON.stringify([{ number: 9, closingIssuesReferences: [{ number: 1, url: 'u/1' }] }])), branches: ['main', '2-thing'] }
-  expect(workSignals(linked!, snap)).toEqual(['PR #9', '@sam'])
+  expect(workSignals(linked!, snap)).toEqual(['@sam', 'PR #9'])
   expect(workSignals(branched!, snap)).toEqual(['branch 2-thing'])
   expect(workSignals(idle!, snap)).toEqual([])
   expect(workSignals(idle!, snap, [3])).toEqual(['started here'])

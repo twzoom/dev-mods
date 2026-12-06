@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { EMPTY, ago, fetchSnapshot, fillTemplate, mergeArgv, mergeStatus, workSignals } from './gh'
+import { EMPTY, ago, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, workSignals } from './gh'
 
 const PANE = 'gh-status'
 const FAST_MS = 15_000
@@ -213,19 +213,41 @@ export const register: Register = (on, options) => {
     // Issues in work have their own section; search results show every match.
     const listed = search ? snap.issues : snap.issues.filter(i => workSignals(i, snap, mine).length === 0)
 
-    // `section` keeps button keys unique when a search result is also listed under In work.
-    const issueRow = (section: string, i: Snapshot['issues'][number], signals: string[]) => (
-      <Box key={`${section}-${i.number}`} flexDirection="column">
-        <Text wrap="truncate-end">#{i.number} {i.title}</Text>
-        {signals.length > 0 && <Text color="cyan" wrap="truncate-end">  ▶ {signals.join(' · ')}</Text>}
-        <Box>
-          <Text dimColor wrap="truncate-end">  {[i.milestone && `⚑ ${i.milestone}`, ...i.labels].filter(Boolean).join(' · ')} </Text>
-          <Button key={`${section}-go-${i.number}`} plain label="Work" onPress={() => startWork($, snap, i)} />
-          <Text> </Text>
-          <Button key={`${section}-link-${i.number}`} plain dimColor label="Link" onPress={() => openWeb($, 'issue', i.number)} />
-        </Box>
-      </Box>
+    // A filled chip: the terminal's own button is only a pair of brackets.
+    const chip = (key: string, label: string, onPress: () => Promise<unknown>) => (
+      <Button key={key} plain label={label} onPress={onPress}>
+        <Text bold backgroundColor="claude" color="inverseText">{` ${label} `}</Text>
+      </Button>
     )
+    const link = (key: string, kind: 'issue' | 'pr', id: number) => (
+      <Button key={key} plain label="Link" onPress={() => openWeb($, kind, id)}>
+        <Text color="blue">Link</Text>
+      </Button>
+    )
+
+    // `section` keeps button keys unique when a search result is also listed under In work.
+    const issueRow = (section: string, i: Snapshot['issues'][number], signals: string[]) => {
+      const tags = [...mergeFirst(i.labels), i.milestone && `⚑ ${i.milestone}`].filter(Boolean).join(' · ')
+
+      return (
+        <Box key={`${section}-${i.number}`} flexDirection="column">
+          <Box gap={1}>
+            <Box flexShrink={0} gap={1}>
+              {chip(`${section}-go-${i.number}`, 'Work', () => startWork($, snap, i))}
+              {link(`${section}-link-${i.number}`, 'issue', i.number)}
+            </Box>
+            <Text wrap="truncate-end">#{i.number} {i.title}</Text>
+          </Box>
+          {(tags !== '' || signals.length > 0) && (
+            <Text wrap="truncate-end">
+              {'  '}
+              <Text dimColor>{tags}{tags && signals.length ? ' · ' : ''}</Text>
+              <Text color="cyan">{signals.join(' · ')}</Text>
+            </Text>
+          )}
+        </Box>
+      )
+    }
 
     return (
       <Box flexDirection="column">
@@ -257,25 +279,34 @@ export const register: Register = (on, options) => {
         {!closed.includes('prs') &&
           snap.prs.map(pr => {
             const merging = mergeStatus(pr)
-            const extra = [pr.behind && !merging.reasons.includes('behind base branch') && 'behind', ...pr.labels].filter(Boolean)
+            const labels = mergeFirst(pr.labels)
 
             return (
               <Box key={`pr-${pr.number}`} flexDirection="column">
-                <Text wrap="truncate-end">
-                  <Text color={COLOR[pr.checks]}>{MARK[pr.checks]}</Text> #{pr.number} {pr.isDraft ? '[draft] ' : ''}
-                  {pr.title}
-                  {pr.branch === snap.branch ? ' ◀' : ''}
-                </Text>
-                <Text color={MERGE[merging.state].color} wrap="truncate-end">
-                  {'  '}{MERGE[merging.state].text}
-                  {merging.reasons.length ? `: ${merging.reasons.join(', ')}` : ''}
-                </Text>
-                <Box>
-                  <Text dimColor wrap="truncate-end">  {extra.join(' · ')} </Text>
-                  {merging.state !== 'blocked' && <Button key={`merge-${pr.number}`} plain label="Merge" onPress={() => merge($, pr)} />}
-                  {merging.state !== 'blocked' && <Text> </Text>}
-                  <Button key={`pro-${pr.number}`} plain dimColor label="Link" onPress={() => openWeb($, 'pr', pr.number)} />
+                <Box gap={1}>
+                  <Box flexShrink={0} gap={1}>
+                    {merging.state !== 'blocked' && chip(`merge-${pr.number}`, 'Merge', () => merge($, pr))}
+                    {link(`pro-${pr.number}`, 'pr', pr.number)}
+                    <Text color={COLOR[pr.checks]}>{MARK[pr.checks]}</Text>
+                  </Box>
+                  <Text wrap="truncate-end">
+                    #{pr.number} {pr.isDraft ? '[draft] ' : ''}
+                    {pr.title}
+                  </Text>
+                  {pr.branch === snap.branch && (
+                    <Box flexShrink={0}>
+                      <Text>◀</Text>
+                    </Box>
+                  )}
                 </Box>
+                <Text wrap="truncate-end">
+                  {'  '}
+                  <Text color={MERGE[merging.state].color}>
+                    {MERGE[merging.state].text}
+                    {merging.reasons.length ? `: ${merging.reasons.join(', ')}` : ''}
+                  </Text>
+                  <Text dimColor>{labels.map(l => ` · ${l}`).join('')}</Text>
+                </Text>
               </Box>
             )
           })}

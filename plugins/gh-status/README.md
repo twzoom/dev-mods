@@ -18,8 +18,16 @@ Open it with `/gh-status`; it also opens at session start.
 - **Work** on an issue submits a prompt to the current session (template below).
 - **Merge** on a PR asks for confirmation, then runs `gh pr merge --squash --delete-branch`.
   Blocked PRs have no Merge button; waiting ones show a warning in the confirmation.
-- **Link** opens the issue, PR or CI run in the browser. Section headers collapse.
+- **Link** (blue, on issue and PR rows) opens the item in the browser; a CI run opens from its status mark.
+  Section headers collapse.
 - **Search** box under Issues: type a query and press Enter to search all open issues with GitHub's search syntax (`milestone:v1 label:bug`); Clear returns to the latest 30.
+
+## Rows
+
+Issues and pull requests take two lines. The first has the **Work** or **Merge** button (blocked PRs have none),
+**Link** (on PRs followed by the checks mark), then the number and title; `◀` marks the PR of the current branch. The second has the merge status (PRs),
+the `merge:*` label and the other labels, then for issues the milestone, assignees, PR or branch and "started here".
+An issue with none of these takes one line.
 
 ## Merge status
 

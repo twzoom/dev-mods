@@ -151,19 +151,25 @@ export function isIssueBranch(branch: string, number: number): boolean {
   return new RegExp(`((^|/)${number}([-_]|$)|(^|[-_/])(issue|gh)[-_/]?${number}(?!\\d))`, 'i').test(branch)
 }
 
+/** The `merge:*` labels ahead of the others, each group in its own order. */
+export function mergeFirst(labels: string[]): string[] {
+  const isMerge = (label: string) => label.startsWith('merge:')
+  return [...labels.filter(isMerge), ...labels.filter(l => !isMerge(l))]
+}
+
 /** Why an issue counts as being in work; empty when nothing says it is. */
 export function workSignals(issue: Issue, snap: Pick<Snapshot, 'prs' | 'branches'>, started: number[] = []): string[] {
   const mention = new RegExp(`#${issue.number}\\b`)
   const prs = snap.prs.filter(
     p => p.closes.includes(issue.url) || mention.test(`${p.title} ${p.branch}`) || isIssueBranch(p.branch, issue.number),
   )
-  const out = prs.map(p => `PR #${p.number}`)
+  const out = issue.assignees.map(a => `@${a}`)
+  out.push(...prs.map(p => `PR #${p.number}`))
   if (prs.length === 0) {
     // `git branch -a` lists a pushed branch twice: as itself and under its remote.
     const branch = snap.branches.find(b => isIssueBranch(b, issue.number))
     if (branch) out.push(`branch ${branch}`)
   }
-  out.push(...issue.assignees.map(a => `@${a}`))
   if (started.includes(issue.number)) out.push('started here')
   return out
 }

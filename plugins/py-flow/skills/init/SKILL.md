@@ -14,7 +14,7 @@ the Bash tool's `PATH`.
 2. **Own tooling?** A repository that already has its own linter, type checker, test runner, hooks or CI that differ
    from the templates (another build tool, black, mypy, pre-commit, another CI system): don't add the competing files.
    List the differences with what you propose for each, and ask the owner (AskUserQuestion, "keep theirs" first). The
-   workflow needs a uv project with ruff, pyrefly, typos, pytest and pytest-xdist; say plainly what would not work
+   workflow needs a uv project with ruff, pyrefly, unref, typos, pytest and pytest-xdist; say plainly what would not work
    without them.
 3. **Copy what is missing** (Read the source, then Write the target):
 

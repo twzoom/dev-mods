@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -79,6 +80,19 @@ def test_hooks_run_existing_scripts() -> None:
     assert len(commands) == 3
     assert all(match and (PLUGIN / match.group(1)).is_file() for match in scripts)
     assert all('--python ">=3.14"' in command for command in commands)
+
+
+def test_template_hooks_run_unref() -> None:
+    text = (PLUGIN / "templates" / "prek.toml").read_text(encoding="utf-8")
+    hooks = {
+        hook["id"]: hook
+        for repo in tomllib.loads(text)["repos"]
+        for hook in repo["hooks"]
+    }
+
+    assert hooks["unref"]["entry"] == "uv run unref"
+    assert hooks["unref"]["types"] == ["python"]
+    assert hooks["unref"]["pass_filenames"] is False
 
 
 def test_marketplace_lists_the_plugins() -> None:

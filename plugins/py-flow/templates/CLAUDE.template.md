@@ -11,7 +11,7 @@ One GitHub issue, worktree, PR and session per issue (`/clear` in between): `/py
 ## Rules
 
 - **Checks:** while coding run `py-check`; once per issue, before the push, the full suite (`pr-flow ship` / `test` or
-  `py-check --full`). A hook ruff-fixes and formats each edit; prek (commit) runs ruff, pyrefly and typos. Never
+  `py-check --full`). A hook ruff-fixes and formats each edit; prek (commit) runs ruff, pyrefly, unref and typos. Never
   `--no-verify`. New behavior gets tests, bug fixes regression tests.
 - **uv only:** never pip or bare python, pytest, ruff, pyrefly or prek; a hook blocks any shell segment starting with
   one, even in quotes. Write a commit message to a file and use `git commit -F <file>`.

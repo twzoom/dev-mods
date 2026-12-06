@@ -1,5 +1,6 @@
-"""Check a worktree: unused-name ruff rules, pyrefly, typos and the changed files' tests.
+"""Check a worktree: unused-name ruff rules, pyrefly, unref, typos and the changed files' tests.
 
+unref (dead code) always checks the whole project.
 `--full` runs all of ruff (fix, then format) on the whole project instead.
 
     py-check [-C DIR] [--base REF] [--no-fix] [--full]
@@ -62,6 +63,8 @@ ANSI = re.compile(r"\x1b(?:\[[0-9;]*m|\]8;;[^\x1b\x07]*(?:\x1b\\|\x07))")
 # typos skips hidden folders such as `.claude/` unless told otherwise.
 WHOLE_PROJECT_TYPOS = ["--hidden", "--exclude", ".git"]
 FAILURE_SECTION = re.compile(r"^=+ (?:ERRORS|FAILURES) =+$")
+# One line of unref's concise output: `path:line:column: code 'name'`.
+FINDING_LINE = re.compile(r"^.+:\d+:\d+: [a-z-]+")
 SUMMARY_LINE = re.compile(r" in \d+(?:\.\d+)?s\b")
 COUNTS = re.compile(r"\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed)\b")
 
@@ -500,6 +503,16 @@ def pyrefly_step(root: Path, *, run: Run) -> Step:
     return Step("pyrefly", ok=False, summary=summary, output=result.output)
 
 
+def unref_step(root: Path, *, run: Run) -> Step:
+    """Find dead code. It takes no paths: any file may hold a definition's only use."""
+    result = run(root, ["uv", "run", "unref"], {})
+    if result.code == 0:
+        return Step("unref", ok=True, summary="ok")
+    count = sum(bool(FINDING_LINE.match(line)) for line in result.output.splitlines())
+    summary = _plural(count, "finding") if count else "failed"
+    return Step("unref", ok=False, summary=summary, output=result.output)
+
+
 def typos_step(root: Path, targets: list[str], *, run: Run) -> Step:
     """Spell check `targets`."""
     result = run(root, ["uv", "run", "typos", "--force-exclude", *targets], {})
@@ -562,6 +575,7 @@ def full_steps(
     python = [x for x in _listed(listing) if x.endswith(".py") and (root / x).is_file()]
     yield ruff_step(root, python, ["."], fix=fix, run=run)
     yield pyrefly_step(root, run=run)
+    yield unref_step(root, run=run)
     yield typos_step(root, WHOLE_PROJECT_TYPOS, run=run)
     yield pytest_step(root, [], parallel=True, env=settings.env, run=run)
 
@@ -580,6 +594,7 @@ def changed_steps(
     else:
         yield Step("ruff", ok=True, summary="no Python files")
     yield pyrefly_step(root, run=run)
+    yield unref_step(root, run=run)
     if present:
         yield typos_step(root, present, run=run)
     else:

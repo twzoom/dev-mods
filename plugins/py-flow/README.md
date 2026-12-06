@@ -1,8 +1,8 @@
 # py-flow
 
 An issue-to-PR workflow for Python projects built with uv: one GitHub issue, worktree, pull request and Claude Code
-session at a time, with reviewer subagents for the plan and the code. The tools are uv, ruff, pyrefly, prek, typos and
-pytest (with pytest-xdist).
+session at a time, with reviewer subagents for the plan and the code. The tools are uv, ruff, pyrefly, unref (dead code),
+prek, typos and pytest (with pytest-xdist).
 
 ## Install
 
@@ -38,6 +38,10 @@ Run `/py-flow:init` in the repository. It copies only what is missing (`.claude/
 files are those under `tests/` and under pytest's `testpaths` of `pyproject.toml`. A change selects the test files
 that import it, also through helper modules in those folders; imports in `conftest.py` are not followed (map such a
 module in `[check] tests`).
+
+A project set up with a py-flow version before 0.5.0 needs unref: run `uv add --dev unref` and add the `unref` hook
+of the template `prek.toml`. Until the dependency is there, `py-check` fails. In a library, unref reports public names
+nothing in the project uses: list them in the module's `__all__` or in `[tool.unref] used-names`.
 
 ## Permissions
 

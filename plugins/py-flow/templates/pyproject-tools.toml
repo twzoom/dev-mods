@@ -1,5 +1,5 @@
 # Tool sections for `pyproject.toml`. Merge them section by section; never replace existing ones.
-# Dev dependencies: uv add --dev prek pyrefly pytest pytest-xdist ruff typos
+# Dev dependencies: uv add --dev prek pyrefly pytest pytest-xdist ruff typos unref
 
 [tool.ruff]
 line-length = 88

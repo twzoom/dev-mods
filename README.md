@@ -82,7 +82,7 @@ and `merge:manual` labels and adds the local workflow folders to `.gitignore`.
 | `.claude/workflow.toml` | Script settings; see [Project settings](#project-settings) |
 | `.claude/workflow.md` | Your project's rules; see [Project rules](#project-rules) |
 | `CLAUDE.md` | Describe the project and fill any `<...>` placeholder left |
-| `pyproject.toml` | Gets the ruff, pyrefly and pytest sections, and the dev dependencies `prek pyrefly pytest pytest-xdist ruff typos` |
+| `pyproject.toml` | Gets the ruff, pyrefly and pytest sections, and the dev dependencies `prek pyrefly pytest pytest-xdist ruff typos unref` |
 | `prek.toml`, `_typos.toml` | Git hooks and spell checker settings |
 | `.github/workflows/ci.yml` | Runs the hooks and the full test suite on each pull request |
 

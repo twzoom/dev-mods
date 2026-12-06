@@ -27,6 +27,14 @@ types = ["python"]
 pass_filenames = false
 
 [[repos.hooks]]
+id = "unref"
+name = "unref"
+entry = "uv run unref"
+language = "system"
+types = ["python"]
+pass_filenames = false
+
+[[repos.hooks]]
 id = "typos"
 name = "typos"
 entry = "uv run typos --force-exclude"

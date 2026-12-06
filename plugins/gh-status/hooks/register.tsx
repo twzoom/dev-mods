@@ -216,7 +216,7 @@ export const register: Register = (on, options) => {
     // A filled chip: the terminal's own button is only a pair of brackets.
     const chip = (key: string, label: string, onPress: () => Promise<unknown>) => (
       <Button key={key} plain label={label} onPress={onPress}>
-        <Text backgroundColor="claude" color="inverseText">{` ${label} `}</Text>
+        <Text bold backgroundColor="claude" color="inverseText">{` ${label} `}</Text>
       </Button>
     )
     const link = (key: string, kind: 'issue' | 'pr', id: number) => (

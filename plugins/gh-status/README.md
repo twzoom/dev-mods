@@ -25,7 +25,7 @@ Open it with `/gh-status`; it also opens at session start.
 ## Rows
 
 Issues and pull requests take two lines. The first has the **Work** or **Merge** button (blocked PRs have none),
-**Link**, then the number and title; `◀` marks the PR of the current branch. The second has the merge status (PRs),
+**Link** (on PRs followed by the checks mark), then the number and title; `◀` marks the PR of the current branch. The second has the merge status (PRs),
 the `merge:*` label and the other labels, then for issues the milestone, assignees, PR or branch and "started here".
 An issue with none of these takes one line.
 

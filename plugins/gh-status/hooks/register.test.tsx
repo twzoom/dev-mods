@@ -51,11 +51,13 @@ const PANE = {
 const GH: Record<string, unknown> = {
   repo: { nameWithOwner: 'a/b' },
   pr: [
-    { number: 12, title: 'Add dark mode', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', labels: [{ name: 'merge:auto' }] },
+    { number: 12, title: 'Add dark mode', headRefName: 'x', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', labels: [{ name: 'merge:auto' }] },
     { number: 13, title: 'Fix login crash', mergeable: 'CONFLICTING', labels: [{ name: 'bug' }, { name: 'merge:manual' }] },
   ],
   issue: [
     { number: 15, title: 'Crash', url: 'u/15', labels: [{ name: 'bug' }, { name: 'merge:manual' }], milestone: { title: 'v1' } },
+    { number: 16, title: 'Bare', url: 'u/16' },
+    { number: 17, title: 'Taken', url: 'u/17', assignees: [{ login: 'sam' }] },
   ],
 }
 
@@ -68,7 +70,9 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
     ran.push(e.argv.join(' '))
     const rows = e.argv[0] === 'gh' ? GH[e.argv[1]!] : undefined
 
-    return { value: { exitCode: 0, stdout: rows ? JSON.stringify(rows) : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const stdout = e.argv[1] === 'status' ? '## x' : rows ? JSON.stringify(rows) : ''
+
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
 
   await $.command.run({ command: 'gh-status', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } })
@@ -80,6 +84,18 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
   expect(await ui.find({ key: 'merge-13' })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /conflicts · merge:manual · bug/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /merge:manual · bug · ⚑ v1/ })).toBeDefined()
+
+  for (const key of ['merge-12', 'issues-go-15']) {
+    expect(JSON.stringify(await ui.find({ key }))).toMatch(/"bold":true,"backgroundColor":"claude","color":"inverseText"/)
+  }
+  for (const key of ['pro-12', 'issues-link-15']) {
+    expect(JSON.stringify(await ui.find({ key }))).toMatch(/"color":"blue"/)
+  }
+  expect((await ui.find({ key: 'pr-12' }))?.text).toContain('◀')
+  expect((await ui.find({ key: 'pr-13' }))?.text).not.toContain('◀')
+  // Nothing for a second line: the row holds its first line alone.
+  expect((await ui.find({ key: 'issues-16' }))?.children).toHaveLength(1)
+  expect((await ui.find({ key: 'work-17' }))?.text).toContain('@sam')
 
   await ui.press({ key: 'issues-link-15' })
   expect(ran).toContain('gh issue view 15 --web')

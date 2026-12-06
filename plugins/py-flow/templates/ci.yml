@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-extras --locked
 
-      - name: Hooks (ruff, pyrefly, typos)
+      - name: Hooks (ruff, pyrefly, unref, typos)
         run: uv run prek run --all-files
 
       - name: Full test suite

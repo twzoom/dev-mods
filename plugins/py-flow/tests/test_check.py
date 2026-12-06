@@ -583,6 +583,7 @@ def test_check_all_ok_prints_summary_only(
     assert capsys.readouterr().out.splitlines() == [
         "ruff: ok",
         "pyrefly: ok",
+        "unref: ok",
         "typos: ok",
         "tests: 4 passed (1 file)",
         "check: ok",
@@ -645,6 +646,7 @@ def test_check_runs_all_steps_after_a_failure(
     assert [command[2] for command in tools.commands] == [
         "ruff",
         "pyrefly",
+        "unref",
         "typos",
         "pytest",
     ]
@@ -653,6 +655,35 @@ def test_check_runs_all_steps_after_a_failure(
     assert "pyrefly: failed\nboom" in out
     assert "typos: 1 error\nerror: a misspelled word" in out
     assert out.endswith("check: failed (ruff, pyrefly, typos)\n")
+
+
+def test_unref_findings_fail(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = "src\\a.py:3:5: unused-function 'f'\nsrc/b.py:9:1: unused-class 'B'\n"
+    tools = Tools(unref=(1, report))
+    assert check.main([], git=_changed_module(tmp_path), run=tools) == 1
+    out = capsys.readouterr().out
+    assert "unref: 2 findings\nsrc\\a.py:3:5: unused-function 'f'" in out
+    assert out.endswith("check: failed (unref)\n")
+
+
+def test_unref_failure_without_findings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    report = "error: Failed to spawn: `unref`\n  Caused by: program not found\n"
+    tools = Tools(unref=(2, report))
+    assert check.main([], git=_changed_module(tmp_path), run=tools) == 1
+    assert "unref: failed\nerror: Failed to spawn" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("change", ["deleted module", "pyproject.toml"])
+def test_unref_runs_without_changed_python(tmp_path: Path, change: str) -> None:
+    deleted = change == "deleted module"
+    path = f"{SRC}/gone.py" if deleted else change
+    tools = Tools()
+    check.main([], git=_git(tmp_path, {"unstaged": [path]}), run=tools)
+    assert tools.command("unref") == ["uv", "run", "unref"]
 
 
 @pytest.mark.parametrize("flags", [[], ["--no-fix"]])
@@ -676,6 +707,7 @@ def test_check_full_runs_full_suite_with_sample_data(
         ["ruff", "check", "--fix", "."],
         ["ruff", "format", "."],
         ["pyrefly", "check"],
+        ["unref"],
         ["typos", "--force-exclude", "--hidden", "--exclude", ".git"],
         ["pytest", "-m", "slow or not slow", "-q", "--tb=short", "-n", "auto"],
     ]

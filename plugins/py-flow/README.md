@@ -35,7 +35,9 @@ Run `/py-flow:init` in the repository. It copies only what is missing (`.claude/
 - `.claude/workflow.md`: the project's own rules, which the skills and the reviewer read first.
 
 `py-check` and the test selection expect `[project].name` in `pyproject.toml` and the package under `src/`. Test
-files are those under `tests/` and under pytest's `testpaths` of `pyproject.toml`.
+files are those under `tests/` and under pytest's `testpaths` of `pyproject.toml`. A change selects the test files
+that import it, also through helper modules in those folders; imports in `conftest.py` are not followed (map such a
+module in `[check] tests`).
 
 ## Permissions
 

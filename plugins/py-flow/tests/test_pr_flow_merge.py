@@ -466,7 +466,7 @@ def test_cleanup_stops_and_probes_before_removing_an_intact_worktree(
     assert programs == [(("webserver", "run"),)]  # the configured app
 
 
-def test_cleanup_looks_for_the_leftovers_of_both_apps(
+def test_app_words_covers_both_apps(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:
     (root / ".claude" / "workflow.toml").write_text(

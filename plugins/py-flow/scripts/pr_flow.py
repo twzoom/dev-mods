@@ -805,9 +805,13 @@ def cmd_stop(root: Path, number: int) -> str:
 def cmd_check(root: Path, number: int, steps: str, out: str) -> str:
     """Start the app, take the screenshots of the step file and always stop the app."""
     wt = worktree(root, number)
-    script = visible_config(root, "check").screenshots
+    visible = visible_config(root, "check")
+    script = visible.screenshots
     if not script:
         fail("config", f"check needs [visible] screenshots in {CONFIG_TEXT}")
+    app = visible.app
+    if not app:
+        fail("config", f"check needs [visible] app in {CONFIG_TEXT}")
     require_clean(wt)
     head = head_sha(wt)
     out_dir = Path(out).resolve()
@@ -818,9 +822,6 @@ def cmd_check(root: Path, number: int, steps: str, out: str) -> str:
         *(script, "run", "--issue", str(number)),
         *("--steps", str(Path(steps).resolve()), "--out", str(out_dir)),
     ]
-    app = visible_config(root, "check").app
-    if not app:
-        fail("config", f"check needs [visible] app in {CONFIG_TEXT}")
     try:
         try:
             start_app(root, number, app)

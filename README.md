@@ -155,7 +155,8 @@ checkout's file, never a branch's.
 | `[test] env` | nothing | Environment variables of the full test suite |
 | `[check] tests` | nothing | Extra tests to run for a changed path: `{ "<path>" = ["tests/..."] }` |
 | `[visible] paths` | no UI check | Changes under these paths need a UI check before merging |
-| `[visible] app` | no review app | Command starting your app for review; placeholders `{worktree}`, `{port}` |
+| `[visible] app` | no review app | Command starting your app for review and for `pr-flow check`; placeholders `{worktree}`, `{port}` |
+| `[visible] review_app` | `app` | Command starting the app `review` and the review link of a `merge:manual` PR use, such as with other arguments; `check` keeps `app` |
 | `[visible] screenshots` | none | Screenshot script used by `pr-flow check` |
 
 The comments in the file describe each key in full.

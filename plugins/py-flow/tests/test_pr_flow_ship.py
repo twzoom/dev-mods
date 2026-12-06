@@ -173,6 +173,28 @@ def test_ship_manual_opens_and_starts_review_app(
     assert not fake.ran("gh pr merge")
 
 
+@pytest.mark.parametrize(
+    "config",
+    [
+        '[visible]\nreview_app = ["serve"]\n',
+        '[visible]\napp = ["a"]\nreview_app = ["serve"]\n',
+    ],
+)
+def test_ship_manual_starts_the_review_app_when_review_app_is_set(
+    root: Path,
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, list[str]]],
+    monkeypatch: pytest.MonkeyPatch,
+    config: str,
+) -> None:
+    (root / ".claude" / "workflow.toml").write_text(config, encoding="utf-8")
+    monkeypatch.setattr(pr_flow, "cmd_review", lambda *_a: REVIEW)
+    fake.on("gh issue view", out="FEATURE: A thing\nmerge:manual\n")
+    code, lines = run_cmd(*SHIP)
+    assert code == 0
+    assert lines[-1] == f"{PR_URL} {REVIEW}"
+
+
 def test_ship_auto_stops_after_open_without_ui_check(
     fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
 ) -> None:

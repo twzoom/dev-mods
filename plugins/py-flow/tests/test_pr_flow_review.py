@@ -236,7 +236,10 @@ def test_cleanup_explains_a_locked_worktree(
     ("config", "error"),
     [
         ("", "the review app needs a [visible] section in .claude/workflow.toml"),
-        ("[visible]\n", "the review app needs [visible] app in .claude/workflow.toml"),
+        (
+            "[visible]\n",
+            "the review app needs [visible] review_app or app in .claude/workflow.toml",
+        ),
     ],
 )
 def test_review_without_app_fails(
@@ -265,6 +268,28 @@ def test_review_runs_the_configured_app_with_placeholders(
     assert started == [
         ["uv", "run", "--directory", str(wt), "serve", f"{wt}/app", f"--port={PORT}"]
     ]
+
+
+def test_review_prefers_review_app_and_falls_back_to_app(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    started: list[list[str]],
+    run_cmd: Callable[..., tuple[int, str]],
+) -> None:
+    monkeypatch.setattr(pr_flow, "kill_tree", lambda _pid: None)
+    config = root / ".claude" / "workflow.toml"
+    wt = root / ".claude" / "worktrees" / "7"
+    config.write_text(
+        '[visible]\napp = ["serve", "--test"]\nreview_app = ["serve", "--copy"]\n',
+        encoding="utf-8",
+    )
+    assert run_cmd("review", "7")[0] == 0
+    config.write_text('[visible]\napp = ["serve", "--test"]\n', encoding="utf-8")
+    assert run_cmd("review", "7")[0] == 0
+    config.write_text('[visible]\nreview_app = ["serve", "--copy"]\n', encoding="utf-8")
+    assert run_cmd("review", "7")[0] == 0
+    base = ["uv", "run", "--directory", str(wt), "serve"]
+    assert started == [[*base, "--copy"], [*base, "--test"], [*base, "--copy"]]
 
 
 # A parent with one child, as `uv run` with the app; both write nothing but the child's pid.

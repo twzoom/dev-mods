@@ -745,11 +745,19 @@ def port_open(port: int) -> bool:
 
 
 def cmd_review(root: Path, number: int) -> str:
-    """Start the worktree's review app (`[visible] app`) and return its link."""
-    wt = worktree(root, number)
-    app = visible_config(root, "the review app").app
+    """Start the worktree's review app (`[visible] review_app`, else `app`) and return its link."""
+    app = visible_config(root, "the review app").review_command
     if not app:
-        fail("config", f"the review app needs [visible] app in {CONFIG_TEXT}")
+        fail(
+            "config",
+            f"the review app needs [visible] review_app or app in {CONFIG_TEXT}",
+        )
+    return start_app(root, number, app)
+
+
+def start_app(root: Path, number: int, app: tuple[str, ...]) -> str:
+    """Start `app` for the issue's worktree and return its link."""
+    wt = worktree(root, number)
     stop_app(root, number)
     port = free_port()
     record = app_file(root, number)
@@ -797,9 +805,13 @@ def cmd_stop(root: Path, number: int) -> str:
 def cmd_check(root: Path, number: int, steps: str, out: str) -> str:
     """Start the app, take the screenshots of the step file and always stop the app."""
     wt = worktree(root, number)
-    script = visible_config(root, "check").screenshots
+    visible = visible_config(root, "check")
+    script = visible.screenshots
     if not script:
         fail("config", f"check needs [visible] screenshots in {CONFIG_TEXT}")
+    app = visible.app
+    if not app:
+        fail("config", f"check needs [visible] app in {CONFIG_TEXT}")
     require_clean(wt)
     head = head_sha(wt)
     out_dir = Path(out).resolve()
@@ -812,7 +824,7 @@ def cmd_check(root: Path, number: int, steps: str, out: str) -> str:
     ]
     try:
         try:
-            cmd_review(root, number)
+            start_app(root, number, app)
             run("screenshots", command)
         finally:
             stop_app(root, number)
@@ -887,7 +899,7 @@ def cmd_ship(root: Path, number: int, body: str, *, visible: bool = False) -> st
     wait_for_pr_head(root, find_branch(root, number), head)
     if label == "merge:manual":
         settings = load_config(root).visible
-        if settings is None or not settings.app:
+        if settings is None or not settings.review_command:
             return f"{url} #{number}: no review app configured"
         return f"{url} {cmd_review(root, number)}"
     try:
@@ -901,14 +913,17 @@ def cmd_ship(root: Path, number: int, body: str, *, visible: bool = False) -> st
     return f"{url} {merged}"
 
 
-def app_words(root: Path) -> tuple[str, ...]:
-    """Return the review app's words before its first placeholder, as `<server> run`.
+def app_words(root: Path) -> tuple[tuple[str, ...], ...]:
+    """Return the words of `app` and `review_app` before their first placeholder, as `<server> run`.
 
-    Its leftover processes block a removal; they are found by these words.
+    Their leftover processes block a removal; they are found by these words.
     """
     settings = load_config(root).visible
-    app = () if settings is None else settings.app
-    return tuple(takewhile(lambda word: "{" not in word, app))
+    commands = () if settings is None else (settings.app, settings.review_app)
+    words = (
+        tuple(takewhile(lambda word: "{" not in word, command)) for command in commands
+    )
+    return tuple(entry for entry in words if entry)
 
 
 def remove_worktree(root: Path, wt: Path, branch: str) -> None:

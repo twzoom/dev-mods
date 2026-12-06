@@ -241,11 +241,11 @@ def _runs_app(tokens: list[str], folder: str, app: Sequence[str]) -> bool:
     return False
 
 
-def _runs_from(process: Process, folder: str, app: Sequence[str]) -> bool:
+def _runs_from(process: Process, folder: str, apps: Sequence[Sequence[str]]) -> bool:
     """Return whether the process runs from `folder`.
 
     It does when its executable is inside, when it is uv working on the folder, or when it
-    runs the review app (`app`: its leading words) on a path inside, as `<server> run <path>`.
+    runs one of the apps (`apps`: their leading words) on a path inside, as `<server> run <path>`.
     """
     tokens = [token.replace('"', "") for token in TOKEN.findall(process.command)]
     prefix = folder + "/"
@@ -262,7 +262,7 @@ def _runs_from(process: Process, folder: str, app: Sequence[str]) -> bool:
             option, equals, value = token.partition("=")
             if option in options and _norm(value if equals else following) == folder:
                 return True
-    return _runs_app(tokens, folder, app)
+    return any(_runs_app(tokens, folder, app) for app in apps)
 
 
 def _own_pids(processes: list[Process]) -> set[int]:
@@ -281,16 +281,16 @@ def _own_pids(processes: list[Process]) -> set[int]:
 
 
 def worktree_processes(
-    processes: list[Process], wt: Path, app: Sequence[str] = ()
+    processes: list[Process], wt: Path, apps: Sequence[Sequence[str]] = ()
 ) -> list[Process]:
     """Return the processes run from `wt` and their descendants, never this one's line.
 
-    `app` holds the review app's leading words (`_runs_from`).
+    `apps` holds the leading words of each app (`_runs_from`).
     """
     folder = _norm(str(wt))
     own = _own_pids(processes)
     others = [process for process in processes if process.pid not in own]
-    found = {p.pid: p for p in others if _runs_from(p, folder, app)}
+    found = {p.pid: p for p in others if _runs_from(p, folder, apps)}
     queue = list(found.values())
     while queue:
         parent = queue.pop()
@@ -338,14 +338,14 @@ def _kill(pid: int) -> None:
     )
 
 
-def stop_processes(wt: Path, app: Sequence[str] = ()) -> None:
+def stop_processes(wt: Path, apps: Sequence[Sequence[str]] = ()) -> None:
     """Stop the processes run from `wt` (see `worktree_processes`) and wait until they are gone."""
     # Keyed by pid and creation time: a descendant stays tracked after its parent
     # is gone, and a reused pid is never killed.
     tracked: set[tuple[int, int]] = set()
     for attempt in range(STOP_ATTEMPTS + 1):
         processes = list_processes()
-        found = worktree_processes(processes, wt, app)
+        found = worktree_processes(processes, wt, apps)
         tracked |= {(p.pid, p.created) for p in found}
         alive = [p for p in processes if (p.pid, p.created) in tracked]
         if not alive:

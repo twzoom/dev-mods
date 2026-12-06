@@ -93,6 +93,31 @@ def test_check_runs_screenshots_and_stops_app(
     assert not app_record(root).exists()
 
 
+def test_check_starts_app_not_review_app(
+    root: Path,
+    fake: Fake,
+    killed: list[int],
+    run_cmd: Callable[..., tuple[int, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commands: list[list[str]] = []
+
+    def popen(args: list[str], **_: object) -> FakeProcess:
+        commands.append(args)
+        return FakeProcess()
+
+    monkeypatch.setattr(pr_flow.subprocess, "Popen", popen)
+    (root / ".claude" / "workflow.toml").write_text(
+        '[visible]\napp = ["serve", "--test"]\nreview_app = ["serve", "--copy"]\n'
+        'screenshots = "scripts/screenshots.py"\n',
+        encoding="utf-8",
+    )
+    code, _message = run_cmd(*check_args(root))
+    assert code == 0
+    assert [command[-1] for command in commands] == ["--test"]
+    assert killed == [PID]
+
+
 def test_check_stops_app_when_screenshots_fail(
     root: Path,
     fake: Fake,
@@ -245,6 +270,10 @@ def test_ui_check_record_for_given_head(
         (
             '[visible]\napp = ["x"]\n',
             "check needs [visible] screenshots in .claude/workflow.toml",
+        ),
+        (
+            '[visible]\nreview_app = ["x"]\nscreenshots = "s.py"\n',
+            "check needs [visible] app in .claude/workflow.toml",
         ),
     ],
 )

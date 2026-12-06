@@ -34,6 +34,12 @@ class Visible:
     paths: tuple[str, ...] = ()
     app: tuple[str, ...] = ()
     screenshots: str = ""
+    review_app: tuple[str, ...] = ()
+
+    @property
+    def review_command(self) -> tuple[str, ...]:
+        """The app `review` starts: `review_app`, else `app`."""
+        return self.review_app or self.app
 
     def matches(self, path: str) -> bool:
         """Return whether a changed path lies under one of `paths`."""
@@ -59,7 +65,7 @@ SECTIONS = {
     "worktree": {"sync", "copy", "setup"},
     "test": {"env"},
     "check": {"tests"},
-    "visible": {"paths", "app", "screenshots"},
+    "visible": {"paths", "app", "review_app", "screenshots"},
 }
 
 
@@ -150,12 +156,18 @@ def _visible(section: dict[str, Any] | None) -> Visible | None:
         _relative(path, "visible.paths")
     app = section.get("app")
     command = () if app is None else _command(app, "visible.app", {"worktree", "port"})
+    review = section.get("review_app")
+    review_command = (
+        ()
+        if review is None
+        else _command(review, "visible.review_app", {"worktree", "port"})
+    )
     screenshots = section.get("screenshots", "")
     if not isinstance(screenshots, str):
         _fail("visible.screenshots", "must be a string")
     if screenshots:
         _relative(screenshots, "visible.screenshots")
-    return Visible(paths, command, screenshots)
+    return Visible(paths, command, screenshots, review_command)
 
 
 def _default_merge(value: object) -> str:

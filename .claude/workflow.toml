@@ -23,7 +23,10 @@
 #   app      the review app, run from the main checkout as `uv run --directory {worktree} <app>`;
 #            placeholders {worktree} and {port}. Its words before the first placeholder, followed by a path in
 #            the worktree, also find the app's leftover processes when a worktree is removed (Windows). Without it,
-#            `review` and `check` fail.
+#            `check` fails, and so does `review` without `review_app`.
+#   review_app  the app `review` and the review link of a `merge:manual` PR start, with the words and
+#            placeholders of `app` (e.g. other arguments, like a copy of the owner's data); `check` keeps
+#            using `app`. Without it they use `app`. Its leftover processes are found like `app`'s.
 #   screenshots  the screenshot script for `pr-flow check`, run as
 #            `uv run python <script> run --issue N --steps FILE --out DIR` in the worktree (in the main checkout
 #            when the branch does not have it yet); it finds the app's port in `.claude/apps/<N>.json` and saves

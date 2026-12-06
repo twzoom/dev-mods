@@ -463,7 +463,17 @@ def test_cleanup_stops_and_probes_before_removing_an_intact_worktree(
     assert run_cmd("cleanup", "7")[0] == 0
     remove = next(i for i, call in enumerate(fake.calls) if "worktree remove" in call)
     assert fake.calls.index("stop_processes") < fake.calls.index("probe_free") < remove
-    assert programs == [("webserver", "run")]  # the configured review app
+    assert programs == [(("webserver", "run"),)]  # the configured app
+
+
+def test_app_words_covers_both_apps(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    (root / ".claude" / "workflow.toml").write_text(
+        '[visible]\napp = ["a", "run", "{worktree}"]\nreview_app = ["b", "{port}"]\n',
+        encoding="utf-8",
+    )
+    assert pr_flow.app_words(root) == (("a", "run"), ("b",))
 
 
 def test_cleanup_prunes_when_the_folder_is_gone(

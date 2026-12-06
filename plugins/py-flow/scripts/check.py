@@ -6,7 +6,8 @@
 
 Works on the git checkout of DIR (default: the current directory). Prints one line per step and the
 failing tool's output for failed steps only; exits 1 when a step failed. The changed
-files select the tests by name, by import and by the `[check] tests` of `.claude/workflow.toml`. Test files are
+files select the tests by name, by import (also through the other modules of the test folders, but not through
+`conftest.py`) and by the `[check] tests` of `.claude/workflow.toml`. Test files are
 those below `tests/` and pytest's `testpaths`; the package is `src/<[project].name>`, both of `pyproject.toml`. A
 missing name or a wrong config fails with one line, exit 2.
 The script lives outside the project: it imports `workflow_config.py` from its own folder and runs the project's
@@ -46,6 +47,9 @@ NO_RECURSE = (
     "venv",
     "{arch}",
 )
+# Top folders whose modules are never test helpers, even when `testpaths` covers them:
+# imports between source modules are not followed.
+SOURCE_FOLDERS = frozenset({".claude", "scripts", "src"})
 # A selection of more test files than this runs in parallel: for a few files,
 # starting pytest-xdist's workers costs more than it saves.
 PARALLEL_ABOVE = 5
@@ -248,8 +252,8 @@ def _module_name(path: Path, settings: Settings) -> str | None:
     return ".".join(parts)
 
 
-def _imports(path: Path) -> set[str]:
-    """Collect the module names a file may import."""
+def _imports(root: Path, path: Path) -> set[str]:
+    """Collect the module names a file may import; relative ones are named from `root`."""
     try:
         tree = ast.parse(path.read_bytes())
     except SyntaxError:
@@ -258,10 +262,98 @@ def _imports(path: Path) -> set[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            names.add(node.module)
-            names.update(f"{node.module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            parts = [node.module] if node.module else []
+            if node.level:
+                package = path.relative_to(root).parent.parts
+                if node.level > len(package) + 1:
+                    continue  # points above the checkout
+                parts = [*package[: len(package) - node.level + 1], *parts]
+            module = ".".join(parts)
+            if module:
+                names.add(module)
+            prefix = f"{module}." if module else ""
+            names.update(f"{prefix}{alias.name}" for alias in node.names)
     return names
+
+
+def _is_helper(path: Path, settings: Settings) -> bool:
+    """Tell whether a path is a test folder's module whose imports its importers share."""
+    return (
+        path.suffix == ".py"
+        and path.name != "conftest.py"
+        and not path.name.startswith("test_")
+        and _in_test_folders(path, settings)
+        and (path.parts[0] not in SOURCE_FOLDERS or _in_nested_folder(path, settings))
+    )
+
+
+def _in_nested_folder(path: Path, settings: Settings) -> bool:
+    """Tell whether `testpaths` names a test folder inside a source folder around a path.
+
+    Inside `src/` that is a folder below the package folder.
+    """
+    top = path.parts[0]
+    depth = 2 if top == "src" else 1
+    nested = tuple(
+        folder
+        for folder in settings.test_folders
+        if (parts := PurePosixPath(folder).parts)[:1] == (top,) and len(parts) > depth
+    )
+    return _in_test_folders(path, settings._replace(test_folders=nested))
+
+
+def _helper_names(root: Path, path: Path) -> dict[str, Path]:
+    """Name a helper as it may be imported, each name with the folder its importers are in.
+
+    From the root, or as pytest's `prepend` import mode allows: from the first folder
+    above that is no package, or from any folder above that one (namespace packages).
+    Only the files below that folder are taken to see such a name.
+    """
+    parts = path.with_suffix("").parts
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    base = path.parent
+    while base.parts and (root / base / "__init__.py").is_file():
+        base = base.parent
+    # Every folder's name for the helper differs; the root's comes last.
+    return {
+        ".".join(parts[len(folder.parts) :]): folder
+        for folder in (base, *base.parents)
+        if len(parts) > len(folder.parts)
+    }
+
+
+def _targets(root: Path, path: Path, settings: Settings) -> dict[str, Path]:
+    """Name what importing a path may look like, each name with its importers' folder."""
+    targets = _helper_names(root, path) if _is_helper(path, settings) else {}
+    module = _module_name(path, settings)
+    if module is not None:
+        targets[module] = Path()  # after the helper names: importable from anywhere
+    return targets
+
+
+def _importers(
+    root: Path,
+    targets: dict[str, Path],
+    imports: dict[Path, set[str]],
+    helpers: set[Path],
+    settings: Settings,
+) -> set[Path]:
+    """Find the files that import one of `targets`, directly or through `helpers`."""
+    found: set[Path] = set()
+    pending = [targets]
+    while pending:
+        names = pending.pop()
+        for file, imported in imports.items():
+            if file not in found and any(
+                name in imported and file.is_relative_to(root / base)
+                for name, base in names.items()
+            ):
+                found.add(file)  # a file is followed once, so cycles end
+                if file in helpers:
+                    pending.append(_targets(root, file.relative_to(root), settings))
+    return found
 
 
 def _in_test_folders(path: Path, settings: Settings) -> bool:
@@ -274,7 +366,7 @@ def _in_test_folders(path: Path, settings: Settings) -> bool:
 
 
 def _walk_tests(top: Path) -> Iterable[Path]:
-    """Find the test files below a `testpaths` folder, leaving out what pytest skips."""
+    """Find the Python files below a `testpaths` folder, leaving out what pytest skips."""
     for folder, folders, files in top.walk():
         folders[:] = [
             name
@@ -282,7 +374,7 @@ def _walk_tests(top: Path) -> Iterable[Path]:
             if not any(fnmatch(name, pattern) for pattern in NO_RECURSE)
             and not (folder / name / "pyvenv.cfg").is_file()
         ]
-        yield from (folder / name for name in files if fnmatch(name, "test_*.py"))
+        yield from (folder / name for name in files if fnmatch(name, "*.py"))
 
 
 def _passed_over(match: Path, pattern: str) -> bool:
@@ -294,10 +386,11 @@ def _passed_over(match: Path, pattern: str) -> bool:
     )
 
 
-def _test_files(root: Path, settings: Settings) -> set[Path]:
-    """List the test files of the test folders."""
+def _test_modules(root: Path, settings: Settings) -> tuple[set[Path], set[Path]]:
+    """List the test files and the helper modules of the test folders."""
     # Root `tests/` is searched whole, whether `testpaths` names it or not.
-    found = set((root / "tests").rglob("test_*.py"))
+    found = set((root / "tests").rglob("*.py"))
+    named: set[Path] = set()
     for pattern in settings.test_folders:
         if pattern == "tests":
             continue
@@ -307,8 +400,14 @@ def _test_files(root: Path, settings: Settings) -> set[Path]:
             if match.is_dir():
                 found.update(_walk_tests(match))
             elif match.suffix == ".py":
-                found.add(match)  # a file `testpaths` names itself
-    return found
+                named.add(match)  # a file `testpaths` names itself
+    tests = named | {path for path in found if path.name.startswith("test_")}
+    helpers = {
+        path
+        for path in found - tests
+        if path.is_file() and _is_helper(path.relative_to(root), settings)
+    }
+    return tests, helpers
 
 
 def _is_source(path: Path, settings: Settings) -> bool:
@@ -330,20 +429,20 @@ def select_tests(
     """
     if settings is None:
         settings = load_settings(root)
-    imports = {test: _imports(test) for test in _test_files(root, settings)}
+    tests, helpers = _test_modules(root, settings)
+    imports = {file: _imports(root, file) for file in tests | helpers}
     selected: set[Path] = set()
     untested: set[Path] = set()
     for path in map(Path, changed):
         found = set(_mapped_tests(root, path, settings))
         found.update(_configured_tests(root, path, settings))
-        if root / path in imports:
+        if root / path in tests:
             found.add(root / path)
-        module = _module_name(path, settings)
-        if module is not None:
-            found.update(test for test, names in imports.items() if module in names)
+        targets = _targets(root, path, settings)
+        found.update(_importers(root, targets, imports, helpers, settings) & tests)
         if path.name == "conftest.py" and _in_test_folders(path, settings):
             folder = root / path.parent
-            found.update(test for test in imports if test.is_relative_to(folder))
+            found.update(test for test in tests if test.is_relative_to(folder))
         selected |= found
         if not found and _is_source(path, settings):
             untested.add(path)

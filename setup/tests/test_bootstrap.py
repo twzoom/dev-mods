@@ -69,6 +69,9 @@ def test_personal_on_a_new_machine(tmp_path: Path) -> None:
     assert result["pluginConfigs"][GH]["options"]["workPrompt"] == (
         "/py-flow:issue-work #{number}"
     )
+    assert result["pluginConfigs"][GH]["options"]["resumePrompt"] == (
+        "/py-flow:issue-work resume #{number}"
+    )
     assert result["enabledPlugins"]["py-flow@claude-mods"] is True
     assert result["extraKnownMarketplaces"]["claude-mods"]["source"]["repo"] == (
         "twzoom/claude-mods"

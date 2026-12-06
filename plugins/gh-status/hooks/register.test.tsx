@@ -143,6 +143,29 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
+test('resume: a row in work says Resume and submits the resume prompt, others Work', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => [{ number: 3, title: 'Idle', status: { name: 'Backlog' } }, { number: 4, title: 'Busy', status: { name: 'In progress' } }])
+  const sent: string[] = []
+  on('session.messages', () => ({ value: [] }))
+  on('command.run', (_, e, next) => (e.command === 'gh-status' ? next(e) : { text: '' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ key: 'work-go-4' }))?.text).toBe('Resume')
+  expect((await ui.find({ key: 'issues-go-3' }))?.text).toBe('Work')
+  await ui.press({ key: 'work-go-4' })
+  await ui.press({ key: 'issues-go-3' })
+  expect(sent).toEqual(['Resume GitHub issue #4 (Busy): ', 'Work GitHub issue #3 (Idle): '])
+  await ui.unmount()
+})
+
 const REFRESH = { command: 'gh-status', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
 
 test('more than 30 backlog issues are listed, assigned ones too', async ($, on) => {

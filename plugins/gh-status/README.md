@@ -15,7 +15,8 @@ Open it with `/gh-status`; it also opens at session start.
 
 ## Actions
 
-- **Work** on an issue submits a prompt to the current session (template below).
+- **Work** on an issue submits a prompt to the current session (template below). On an issue in work the button
+  reads **Resume** and submits the resume prompt.
 - **Merge** on a PR asks for confirmation, then runs `gh pr merge --squash --delete-branch`.
   Blocked PRs have no Merge button; waiting ones show a warning in the confirmation.
 - **Link** (blue, on issue and PR rows) opens the item in the browser; a CI run opens from its status mark.
@@ -24,7 +25,7 @@ Open it with `/gh-status`; it also opens at session start.
 
 ## Rows
 
-Issues and pull requests take two lines. The first has the **Work** or **Merge** button (blocked PRs have none),
+Issues and pull requests take two lines. The first has the **Work**, **Resume** or **Merge** button (blocked PRs have none),
 **Link** (on PRs followed by the checks mark), then the number and title; `◀` marks the PR of the current branch. The second has the merge status (PRs),
 the `merge:*` label and the other labels, then for issues the milestone, the status (in work only), assignees, PR or
 branch and "started here".
@@ -58,6 +59,7 @@ Work press is noted on their row. Search results show every match.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `workPrompt` | `Work GitHub issue #{number} ({title}): {url}` | Placeholders: `{number} {title} {url} {repo}` |
+| `resumePrompt` | `Resume GitHub issue #{number} ({title}): {url}` | Same placeholders |
 | `ciRuns` | 8 | How many CI runs to list |
 | `refreshSeconds` | 60 | Refresh interval; 15 s while CI is running |
 | `mergeMethod` | squash | squash, merge or rebase |

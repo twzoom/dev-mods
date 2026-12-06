@@ -1,4 +1,4 @@
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 // Each source with whether it swaps the conversation of a running session.
 const SOURCES = [
@@ -54,10 +54,10 @@ const GH: Record<string, unknown> = {
     { number: 12, title: 'Add dark mode', headRefName: 'x', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', labels: [{ name: 'merge:auto' }] },
     { number: 13, title: 'Fix login crash', mergeable: 'CONFLICTING', labels: [{ name: 'bug' }, { name: 'merge:manual' }] },
   ],
-  issue: [
-    { number: 15, title: 'Crash', url: 'u/15', labels: [{ name: 'bug' }, { name: 'merge:manual' }], milestone: { title: 'v1' } },
-    { number: 16, title: 'Bare', url: 'u/16' },
-    { number: 17, title: 'Taken', url: 'u/17', assignees: [{ login: 'sam' }] },
+  api: [
+    { number: 15, title: 'Crash', html_url: 'u/15', labels: [{ name: 'bug' }, { name: 'merge:manual' }], milestone: { title: 'v1' } },
+    { number: 16, title: 'Bare', html_url: 'u/16' },
+    { number: 17, title: 'Taken', html_url: 'u/17', assignees: [{ login: 'sam' }] },
   ],
 }
 
@@ -70,7 +70,8 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
     ran.push(e.argv.join(' '))
     const rows = e.argv[0] === 'gh' ? GH[e.argv[1]!] : undefined
 
-    const stdout = e.argv[1] === 'status' ? '## x' : rows ? JSON.stringify(rows) : ''
+    const text = e.argv[1] === 'api' ? (rows as object[]).map(r => JSON.stringify(r)).join('\n') : JSON.stringify(rows)
+    const stdout = e.argv[1] === 'status' ? '## x' : rows ? text : ''
 
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -85,9 +86,6 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
   expect(await ui.find({ type: 'Text', text: /conflicts · merge:manual · bug/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /merge:manual · bug · ⚑ v1/ })).toBeDefined()
 
-  for (const key of ['merge-12', 'issues-go-15']) {
-    expect(JSON.stringify(await ui.find({ key }))).toMatch(/"bold":true,"backgroundColor":"claude","color":"inverseText"/)
-  }
   for (const key of ['pro-12', 'issues-link-15']) {
     expect(JSON.stringify(await ui.find({ key }))).toMatch(/"color":"blue"/)
   }
@@ -95,9 +93,177 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
   expect((await ui.find({ key: 'pr-13' }))?.text).not.toContain('◀')
   // Nothing for a second line: the row holds its first line alone.
   expect((await ui.find({ key: 'issues-16' }))?.children).toHaveLength(1)
-  expect((await ui.find({ key: 'work-17' }))?.text).toContain('@sam')
+  // An assignee is noted only on issues in work.
+  expect((await ui.find({ key: 'issues-17' }))?.children).toHaveLength(1)
 
   await ui.press({ key: 'issues-link-15' })
   expect(ran).toContain('gh issue view 15 --web')
+  await ui.unmount()
+})
+
+type Row = { number: number; status: { name: string } } & Record<string, unknown>
+
+/** Stands for `gh` and `git` beneath the plugin: the open issues are whatever `issues` returns now. */
+function repository(on: Parameters<TestBody>[1], issues: () => Row[], prs: object[] = []) {
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('process.run', (_, e) => {
+    const stdout =
+      e.argv[1] === 'repo'
+        ? '{"nameWithOwner":"a/b"}'
+        : e.argv[1] === 'pr'
+          ? JSON.stringify(prs)
+          : e.argv[1] === 'api'
+            ? issues().map(r => JSON.stringify(r)).join('\n')
+            : ''
+
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`Work and Merge are teal and tight on ${surface}`, async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    repository(on, () => [{ number: 3, status: { name: 'Backlog' } }], [{ number: 12, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN' }])
+    await $.command.run(REFRESH)
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    for (const [key, label] of [['issues-go-3', 'Work'], ['merge-12', 'Merge']] as const) {
+      const button = await ui.find({ key })
+      const drawn = JSON.stringify(button)
+      expect(drawn).toContain('"plain":true')
+      expect(drawn).toContain('"backgroundColor":"#33c7d8"')
+      expect(drawn).toContain('"color":"#000000"')
+      expect(drawn).not.toContain('padding')
+      // The word alone, with no spaces around it.
+      expect(button?.text).toBe(label)
+      expect(drawn.includes('"Box"')).toBe(surface === 'desktop')
+    }
+    expect(JSON.stringify(await ui.find({ key: 'issues-link-3' }))).not.toContain('backgroundColor')
+    await ui.unmount()
+  })
+}
+
+test('resume: a row in work says Resume and submits the resume prompt, others Work', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => [{ number: 3, title: 'Idle', status: { name: 'Backlog' } }, { number: 4, title: 'Busy', status: { name: 'In progress' } }])
+  const sent: string[] = []
+  on('session.messages', () => ({ value: [] }))
+  on('command.run', (_, e, next) => (e.command === 'gh-status' ? next(e) : { text: '' }))
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  expect((await ui.find({ key: 'work-go-4' }))?.text).toBe('Resume')
+  expect((await ui.find({ key: 'issues-go-3' }))?.text).toBe('Work')
+  await ui.press({ key: 'work-go-4' })
+  await ui.press({ key: 'issues-go-3' })
+  expect(sent).toEqual(['Resume GitHub issue #4 (Busy): ', 'Work GitHub issue #3 (Idle): '])
+  await ui.unmount()
+})
+
+test('a huge backlog or search still draws the pane', { timeoutMs: 30_000 }, async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  const rows: Row[] = Array.from({ length: 1500 }, (_, i) => ({ number: i + 1, status: { name: 'Backlog' }, labels: [{ name: 'bug' }] }))
+  repository(on, () => rows)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  expect(await ui.find({ key: 'refresh' })).toBeDefined()
+  expect(await ui.find({ key: 'issue-search' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-500' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-501' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /1000 more not drawn/ })).toBeDefined()
+  await ui.unmount()
+})
+
+for (const answer of ['Resume here', 'Cancel']) {
+  test(`resume in a session with history asks first: ${answer}`, async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    repository(on, () => [{ number: 4, title: 'Busy', status: { name: 'In progress' } }])
+    const sent: string[] = []
+    const asked: string[] = []
+    on('session.messages', () => ({ value: [{ role: 'user', text: 'hello' }] }) as never)
+    on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+      const { questions } = e as unknown as { questions: { question: string }[] }
+      asked.push(questions[0]!.question)
+
+      return { result: { questions, answers: { [questions[0]!.question]: answer } } } as never
+    })
+    on('prompt.submit', (_, e) => {
+      sent.push(e.text)
+
+      return { text: e.text }
+    })
+    await $.command.run(REFRESH)
+    const ui = await $.ui.mount(PANE)
+
+    await ui.press({ key: 'work-go-4' })
+    expect(asked).toEqual(['This session already has history. Resume work on #4 here anyway?'])
+    expect(sent).toEqual(answer === 'Cancel' ? [] : ['Resume GitHub issue #4 (Busy): '])
+    await ui.unmount()
+  })
+}
+
+test('a dropped press takes back only its own started mark', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  // No status key: a Work press is what puts an issue in work.
+  repository(on, () => [{ number: 3 } as Row, { number: 5 } as Row])
+  let isDropped = false
+  on('session.messages', () => ({ value: [] }))
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('prompt.submit', (_, e) => (isDropped ? { drop: 'no' } : { text: e.text }) as never)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-go-3' })
+  isDropped = true
+  await ui.press({ key: 'work-go-3' })
+  await ui.press({ key: 'issues-go-5' })
+  expect(await ui.find({ key: 'work-3' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-5' })).toBeDefined()
+  await ui.unmount()
+})
+
+const REFRESH = { command: 'gh-status', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
+
+test('more than 30 backlog issues are listed, assigned ones too', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  const rows: Row[] = Array.from({ length: 40 }, (_, i) => ({ number: i + 1, status: { name: 'Backlog' }, assignees: [{ login: 'sam' }] }))
+  rows.push({ number: 41, status: { name: 'In progress' } })
+  repository(on, () => rows, [{ number: 90, title: 'Fix #7' }])
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  for (let n = 1; n <= 40; n++) expect(await ui.find({ key: `issues-${n}` })).toBeDefined()
+  expect((await ui.find({ key: 'issues-7' }))?.text).toContain('PR #90')
+  expect(await ui.find({ key: 'work-7' })).toBeUndefined()
+  expect(await ui.find({ key: 'work-41' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-41' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a status change moves the row on refresh', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  let status = 'Backlog'
+  repository(on, () => [{ number: 3, status: { name: status } }])
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ key: 'issues-3' })).toBeDefined()
+
+  status = 'In review'
+  await $.command.run(REFRESH)
+  expect(await ui.find({ key: 'work-3' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-3' })).toBeUndefined()
   await ui.unmount()
 })

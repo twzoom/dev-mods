@@ -1,6 +1,6 @@
 import type { Check, Issue, Pr, Run, Snapshot } from '../types'
 
-export type RunResult = { exitCode: number; stdout: string; stderr: string }
+export type RunResult = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated?: boolean }
 export type Runner = (argv: string[]) => Promise<RunResult>
 
 export const EMPTY: Snapshot = {
@@ -13,6 +13,7 @@ export const EMPTY: Snapshot = {
   prs: [],
   issues: [],
   open: [],
+  hasStatuses: false,
   branches: [],
   fetchedAt: 0,
   error: '',
@@ -95,7 +96,22 @@ export function parseIssues(text: string): Issue[] {
     assignees: (r.assignees ?? []).map((a: Raw) => a.login),
     milestone: r.milestone?.title ?? '',
     createdAt: r.createdAt ?? '',
+    status: '',
   }))
+}
+
+/** Parses the lines of `openIssuesArgv`: one REST issue per line. */
+export function parseOpenIssues(text: string): { issues: Issue[]; hasStatuses: boolean } {
+  const rows: Raw[] = text
+    .split('\n')
+    .map(line => json(line))
+    .filter(r => typeof r?.number === 'number')
+  // REST names: `url` there is the API address.
+  const issues = parseIssues(JSON.stringify(rows.map(r => ({ ...r, url: r.html_url, createdAt: r.created_at })))).map(
+    (issue, i) => ({ ...issue, status: String(rows[i]!.status?.name ?? '') }),
+  )
+  // A repository with statuses has the key on every issue, maybe null.
+  return { issues, hasStatuses: rows.some(r => 'status' in r) }
 }
 
 /** Parses `git status -sb --porcelain=v1`: branch line plus one line per change. */
@@ -157,21 +173,34 @@ export function mergeFirst(labels: string[]): string[] {
   return [...labels.filter(isMerge), ...labels.filter(l => !isMerge(l))]
 }
 
-/** Why an issue counts as being in work; empty when nothing says it is. */
-export function workSignals(issue: Issue, snap: Pick<Snapshot, 'prs' | 'branches'>, started: number[] = []): string[] {
+const IN_WORK = ['in progress', 'in review']
+
+export type WorkState = { inWork: boolean; notes: string[] }
+
+/**
+ * Whether an issue is in work, and what to note on its row. Where the repository has issue statuses the status alone
+ * decides; elsewhere a PR, an issue branch or a Work press does. An assignee never does.
+ */
+export function workState(
+  issue: Issue,
+  snap: Pick<Snapshot, 'prs' | 'branches' | 'hasStatuses'>,
+  started: number[] = [],
+): WorkState {
   const mention = new RegExp(`#${issue.number}\\b`)
   const prs = snap.prs.filter(
     p => p.closes.includes(issue.url) || mention.test(`${p.title} ${p.branch}`) || isIssueBranch(p.branch, issue.number),
   )
-  const out = issue.assignees.map(a => `@${a}`)
-  out.push(...prs.map(p => `PR #${p.number}`))
+  const signals = prs.map(p => `PR #${p.number}`)
   if (prs.length === 0) {
     // `git branch -a` lists a pushed branch twice: as itself and under its remote.
     const branch = snap.branches.find(b => isIssueBranch(b, issue.number))
-    if (branch) out.push(`branch ${branch}`)
+    if (branch) signals.push(`branch ${branch}`)
   }
-  if (started.includes(issue.number)) out.push('started here')
-  return out
+  if (started.includes(issue.number)) signals.push('started here')
+  const inWork = snap.hasStatuses ? IN_WORK.includes(issue.status.toLowerCase()) : signals.length > 0
+  const status = inWork && snap.hasStatuses ? [issue.status] : []
+  const who = inWork ? issue.assignees.map(a => `@${a}`) : []
+  return { inWork, notes: [...status, ...who, ...signals] }
 }
 
 export function mergeArgv(number: number, method: string, deleteBranch: boolean): string[] {
@@ -182,40 +211,72 @@ export function mergeArgv(number: number, method: string, deleteBranch: boolean)
 
 export type FetchOptions = { ciRuns?: number; query?: string }
 
-const ISSUES_SHOWN = 30
-const ISSUES_SCANNED = 100
+// GitHub search returns no more than this.
+const SEARCH_LIMIT = 1000
 
-export function issueArgv(query: string, limit = ISSUES_SHOWN): string[] {
-  const argv = ['gh', 'issue', 'list', '--limit', String(limit), '--json', 'number,title,labels,assignees,milestone,url,createdAt']
-  return query.trim() ? [...argv, '--search', query.trim()] : argv
+export function searchArgv(query: string): string[] {
+  const fields = 'number,title,labels,assignees,milestone,url,createdAt'
+  return ['gh', 'issue', 'list', '--limit', String(SEARCH_LIMIT), '--json', fields, '--search', query.trim()]
+}
+
+// Drops pull requests and trims the nested objects (the output has a size limit). Keys stay as they are: an absent
+// `status` must stay absent.
+const OPEN_ISSUES_JQ = [
+  '.[] | select(has("pull_request") | not)',
+  'with_entries(select(.key | IN("number","title","html_url","labels","assignees","milestone","created_at","status")))',
+  '.labels |= map({name}) | .assignees |= map({login}) | .milestone |= (if . then {title} else . end)',
+].join(' | ')
+
+// A pane tree over the engine's 20,000 nodes is refused whole, and text past 100,000 characters is cut.
+export const ROWS_DRAWN = 500
+
+/** The rows the pane draws of both issue lists, In work first, and how many are left out of each. */
+export function drawnRows<T>(inWork: T[], listed: T[], budget = ROWS_DRAWN) {
+  const work = inWork.slice(0, budget)
+  const issues = listed.slice(0, budget - work.length)
+  return { work, issues, workLeft: inWork.length - work.length, issuesLeft: listed.length - issues.length }
+}
+
+/** All open issues from the REST API: `gh issue list` can't tell an issue's status. */
+export function openIssuesArgv(host: string, repo: string): string[] {
+  return ['gh', 'api', '--hostname', host, '--paginate', `repos/${repo}/issues?state=open&per_page=100`, '--jq', OPEN_ISSUES_JQ]
 }
 
 export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions = {}): Promise<Snapshot> {
-  const repo = await run(['gh', 'repo', 'view', '--json', 'nameWithOwner'])
+  const repo = await run(['gh', 'repo', 'view', '--json', 'nameWithOwner,url'])
   if (repo.exitCode !== 0) {
     const msg = (repo.stderr || repo.stdout).trim().split('\n')[0] || 'gh failed'
     return { ...EMPTY, fetchedAt: now, error: msg }
   }
+  const view = json(repo.stdout)
+  const name: string = view?.nameWithOwner ?? ''
+  const host = /^https?:\/\/([^/]+)/.exec(view?.url ?? '')?.[1] ?? 'github.com'
   const query = opts.query?.trim() ?? ''
   const [git, branches, runs, prs, open, found] = await Promise.all([
     run(['git', 'status', '-sb', '--porcelain=v1']),
     run(['git', 'branch', '-a', '--format=%(refname:short)']),
     run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? 8), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,url']),
     run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,labels,headRefName,url,closingIssuesReferences']),
-    run(issueArgv('', ISSUES_SCANNED)),
-    query ? run(issueArgv(query)) : undefined,
+    run(openIssuesArgv(host, name)),
+    query ? run(searchArgv(query)) : undefined,
   ])
   const status = parseGitStatus(git.stdout)
+  const all = parseOpenIssues(open.stdout)
+  // Search results carry no status: take the open list's entry.
+  const matches = found && parseIssues(found.stdout).map(i => all.issues.find(o => o.number === i.number) ?? i)
 
   return {
-    repo: json(repo.stdout)?.nameWithOwner ?? '',
+    repo: name,
     ...status,
     runs: parseRuns(runs.stdout),
     prs: parsePrs(prs.stdout),
-    issues: found ? parseIssues(found.stdout) : parseIssues(open.stdout).slice(0, ISSUES_SHOWN),
-    open: parseIssues(open.stdout),
+    issues: matches ?? all.issues,
+    open: all.issues,
+    hasStatuses: all.hasStatuses,
     branches: branches.stdout.split('\n').map(b => b.trim()).filter(Boolean),
     fetchedAt: now,
-    error: [runs, prs, open, found].find(r => r && r.exitCode !== 0)?.stderr.trim().split('\n')[0] ?? '',
+    error:
+      [runs, prs, open, found].find(r => r && r.exitCode !== 0)?.stderr.trim().split('\n')[0] ??
+      (open.isStdoutTruncated ? 'Too many open issues: the oldest are missing' : ''),
   }
 }

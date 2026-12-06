@@ -5,7 +5,7 @@ A Claude Code mod: a right-hand pane showing the GitHub state of the current rep
 ## Layout
 
 - `hooks/register.tsx`: the plugin entry. Atoms (`snapshot`, `collapsed`, `note`, `query`, `started`), event hooks, the `ui.render` pane, and the actions (`startWork`, `merge`, `openWeb`).
-- `hooks/gh.ts`: pure logic with no engine imports: `gh`/`git` argv builders, parsers (`parsePrs`, `parseIssues`, `parseGitStatus`), `fetchSnapshot`, `fillTemplate`, `mergeStatus`, `workSignals`. Keep new logic here so it is testable.
+- `hooks/gh.ts`: pure logic with no engine imports: `gh`/`git` argv builders, parsers (`parsePrs`, `parseIssues`, `parseGitStatus`), `fetchSnapshot`, `fillTemplate`, `mergeStatus`, `workState`. Keep new logic here so it is testable.
 - `hooks/gh.test.ts`: tests for `gh.ts`.
 - `hooks/register.test.tsx`: tests for the hooks in `register.tsx`.
 - `types/index.d.ts`: `Snapshot` types and the `PluginState` declaration for the atoms. Add a new atom here too.

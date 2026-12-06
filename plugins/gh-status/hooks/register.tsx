@@ -2,12 +2,14 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { EMPTY, ago, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, workSignals } from './gh'
+import { EMPTY, ago, drawnRows, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, workState } from './gh'
+import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
 const FAST_MS = 15_000
+const CHIP = '#33c7d8'
 
-const snapshot = atom({ plugin: 'gh-status', key: 'snapshot' } as const, EMPTY, { shape: 'snapshot-2' })
+const snapshot = atom({ plugin: 'gh-status', key: 'snapshot' } as const, EMPTY, { shape: 'snapshot-3' })
 const collapsed = atom({ plugin: 'gh-status', key: 'collapsed' } as const, [] as string[], { shape: 'collapsed-1' })
 const note = atom({ plugin: 'gh-status', key: 'note' } as const, '', { shape: 'note-1' })
 const query = atom({ plugin: 'gh-status', key: 'query' } as const, '', { shape: 'query-1' })
@@ -22,7 +24,7 @@ const MERGE = {
 } as const
 
 // Set by `register` from the plugin's options; read by the helpers below.
-const cfg = { ciRuns: 8, refreshMs: 60_000, workPrompt: '', method: 'squash', deleteBranch: true }
+const cfg = { ciRuns: 8, refreshMs: 60_000, workPrompt: '', resumePrompt: '', method: 'squash', deleteBranch: true }
 
 const run = ($: Api) => async (argv: string[]) => {
   try {
@@ -73,21 +75,27 @@ async function openWeb($: Api, kind: 'issue' | 'pr' | 'run', id: number) {
   await run($)(['gh', kind, 'view', String(id), '--web'])
 }
 
-async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][number]) {
+async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][number], isResume: boolean) {
+  const verb = isResume ? 'Resume' : 'Start'
+  const [action, option] = isResume ? ['Resume', 'resumePrompt'] : ['Work', 'workPrompt']
   const history = await $.session.messages()
   // /clear leaves its own caveat and command rows behind: they aren't real history.
   const real = Array.isArray(history) ? history.filter(m => !/^\s*<(local-command-|command-name>)/.test(m.text ?? '')) : []
   if (real.length > 0) {
     const answer = await $.ui.ask(
-      `This session already has history. Start work on #${issue.number} here anyway?`,
-      ['Start here', 'Cancel'],
+      `This session already has history. ${verb} work on #${issue.number} here anyway?`,
+      [`${verb} here`, 'Cancel'],
     )
-    if (answer !== 'Start here') return
+    if (answer !== `${verb} here`) return
   }
-  const text = fillTemplate(cfg.workPrompt, { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
-  if (!text.trim()) return flash($, 'Work prompt is empty: set workPrompt in the plugin options')
+  const text = fillTemplate(isResume ? cfg.resumePrompt : cfg.workPrompt, { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
+  if (!text.trim()) return flash($, `${action} prompt is empty: set ${option} in the plugin options`)
+  const isNew = !(await read($, started)).includes(issue.number)
   await update($, started, l => (l.includes(issue.number) ? l : [...l, issue.number]))
-  const unmark = () => update($, started, l => l.filter(n => n !== issue.number))
+  // A failed press takes back only its own mark.
+  const unmark = async () => {
+    if (isNew) await update($, started, l => l.filter(n => n !== issue.number))
+  }
   try {
     // A prompt starting with "/" can't go through prompt.submit: run it as the command.
     const slash = /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text.trim())
@@ -105,11 +113,11 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
     const result = await $.prompt.submit({ text, asUser: true })
     if (result && 'drop' in result && result.drop) {
       await unmark()
-      await flash($, `Work prompt was dropped: ${result.drop}`)
+      await flash($, `${action} prompt was dropped: ${result.drop}`)
     }
   } catch (error) {
     await unmark()
-    await flash($, `Work failed: ${String(error)}`)
+    await flash($, `${action} failed: ${String(error)}`)
   }
 }
 
@@ -136,6 +144,7 @@ export const register: Register = (on, options) => {
   cfg.ciRuns = Math.min(30, Math.max(1, Number(options.ciRuns ?? 8)))
   cfg.refreshMs = Math.max(15, Number(options.refreshSeconds ?? 60)) * 1000
   cfg.workPrompt = String(options.workPrompt ?? 'Work GitHub issue #{number} ({title}): {url}')
+  cfg.resumePrompt = String(options.resumePrompt ?? 'Resume GitHub issue #{number} ({title}): {url}')
   cfg.method = String(options.mergeMethod ?? 'squash')
   cfg.deleteBranch = options.deleteBranch !== false
 
@@ -209,14 +218,25 @@ export const register: Register = (on, options) => {
       <Button key={`sec-${id}`} plain label={`${closed.includes(id) ? '▸' : '▾'} ${label} (${count})`} onPress={() => toggle($, id)} />
     )
 
-    const inWork = snap.open.filter(i => workSignals(i, snap, mine).length > 0)
+    const inWork = snap.open.filter(i => workState(i, snap, mine).inWork)
     // Issues in work have their own section; search results show every match.
-    const listed = search ? snap.issues : snap.issues.filter(i => workSignals(i, snap, mine).length === 0)
+    const listed = search ? snap.issues : snap.issues.filter(i => !workState(i, snap, mine).inWork)
 
-    // A filled chip: the terminal's own button is only a pair of brackets.
+    // A collapsed section takes no rows from the budget.
+    const drawn = drawnRows(closed.includes('work') ? [] : inWork, closed.includes('issues') ? [] : listed)
+    const more = (left: number) => left > 0 && <Text dimColor>  {left} more not drawn: use search</Text>
+
+    // A filled chip hugging its word: the terminal's own button is only a pair of brackets. The desktop app draws a
+    // native button, with its own color and padding, unless the plain Button is a card (holds a Box).
     const chip = (key: string, label: string, onPress: () => Promise<unknown>) => (
       <Button key={key} plain label={label} onPress={onPress}>
-        <Text bold backgroundColor="claude" color="inverseText">{` ${label} `}</Text>
+        {e.surface === 'desktop' ? (
+          <Box backgroundColor={CHIP}>
+            <Text bold color="#000000">{label}</Text>
+          </Box>
+        ) : (
+          <Text bold backgroundColor={CHIP} color="#000000">{label}</Text>
+        )}
       </Button>
     )
     const link = (key: string, kind: 'issue' | 'pr', id: number) => (
@@ -226,23 +246,23 @@ export const register: Register = (on, options) => {
     )
 
     // `section` keeps button keys unique when a search result is also listed under In work.
-    const issueRow = (section: string, i: Snapshot['issues'][number], signals: string[]) => {
+    const issueRow = (section: string, i: Snapshot['issues'][number], { inWork: isResume, notes }: WorkState) => {
       const tags = [...mergeFirst(i.labels), i.milestone && `⚑ ${i.milestone}`].filter(Boolean).join(' · ')
 
       return (
         <Box key={`${section}-${i.number}`} flexDirection="column">
           <Box gap={1}>
             <Box flexShrink={0} gap={1}>
-              {chip(`${section}-go-${i.number}`, 'Work', () => startWork($, snap, i))}
+              {chip(`${section}-go-${i.number}`, isResume ? 'Resume' : 'Work', () => startWork($, snap, i, isResume))}
               {link(`${section}-link-${i.number}`, 'issue', i.number)}
             </Box>
             <Text wrap="truncate-end">#{i.number} {i.title}</Text>
           </Box>
-          {(tags !== '' || signals.length > 0) && (
+          {(tags !== '' || notes.length > 0) && (
             <Text wrap="truncate-end">
               {'  '}
-              <Text dimColor>{tags}{tags && signals.length ? ' · ' : ''}</Text>
-              <Text color="cyan">{signals.join(' · ')}</Text>
+              <Text dimColor>{tags}{tags && notes.length ? ' · ' : ''}</Text>
+              <Text color="cyan">{notes.join(' · ')}</Text>
             </Text>
           )}
         </Box>
@@ -313,7 +333,8 @@ export const register: Register = (on, options) => {
 
         {head('work', 'In work', inWork.length)}
         {!closed.includes('work') && inWork.length === 0 && <Text dimColor>  nothing in work</Text>}
-        {!closed.includes('work') && inWork.map(i => issueRow('work', i, workSignals(i, snap, mine)))}
+        {!closed.includes('work') && drawn.work.map(i => issueRow('work', i, workState(i, snap, mine)))}
+        {!closed.includes('work') && more(drawn.workLeft)}
 
         {head('issues', search ? `Issues matching "${search}"` : 'Issues', listed.length)}
         {!closed.includes('issues') && (
@@ -343,7 +364,8 @@ export const register: Register = (on, options) => {
         )}
         {!closed.includes('issues') && listed.length === 0 && <Text dimColor>  {search ? 'no matches' : 'none waiting'}</Text>}
         {!closed.includes('issues') &&
-          listed.map(i => issueRow('issues', i, workSignals(i, snap, mine)))}
+          drawn.issues.map(i => issueRow('issues', i, workState(i, snap, mine)))}
+        {!closed.includes('issues') && more(drawn.issuesLeft)}
       </Box>
     )
   })

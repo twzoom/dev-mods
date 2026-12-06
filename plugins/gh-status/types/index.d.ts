@@ -36,6 +36,8 @@ export type Issue = {
   assignees: string[]
   milestone: string
   createdAt: string
+  /** GitHub's issue status name, e.g. Backlog or In progress; empty when it has none. */
+  status: string
 }
 
 export type Snapshot = {
@@ -46,10 +48,12 @@ export type Snapshot = {
   dirty: number
   runs: Run[]
   prs: Pr[]
-  /** The issues listed in the pane: the latest ones, or the search results. */
+  /** The issues the pane lists: all open ones, or the search results. */
   issues: Issue[]
   /** Open issues regardless of the search, used to find the ones in work. */
   open: Issue[]
+  /** Whether the repository has issue statuses. */
+  hasStatuses: boolean
   /** Local and remote branch names. */
   branches: string[]
   fetchedAt: number

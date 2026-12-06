@@ -20,13 +20,14 @@ Open it with `/gh-status`; it also opens at session start.
   Blocked PRs have no Merge button; waiting ones show a warning in the confirmation.
 - **Link** (blue, on issue and PR rows) opens the item in the browser; a CI run opens from its status mark.
   Section headers collapse.
-- **Search** box under Issues: type a query and press Enter to search all open issues with GitHub's search syntax (`milestone:v1 label:bug`); Clear returns to the latest 30.
+- **Search** box under Issues: type a query and press Enter to search all open issues with GitHub's search syntax (`milestone:v1 label:bug`), up to GitHub's 1000 matches; Clear returns to the whole list.
 
 ## Rows
 
 Issues and pull requests take two lines. The first has the **Work** or **Merge** button (blocked PRs have none),
 **Link** (on PRs followed by the checks mark), then the number and title; `◀` marks the PR of the current branch. The second has the merge status (PRs),
-the `merge:*` label and the other labels, then for issues the milestone, assignees, PR or branch and "started here".
+the `merge:*` label and the other labels, then for issues the milestone, the status (in work only), assignees, PR or
+branch and "started here".
 An issue with none of these takes one line.
 
 ## Merge status
@@ -40,14 +41,17 @@ Each PR shows one of:
 
 ## Issues in work
 
-The **In work** section lists open issues (out of the latest 100) that have any of these:
+Where the repository has GitHub issue statuses, the status alone decides: the **In work** section lists the open
+issues that are **In progress** or **In review**, and a status change moves an issue on the next refresh.
+
+Where it has none, **In work** lists the open issues that have any of these:
 
 - an open PR that closes them, mentions `#n` in its title, or has a branch named for them
 - a local or remote branch named for them (`42-fix`, `feature/42_fix`, `issue-42`)
-- an assignee
 - a **Work** press in the current session
 
-They are left out of the Issues list below, except in search results.
+An assignee alone does not put an issue in work. All other open issues are listed under **Issues**; a PR, branch or
+Work press is noted on their row. Search results show every match.
 
 ## Options
 

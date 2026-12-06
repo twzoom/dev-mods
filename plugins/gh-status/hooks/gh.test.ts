@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fetchSnapshot, issueArgv, fillTemplate, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, parseGitStatus, parseIssues, parsePrs, rollup, workSignals } from './gh'
+import { fetchSnapshot, fillTemplate, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -43,9 +43,8 @@ test('issues carry their milestone', () => {
   expect([a.milestone, b.milestone]).toEqual(['v1', ''])
 })
 
-test('issue search adds --search only for a non-empty query', () => {
-  expect(issueArgv('  ')).not.toContain('--search')
-  expect(issueArgv(' milestone:v1 bug ').slice(-2)).toEqual(['--search', 'milestone:v1 bug'])
+test('issue search passes the trimmed query', () => {
+  expect(searchArgv(' milestone:v1 bug ').slice(-2)).toEqual(['--search', 'milestone:v1 bug'])
 })
 
 test('ciRuns sets the run limit', async () => {
@@ -82,31 +81,70 @@ test('issue branch names', () => {
   for (const name of ['main', '420-fix', 'issue-421', 'v1.42', 'release-42']) expect(isIssueBranch(name, 42)).toBe(false)
 })
 
-test('work signals come from PRs, branches, assignees and the Work button', () => {
-  const [linked, branched, idle] = parseIssues(
-    JSON.stringify([
-      { number: 1, url: 'u/1', assignees: [{ login: 'sam' }] },
-      { number: 2, url: 'u/2' },
-      { number: 3, url: 'u/3' },
-    ]),
-  )
-  const snap = { prs: parsePrs(JSON.stringify([{ number: 9, closingIssuesReferences: [{ number: 1, url: 'u/1' }] }])), branches: ['main', '2-thing'] }
-  expect(workSignals(linked!, snap)).toEqual(['@sam', 'PR #9'])
-  expect(workSignals(branched!, snap)).toEqual(['branch 2-thing'])
-  expect(workSignals(idle!, snap)).toEqual([])
-  expect(workSignals(idle!, snap, [3])).toEqual(['started here'])
+const lines = (...rows: object[]) => rows.map(r => JSON.stringify(r)).join('\n')
+const ok = (stdout: string) => ({ exitCode: 0, stdout, stderr: '' })
+const REPO = '{"nameWithOwner":"a/b","url":"https://git.example/a/b"}'
+
+test('REST issues map to the web address, and tell whether the repo has statuses', () => {
+  const row = { number: 1, url: 'api/1', html_url: 'u/1', created_at: 'then', assignees: [{ login: 'sam' }] }
+  const without = parseOpenIssues(`${lines(row)}\nnot json\n`)
+  expect(without.hasStatuses).toBe(false)
+  expect(without.issues).toEqual([
+    { number: 1, title: '', url: 'u/1', labels: [], assignees: ['sam'], milestone: '', createdAt: 'then', status: '' },
+  ])
+  expect(parseOpenIssues(lines({ ...row, status: null })).hasStatuses).toBe(true)
+  expect(parseOpenIssues(lines({ ...row, status: { name: 'In review' } })).issues[0]!.status).toBe('In review')
 })
 
-test('a search keeps the full open list for finding issues in work', async () => {
+test('all open issues are fetched with their status', async () => {
+  const seen: string[][] = []
+  const rows = Array.from({ length: 45 }, (_, i) => ({ number: i + 1, status: { name: 'Backlog' } }))
+  const snap = await fetchSnapshot(async argv => {
+    seen.push(argv)
+    return ok(argv[1] === 'api' ? lines(...rows) : REPO)
+  }, 1)
+  expect(seen.find(a => a[1] === 'api')).toEqual(openIssuesArgv('git.example', 'a/b'))
+  expect(openIssuesArgv('git.example', 'a/b')).toContain('--paginate')
+  expect(snap.issues.length).toBe(45)
+  expect(snap.hasStatuses).toBe(true)
+})
+
+const issue = (number: number, status: string, extra: object = {}) => ({
+  ...parseIssues(JSON.stringify([{ number, url: `u/${number}`, ...extra }]))[0]!,
+  status,
+})
+const signals = {
+  prs: parsePrs(JSON.stringify([{ number: 9, closingIssuesReferences: [{ number: 1, url: 'u/1' }] }])),
+  branches: ['main', '2-thing'],
+}
+const sam = { assignees: [{ login: 'sam' }] }
+
+test('without statuses a PR, a branch or a Work press puts an issue in work, an assignee does not', () => {
+  const snap = { ...signals, hasStatuses: false }
+  expect(workState(issue(1, '', sam), snap)).toEqual({ inWork: true, notes: ['@sam', 'PR #9'] })
+  expect(workState(issue(2, ''), snap)).toEqual({ inWork: true, notes: ['branch 2-thing'] })
+  expect(workState(issue(3, '', sam), snap)).toEqual({ inWork: false, notes: ['@sam'] })
+  expect(workState(issue(3, ''), snap, [3])).toEqual({ inWork: true, notes: ['started here'] })
+})
+
+test('status decides when the repo has statuses', () => {
+  const snap = { ...signals, hasStatuses: true }
+  expect(workState(issue(1, 'Backlog', sam), snap, [1])).toEqual({ inWork: false, notes: ['@sam', 'PR #9', 'started here'] })
+  expect(workState(issue(3, '', sam), snap)).toEqual({ inWork: false, notes: ['@sam'] })
+  expect(workState(issue(3, 'Ready'), snap).inWork).toBe(false)
+  expect(workState(issue(3, 'In progress', sam), snap)).toEqual({ inWork: true, notes: ['In progress', '@sam'] })
+  expect(workState(issue(2, 'In review'), snap)).toEqual({ inWork: true, notes: ['In review', 'branch 2-thing'] })
+})
+
+test('search results take their status from the open list', async () => {
   const snap = await fetchSnapshot(
     async argv => {
-      if (argv[1] !== 'issue') return { exitCode: 0, stdout: '{"nameWithOwner":"a/b"}', stderr: '' }
-      const rows = argv.includes('--search') ? [{ number: 2 }] : [{ number: 1 }, { number: 2 }]
-      return { exitCode: 0, stdout: JSON.stringify(rows), stderr: '' }
+      if (argv[1] === 'api') return ok(lines({ number: 1, status: null }, { number: 2, status: { name: 'In progress' } }))
+      return ok(argv[1] === 'issue' ? '[{"number":2}]' : REPO)
     },
     1,
     { query: 'bug' },
   )
-  expect(snap.issues.map(i => i.number)).toEqual([2])
+  expect(snap.issues.map(i => [i.number, i.status])).toEqual([[2, 'In progress']])
   expect(snap.open.map(i => i.number)).toEqual([1, 2])
 })

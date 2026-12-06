@@ -2,12 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { EMPTY, ago, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, workSignals } from './gh'
+import { EMPTY, ago, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, workState } from './gh'
 
 const PANE = 'gh-status'
 const FAST_MS = 15_000
 
-const snapshot = atom({ plugin: 'gh-status', key: 'snapshot' } as const, EMPTY, { shape: 'snapshot-2' })
+const snapshot = atom({ plugin: 'gh-status', key: 'snapshot' } as const, EMPTY, { shape: 'snapshot-3' })
 const collapsed = atom({ plugin: 'gh-status', key: 'collapsed' } as const, [] as string[], { shape: 'collapsed-1' })
 const note = atom({ plugin: 'gh-status', key: 'note' } as const, '', { shape: 'note-1' })
 const query = atom({ plugin: 'gh-status', key: 'query' } as const, '', { shape: 'query-1' })
@@ -209,9 +209,9 @@ export const register: Register = (on, options) => {
       <Button key={`sec-${id}`} plain label={`${closed.includes(id) ? '▸' : '▾'} ${label} (${count})`} onPress={() => toggle($, id)} />
     )
 
-    const inWork = snap.open.filter(i => workSignals(i, snap, mine).length > 0)
+    const inWork = snap.open.filter(i => workState(i, snap, mine).inWork)
     // Issues in work have their own section; search results show every match.
-    const listed = search ? snap.issues : snap.issues.filter(i => workSignals(i, snap, mine).length === 0)
+    const listed = search ? snap.issues : snap.issues.filter(i => !workState(i, snap, mine).inWork)
 
     // A filled chip: the terminal's own button is only a pair of brackets.
     const chip = (key: string, label: string, onPress: () => Promise<unknown>) => (
@@ -226,7 +226,7 @@ export const register: Register = (on, options) => {
     )
 
     // `section` keeps button keys unique when a search result is also listed under In work.
-    const issueRow = (section: string, i: Snapshot['issues'][number], signals: string[]) => {
+    const issueRow = (section: string, i: Snapshot['issues'][number], notes: string[]) => {
       const tags = [...mergeFirst(i.labels), i.milestone && `⚑ ${i.milestone}`].filter(Boolean).join(' · ')
 
       return (
@@ -238,11 +238,11 @@ export const register: Register = (on, options) => {
             </Box>
             <Text wrap="truncate-end">#{i.number} {i.title}</Text>
           </Box>
-          {(tags !== '' || signals.length > 0) && (
+          {(tags !== '' || notes.length > 0) && (
             <Text wrap="truncate-end">
               {'  '}
-              <Text dimColor>{tags}{tags && signals.length ? ' · ' : ''}</Text>
-              <Text color="cyan">{signals.join(' · ')}</Text>
+              <Text dimColor>{tags}{tags && notes.length ? ' · ' : ''}</Text>
+              <Text color="cyan">{notes.join(' · ')}</Text>
             </Text>
           )}
         </Box>
@@ -313,7 +313,7 @@ export const register: Register = (on, options) => {
 
         {head('work', 'In work', inWork.length)}
         {!closed.includes('work') && inWork.length === 0 && <Text dimColor>  nothing in work</Text>}
-        {!closed.includes('work') && inWork.map(i => issueRow('work', i, workSignals(i, snap, mine)))}
+        {!closed.includes('work') && inWork.map(i => issueRow('work', i, workState(i, snap, mine).notes))}
 
         {head('issues', search ? `Issues matching "${search}"` : 'Issues', listed.length)}
         {!closed.includes('issues') && (
@@ -343,7 +343,7 @@ export const register: Register = (on, options) => {
         )}
         {!closed.includes('issues') && listed.length === 0 && <Text dimColor>  {search ? 'no matches' : 'none waiting'}</Text>}
         {!closed.includes('issues') &&
-          listed.map(i => issueRow('issues', i, workSignals(i, snap, mine)))}
+          listed.map(i => issueRow('issues', i, workState(i, snap, mine).notes))}
       </Box>
     )
   })

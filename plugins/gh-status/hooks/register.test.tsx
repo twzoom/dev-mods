@@ -1,4 +1,4 @@
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 // Each source with whether it swaps the conversation of a running session.
 const SOURCES = [
@@ -54,10 +54,10 @@ const GH: Record<string, unknown> = {
     { number: 12, title: 'Add dark mode', headRefName: 'x', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', labels: [{ name: 'merge:auto' }] },
     { number: 13, title: 'Fix login crash', mergeable: 'CONFLICTING', labels: [{ name: 'bug' }, { name: 'merge:manual' }] },
   ],
-  issue: [
-    { number: 15, title: 'Crash', url: 'u/15', labels: [{ name: 'bug' }, { name: 'merge:manual' }], milestone: { title: 'v1' } },
-    { number: 16, title: 'Bare', url: 'u/16' },
-    { number: 17, title: 'Taken', url: 'u/17', assignees: [{ login: 'sam' }] },
+  api: [
+    { number: 15, title: 'Crash', html_url: 'u/15', labels: [{ name: 'bug' }, { name: 'merge:manual' }], milestone: { title: 'v1' } },
+    { number: 16, title: 'Bare', html_url: 'u/16' },
+    { number: 17, title: 'Taken', html_url: 'u/17', assignees: [{ login: 'sam' }] },
   ],
 }
 
@@ -70,7 +70,8 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
     ran.push(e.argv.join(' '))
     const rows = e.argv[0] === 'gh' ? GH[e.argv[1]!] : undefined
 
-    const stdout = e.argv[1] === 'status' ? '## x' : rows ? JSON.stringify(rows) : ''
+    const text = e.argv[1] === 'api' ? (rows as object[]).map(r => JSON.stringify(r)).join('\n') : JSON.stringify(rows)
+    const stdout = e.argv[1] === 'status' ? '## x' : rows ? text : ''
 
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -95,9 +96,63 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
   expect((await ui.find({ key: 'pr-13' }))?.text).not.toContain('◀')
   // Nothing for a second line: the row holds its first line alone.
   expect((await ui.find({ key: 'issues-16' }))?.children).toHaveLength(1)
-  expect((await ui.find({ key: 'work-17' }))?.text).toContain('@sam')
+  expect((await ui.find({ key: 'issues-17' }))?.text).toContain('@sam')
 
   await ui.press({ key: 'issues-link-15' })
   expect(ran).toContain('gh issue view 15 --web')
+  await ui.unmount()
+})
+
+type Row = { number: number; status: { name: string } } & Record<string, unknown>
+
+/** Stands for `gh` and `git` beneath the plugin: the open issues are whatever `issues` returns now. */
+function repository(on: Parameters<TestBody>[1], issues: () => Row[], prs: object[] = []) {
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('process.run', (_, e) => {
+    const stdout =
+      e.argv[1] === 'repo'
+        ? '{"nameWithOwner":"a/b"}'
+        : e.argv[1] === 'pr'
+          ? JSON.stringify(prs)
+          : e.argv[1] === 'api'
+            ? issues().map(r => JSON.stringify(r)).join('\n')
+            : ''
+
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+}
+
+const REFRESH = { command: 'gh-status', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
+
+test('more than 30 backlog issues are listed, assigned ones too', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  const rows: Row[] = Array.from({ length: 40 }, (_, i) => ({ number: i + 1, status: { name: 'Backlog' }, assignees: [{ login: 'sam' }] }))
+  rows.push({ number: 41, status: { name: 'In progress' } })
+  repository(on, () => rows, [{ number: 90, title: 'Fix #7' }])
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  for (let n = 1; n <= 40; n++) expect(await ui.find({ key: `issues-${n}` })).toBeDefined()
+  expect((await ui.find({ key: 'issues-7' }))?.text).toContain('PR #90')
+  expect(await ui.find({ key: 'work-7' })).toBeUndefined()
+  expect(await ui.find({ key: 'work-41' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-41' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a status change moves the row on refresh', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  let status = 'Backlog'
+  repository(on, () => [{ number: 3, status: { name: status } }])
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ key: 'issues-3' })).toBeDefined()
+
+  status = 'In review'
+  await $.command.run(REFRESH)
+  expect(await ui.find({ key: 'work-3' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-3' })).toBeUndefined()
   await ui.unmount()
 })

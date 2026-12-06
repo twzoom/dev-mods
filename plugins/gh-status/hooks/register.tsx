@@ -6,6 +6,7 @@ import { EMPTY, ago, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeSt
 
 const PANE = 'gh-status'
 const FAST_MS = 15_000
+const CHIP = '#33c7d8'
 
 const snapshot = atom({ plugin: 'gh-status', key: 'snapshot' } as const, EMPTY, { shape: 'snapshot-3' })
 const collapsed = atom({ plugin: 'gh-status', key: 'collapsed' } as const, [] as string[], { shape: 'collapsed-1' })
@@ -213,10 +214,17 @@ export const register: Register = (on, options) => {
     // Issues in work have their own section; search results show every match.
     const listed = search ? snap.issues : snap.issues.filter(i => !workState(i, snap, mine).inWork)
 
-    // A filled chip: the terminal's own button is only a pair of brackets.
+    // A filled chip hugging its word: the terminal's own button is only a pair of brackets. The desktop app draws a
+    // native button, with its own color and padding, unless the plain Button is a card (holds a Box).
     const chip = (key: string, label: string, onPress: () => Promise<unknown>) => (
       <Button key={key} plain label={label} onPress={onPress}>
-        <Text bold backgroundColor="claude" color="inverseText">{` ${label} `}</Text>
+        {e.surface === 'desktop' ? (
+          <Box backgroundColor={CHIP}>
+            <Text bold color="#000000">{label}</Text>
+          </Box>
+        ) : (
+          <Text bold backgroundColor={CHIP} color="#000000">{label}</Text>
+        )}
       </Button>
     )
     const link = (key: string, kind: 'issue' | 'pr', id: number) => (

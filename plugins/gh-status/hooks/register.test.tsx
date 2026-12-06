@@ -86,9 +86,6 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
   expect(await ui.find({ type: 'Text', text: /conflicts · merge:manual · bug/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /merge:manual · bug · ⚑ v1/ })).toBeDefined()
 
-  for (const key of ['merge-12', 'issues-go-15']) {
-    expect(JSON.stringify(await ui.find({ key }))).toMatch(/"bold":true,"backgroundColor":"claude","color":"inverseText"/)
-  }
   for (const key of ['pro-12', 'issues-link-15']) {
     expect(JSON.stringify(await ui.find({ key }))).toMatch(/"color":"blue"/)
   }
@@ -119,6 +116,30 @@ function repository(on: Parameters<TestBody>[1], issues: () => Row[], prs: objec
             : ''
 
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+}
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`Work and Merge are teal and tight on ${surface}`, async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    repository(on, () => [{ number: 3, status: { name: 'Backlog' } }], [{ number: 12, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN' }])
+    await $.command.run(REFRESH)
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    for (const [key, label] of [['issues-go-3', 'Work'], ['merge-12', 'Merge']] as const) {
+      const button = await ui.find({ key })
+      const drawn = JSON.stringify(button)
+      expect(drawn).toContain('"plain":true')
+      expect(drawn).toContain('"backgroundColor":"#33c7d8"')
+      expect(drawn).toContain('"color":"#000000"')
+      expect(drawn).not.toContain('padding')
+      // The word alone, with no spaces around it.
+      expect(button?.text).toBe(label)
+      expect(drawn.includes('"Box"')).toBe(surface === 'desktop')
+    }
+    expect(JSON.stringify(await ui.find({ key: 'issues-link-3' }))).not.toContain('backgroundColor')
+    await ui.unmount()
   })
 }
 

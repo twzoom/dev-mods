@@ -256,6 +256,20 @@ def test_select_through_helpers_inside_the_package(tmp_path: Path) -> None:
     assert _selected(tmp_path, f"{folder}/helpers.py") == expected
 
 
+def test_select_root_tests_through_helpers_inside_the_package(tmp_path: Path) -> None:
+    folder = f"{SRC}/testing"
+    _testpaths(tmp_path, f'["tests", "{folder}"]')
+    _tree(
+        tmp_path,
+        {
+            f"{folder}/fakes.py": "from sample_app import items\n",
+            "tests/test_x.py": "from sample_app.testing.fakes import items\n",
+        },
+    )
+    assert _selected(tmp_path, f"{folder}/fakes.py") == ["tests/test_x.py"]
+    assert _selected(tmp_path, f"{SRC}/items.py") == ["tests/test_x.py"]
+
+
 def test_select_does_not_follow_conftest_or_sources(tmp_path: Path) -> None:
     _testpaths(tmp_path, '["."]')
     _tree(

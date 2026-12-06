@@ -324,11 +324,21 @@ def _helper_names(root: Path, path: Path) -> dict[str, Path]:
     }
 
 
+def _targets(root: Path, path: Path, settings: Settings) -> dict[str, Path]:
+    """Name what importing a path may look like, each name with its importers' folder."""
+    targets = _helper_names(root, path) if _is_helper(path, settings) else {}
+    module = _module_name(path, settings)
+    if module is not None:
+        targets[module] = Path()  # after the helper names: importable from anywhere
+    return targets
+
+
 def _importers(
     root: Path,
     targets: dict[str, Path],
     imports: dict[Path, set[str]],
     helpers: set[Path],
+    settings: Settings,
 ) -> set[Path]:
     """Find the files that import one of `targets`, directly or through `helpers`."""
     found: set[Path] = set()
@@ -342,7 +352,7 @@ def _importers(
             ):
                 found.add(file)  # a file is followed once, so cycles end
                 if file in helpers:
-                    pending.append(_helper_names(root, file.relative_to(root)))
+                    pending.append(_targets(root, file.relative_to(root), settings))
     return found
 
 
@@ -428,11 +438,8 @@ def select_tests(
         found.update(_configured_tests(root, path, settings))
         if root / path in tests:
             found.add(root / path)
-        module = _module_name(path, settings)
-        targets = {} if module is None else {module: Path()}
-        if _is_helper(path, settings):
-            targets |= _helper_names(root, path)
-        found.update(_importers(root, targets, imports, helpers) & tests)
+        targets = _targets(root, path, settings)
+        found.update(_importers(root, targets, imports, helpers, settings) & tests)
         if path.name == "conftest.py" and _in_test_folders(path, settings):
             folder = root / path.parent
             found.update(test for test in tests if test.is_relative_to(folder))

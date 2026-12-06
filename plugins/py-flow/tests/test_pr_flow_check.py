@@ -246,6 +246,10 @@ def test_ui_check_record_for_given_head(
             '[visible]\napp = ["x"]\n',
             "check needs [visible] screenshots in .claude/workflow.toml",
         ),
+        (
+            '[visible]\nreview_app = ["x"]\nscreenshots = "s.py"\n',
+            "check needs [visible] app in .claude/workflow.toml",
+        ),
     ],
 )
 def test_check_without_screenshot_script_fails(

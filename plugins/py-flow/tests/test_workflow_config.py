@@ -53,6 +53,16 @@ def test_a_filled_in_config() -> None:
     assert visible.app[-2:] == ("--", "--test-data")
 
 
+def test_review_command_is_review_app_else_app() -> None:
+    both = config.parse('[visible]\napp = ["a"]\nreview_app = ["r"]\n').visible
+    only_app = config.parse('[visible]\napp = ["a"]\n').visible
+    assert both is not None
+    assert only_app is not None
+    assert both.review_command == ("r",)
+    assert only_app.review_command == ("a",)
+    assert config.Visible().review_command == ()
+
+
 def test_the_starter_file_gives_a_manual_default() -> None:
     text = SCRIPT.with_name("workflow.starter.toml").read_text(encoding="utf-8")
     assert config.parse(text) == config.Config(default_merge="manual")
@@ -111,6 +121,10 @@ def test_substitute_fills_placeholders() -> None:
         ('[check]\ntests = { "../a" = [] }\n', "check.tests.../a: '../a' must be"),
         ('[visible]\npaths = "a/"\n', "visible.paths: must be a list of strings"),
         ('[visible]\napp = ["x", "{root}"]\n', "visible.app: unknown placeholder"),
+        (
+            '[visible]\nreview_app = ["x", "{root}"]\n',
+            "visible.review_app: unknown placeholder",
+        ),
         ("[visible]\nscreenshots = 1\n", "visible.screenshots: must be a string"),
         ('default_merge = "never"\n', 'default_merge: must be "auto" or "manual"'),
         ("default_merge = 1\n", 'default_merge: must be "auto" or "manual"'),

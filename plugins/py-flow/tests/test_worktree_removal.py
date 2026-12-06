@@ -193,7 +193,7 @@ APP = ("webserver", "run")
 )
 def test_worktree_processes_selects_what_runs_from_it(exe: str, command: str) -> None:
     process = proc(10, 1, exe, command)
-    assert removal.worktree_processes([process], WT, APP) == [process]
+    assert removal.worktree_processes([process], WT, [APP]) == [process]
 
 
 @pytest.mark.parametrize(
@@ -206,9 +206,17 @@ def test_worktree_processes_finds_only_the_configured_app_program(
     process = proc(
         10, 1, BASE_PYTHON, "python -m webserver run C:/repo/.claude/worktrees/4/a.py"
     )
-    assert removal.worktree_processes([process], WT, app) == (
+    assert removal.worktree_processes([process], WT, [app]) == (
         [process] if found else []
     )
+
+
+def test_worktree_processes_finds_the_program_of_any_listed_app() -> None:
+    process = proc(
+        10, 1, BASE_PYTHON, "python -m other run C:/repo/.claude/worktrees/4/a.py"
+    )
+    apps = [APP, ("other", "run")]
+    assert removal.worktree_processes([process], WT, apps) == [process]
 
 
 @pytest.mark.parametrize(
@@ -225,7 +233,7 @@ def test_worktree_processes_finds_only_the_configured_app_program(
 )
 def test_worktree_processes_needs_the_program_then_a_path_inside(command: str) -> None:
     process = proc(10, 1, BASE_PYTHON, command)
-    assert removal.worktree_processes([process], WT, APP) == []
+    assert removal.worktree_processes([process], WT, [APP]) == []
 
 
 @pytest.mark.parametrize(
@@ -381,5 +389,5 @@ def test_no_listing_off_windows(
     monkeypatch.setattr(removal.sys, "platform", "darwin")
     monkeypatch.setattr(removal.subprocess, "run", refuse)
     wt = make_worktree(tmp_path)
-    removal.stop_processes(wt, APP)
+    removal.stop_processes(wt, [APP])
     assert removal.holder_text(wt) == removal.REMEDY

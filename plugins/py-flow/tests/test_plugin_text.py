@@ -1,5 +1,6 @@
 """The skills, agents and templates are project-independent."""
 
+import json
 import re
 import tomllib
 from pathlib import Path
@@ -76,6 +77,15 @@ def test_no_project_words(name: str) -> None:
     found = {word for word in PROJECT_WORDS if word in text}
 
     assert found <= ALLOWED.get(name, set())
+
+
+def test_init_reads_the_ci_option() -> None:
+    option = json.loads(_read(".claude-plugin/plugin.json"))["userConfig"]["ci"]
+
+    assert option["type"] == "boolean"
+    # Init behaves as before until the option is turned off.
+    assert option["default"] is True
+    assert "${user_config.ci}" in _read(INIT)
 
 
 def test_the_starter_config_names_no_project() -> None:

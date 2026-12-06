@@ -8,15 +8,20 @@ Prepare the repository of the current folder. Add only what is missing; never ov
 without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`. `pr-flow` is this plugin's command, on
 the Bash tool's `PATH`.
 
+**CI** is skipped when the plugin option `ci`, here `${user_config.ci}`, is `false` and the owner's request does not
+ask for CI. Skipping covers any CI system: don't add `.github/workflows/ci.yml`, don't propose or ask about changes to
+CI, and leave the existing CI files untouched. With any other value of the option, or when the request asks for CI,
+handle CI as the steps say.
+
 1. **Look.** It must be a git repository (else stop and say so). Read what exists of `pyproject.toml`,
    `prek.toml` (or `.pre-commit-config.yaml`), `_typos.toml`, `.github/workflows/`, `CLAUDE.md`,
    `.claude/workflow.toml`, `.claude/workflow.md` and the test layout.
 2. **Own tooling?** A repository that already has its own linter, type checker, test runner, hooks or CI that differ
    from the templates (another build tool, black, mypy, pre-commit, another CI system): don't add the competing files.
-   List the differences with what you propose for each, and ask the owner (AskUserQuestion, "keep theirs" first). The
+   List the differences with what you propose for each, and ask the owner (AskUserQuestion, "keep theirs" first). When CI is skipped, leave it out of that list. The
    workflow needs a uv project with ruff, pyrefly, unref, typos, pytest and pytest-xdist; say plainly what would not
    work without them.
-3. **Copy what is missing** (Read the source, then Write the target):
+3. **Copy what is missing** (Read the source, then Write the target; not the CI row when CI is skipped):
 
    | Target | Source |
    | --- | --- |
@@ -65,6 +70,7 @@ the Bash tool's `PATH`.
 6. **GitHub.** Run `pr-flow init`: it creates the merge labels, adds the `.gitignore` entries and writes the starter
    `workflow.toml` if still missing. If it fails (no GitHub remote, `gh` not logged in), report its line and the fix
    (`gh auth login`, for an enterprise host `gh auth login --hostname <host>`); the files above stay.
-7. **Report** what was added, what was left alone and why, and what remains for the owner: fill in
+7. **Report** what was added, what was left alone and why (when CI was skipped, say so, that the plugin option `ci` is
+   off, and that `/py-flow:init with CI` sets it up here), and what remains for the owner: fill in
    `.claude/workflow.md`, set `default_merge` and other keys in `.claude/workflow.toml`, `uv run prek install`,
    and commit.

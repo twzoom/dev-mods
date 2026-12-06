@@ -1,5 +1,10 @@
 {
   "pluginConfigs": {
+    "py-flow@claude-mods": {
+      "options": {
+        "ci": false
+      }
+    },
     "cache-tax@claude-code-mods": {
       "options": {
         "autoWarm": "off"

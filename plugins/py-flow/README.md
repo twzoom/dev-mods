@@ -1,8 +1,8 @@
 # py-flow
 
 An issue-to-PR workflow for Python projects built with uv: one GitHub issue, worktree, pull request and Claude Code
-session at a time, with reviewer subagents for the plan and the code. The tools are uv, ruff, pyrefly, unref (dead code),
-prek, typos and pytest (with pytest-xdist).
+session at a time, with reviewer subagents for the plan and the code. The tools are uv, ruff, pyrefly, unref (dead
+code), prek, typos and pytest (with pytest-xdist).
 
 ## Install
 

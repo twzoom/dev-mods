@@ -3,3 +3,7 @@ extend-exclude = ["uv.lock"]
 
 [default]
 locale = "en-us"
+
+[default.extend-words]
+# ruff's flake8-copyright rule prefix.
+CPY = "CPY"

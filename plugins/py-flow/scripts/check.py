@@ -1,7 +1,7 @@
 """Check a worktree: unused-name ruff rules, pyrefly, unref, typos and the changed files' tests.
 
-unref (dead code) always checks the whole project.
 `--full` runs all of ruff (fix, then format) on the whole project instead.
+unref (dead code) checks the whole project in both modes.
 
     py-check [-C DIR] [--base REF] [--no-fix] [--full]
 

@@ -5,6 +5,11 @@
     "refreshInterval": 30
   },
   "pluginConfigs": {
+    "py-flow@claude-mods": {
+      "options": {
+        "ci": true
+      }
+    },
     "cache-tax@claude-code-mods": {
       "options": {
         "autoWarm": "on"

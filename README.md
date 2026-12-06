@@ -86,6 +86,10 @@ and `merge:manual` labels and adds the local workflow folders to `.gitignore`.
 | `prek.toml`, `_typos.toml` | Git hooks and spell checker settings |
 | `.github/workflows/ci.yml` | Runs the hooks and the full test suite on each pull request |
 
+With py-flow's `ci` option off (the `work` profile sets that; change it in `/plugin`), init skips CI: it neither adds
+nor proposes changes to a CI workflow, leaves an existing one untouched and says so in its report. To set up CI in one
+repository anyway, ask for it: `/py-flow:init with CI`.
+
 ### 6. Check everything, then commit
 
 The ruff settings enable every rule, so the code `uv init` generated does not pass them, and pytest fails while there
@@ -123,10 +127,10 @@ With gh-status, `/gh-status` opens the pane, and its **Work** and **Resume** but
 | `--dry-run` | Only report what would change |
 | `--claude-dir <folder>` | Settings folder; default `$CLAUDE_CONFIG_DIR`, else `~/.claude` |
 
-| Profile | Status line | cache-tax auto keepwarm |
-| --- | --- | --- |
-| `personal` | installs `setup/statusline.py` (model, context, rate limits, git), replacing the one you have | on |
-| `work` | never touched | off |
+| Profile | Status line | cache-tax auto keepwarm | py-flow option `ci` |
+| --- | --- | --- | --- |
+| `personal` | installs `setup/statusline.py` (model, context, rate limits, git), replacing the one you have | on | on |
+| `work` | never touched | off | off: `/py-flow:init` [skips CI](#5-initialize-the-workflow) |
 
 The work profile suits API billing, where the prompt cache lasts five minutes by default. cache-tax assumes a
 one-hour cache; setting Claude Code's `promptCacheTtl` to `"1h"` is an option there, which the bootstrap leaves to you.

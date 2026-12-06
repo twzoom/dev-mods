@@ -16,6 +16,7 @@ _spec.loader.exec_module(bootstrap)
 
 CACHE = "cache-tax@claude-code-mods"
 GH = "gh-status@claude-mods"
+PY = "py-flow@claude-mods"
 COMPANY_LINE = {"type": "command", "command": "company-status"}
 
 
@@ -96,6 +97,17 @@ def test_work_never_touches_the_status_line(tmp_path: Path) -> None:
     assert result["model"] == "x"
     assert result["pluginConfigs"][CACHE]["options"]["autoWarm"] == "off"
     assert not (tmp_path / "statusline.py").exists()
+
+
+@pytest.mark.parametrize(("profile", "expected"), [("personal", True), ("work", False)])
+def test_the_profile_sets_py_flow_ci(
+    tmp_path: Path, profile: str, expected: bool
+) -> None:
+    write_settings(tmp_path, {"pluginConfigs": {PY: {"options": {"ci": not expected}}}})
+
+    assert run(tmp_path, profile) == 0
+
+    assert settings(tmp_path)["pluginConfigs"][PY]["options"]["ci"] is expected
 
 
 def test_work_adds_no_status_line(tmp_path: Path) -> None:

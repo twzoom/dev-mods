@@ -31,6 +31,10 @@ Run `/py-flow:init` in the repository. It copies only what is missing (`.claude/
 (merge labels and `.gitignore` entries). In a fresh `uv init --package` project it also offers to replace the generated
 `main`, which fails the ruff rules, and adds a smoke test when there are no tests.
 
+The plugin option `ci` (on by default; change it in `/plugin`) decides whether init handles CI. When it is off, init
+neither adds nor proposes changes to a CI workflow, leaves an existing one untouched and reports that CI was skipped;
+`/py-flow:init with CI` sets it up anyway.
+
 - `.claude/workflow.toml`: settings the scripts read; every key is explained in the file.
 - `.claude/workflow.md`: the project's own rules, which the skills and the reviewer read first.
 

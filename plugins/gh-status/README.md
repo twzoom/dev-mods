@@ -27,7 +27,7 @@ Open it with `/gh-status`; it also opens at session start.
 
 Issues and pull requests take two lines. The first has the **Work**, **Resume** or **Merge** button (blocked PRs have none),
 **Link** (on PRs followed by the checks mark), then the number and title; `◀` marks the PR of the current branch. The second has the merge status (PRs),
-the `merge:*` label and the other labels, then for issues the milestone, the status (in work only), assignees, PR or
+the `merge:*` label and the other labels, then for issues the milestone, the status and assignees (in work only), PR or
 branch and "started here".
 An issue with none of these takes one line.
 
@@ -53,6 +53,9 @@ Where it has none, **In work** lists the open issues that have any of these:
 
 An assignee alone does not put an issue in work. All other open issues are listed under **Issues**; a PR, branch or
 Work press is noted on their row. Search results show every match.
+
+The pane draws at most 500 issue rows, In work first, and says how many are left out: Claude Code refuses a larger
+pane.
 
 ## Options
 

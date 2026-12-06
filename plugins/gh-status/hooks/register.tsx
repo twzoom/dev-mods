@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { EMPTY, ago, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, workState } from './gh'
+import { EMPTY, ago, drawnRows, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -222,6 +222,10 @@ export const register: Register = (on, options) => {
     // Issues in work have their own section; search results show every match.
     const listed = search ? snap.issues : snap.issues.filter(i => !workState(i, snap, mine).inWork)
 
+    // A collapsed section takes no rows from the budget.
+    const drawn = drawnRows(closed.includes('work') ? [] : inWork, closed.includes('issues') ? [] : listed)
+    const more = (left: number) => left > 0 && <Text dimColor>  {left} more not drawn: use search</Text>
+
     // A filled chip hugging its word: the terminal's own button is only a pair of brackets. The desktop app draws a
     // native button, with its own color and padding, unless the plain Button is a card (holds a Box).
     const chip = (key: string, label: string, onPress: () => Promise<unknown>) => (
@@ -329,7 +333,8 @@ export const register: Register = (on, options) => {
 
         {head('work', 'In work', inWork.length)}
         {!closed.includes('work') && inWork.length === 0 && <Text dimColor>  nothing in work</Text>}
-        {!closed.includes('work') && inWork.map(i => issueRow('work', i, workState(i, snap, mine)))}
+        {!closed.includes('work') && drawn.work.map(i => issueRow('work', i, workState(i, snap, mine)))}
+        {!closed.includes('work') && more(drawn.workLeft)}
 
         {head('issues', search ? `Issues matching "${search}"` : 'Issues', listed.length)}
         {!closed.includes('issues') && (
@@ -359,7 +364,8 @@ export const register: Register = (on, options) => {
         )}
         {!closed.includes('issues') && listed.length === 0 && <Text dimColor>  {search ? 'no matches' : 'none waiting'}</Text>}
         {!closed.includes('issues') &&
-          listed.map(i => issueRow('issues', i, workState(i, snap, mine)))}
+          drawn.issues.map(i => issueRow('issues', i, workState(i, snap, mine)))}
+        {!closed.includes('issues') && more(drawn.issuesLeft)}
       </Box>
     )
   })

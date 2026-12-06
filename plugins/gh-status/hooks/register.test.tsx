@@ -93,7 +93,8 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
   expect((await ui.find({ key: 'pr-13' }))?.text).not.toContain('◀')
   // Nothing for a second line: the row holds its first line alone.
   expect((await ui.find({ key: 'issues-16' }))?.children).toHaveLength(1)
-  expect((await ui.find({ key: 'issues-17' }))?.text).toContain('@sam')
+  // An assignee is noted only on issues in work.
+  expect((await ui.find({ key: 'issues-17' }))?.children).toHaveLength(1)
 
   await ui.press({ key: 'issues-link-15' })
   expect(ran).toContain('gh issue view 15 --web')
@@ -163,6 +164,72 @@ test('resume: a row in work says Resume and submits the resume prompt, others Wo
   await ui.press({ key: 'work-go-4' })
   await ui.press({ key: 'issues-go-3' })
   expect(sent).toEqual(['Resume GitHub issue #4 (Busy): ', 'Work GitHub issue #3 (Idle): '])
+  await ui.unmount()
+})
+
+test('a huge backlog or search still draws the pane', { timeoutMs: 30_000 }, async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  const rows: Row[] = Array.from({ length: 1500 }, (_, i) => ({ number: i + 1, status: { name: 'Backlog' }, labels: [{ name: 'bug' }] }))
+  repository(on, () => rows)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  expect(await ui.find({ key: 'refresh' })).toBeDefined()
+  expect(await ui.find({ key: 'issue-search' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-500' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-501' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /1000 more not drawn/ })).toBeDefined()
+  await ui.unmount()
+})
+
+for (const answer of ['Resume here', 'Cancel']) {
+  test(`resume in a session with history asks first: ${answer}`, async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    repository(on, () => [{ number: 4, title: 'Busy', status: { name: 'In progress' } }])
+    const sent: string[] = []
+    const asked: string[] = []
+    on('session.messages', () => ({ value: [{ role: 'user', text: 'hello' }] }) as never)
+    on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+      const { questions } = e as unknown as { questions: { question: string }[] }
+      asked.push(questions[0]!.question)
+
+      return { result: { questions, answers: { [questions[0]!.question]: answer } } } as never
+    })
+    on('prompt.submit', (_, e) => {
+      sent.push(e.text)
+
+      return { text: e.text }
+    })
+    await $.command.run(REFRESH)
+    const ui = await $.ui.mount(PANE)
+
+    await ui.press({ key: 'work-go-4' })
+    expect(asked).toEqual(['This session already has history. Resume work on #4 here anyway?'])
+    expect(sent).toEqual(answer === 'Cancel' ? [] : ['Resume GitHub issue #4 (Busy): '])
+    await ui.unmount()
+  })
+}
+
+test('a dropped press takes back only its own started mark', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  // No status key: a Work press is what puts an issue in work.
+  repository(on, () => [{ number: 3 } as Row, { number: 5 } as Row])
+  let isDropped = false
+  on('session.messages', () => ({ value: [] }))
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('prompt.submit', (_, e) => (isDropped ? { drop: 'no' } : { text: e.text }) as never)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-go-3' })
+  isDropped = true
+  await ui.press({ key: 'work-go-3' })
+  await ui.press({ key: 'issues-go-5' })
+  expect(await ui.find({ key: 'work-3' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-5' })).toBeDefined()
   await ui.unmount()
 })
 

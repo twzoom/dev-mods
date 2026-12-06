@@ -1,6 +1,6 @@
 import type { Check, Issue, Pr, Run, Snapshot } from '../types'
 
-export type RunResult = { exitCode: number; stdout: string; stderr: string }
+export type RunResult = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated?: boolean }
 export type Runner = (argv: string[]) => Promise<RunResult>
 
 export const EMPTY: Snapshot = {
@@ -199,7 +199,8 @@ export function workState(
   if (started.includes(issue.number)) signals.push('started here')
   const inWork = snap.hasStatuses ? IN_WORK.includes(issue.status.toLowerCase()) : signals.length > 0
   const status = inWork && snap.hasStatuses ? [issue.status] : []
-  return { inWork, notes: [...status, ...issue.assignees.map(a => `@${a}`), ...signals] }
+  const who = inWork ? issue.assignees.map(a => `@${a}`) : []
+  return { inWork, notes: [...status, ...who, ...signals] }
 }
 
 export function mergeArgv(number: number, method: string, deleteBranch: boolean): string[] {
@@ -218,9 +219,23 @@ export function searchArgv(query: string): string[] {
   return ['gh', 'issue', 'list', '--limit', String(SEARCH_LIMIT), '--json', fields, '--search', query.trim()]
 }
 
-// Drops pull requests and keeps keys as they are: an absent `status` must stay absent.
-const OPEN_ISSUES_JQ =
-  '.[] | select(has("pull_request") | not) | with_entries(select(.key | IN("number","title","html_url","labels","assignees","milestone","created_at","status")))'
+// Drops pull requests and trims the nested objects (the output has a size limit). Keys stay as they are: an absent
+// `status` must stay absent.
+const OPEN_ISSUES_JQ = [
+  '.[] | select(has("pull_request") | not)',
+  'with_entries(select(.key | IN("number","title","html_url","labels","assignees","milestone","created_at","status")))',
+  '.labels |= map({name}) | .assignees |= map({login}) | .milestone |= (if . then {title} else . end)',
+].join(' | ')
+
+// A pane tree over the engine's 20,000 nodes is refused whole, and text past 100,000 characters is cut.
+export const ROWS_DRAWN = 500
+
+/** The rows the pane draws of both issue lists, In work first, and how many are left out of each. */
+export function drawnRows<T>(inWork: T[], listed: T[], budget = ROWS_DRAWN) {
+  const work = inWork.slice(0, budget)
+  const issues = listed.slice(0, budget - work.length)
+  return { work, issues, workLeft: inWork.length - work.length, issuesLeft: listed.length - issues.length }
+}
 
 /** All open issues from the REST API: `gh issue list` can't tell an issue's status. */
 export function openIssuesArgv(host: string, repo: string): string[] {
@@ -260,6 +275,8 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
     hasStatuses: all.hasStatuses,
     branches: branches.stdout.split('\n').map(b => b.trim()).filter(Boolean),
     fetchedAt: now,
-    error: [runs, prs, open, found].find(r => r && r.exitCode !== 0)?.stderr.trim().split('\n')[0] ?? '',
+    error:
+      [runs, prs, open, found].find(r => r && r.exitCode !== 0)?.stderr.trim().split('\n')[0] ??
+      (open.isStdoutTruncated ? 'Too many open issues: the oldest are missing' : ''),
   }
 }

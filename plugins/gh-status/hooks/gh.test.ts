@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fetchSnapshot, fillTemplate, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, rollup, searchArgv, workState } from './gh'
+import { drawnRows, fetchSnapshot, fillTemplate, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -123,17 +123,27 @@ test('without statuses a PR, a branch or a Work press puts an issue in work, an 
   const snap = { ...signals, hasStatuses: false }
   expect(workState(issue(1, '', sam), snap)).toEqual({ inWork: true, notes: ['@sam', 'PR #9'] })
   expect(workState(issue(2, ''), snap)).toEqual({ inWork: true, notes: ['branch 2-thing'] })
-  expect(workState(issue(3, '', sam), snap)).toEqual({ inWork: false, notes: ['@sam'] })
+  expect(workState(issue(3, '', sam), snap)).toEqual({ inWork: false, notes: [] })
   expect(workState(issue(3, ''), snap, [3])).toEqual({ inWork: true, notes: ['started here'] })
 })
 
 test('status decides when the repo has statuses', () => {
   const snap = { ...signals, hasStatuses: true }
-  expect(workState(issue(1, 'Backlog', sam), snap, [1])).toEqual({ inWork: false, notes: ['@sam', 'PR #9', 'started here'] })
-  expect(workState(issue(3, '', sam), snap)).toEqual({ inWork: false, notes: ['@sam'] })
+  expect(workState(issue(1, 'Backlog', sam), snap, [1])).toEqual({ inWork: false, notes: ['PR #9', 'started here'] })
+  expect(workState(issue(3, '', sam), snap)).toEqual({ inWork: false, notes: [] })
   expect(workState(issue(3, 'Ready'), snap).inWork).toBe(false)
   expect(workState(issue(3, 'In progress', sam), snap)).toEqual({ inWork: true, notes: ['In progress', '@sam'] })
   expect(workState(issue(2, 'In review'), snap)).toEqual({ inWork: true, notes: ['In review', 'branch 2-thing'] })
+})
+
+test('the drawn rows share one budget, In work first', () => {
+  expect(drawnRows([1, 2], [3, 4, 5], 4)).toEqual({ work: [1, 2], issues: [3, 4], workLeft: 0, issuesLeft: 1 })
+  expect(drawnRows([1, 2, 3], [4], 2)).toEqual({ work: [1, 2], issues: [], workLeft: 1, issuesLeft: 1 })
+})
+
+test('a cut issue list shows an error', async () => {
+  const snap = await fetchSnapshot(async argv => ({ ...ok(argv[1] === 'repo' ? REPO : ''), isStdoutTruncated: argv[1] === 'api' }), 1)
+  expect(snap.error).toContain('oldest are missing')
 })
 
 test('search results take their status from the open list', async () => {

@@ -110,7 +110,7 @@ In Claude Code, one session per issue, with `/clear` in between:
 | `/py-flow:issue-work <number>` | Your decisions, plan, worktree, code and review |
 | `/py-flow:pr-creation` | Full test suite, push and pull request; `issue-work` ends with it |
 
-With gh-status, `/gh-status` opens the pane, and its **Work** button starts the workflow once `workPrompt` is set
+With gh-status, `/gh-status` opens the pane, and its **Work** and **Resume** buttons start and resume the workflow once `workPrompt` and `resumePrompt` are set
 (see [gh-status options](#gh-status-options)).
 
 ## Options
@@ -179,6 +179,7 @@ Change them in `/plugin`, or under `pluginConfigs."gh-status@claude-mods".option
 | Option | Plugin default | Shared settings | Meaning |
 | --- | --- | --- | --- |
 | `workPrompt` | `Work GitHub issue #{number} ({title}): {url}` | `/py-flow:issue-work #{number}` | Prompt the **Work** button submits; placeholders `{number} {title} {url} {repo}` |
+| `resumePrompt` | `Resume GitHub issue #{number} ({title}): {url}` | `/py-flow:issue-work resume #{number}` | Prompt the **Resume** button (on issues in work) submits; same placeholders |
 | `ciRuns` | 8 | 4 | How many CI runs to list |
 | `refreshSeconds` | 60 | 10 | Refresh interval in seconds |
 | `mergeMethod` | `squash` | `squash` | `squash`, `merge` or `rebase` |

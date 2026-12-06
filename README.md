@@ -205,6 +205,7 @@ the skills too (such as for the reviewer agent), add to the project's `.claude/s
     uv run pytest -n auto
     uv run ruff check . && uv run ruff format --check . && uv run pyrefly check
     uv run typos
+    uv run unref
     claude plugin validate plugins/gh-status
     claude plugin validate plugins/py-flow
     claude plugin test plugins/gh-status

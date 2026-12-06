@@ -30,7 +30,6 @@ class Fake:
 
     def __init__(self, root: Path) -> None:
         """Start with no routes: unmatched commands succeed with no output."""
-        self.root = root
         self.calls: list[str] = []
         self.routes: list[tuple[str, list[tuple[int, str, str]]]] = []
         self.on("Get-CimInstance", out="[]")  # the process listing: nothing runs

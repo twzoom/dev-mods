@@ -5,7 +5,7 @@
 ## Workflow
 
 One GitHub issue, worktree, PR and session per issue (`/clear` in between): `/py-flow:issue-work`, then
-`/py-flow:pr-creation`. Fresh `py-flow:reviewer`s review plans and branches; plans and reviews live in
+`/py-flow:pr-creation`. To plan ahead (in another session or with another model): `/py-flow:issue-plan` first. Fresh `py-flow:reviewer`s review plans and branches; plans and reviews live in
 `.claude/plans/` (local only). Workflow rules: `.claude/workflow.md`; script settings: `.claude/workflow.toml`.
 
 ## Rules

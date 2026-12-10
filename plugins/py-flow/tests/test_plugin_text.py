@@ -15,11 +15,13 @@ TEXTS = sorted(
     if path.is_file()
 )
 ISSUE_WORK = "skills/issue-work/SKILL.md"
+ISSUE_PLAN = "skills/issue-plan/SKILL.md"
+PLAN = "skills/issue-work/plan.md"
 ISSUE_CREATION = "skills/issue-creation/SKILL.md"
 PR_CREATION = "skills/pr-creation/SKILL.md"
 INIT = "skills/init/SKILL.md"
 REVIEWER = "agents/reviewer.md"
-WORKFLOW_SKILLS = (ISSUE_WORK, ISSUE_CREATION, PR_CREATION)
+WORKFLOW_SKILLS = (ISSUE_WORK, ISSUE_PLAN, ISSUE_CREATION, PR_CREATION)
 # What only one project would say: the sample project's names, its layout and an account.
 PROJECT_WORDS = (
     "sample_app",
@@ -42,6 +44,8 @@ PROJECT_WORDS = (
 # Which sections of `workflow.md` each file sends its reader to.
 REFERENCES = {
     ISSUE_WORK: {"Spec", "Plan review", "Worktree", "Privacy"},
+    # It follows issue-work's planning steps, by file.
+    ISSUE_PLAN: set(),
     ISSUE_CREATION: {"Issues", "Privacy"},
     "skills/issue-creation/bug.md": {"Issues"},
     "skills/issue-creation/feature.md": {"Spec"},
@@ -129,7 +133,7 @@ def test_commands_and_names_are_the_plugin_ones(name: str) -> None:
         == []
     )
     # Skills and agent types need their namespace.
-    assert re.findall(r"`/(?:issue-work|issue-creation|pr-creation|init)\b", text) == []
+    assert re.findall(r"`/(?:issue-work|issue-plan|issue-creation|pr-creation|init)\b", text) == []
     assert "A fresh `reviewer`" not in _flat(text)
 
 
@@ -191,3 +195,37 @@ def test_pyproject_template_is_valid_toml() -> None:
     tools = tomllib.loads(_read("templates/pyproject-tools.toml"))["tool"]
 
     assert {"ruff", "pyrefly", "pytest"} <= set(tools)
+
+
+def test_plan_template_starts_as_draft() -> None:
+    assert _read(PLAN).startswith("Status: draft\n")
+
+
+def test_issue_plan_follows_the_issue_work_steps() -> None:
+    text = _flat(_read(ISSUE_PLAN))
+
+    # Written once: issue-plan reads issue-work's planning steps.
+    assert "`${CLAUDE_SKILL_DIR}/../issue-work/SKILL.md`" in text
+    assert "`${CLAUDE_SKILL_DIR}/../issue-work/plan.md`" in text
+    assert "`Status: approved at <sha>`" in text
+    assert "Never create a worktree or branch, write code or commit" in text
+    assert "pr-flow start" not in text
+
+
+def test_approved_plan_skips_planning() -> None:
+    text = _flat(_read(ISSUE_WORK))
+    plan_step = text[text.index("0. **Plan.**") : text.index("1. **Issue.**")]
+
+    assert "`Status: approved at <sha>`" in plan_step
+    assert "skip steps 1 and 2" in plan_step
+    assert "`Status: draft`" in plan_step
+
+
+def test_stale_plan_goes_to_the_owner() -> None:
+    text = _flat(_read(ISSUE_WORK))
+
+    assert "`git fetch origin`" in text
+    assert "`git diff --stat <sha> origin/main -- <the files the plan names>`" in text
+    assert "ask the owner (AskUserQuestion: update the plan" in text
+    assert "Never change an approved plan silently." in text
+    assert "A step of an approved plan that doesn't fit the code: ask the owner" in text

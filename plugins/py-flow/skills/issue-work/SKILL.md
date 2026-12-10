@@ -1,12 +1,13 @@
 ---
 name: issue-work
-description: Work one GitHub issue from its owner decisions to a merged or open PR in this session, with reviewer subagents for the plan and the code. Use when the owner says to start, do or resume an issue.
+description: Work one GitHub issue from its owner decisions (or a plan approved with issue-plan) to a merged or open PR in this session, with reviewer subagents for the plan and the code. Use when the owner says to start, do or resume an issue.
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
 First read `.claude/workflow.md`, the project's own rules (skip it, or a section it lacks, when missing).
 
-One session per issue: plan, code, fix review findings and ship it here; `/clear` after it is merged or open for
+One session per issue: plan (unless `/py-flow:issue-plan` approved a plan ahead), code, fix review findings and ship it
+here; `/clear` after it is merged or open for
 review. Run every command from the main checkout (the repo root) and never `cd` into the
 worktree (Windows then can't delete it): use `git -C <wt>`, `uv --directory <wt>`, and absolute paths under `<wt>`
 for Read, Edit and Write. `<wt>` is `.claude/worktrees/<n>`. `pr-flow` and
@@ -16,6 +17,13 @@ it.
 
 ## Steps
 
+0. **Plan.** A worktree that exists: go to step 3. Else, when `.claude/plans/<n>.md` starts with
+   `Status: approved at <sha>`, the owner approved it ahead: read it and the issue, skip steps 1 and 2 and check that
+   it still fits. `git fetch origin`, then `git diff --stat <sha> origin/main -- <the files the plan names>`, and
+   check those files still exist. A named file changed or missing: read the change; when the plan no longer fits,
+   ask the owner (AskUserQuestion: update the plan and approve it again, go ahead as written, or stop). Never change
+   an approved plan silently. A plan starting with `Status: draft`: ask the owner to approve it now or to finish the
+   planning (steps 1 and 2). No plan: steps 1 and 2.
 1. **Issue.** `gh issue view <n> --json title,body,labels,state,comments` (`--comments` alone drops the
    body). New work: `/py-flow:issue-creation` first. At most one merge label (none: `default_merge` of
    `.claude/workflow.toml`).
@@ -34,7 +42,8 @@ it.
 4. **Code.** Follow `CLAUDE.md`'s mandatory steps and the subsystem `CLAUDE.md`s. Test while coding with
    `py-check -C <wt>` (foreground, `timeout` 600000). Commit in logical steps (message in
    a scratchpad file, `git -C <wt> commit -F <file>`, the attribution trailer); never `--no-verify`,
-   never push by hand.
+   never push by hand. A step of an approved plan that doesn't fit the code: ask the owner, don't change the plan
+   silently.
 5. **Code review.** A fresh `py-flow:reviewer` with the issue number, `<wt>`, the plan path (if any) and the base
    `origin/main`; it writes `.claude/plans/<n>-review.md`. Fix BLOCKING and MINOR findings (NITs optional) in one
    commit. Only after a BLOCKING finding: SendMessage the same reviewer to verify the fix commit once. Still

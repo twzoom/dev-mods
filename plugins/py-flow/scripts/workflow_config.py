@@ -107,6 +107,8 @@ def _command(value: object, key: str, allowed: set[str]) -> tuple[str, ...]:
         _fail(key, "must name a program")
     for arg in command:
         for name in PLACEHOLDER.findall(arg):
+            if not allowed:
+                _fail(key, f"takes no placeholders, found {{{name}}}")
             if name not in allowed:
                 known = ", ".join(f"{{{x}}}" for x in sorted(allowed))
                 _fail(key, f"unknown placeholder {{{name}}} (known: {known})")

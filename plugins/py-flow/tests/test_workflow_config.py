@@ -201,7 +201,7 @@ def test_substitute_fills_placeholders() -> None:
         ),
         (
             '[[check.commands]]\nname = "x"\ncommand = ["x", "{worktree}"]\n',
-            "check.commands[0].command: unknown placeholder {worktree} (known: )",
+            "check.commands[0].command: takes no placeholders, found {worktree}",
         ),
         (
             '[[check.commands]]\nname = "x"\ncommand = ["x"]\nrun = 1\n',

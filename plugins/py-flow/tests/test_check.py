@@ -795,7 +795,7 @@ def test_missing_program_is_a_failed_step(
 
     assert check.main(["--full"], git=_git(tmp_path), run=run) == 1
     out = capsys.readouterr().out
-    assert "web: failed (npm: not found)\n[WinError 2] The system cannot find" in out
+    assert "web: failed (npm: can't start)\n[WinError 2] The system cannot find" in out
     assert out.endswith("check: failed (web)\n")
 
 

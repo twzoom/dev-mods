@@ -566,7 +566,7 @@ def command_step(
     try:
         result = run(root, workflow_config.launchable(command.command, root), {})
     except OSError as error:  # the program can't be started at all
-        summary = f"failed ({command.command[0]}: not found)"
+        summary = f"failed ({command.command[0]}: can't start)"
         output = " ".join(str(error).split())
         return Step(command.name, ok=False, summary=summary, output=output)
     if result.code == 0:

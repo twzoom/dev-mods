@@ -1,6 +1,6 @@
 """Scripted PR flow for issue branches.
 
-Commands: `start`, `test`, `check`, `checked`, `status`, `relabel`, `open`, `ship`, `review`, `stop`, `merge`,
+Commands: `issue`, `start`, `test`, `check`, `checked`, `status`, `relabel`, `open`, `ship`, `review`, `stop`, `merge`,
 `cleanup`, `sweep` and `init`.
 
 Run from the main checkout: `pr-flow <cmd> <issue number> ...`; the script
@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 RECORD = "pr-flow-full-suite-ok"
+SUITE_LOG = "pr-flow-failed-step.log"  # what the step that failed `test` printed
 UI_RECORD = "pr-flow-ui-check-ok"
 UI_VISIBLE = "pr-flow-ui-check-visible"  # marker: `--visible` was passed once
 CONFIG_TEXT = workflow_config.CONFIG.as_posix()
@@ -69,7 +70,10 @@ SWEEP_STATE = ".claude/plans/sweep-state.txt"  # when `sweep` last looked (local
 TIMESTAMP = "%Y-%m-%dT%H:%M:%SZ"
 FIRST_SWEEP_DAYS = 7  # how far back the first sweep looks for merged PRs
 CI_RUNNING = "CI in progress"
+CI_UNREAD = "CI not checked: gh run list failed"
 MERGE_LABELS = ("merge:auto", "merge:manual")
+# Whose comments may state requirements: on a public repository anyone can comment.
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 # GitHub's own issue statuses; the closing ones are left to GitHub.
 STATUSES = {
     "backlog": "Backlog",
@@ -131,18 +135,11 @@ def run(
     args: list[str],
     env: dict[str, str] | None = None,
     cwd: Path | None = None,
-    *,
-    prefer_stdout: bool = False,
 ) -> str:
     """Run `args` and return its stdout; raise FlowError naming `step` when it exits non-zero."""
     result = run_raw(args, env, cwd)
     if result.returncode != 0:
-        streams = (
-            (result.stdout, result.stderr)
-            if prefer_stdout
-            else (result.stderr, result.stdout)
-        )
-        lines = (streams[0] or streams[1] or "").strip().splitlines()
+        lines = (result.stderr or result.stdout or "").strip().splitlines()
         fail(step, lines[-1] if lines else f"exit {result.returncode}")
     return result.stdout
 
@@ -263,18 +260,32 @@ def copy_from_main(root: Path, wt: Path, paths: tuple[str, ...]) -> None:
             fail("copy", f"{path}: {' '.join(str(error).split())}")
 
 
-def run_configured(
-    step: str, command: tuple[str, ...], wt: Path, *, prefer_stdout: bool = False
-) -> str:
+def run_configured(step: str, command: tuple[str, ...], wt: Path) -> str:
     """Run a configured command in the worktree, its program found as `launchable` does.
 
     A failure names the configured program, not the path it was found at.
     """
     args = workflow_config.launchable(command, wt)
     try:
-        return run(step, args, cwd=wt, prefer_stdout=prefer_stdout)
+        return run(step, args, cwd=wt)
     except OSError as error:  # the program can't be launched at all
         fail(step, f"{command[0]}: {' '.join(str(error).split())}")
+
+
+def run_suite_step(
+    step: str, command: tuple[str, ...], wt: Path, env: dict[str, str] | None = None
+) -> None:
+    """Run a step of `test`; a failure names the file holding its whole output."""
+    try:
+        result = run_raw(workflow_config.launchable(command, wt), env, wt)
+    except OSError as error:  # the program can't be launched at all
+        fail(step, f"{command[0]}: {' '.join(str(error).split())}")
+    if result.returncode != 0:
+        log = record_path(wt, SUITE_LOG)
+        log.write_text(result.stdout + result.stderr, encoding="utf-8")
+        lines = (result.stdout or result.stderr).strip().splitlines()
+        last = lines[-1] if lines else f"exit {result.returncode}"
+        fail(step, f"{last}; whole output in {log}")
 
 
 def set_up(root: Path, wt: Path, settings: workflow_config.Worktree) -> list[str]:
@@ -343,8 +354,8 @@ def try_status(root: Path, number: int, status: str) -> None:
         emit(sys.stderr, f"#{number}: warning: status {status} not set: {error}")
 
 
-def cmd_start(root: Path, number: int, slug: str) -> str:
-    """Create the issue's worktree from origin/main, set it up as configured and sync it."""
+def cmd_start(root: Path, number: int, slug: str, base: str = "main") -> str:
+    """Create the issue's worktree from origin/<base>, set it up as configured and sync it."""
     if not SLUG.fullmatch(slug):
         fail("slug", f"{slug!r} must match {SLUG.pattern}")
     settings = load_config(root).worktree
@@ -363,7 +374,7 @@ def cmd_start(root: Path, number: int, slug: str) -> str:
         "git worktree add",
         [
             *("git", "-C", str(root), "worktree", "add", str(wt)),
-            *("-b", branch, "origin/main"),
+            *("-b", branch, f"origin/{base}"),
         ],
     )
     try:
@@ -389,20 +400,40 @@ def cmd_test(root: Path, number: int) -> str:
     record = record_path(wt)
     record.unlink(missing_ok=True)
     head = head_sha(wt)
-    run(
+    run_suite_step(
         "full suite",
-        [
+        (
             *("uv", "run", "--directory", str(wt), "pytest"),
             *("-m", "slow or not slow", "-n", "auto", "-q"),
-        ],
-        env=env,
-        prefer_stdout=True,
+        ),
+        wt,
+        env,
     )
     for command in config.check_commands:
-        run_configured(command.name, command.command, wt, prefer_stdout=True)
+        run_suite_step(command.name, command.command, wt)
     record.write_text(head, encoding="utf-8")
     names = ", ".join(["full suite", *(x.name for x in config.check_commands)])
     return f"#{number}: {names} passed at {head[:8]}"
+
+
+def cmd_issue(root: Path, number: int) -> str:
+    """Return the issue as JSON, with only the comments of the repository's own people."""
+    out = run(
+        "gh issue view",
+        [
+            *("gh", "issue", "view", str(number)),
+            *("--json", "title,body,author,labels,state,comments"),
+        ],
+        cwd=root,
+    )
+    issue = json.loads(out)
+    comments = issue["comments"]
+    shown = [x for x in comments if x.get("authorAssociation") in TRUSTED]
+    issue["comments"] = shown
+    if len(shown) < len(comments):
+        hidden = len(comments) - len(shown)
+        issue["hidden_comments"] = f"{hidden} by people outside the repository"
+    return json.dumps(issue, ensure_ascii=False, indent=1)
 
 
 def issue_info(root: Path, number: int) -> tuple[str, list[str]]:
@@ -441,13 +472,16 @@ def merge_label(root: Path, number: int, labels: list[str]) -> str:
     return found[0]
 
 
-def cmd_open(root: Path, number: int, body: str) -> str:
-    """Push the branch, create the PR against main and copy the merge label to it."""
+def cmd_open(root: Path, number: int, body: str, base: str = "main") -> str:
+    """Push the branch, create the PR against `base` and copy the merge label to it.
+
+    A stacked PR (a base other than main) is always `merge:manual`.
+    """
     wt = worktree(root, number)
     branch = find_branch(root, number)
     require_clean(wt)
     title, labels = issue_info(root, number)
-    label = merge_label(root, number, labels)
+    label = "merge:manual" if base != "main" else merge_label(root, number, labels)
     run("git push", ["git", "-C", str(root), "push", "-u", "origin", branch])
     url = run(
         "gh pr list",
@@ -474,7 +508,7 @@ def cmd_open(root: Path, number: int, body: str) -> str:
                 "pr",
                 "create",
                 "--base",
-                "main",
+                base,
                 "--head",
                 branch,
                 "--title",
@@ -1060,9 +1094,9 @@ def issue_numbers(root: Path) -> list[int]:
 
 
 def merged_ci_lines(root: Path) -> list[str]:
-    """Report the CI result of the PRs merged since the last sweep; none when gh fails.
+    """Report the CI result of the PRs merged since the last sweep, or that gh failed.
 
-    The cutoff is kept in `SWEEP_STATE`; a PR whose run has not finished stays in the
+    The cutoff is kept in `SWEEP_STATE`; a PR whose run is unfinished or unread stays in the
     window, so the next sweep reports it again, and so every PR merged after it (a
     finished result may repeat until the older run completes).
     """
@@ -1081,8 +1115,11 @@ def merged_ci_lines(root: Path) -> list[str]:
         ],
         cwd=root,
     )
+    if result.returncode != 0:
+        errors = result.stderr.strip().splitlines() or [f"exit {result.returncode}"]
+        return [f"CI of merged PRs not checked: {errors[-1]}"]
     try:
-        merged = json.loads(result.stdout) if result.returncode == 0 else None
+        merged = json.loads(result.stdout)
     except json.JSONDecodeError:
         return []
     if not isinstance(merged, list):
@@ -1094,7 +1131,7 @@ def merged_ci_lines(root: Path) -> list[str]:
             continue
         line = _pr_ci_line(root, pr)
         lines.append(line)
-        if line.endswith(CI_RUNNING):
+        if line.endswith((CI_RUNNING, CI_UNREAD)):
             unfinished.append(str(pr.get("mergedAt", "")))
     cutoff = min([x for x in unfinished if x], default=now)
     state.parent.mkdir(parents=True, exist_ok=True)
@@ -1112,8 +1149,10 @@ def _pr_ci_line(root: Path, pr: dict[str, Any]) -> str:
         ],
         cwd=root,
     )
+    if result.returncode != 0:
+        return f"{label}: {CI_UNREAD}"
     try:
-        runs = json.loads(result.stdout) if result.returncode == 0 else None
+        runs = json.loads(result.stdout)
     except json.JSONDecodeError:
         runs = None
     if not isinstance(runs, list) or not runs or not isinstance(runs[0], dict):
@@ -1169,6 +1208,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Scripted PR flow for issue branches.")
     sub = parser.add_subparsers(dest="cmd", required=True)
     helps = {
+        "issue": "print the issue as JSON, without the comments of outsiders",
         "start": "create the worktree and branch from origin/main, set it up and sync it",
         "test": "run the full suite in the worktree and record the head SHA",
         "check": "start the app, take the screenshots of a step file and stop the app",
@@ -1187,6 +1227,10 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("number", type=int)
         if name == "start":
             command.add_argument("slug", help="a few words of the title, like-this")
+        if name in {"start", "open"}:
+            command.add_argument(
+                "--base", default="main", help="parent branch of a stacked PR"
+            )
         if name in {"open", "ship"}:
             command.add_argument(
                 "--body", required=True, help="file with the PR description"
@@ -1220,6 +1264,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the command; print the result and return the exit code."""
     options = vars(build_parser().parse_args(argv))
     commands: dict[str, Callable[..., str]] = {
+        "issue": cmd_issue,
         "start": cmd_start,
         "test": cmd_test,
         "check": cmd_check,

@@ -12,6 +12,12 @@ rules, or delete a section to keep the default behavior.
 
 Needed when the issue changes public APIs or stored data, or needs more than one commit.
 
+## Code review
+
+Needed, except for a change that meets all of these: at most 30 changed lines outside tests and prose docs; a behavior
+change has a test; no change to public APIs, stored data, security or privacy, dependencies, CI, or the instructions
+agents follow; and `py-check` passes.
+
 ## Privacy
 
 - No secrets, credentials or personal data in issues, PRs, commits or tests.

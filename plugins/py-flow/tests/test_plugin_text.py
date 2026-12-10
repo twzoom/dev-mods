@@ -43,7 +43,14 @@ PROJECT_WORDS = (
 )
 # Which sections of `workflow.md` each file sends its reader to.
 REFERENCES = {
-    ISSUE_WORK: {"Spec", "Plan review", "Worktree", "Privacy", "Reviewer"},
+    ISSUE_WORK: {
+        "Spec",
+        "Plan review",
+        "Code review",
+        "Worktree",
+        "Privacy",
+        "Reviewer",
+    },
     # It follows issue-work's planning steps, by file.
     ISSUE_PLAN: {"Reviewer"},
     ISSUE_CREATION: {"Issues", "Privacy"},
@@ -157,15 +164,23 @@ def test_referenced_files_exist(name: str) -> None:
 
 @pytest.mark.parametrize("name", [ISSUE_WORK, REVIEWER])
 def test_the_whole_issue_is_read(name: str) -> None:
-    # Run non-interactively, `gh issue view --comments` prints the comments alone.
-    assert "`gh issue view <n> --json title,body,labels,state,comments`" in _flat(
-        _read(name)
-    )
+    # Not `gh issue view`: it shows outsiders' comments like the owner's.
+    assert "`pr-flow issue <n>`" in _flat(_read(name))
 
 
 @pytest.mark.parametrize("name", TEXTS)
 def test_no_text_reads_only_the_comments(name: str) -> None:
     assert "gh issue view <n> --comments" not in _flat(_read(name))
+
+
+def test_only_small_changes_skip_the_code_review() -> None:
+    text = _flat(_read(ISSUE_WORK))
+    step = text[text.index("5. **Code review**") : text.index("6. **Ship.**")]
+
+    assert "skip it only when all of these hold" in step
+    assert "at most 30 changed lines" in step
+    assert "the instructions agents follow" in step
+    assert "Skipped: say so and why in the PR." in step
 
 
 def test_the_review_file_is_a_requested_deliverable() -> None:
@@ -226,7 +241,7 @@ def test_approved_plan_skips_planning() -> None:
     assert "`Status: draft`" in plan_step
     # Resuming in an existing worktree still reads the issue and the plan.
     resume = plan_step[: plan_step.index("Else,")]
-    assert "the `gh issue view` of step 1" in resume
+    assert "`pr-flow issue <n>`" in resume
     assert "`.claude/plans/<n>.md`" in resume
 
 

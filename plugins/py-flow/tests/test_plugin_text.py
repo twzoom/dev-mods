@@ -43,13 +43,13 @@ PROJECT_WORDS = (
 )
 # Which sections of `workflow.md` each file sends its reader to.
 REFERENCES = {
-    ISSUE_WORK: {"Spec", "Plan review", "Worktree", "Privacy"},
+    ISSUE_WORK: {"Spec", "Plan review", "Worktree", "Privacy", "Reviewer"},
     # It follows issue-work's planning steps, by file.
-    ISSUE_PLAN: set(),
+    ISSUE_PLAN: {"Reviewer"},
     ISSUE_CREATION: {"Issues", "Privacy"},
     "skills/issue-creation/bug.md": {"Issues"},
     "skills/issue-creation/feature.md": {"Spec"},
-    PR_CREATION: {"Agent check", "Stacked PR", "Privacy"},
+    PR_CREATION: {"Agent check", "Stacked PR", "Privacy", "Reviewer"},
     REVIEWER: {"Spec", "Review checks", "Privacy"},
 }
 # Generic uses of listed words: uv's `--all-extras` and the src layout.
@@ -229,3 +229,17 @@ def test_stale_plan_goes_to_the_owner() -> None:
     assert "ask the owner (AskUserQuestion: update the plan" in text
     assert "Never change an approved plan silently." in text
     assert "A step of an approved plan that doesn't fit the code: ask the owner" in text
+
+
+@pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_PLAN, PR_CREATION])
+def test_reviewer_model_is_the_projects(name: str) -> None:
+    assert (
+        'Start every new `py-flow:reviewer` with the model `workflow.md` "Reviewer" '
+        "names, as the Agent `model`"
+    ) in _flat(_read(name))
+
+
+def test_reviewer_default_model() -> None:
+    frontmatter = _read(REVIEWER).split("---")[1]
+
+    assert "\nmodel: sonnet\n" in frontmatter

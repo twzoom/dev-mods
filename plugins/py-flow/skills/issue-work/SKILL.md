@@ -57,6 +57,8 @@ it.
   issues are only open or closed, and `pr-flow status` says so and succeeds. Never set a status any other way.
   Work dropped or paused: `pr-flow status <n> backlog`.
 - Product and rules questions go to the owner; small wording and test choices you may decide, and say so.
+- Start every new `py-flow:reviewer` with the model `workflow.md` "Reviewer" names, as the Agent `model` (none
+  named: the agent's own).
 - Give the reviewer paths and the issue number, never pasted content. One reviewer per review; it starts fresh (cheaper
   than resuming one with an old context).
 - Keep the context small: batch independent reads, read files and the spec by section, run tests with

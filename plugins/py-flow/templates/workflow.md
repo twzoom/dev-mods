@@ -33,6 +33,10 @@ None: `workflow.toml` has no `[visible]` section.
 
 No steps beyond the ones in the skill.
 
+## Reviewer
+
+Model: the agent's own. Name another (such as `opus`) to have the skills start the reviewer with it.
+
 ## Review checks
 
 - The project's rules in `CLAUDE.md`.

@@ -26,4 +26,6 @@ tool's `PATH`. Session start: `pr-flow sweep` and report it.
 - Planning sets no status. When the repository has issue statuses, `pr-flow` sets them once the work starts; without
   statuses, issues are only open or closed, and `pr-flow status` says so and succeeds. Never set a status any other
   way. Planning dropped: `pr-flow status <n> backlog`.
+- Start every new `py-flow:reviewer` with the model `workflow.md` "Reviewer" names, as the Agent `model` (none
+  named: the agent's own).
 - The plan is the owner's once approved: a later change needs their approval again.

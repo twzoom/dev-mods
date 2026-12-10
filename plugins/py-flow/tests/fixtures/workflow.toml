@@ -24,6 +24,11 @@ env = { SAMPLE_REQUIRE_DATA = "1" }
 ".claude/skills/" = ["tests/hooks/test_workflow_text.py"]
 ".claude/agents/" = ["tests/hooks/test_workflow_text.py"]
 
+[[check.commands]]
+name = "web"
+paths = ["web/", "package.json"]
+command = ["npm", "--prefix", "web", "run", "check"]
+
 [visible]
 paths = [
     "src/sample_app/ui/",

@@ -4,7 +4,9 @@ Every key is optional; the file itself too. The defaults suit a plain src-layout
 explained in this project's `.claude/workflow.toml`. A wrong file fails with one line naming the key.
 """
 
+import os
 import re
+import shutil
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -27,6 +29,27 @@ class Worktree:
     setup: tuple[tuple[str, ...], ...] = ()
 
 
+def _under(path: str, entries: tuple[str, ...]) -> bool:
+    """Return whether a path is one of `entries` or lies under one ending in "/"."""
+    return any(
+        path.startswith(entry) if entry.endswith("/") else path == entry
+        for entry in entries
+    )
+
+
+@dataclass(frozen=True)
+class CheckCommand:
+    """An extra check of `[[check.commands]]`, run at the checkout's root."""
+
+    name: str
+    command: tuple[str, ...]
+    paths: tuple[str, ...] = ()
+
+    def matches(self, path: str) -> bool:
+        """Return whether a changed path lies under one of `paths`."""
+        return _under(path, self.paths)
+
+
 @dataclass(frozen=True)
 class Visible:
     """The agent UI check: which changes need it, the review app and the screenshot script."""
@@ -43,10 +66,7 @@ class Visible:
 
     def matches(self, path: str) -> bool:
         """Return whether a changed path lies under one of `paths`."""
-        return any(
-            path.startswith(entry) if entry.endswith("/") else path == entry
-            for entry in self.paths
-        )
+        return _under(path, self.paths)
 
 
 @dataclass(frozen=True)
@@ -56,6 +76,7 @@ class Config:
     worktree: Worktree = field(default_factory=Worktree)
     test_env: dict[str, str] = field(default_factory=dict)
     check_tests: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    check_commands: tuple[CheckCommand, ...] = ()
     visible: Visible | None = None
     default_merge: str = ""
 
@@ -64,7 +85,7 @@ MERGE_MODES = ("auto", "manual")
 SECTIONS = {
     "worktree": {"sync", "copy", "setup"},
     "test": {"env"},
-    "check": {"tests"},
+    "check": {"tests", "commands"},
     "visible": {"paths", "app", "review_app", "screenshots"},
 }
 
@@ -148,6 +169,70 @@ def _check_tests(section: dict[str, Any] | None) -> dict[str, tuple[str, ...]]:
     return mapping
 
 
+# Step names of `py-check`; a command named so would be mistaken for one.
+STEP_NAMES = frozenset({"ruff", "pyrefly", "unref", "typos", "tests"})
+COMMAND_KEYS = {"name", "paths", "command"}
+
+
+def _check_command(value: object, key: str) -> CheckCommand:
+    if not isinstance(value, dict):
+        _fail(key, "must be a table")
+    unknown = sorted(set(value) - COMMAND_KEYS)
+    if unknown:
+        _fail(f"{key}.{unknown[0]}", "unknown key")
+    name = value.get("name")
+    if not isinstance(name, str) or not name.strip():
+        _fail(f"{key}.name", "must be a non-empty string")
+    if name in STEP_NAMES:
+        _fail(f"{key}.name", f"{name!r} is a step of py-check")
+    if "command" not in value:
+        _fail(f"{key}.command", "is missing")
+    command = _command(value["command"], f"{key}.command", set())
+    paths = _strings(value.get("paths", []), f"{key}.paths")
+    for path in paths:
+        _relative(path, f"{key}.paths")
+    return CheckCommand(name, command, paths)
+
+
+def _check_commands(section: dict[str, Any] | None) -> tuple[CheckCommand, ...]:
+    commands = [] if section is None else section.get("commands", [])
+    if not isinstance(commands, list):
+        _fail("check.commands", "must be a list of tables")
+    parsed = tuple(
+        _check_command(x, f"check.commands[{index}]")
+        for index, x in enumerate(commands)
+    )
+    names = [x.name for x in parsed]
+    for index, name in enumerate(names):
+        if name in names[:index]:
+            _fail(f"check.commands[{index}].name", f"{name!r} is repeated")
+    return parsed
+
+
+def launchable(command: tuple[str, ...], root: Path) -> list[str]:
+    """Return the words with the program found, so Windows shims such as `npm.cmd` start.
+
+    A bare name is looked up on `PATH` only; a word with a slash is a path from `root`. A program that is not found
+    is left as written, for the start to fail on.
+    """
+    program, *args = command
+    if "/" in program or "\\" in program:
+        path = root / program
+        found = shutil.which(path) or str(path)
+    else:
+        # A name with its folder: Windows' `which` would search the current folder first.
+        folders = os.environ.get("PATH", "").split(os.pathsep)
+        found = next(
+            (
+                x
+                for folder in folders
+                if folder and (x := shutil.which(Path(folder, program)))
+            ),
+            None,
+        )
+    return [found or program, *args]
+
+
 def _visible(section: dict[str, Any] | None) -> Visible | None:
     if section is None:
         return None
@@ -188,10 +273,12 @@ def parse(text: str) -> Config:
     unknown = sorted(set(data) - set(SECTIONS) - {"default_merge"})
     if unknown:
         _fail(unknown[0], "unknown section")
+    check = _section(data, "check")
     return Config(
         worktree=_worktree(_section(data, "worktree")),
         test_env=_test_env(_section(data, "test")),
-        check_tests=_check_tests(_section(data, "check")),
+        check_tests=_check_tests(check),
+        check_commands=_check_commands(check),
         visible=_visible(_section(data, "visible")),
         default_merge=_default_merge(data.get("default_merge")),
     )

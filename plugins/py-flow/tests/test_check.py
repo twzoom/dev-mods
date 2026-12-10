@@ -23,8 +23,12 @@ SRC = "src/sample_app"
 
 
 @pytest.fixture(autouse=True)
-def project(tmp_path: Path) -> None:
-    """Make `tmp_path` the sample project: its name and its workflow settings."""
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make `tmp_path` the sample project: its name and its workflow settings.
+
+    No program is found on the machine, so the commands' words stay as configured.
+    """
+    monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: None)
     _tree(
         tmp_path,
         {
@@ -703,7 +707,7 @@ def test_check_full_runs_full_suite_with_sample_data(
 ) -> None:
     tools = Tools(pytest=(0, "3 passed, 1 skipped in 130.00s (0:02:10)\n"))
     assert check.main(["--full"], git=_git(tmp_path), run=tools) == 0
-    assert [x[2:] for x in tools.commands] == [
+    assert [x[2:] for x in tools.commands[:-1]] == [
         ["ruff", "check", "--fix", "."],
         ["ruff", "format", "."],
         ["pyrefly", "check"],
@@ -711,8 +715,107 @@ def test_check_full_runs_full_suite_with_sample_data(
         ["typos", "--force-exclude", "--hidden", "--exclude", ".git"],
         ["pytest", "-m", "slow or not slow", "-q", "--tb=short", "-n", "auto"],
     ]
+    assert tools.commands[-1] == WEB
     assert tools.envs["pytest"] == {"SAMPLE_REQUIRE_DATA": "1"}
-    assert "tests: 3 passed, 1 skipped\ncheck: ok" in capsys.readouterr().out
+    assert tools.envs["web"] == {}
+    out = capsys.readouterr().out
+    assert "tests: 3 passed, 1 skipped\nweb: ok\ncheck: ok" in out
+
+
+WEB = ["npm", "--prefix", "web", "run", "check"]
+TWO_COMMANDS = """
+[[check.commands]]
+name = "lint"
+paths = ["web/", "package.json"]
+command = ["npm", "--prefix", "lint", "run", "lint"]
+
+[[check.commands]]
+name = "slow"
+command = ["npm", "--prefix", "slow", "run", "e2e"]
+"""
+
+
+@pytest.mark.parametrize(
+    ("listings", "due"),
+    [
+        ({"unstaged": ["web/src/app.ts"]}, True),
+        ({"untracked": ["package.json"]}, True),
+        ({"committed": ["web/gone.ts"]}, True),  # deleted: not in the tree
+        ({"unstaged": ["webx/app.ts", "package.json.bak"]}, False),
+    ],
+)
+def test_command_runs_for_its_paths(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    listings: dict[str, list[str]],
+    *,
+    due: bool,
+) -> None:
+    (tmp_path / ".claude" / "workflow.toml").write_text(TWO_COMMANDS, encoding="utf-8")
+    present = listings.get("unstaged", []) + listings.get("untracked", [])
+    _tree(tmp_path, dict.fromkeys(present, ""))
+    tools = Tools()
+    assert check.main([], git=_git(tmp_path, listings), run=tools) == 0
+    tools_run = [x[2] for x in tools.commands]
+    assert ("lint" in tools_run) is due
+    assert "slow" not in tools_run  # no paths: full runs only
+    out = capsys.readouterr().out
+    assert ("lint: ok\ncheck: ok" in out) is due
+    assert "slow" not in out
+
+
+def test_full_runs_every_command_in_order(tmp_path: Path) -> None:
+    (tmp_path / ".claude" / "workflow.toml").write_text(TWO_COMMANDS, encoding="utf-8")
+    tools = Tools()
+    assert check.main(["--full"], git=_git(tmp_path), run=tools) == 0
+    assert [x[2] for x in tools.commands[-2:]] == ["lint", "slow"]
+    assert tools.commands[-1][0] == "npm"
+
+
+def test_failing_command_fails_the_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / ".claude" / "workflow.toml").write_text(TWO_COMMANDS, encoding="utf-8")
+    report = "".join(f"web/a.ts:{n}: bad\n" for n in range(1, 61))
+    tools = Tools(lint=(1, report))
+    assert check.main(["--full"], git=_git(tmp_path), run=tools) == 1
+    assert [x[2] for x in tools.commands[-2:]] == ["lint", "slow"]
+    out = capsys.readouterr().out
+    assert "lint: failed (exit 1)\nweb/a.ts:1: bad\n" in out  # the whole report
+    assert "web/a.ts:60: bad\nslow: ok\n" in out
+    assert out.endswith("check: failed (lint)\n")
+
+
+def test_missing_program_is_a_failed_step(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tools = Tools()
+
+    def run(root: Path, command: list[str], env: dict[str, str]) -> tuple[int, str]:
+        if command[0] == "npm":
+            message = "[WinError 2] The system cannot\nfind the file specified"
+            raise FileNotFoundError(message)
+        return tools(root, command, env)
+
+    assert check.main(["--full"], git=_git(tmp_path), run=run) == 1
+    out = capsys.readouterr().out
+    assert "web: failed (npm: not found)\n[WinError 2] The system cannot find" in out
+    assert out.endswith("check: failed (web)\n")
+
+
+def test_command_step_finds_a_shim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shim = str(tmp_path / "bin" / "npm.cmd")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda path, *_a, **_k: shim if Path(path).name == "npm" else None,
+    )
+    tools = Tools()
+    assert check.main(["--full"], git=_git(tmp_path), run=tools) == 0
+    assert tools.commands[-1] == [shim, *WEB[1:]]
 
 
 def test_check_no_changes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -1,7 +1,9 @@
 """Check a worktree: unused-name ruff rules, pyrefly, unref, typos and the changed files' tests.
 
 `--full` runs all of ruff (fix, then format) on the whole project instead.
-unref (dead code) checks the whole project in both modes.
+unref (dead code) checks the whole project in both modes. Then come the project's `[[check.commands]]` of
+`.claude/workflow.toml`: those whose `paths` hold a changed file, all of them with `--full`. They run as
+configured, at the checkout's root, also with `--no-fix`.
 
     py-check [-C DIR] [--base REF] [--no-fix] [--full]
 
@@ -111,6 +113,7 @@ class Settings(NamedTuple):
     env: dict[str, str]
     # Root `tests/` and pytest's `testpaths`: paths or glob patterns.
     test_folders: tuple[str, ...]
+    commands: tuple[workflow_config.CheckCommand, ...] = ()
 
     @property
     def package_dir(self) -> tuple[str, str]:
@@ -159,7 +162,9 @@ def load_settings(root: Path) -> Settings:
     # The import name uv_build derives from the project name.
     package = re.sub(r"[-.]", "_", name.lower())
     folders = _test_folders(project)
-    return Settings(package, config.check_tests, config.test_env, folders)
+    return Settings(
+        package, config.check_tests, config.test_env, folders, config.check_commands
+    )
 
 
 if TYPE_CHECKING:
@@ -554,6 +559,22 @@ def pytest_step(
     return Step("tests", ok, summary, output)
 
 
+def command_step(
+    root: Path, command: workflow_config.CheckCommand, *, run: Run
+) -> Step:
+    """Run a project's check command; show all its output when it fails."""
+    try:
+        result = run(root, workflow_config.launchable(command.command, root), {})
+    except OSError as error:  # the program can't be started at all
+        summary = f"failed ({command.command[0]}: not found)"
+        output = " ".join(str(error).split())
+        return Step(command.name, ok=False, summary=summary, output=output)
+    if result.code == 0:
+        return Step(command.name, ok=True, summary="ok")
+    summary = f"failed (exit {result.code})"
+    return Step(command.name, ok=False, summary=summary, output=result.output)
+
+
 def _untested_note(untested: list[Path], settings: Settings) -> str:
     if not untested:
         return ""
@@ -578,6 +599,8 @@ def full_steps(
     yield unref_step(root, run=run)
     yield typos_step(root, WHOLE_PROJECT_TYPOS, run=run)
     yield pytest_step(root, [], parallel=True, env=settings.env, run=run)
+    for command in settings.commands:
+        yield command_step(root, command, run=run)
 
 
 def changed_steps(
@@ -608,6 +631,9 @@ def changed_steps(
         step = Step("tests", ok=True, summary="no tests selected")
     note = _untested_note(selection.untested, settings)
     yield step._replace(summary=step.summary + note)
+    for command in settings.commands:
+        if any(command.matches(x.path) for x in changed):
+            yield command_step(root, command, run=run)
 
 
 def _write(text: str) -> None:

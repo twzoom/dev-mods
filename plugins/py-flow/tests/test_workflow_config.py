@@ -1,6 +1,7 @@
 """Tests for reading the per-project workflow settings (`.claude/workflow.toml`)."""
 
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,7 @@ def test_no_file_gives_the_defaults(tmp_path: Path) -> None:
     assert loaded.worktree.setup == ()
     assert loaded.test_env == {}
     assert loaded.check_tests == {}
+    assert loaded.check_commands == ()
     assert loaded.visible is None
 
 
@@ -47,6 +49,11 @@ def test_a_filled_in_config() -> None:
     assert loaded.check_tests[f"{PACKAGE}/domain/assets/"] == (
         "tests/ui/test_theme.py",
     )
+    assert loaded.check_commands == (
+        config.CheckCommand(
+            "web", ("npm", "--prefix", "web", "run", "check"), ("web/", "package.json")
+        ),
+    )
     visible = loaded.visible
     assert visible is not None
     assert visible.app[:2] == ("webserver", "run")
@@ -66,6 +73,56 @@ def test_review_command_is_review_app_else_app() -> None:
 def test_the_starter_file_gives_a_manual_default() -> None:
     text = SCRIPT.with_name("workflow.starter.toml").read_text(encoding="utf-8")
     assert config.parse(text) == config.Config(default_merge="manual")
+
+
+def test_check_commands_keep_their_order_and_paths_are_optional() -> None:
+    loaded = config.parse(
+        '[[check.commands]]\nname = "lint"\ncommand = ["npm", "run", "lint"]\n'
+        '[[check.commands]]\nname = "types"\ncommand = ["tsc"]\npaths = ["web/"]\n'
+    )
+    assert loaded.check_commands == (
+        config.CheckCommand("lint", ("npm", "run", "lint")),
+        config.CheckCommand("types", ("tsc",), ("web/",)),
+    )
+    lint, types = loaded.check_commands
+    assert not lint.matches("web/a.ts")
+    assert types.matches("web/a.ts")
+    assert not types.matches("webx/a.ts")
+
+
+def _program(folder: Path, name: str) -> Path:
+    """Make a program file that `which` finds: a `.cmd` shim on Windows."""
+    path = folder / (f"{name}.cmd" if sys.platform == "win32" else name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_launchable_finds_a_shim_on_path_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shim = _program(tmp_path / "bin", "tool")
+    _program(tmp_path / "here", "local")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.chdir(tmp_path / "here")
+    root = tmp_path / "root"
+    found = config.launchable(("tool", "run", "x"), root)
+    assert [Path(found[0]).resolve(), *found[1:]] == [shim.resolve(), "run", "x"]
+    # Not on PATH: left as written, even when the current folder has it.
+    assert config.launchable(("local", "a"), root) == ["local", "a"]
+
+
+def test_launchable_resolves_a_slash_path_from_the_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "root"
+    script = _program(root / "web" / "bin", "lint")
+    monkeypatch.chdir(tmp_path)
+    found = config.launchable(("web/bin/lint", "--all"), root)
+    assert Path(found[0]).resolve() == script.resolve()
+    assert found[1:] == ["--all"]
+    assert config.launchable(("web/bin/gone",), root) == [str(root / "web/bin/gone")]
 
 
 def test_visible_matches_folders_by_prefix_and_files_exactly() -> None:
@@ -124,6 +181,42 @@ def test_substitute_fills_placeholders() -> None:
         (
             '[visible]\nreview_app = ["x", "{root}"]\n',
             "visible.review_app: unknown placeholder",
+        ),
+        ('[check]\ncommands = { name = "x" }\n', "check.commands: must be a list"),
+        ("[check]\ncommands = [1]\n", "check.commands[0]: must be a table"),
+        ('[[check.commands]]\ncommand = ["x"]\n', "commands[0].name: must be a non-"),
+        (
+            '[[check.commands]]\nname = " "\ncommand = ["x"]\n',
+            "check.commands[0].name: must be a non-empty string",
+        ),
+        ('[[check.commands]]\nname = "x"\n', "check.commands[0].command: is missing"),
+        (
+            '[[check.commands]]\nname = "x"\ncommand = []\n',
+            "check.commands[0].command: must name a program",
+        ),
+        (
+            '[[check.commands]]\nname = "x"\ncommand = ["x", "{worktree}"]\n',
+            "check.commands[0].command: unknown placeholder {worktree} (known: )",
+        ),
+        (
+            '[[check.commands]]\nname = "x"\ncommand = ["x"]\nrun = 1\n',
+            "check.commands[0].run: unknown key",
+        ),
+        (
+            '[[check.commands]]\nname = "x"\ncommand = ["x"]\npaths = "web/"\n',
+            "check.commands[0].paths: must be a list of strings",
+        ),
+        (
+            '[[check.commands]]\nname = "x"\ncommand = ["x"]\npaths = ["../w"]\n',
+            "check.commands[0].paths: '../w' must be a relative",
+        ),
+        (
+            '[[check.commands]]\nname = "tests"\ncommand = ["x"]\n',
+            "check.commands[0].name: 'tests' is a step of py-check",
+        ),
+        (
+            '[[check.commands]]\nname = "x"\ncommand = ["a"]\n' * 2,
+            "check.commands[1].name: 'x' is repeated",
         ),
         ("[visible]\nscreenshots = 1\n", "visible.screenshots: must be a string"),
         ('default_merge = "never"\n', 'default_merge: must be "auto" or "manual"'),

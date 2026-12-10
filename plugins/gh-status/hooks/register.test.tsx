@@ -299,6 +299,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 /** Records what a press submits or runs; `gh-status` itself still refreshes. */
 function recorder(on: Parameters<TestBody>[1], history: object[] = []) {
   const sent: string[] = []
+  const asUser: (boolean | undefined)[] = []
   const commands: string[] = []
   const toasts: string[] = []
   on('session.messages', () => ({ value: history }) as never)
@@ -315,11 +316,13 @@ function recorder(on: Parameters<TestBody>[1], history: object[] = []) {
   })
   on('prompt.submit', (_, e) => {
     sent.push(e.text)
+    // The engine moves asUser into the origin.
+    asUser.push((e as { origin?: { asUser?: boolean } }).origin?.asUser)
 
     return { text: e.text }
   })
 
-  return { sent, commands, toasts }
+  return { sent, commands, toasts, asUser }
 }
 
 const IDLE: Row[] = [{ number: 3, title: 'Idle', html_url: 'u/3' } as unknown as Row]
@@ -328,12 +331,13 @@ test('plan submits the plan prompt and leaves the issue where it is', async ($, 
   mock.clock(on)
   mock.store(on)
   repository(on, () => IDLE)
-  const { sent, commands } = recorder(on)
+  const { sent, commands, asUser } = recorder(on)
   await $.command.run(REFRESH)
   const ui = await $.ui.mount(PANE)
 
   await ui.press({ key: 'issues-plan-3' })
   expect(sent).toEqual(["Plan GitHub issue #3 (Idle): u/3. Write the plan only; don't start the work."])
+  expect(asUser).toEqual([true])
   expect(commands).toEqual([])
   expect(await ui.find({ key: 'issues-3' })).toBeDefined()
   expect(await ui.find({ key: 'work-3' })).toBeUndefined()

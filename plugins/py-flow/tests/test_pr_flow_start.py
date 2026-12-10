@@ -69,6 +69,13 @@ def test_start_creates_worktree_runs_setup_and_syncs(
     ]
 
 
+def test_start_stacked_branches_from_its_base(
+    fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    assert run_cmd("start", "7", "a-thing", "--base", "issue/6-parent")[0] == 0
+    assert fake.ran(f"-b {BRANCH} origin/issue/6-parent")
+
+
 def test_start_runs_setup_in_the_worktree(
     root: Path, monkeypatch: pytest.MonkeyPatch, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:

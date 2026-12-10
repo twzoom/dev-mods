@@ -63,9 +63,9 @@ pane.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `workPrompt` | `Work GitHub issue #{number} ({title}): {url}` | Placeholders: `{number} {title} {url} {repo}` |
-| `resumePrompt` | `Resume GitHub issue #{number} ({title}): {url}` | Same placeholders |
-| `planPrompt` | `Plan GitHub issue #{number} ({title}): {url}. Write the plan only; don't start the work.` | Same placeholders |
+| `workPrompt` | `Work GitHub issue #{number}: {url}` | Placeholders: `{number} {title} {url} {repo}`; `{title}` sends the issue author's text as your own words |
+| `resumePrompt` | `Resume GitHub issue #{number}: {url}` | Same placeholders |
+| `planPrompt` | `Plan GitHub issue #{number}: {url}. Write the plan only; don't start the work.` | Same placeholders |
 | `ciRuns` | 8 | How many CI runs to list |
 | `refreshSeconds` | 60 | Refresh interval; 15 s while CI is running |
 | `mergeMethod` | squash | squash, merge or rebase |

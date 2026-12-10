@@ -1,6 +1,6 @@
 {
   "name": "gh-status",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "A right-hand pane showing the GitHub state of the current repo: CI runs, open PRs and issues, with click actions to start or plan work on an issue or squash-merge a PR.",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -8,19 +8,19 @@
       "type": "string",
       "title": "Work prompt",
       "description": "Prompt submitted when you press Work on an issue. Placeholders: {number} {title} {url} {repo}",
-      "default": "Work GitHub issue #{number} ({title}): {url}"
+      "default": "Work GitHub issue #{number}: {url}"
     },
     "resumePrompt": {
       "type": "string",
       "title": "Resume prompt",
       "description": "Prompt submitted when you press Resume on an issue in work. Placeholders: {number} {title} {url} {repo}",
-      "default": "Resume GitHub issue #{number} ({title}): {url}"
+      "default": "Resume GitHub issue #{number}: {url}"
     },
     "planPrompt": {
       "type": "string",
       "title": "Plan prompt",
       "description": "Prompt submitted when you press Plan on an issue. Placeholders: {number} {title} {url} {repo}",
-      "default": "Plan GitHub issue #{number} ({title}): {url}. Write the plan only; don't start the work."
+      "default": "Plan GitHub issue #{number}: {url}. Write the plan only; don't start the work."
     },
     "ciRuns": {
       "type": "number",

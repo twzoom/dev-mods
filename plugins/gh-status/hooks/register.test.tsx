@@ -163,7 +163,7 @@ test('resume: a row in work says Resume and submits the resume prompt, others Wo
   expect((await ui.find({ key: 'issues-go-3' }))?.text).toBe('Work')
   await ui.press({ key: 'work-go-4' })
   await ui.press({ key: 'issues-go-3' })
-  expect(sent).toEqual(['Resume GitHub issue #4 (Busy): ', 'Work GitHub issue #3 (Idle): '])
+  expect(sent).toEqual(['Resume GitHub issue #4: ', 'Work GitHub issue #3: '])
   await ui.unmount()
 })
 
@@ -207,7 +207,7 @@ for (const answer of ['Resume here', 'Cancel']) {
 
     await ui.press({ key: 'work-go-4' })
     expect(asked).toEqual(['This session already has history. Resume work on #4 here anyway?'])
-    expect(sent).toEqual(answer === 'Cancel' ? [] : ['Resume GitHub issue #4 (Busy): '])
+    expect(sent).toEqual(answer === 'Cancel' ? [] : ['Resume GitHub issue #4: '])
     await ui.unmount()
   })
 }
@@ -336,7 +336,7 @@ test('plan submits the plan prompt and leaves the issue where it is', async ($, 
   const ui = await $.ui.mount(PANE)
 
   await ui.press({ key: 'issues-plan-3' })
-  expect(sent).toEqual(["Plan GitHub issue #3 (Idle): u/3. Write the plan only; don't start the work."])
+  expect(sent).toEqual(["Plan GitHub issue #3: u/3. Write the plan only; don't start the work."])
   expect(asUser).toEqual([true])
   expect(commands).toEqual([])
   expect(await ui.find({ key: 'issues-3' })).toBeDefined()
@@ -393,7 +393,7 @@ for (const answer of ['Plan here', 'Cancel']) {
 
     await ui.press({ key: 'issues-plan-3' })
     expect(asked).toEqual(['This session already has history. Plan #3 here anyway?'])
-    expect(sent).toEqual(answer === 'Cancel' ? [] : ["Plan GitHub issue #3 (Idle): u/3. Write the plan only; don't start the work."])
+    expect(sent).toEqual(answer === 'Cancel' ? [] : ["Plan GitHub issue #3: u/3. Write the plan only; don't start the work."])
     await ui.unmount()
   })
 }

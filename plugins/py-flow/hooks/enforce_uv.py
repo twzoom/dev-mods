@@ -122,7 +122,9 @@ def _check_segment(segment: str) -> str | None:
     if program in BARE or VERSIONED.fullmatch(program):
         return (
             f"Blocked: bare '{tokens[0]}'. Use uv instead "
-            "('uv run <tool>', 'uv add' / 'uv remove' for packages)."
+            "('uv run <tool>', 'uv add' / 'uv remove' for packages). Quoted or heredoc "
+            "text with a tool name after a separator is blocked too: write that text to "
+            "a file first (a commit message: 'git commit -F <file>')."
         )
     if program in SHELLS:
         for i, token in enumerate(tokens[1:], start=1):

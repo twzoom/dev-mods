@@ -636,9 +636,7 @@ def test_sweep_keeps_unfinished_runs_in_the_window(
     assert state.read_text("utf-8") == "2026-12-01T11:00:00Z"
 
 
-@pytest.mark.parametrize(
-    ("rc", "out"), [(1, ""), (0, "not json"), (0, "[]"), (0, '{"a": 1}')]
-)
+@pytest.mark.parametrize(("rc", "out"), [(0, "not json"), (0, "[]"), (0, '{"a": 1}')])
 def test_sweep_omits_unusable_merged_list(
     fake: Fake, run_cmd: Callable[..., tuple[int, str]], rc: int, out: str
 ) -> None:
@@ -651,8 +649,20 @@ def test_sweep_keeps_the_cutoff_when_gh_fails(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:
     fake.on(MERGED_LIST, rc=1, err="boom")
-    run_cmd("sweep")
+    _code, message = run_cmd("sweep")
+    assert message.splitlines()[-1] == "CI of merged PRs not checked: boom"
     assert not (root / ".claude" / "plans" / "sweep-state.txt").exists()
+
+
+def test_sweep_keeps_prs_whose_run_cannot_be_read(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    fake.on(MERGED_LIST, out=MERGED_PRS)
+    fake.on("gh run list --branch", rc=1, err="boom")
+    _code, message = run_cmd("sweep")
+    assert message.endswith("CI not checked: gh run list failed")
+    state = root / ".claude" / "plans" / "sweep-state.txt"
+    assert state.read_text("utf-8") == "2026-12-01T10:00:00Z"
 
 
 def test_sweep_reports_skipped_issue(
@@ -709,7 +719,10 @@ def test_sweep_reports_gh_error(
     fake.on("gh pr list", rc=1, err="boom")
     code, message = run_cmd("sweep")
     assert code == 0
-    assert message == "#7: skipped, gh pr list failed: boom"
+    assert message.splitlines() == [
+        "#7: skipped, gh pr list failed: boom",
+        "CI of merged PRs not checked: boom",
+    ]
 
 
 BLOCKED_BY_POLICY = (

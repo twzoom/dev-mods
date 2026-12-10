@@ -1,6 +1,6 @@
-"""Check a worktree: unused-name ruff rules, pyrefly, unref, typos and the changed files' tests.
+"""Check a worktree: ruff on the changed files, pyrefly, unref, typos and the changed files' tests.
 
-`--full` runs all of ruff (fix, then format) on the whole project instead.
+Ruff only reports, unless `--full` runs it (fix, then format) on the whole project.
 unref (dead code) checks the whole project in both modes. Then come the project's `[[check.commands]]` of
 `.claude/workflow.toml`: those whose `paths` hold a changed file, all of them with `--full`. They run as
 configured, at the checkout's root, also with `--no-fix`.
@@ -58,8 +58,6 @@ SOURCE_FOLDERS = frozenset({".claude", "scripts", "src"})
 PARALLEL_ABOVE = 5
 # Lines of pytest output shown when it has no failures or errors section.
 TAIL_LINES = 40
-# The ruff rules the plugin's `ruff_after_edit` hook skips: an edit often resolves them.
-WHOLE_FILE_RULES = "F401,F821,F841"
 # Color codes and terminal hyperlinks (a forced-color shell makes the tools use them).
 ANSI = re.compile(r"\x1b(?:\[[0-9;]*m|\]8;;[^\x1b\x07]*(?:\x1b\\|\x07))")
 # typos skips hidden folders such as `.claude/` unless told otherwise.
@@ -472,7 +470,7 @@ def ruff_step(
 ) -> Step:
     """Run ruff's linter and formatter on `targets`; `files` are what may change."""
     commands = (
-        ["uv", "run", "ruff", "check", *(["--fix"] if fix else []), *targets],
+        ["uv", "run", "ruff", "check", "--fix" if fix else "--no-fix", *targets],
         ["uv", "run", "ruff", "format", *([] if fix else ["--check"]), *targets],
     )
     before = _digests(root, files)
@@ -487,15 +485,6 @@ def ruff_step(
         summary += f", {_plural(fixed, 'file')} fixed"
     output = "".join(result.output for result in failed)
     return Step("ruff", not failed, summary, output)
-
-
-def whole_file_ruff_step(root: Path, files: list[str], *, run: Run) -> Step:
-    """Run only the ruff rules the edit hook neither fixes nor reports; fix nothing."""
-    command = ["uv", "run", "ruff", "check", "--no-fix", "--select", WHOLE_FILE_RULES]
-    result = run(root, [*command, *files], {})
-    if result.code == 0:
-        return Step("ruff", ok=True, summary="ok")
-    return Step("ruff", ok=False, summary="failed", output=result.output)
 
 
 def pyrefly_step(root: Path, *, run: Run) -> Step:
@@ -534,7 +523,9 @@ def _failure_output(output: str) -> str:
     for index, line in enumerate(lines):
         if FAILURE_SECTION.match(line):
             return "\n".join(lines[index:])
-    return "\n".join(lines[-TAIL_LINES:])
+    cut = len(lines) - TAIL_LINES
+    note = [f"({cut} earlier lines not shown)"] if cut > 0 else []
+    return "\n".join([*note, *lines[-TAIL_LINES:]])
 
 
 def pytest_step(
@@ -608,12 +599,13 @@ def changed_steps(
 ) -> Iterable[Step]:
     """Check the changed files and run their tests.
 
-    Ruff has other jobs here: the edit hook formats and fixes, the commit hook and CI enforce.
+    Ruff writes nothing here; the edit hook fixes and formats, but misses edits made by shell commands.
     """
     present = [x.path for x in changed if not x.deleted]
     python = [path for path in present if path.endswith(".py")]
     if python:
-        yield whole_file_ruff_step(root, python, run=run)
+        targets = ["--force-exclude", *python]
+        yield ruff_step(root, python, targets, fix=False, run=run)
     else:
         yield Step("ruff", ok=True, summary="no Python files")
     yield pyrefly_step(root, run=run)

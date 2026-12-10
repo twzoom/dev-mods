@@ -172,6 +172,7 @@ to keep the default behavior. Keep the headings: they are referred to by name.
 | --- | --- |
 | Spec | Where the project's behavior is described |
 | Plan review | Which issues need their plan reviewed before coding |
+| Code review | Which changes may skip the code review (small, low-risk ones) |
 | Privacy | What must never appear in issues, PRs, commits or tests |
 | Issues | What an issue must contain |
 | Worktree | Anything to know about setting up a worktree |
@@ -186,9 +187,9 @@ Change them in `/plugin`, or under `pluginConfigs."gh-status@claude-mods".option
 
 | Option | Plugin default | Shared settings | Meaning |
 | --- | --- | --- | --- |
-| `workPrompt` | `Work GitHub issue #{number} ({title}): {url}` | `/py-flow:issue-work #{number}` | Prompt the **Work** button submits; placeholders `{number} {title} {url} {repo}` |
-| `resumePrompt` | `Resume GitHub issue #{number} ({title}): {url}` | `/py-flow:issue-work resume #{number}` | Prompt the **Resume** button (on issues in work) submits; same placeholders |
-| `planPrompt` | `Plan GitHub issue #{number} ({title}): {url}. Write the plan only; don't start the work.` | `/py-flow:issue-plan #{number}` | Prompt the **Plan** button submits: a plan without starting the work; same placeholders |
+| `workPrompt` | `Work GitHub issue #{number}: {url}` | `/py-flow:issue-work #{number}` | Prompt the **Work** button submits; placeholders `{number} {title} {url} {repo}` |
+| `resumePrompt` | `Resume GitHub issue #{number}: {url}` | `/py-flow:issue-work resume #{number}` | Prompt the **Resume** button (on issues in work) submits; same placeholders |
+| `planPrompt` | `Plan GitHub issue #{number}: {url}. Write the plan only; don't start the work.` | `/py-flow:issue-plan #{number}` | Prompt the **Plan** button submits: a plan without starting the work; same placeholders |
 | `ciRuns` | 8 | 4 | How many CI runs to list |
 | `refreshSeconds` | 60 | 10 | Refresh interval in seconds |
 | `mergeMethod` | `squash` | `squash` | `squash`, `merge` or `rebase` |

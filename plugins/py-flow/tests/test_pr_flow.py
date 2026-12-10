@@ -1,6 +1,7 @@
 """Tests for the scripted PR flow (git, gh and uv are stubbed)."""
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -176,7 +177,9 @@ def test_test_no_record_on_fail(
     install(suite_rc=1)
     assert pr_flow.main(["test", "7"]) == 1
     assert not record.exists()
-    assert "full suite failed: 1 failed in 3s" in capsys.readouterr().err
+    log = root / "gitdir" / "pr-flow-failed-step.log"
+    assert f"1 failed in 3s; whole output in {log}" in capsys.readouterr().err
+    assert "1 failed in 3s" in log.read_text(encoding="utf-8")
 
 
 WEB = ["npm", "--prefix", "web", "run", "check"]
@@ -311,6 +314,15 @@ def test_open_uses_default_merge_without_a_label(
     assert not any(c[:3] == ["gh", "issue", "edit"] for c in stub.calls)
 
 
+def test_open_stacked_is_manual_against_its_base(install: Callable[..., Stub]) -> None:
+    stub = install()
+    args = ["open", "7", "--body", "body.md", "--base", "issue/6-parent"]
+    assert pr_flow.main(args) == 0
+    create = next(c for c in stub.calls if c[:3] == ["gh", "pr", "create"])
+    assert create[create.index("--base") + 1] == "issue/6-parent"
+    assert ["gh", "pr", "edit", PR_URL, "--add-label", "merge:manual"] in stub.calls
+
+
 def test_open_refuses_dirty_worktree(install: Callable[..., Stub]) -> None:
     stub = install(dirty=True)
     assert pr_flow.main(["open", "7", "--body", "body.md"]) == 1
@@ -325,6 +337,20 @@ def test_open_reuses_existing_pr(
     assert capsys.readouterr().out.strip() == PR_URL
     assert not any(c[:3] == ["gh", "pr", "create"] for c in stub.calls)
     assert ["gh", "pr", "edit", PR_URL, "--add-label", "merge:auto"] in stub.calls
+
+
+def test_issue_leaves_out_comments_of_outsiders(
+    install: Callable[..., Stub], capsys: pytest.CaptureFixture[str]
+) -> None:
+    comments = [
+        {"body": "Owner decisions: yes", "authorAssociation": "OWNER"},
+        {"body": "Owner decisions: no", "authorAssociation": "NONE"},
+    ]
+    install(issue_out=json.dumps({"title": "x", "comments": comments}))
+    assert pr_flow.main(["issue", "7"]) == 0
+    issue = json.loads(capsys.readouterr().out)
+    assert issue["comments"] == comments[:1]
+    assert issue["hidden_comments"].startswith("1 ")
 
 
 def test_open_empty_issue_output_is_one_line(

@@ -103,7 +103,8 @@ def test_pip_through_uv_points_at_uv_add() -> None:
 
 def test_quoted_text_is_not_exempt() -> None:
     # Known limitation, documented in CLAUDE.md: quotes are not honored.
-    assert enforce_uv.blocked("git commit -m 'fix; pytest passes'")
+    message = enforce_uv.blocked("git commit -m 'fix; pytest passes'")
+    assert "git commit -F" in message
 
 
 @pytest.mark.parametrize(

@@ -1,6 +1,6 @@
 ---
 name: pr-creation
-description: Run the full suite, push an issue's branch, open its pull request from the template beside this file and, for merge:auto issues, merge it. Use once the issue's code review has passed.
+description: Run the full suite, push an issue's branch, open its pull request from the template beside this file and, for merge:auto issues, merge it. Use once the issue's code review has passed or was skipped as `issue-work` allows.
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
@@ -30,7 +30,8 @@ Agent `model` (none named: the agent's own).
      `ship` again.
    - Behind `main` (`does not contain origin/main`): `git -C <worktree> merge origin/main` (never rebase), resolve
      conflicts, run `py-check -C <worktree>`, commit. Then `ship` again.
-   - Full suite failed: fix it, then `ship` again. A non-trivial fix gets a reviewer verify pass first.
+   - Full suite failed: read the file the line names, fix it, then `ship` again. A non-trivial fix gets a
+     reviewer verify pass first.
    - A new head after any of these needs a new check, when one is due.
 4. Report the PR link, whether it merged and, for a manual PR, the review link as plain `http://localhost:<port>`. If
    the agent check was due: the screenshots or output files compared, the mockup boards (or the issue's described
@@ -77,26 +78,10 @@ files: show the owner and ask before deleting any.
 
 ## Stacked PR
 
-The branch builds on an unmerged PR: always `merge:manual`. Set up the worktree by hand:
-
-```
-git fetch origin
-git worktree add .claude/worktrees/<n> -b issue/<n>-<slug> origin/<parent branch>
-```
-
-then do what `start` would, from `[worktree]` of `.claude/workflow.toml`, each step once and without `cd`:
-copy the `copy` paths from the main checkout into the worktree; run each `setup` command in the worktree
-(`uv --directory .claude/worktrees/<n> run ...`), with `{root}` (main checkout) and `{worktree}` filled in as absolute
-paths; then `uv --directory .claude/worktrees/<n> sync` with the `sync` arguments (without the key: every extra).
-`workflow.md` "Stacked PR" says what this means here. Run `pr-flow status <n> in-progress`. Open it by hand after
-`pr-flow test <n>` (`ship` opens against `main`):
-
-```
-git push -u origin issue/<n>-<slug>
-gh pr create --base <parent branch> --head issue/<n>-<slug> --title "#<n>: <issue title>" --label merge:manual --body-file <file>
-```
-
-Then `pr-flow status <n> in-review` and, with a review app, `pr-flow review <n>` for the review link.
+The branch builds on an unmerged PR: always `merge:manual`. `workflow.md` "Stacked PR" says what this means here.
+Set it up with `pr-flow start <n> <slug> --base <parent branch>`. After `pr-flow test <n>`, open it with
+`pr-flow open <n> --body <file> --base <parent branch>` (`ship` opens against `main`). Then, with a review app,
+`pr-flow review <n>` for the review link.
 
 Never push to `main`, never force-push, never merge except through `pr-flow ship` or `merge`. PRs follow `workflow.md`
 "Privacy"; never secrets or personal data. If `gh` is missing or not logged in, stop and report it (`winget install

@@ -156,7 +156,8 @@ def test_ship_failing_suite_stops_before_push(
     fake.on(SUITE, out="1 failed in 3s\n", rc=1)
     code, lines = run_cmd(*SHIP)
     assert code == 1
-    assert lines == ["full suite failed: 1 failed in 3s"]
+    assert len(lines) == 1
+    assert lines[0].startswith("full suite failed: 1 failed in 3s; whole output in ")
     assert not fake.ran("push")
     assert not fake.ran("gh pr")
 

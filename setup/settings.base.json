@@ -85,6 +85,7 @@
       "options": {
         "workPrompt": "/py-flow:issue-work #{number}",
         "resumePrompt": "/py-flow:issue-work resume #{number}",
+        "planPrompt": "/py-flow:issue-plan #{number}",
         "mergeMethod": "squash",
         "deleteBranch": true,
         "refreshSeconds": 10,

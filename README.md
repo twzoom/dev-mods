@@ -4,7 +4,7 @@ A Claude Code plugin marketplace and the setup of the machines that use it.
 
 | Path | What |
 | --- | --- |
-| [`plugins/gh-status`](plugins/gh-status/README.md) | A pane showing the repo's CI runs, PRs and issues, with Work and Merge buttons. Usable alone. |
+| [`plugins/gh-status`](plugins/gh-status/README.md) | A pane showing the repo's CI runs, PRs and issues, with Work, Plan and Merge buttons. Usable alone. |
 | [`plugins/py-flow`](plugins/py-flow/README.md) | The issue-to-PR workflow for uv Python projects: skills, reviewer agents, commands and hooks. |
 | [`setup`](#bootstrap-options) | Shared user settings, machine profiles, a status line and a bootstrap script. |
 
@@ -115,7 +115,7 @@ In Claude Code, one session per issue, with `/clear` in between:
 | `/py-flow:issue-work <number>` | Your decisions, plan (or the approved one), worktree, code and review |
 | `/py-flow:pr-creation` | Full test suite, push and pull request; `issue-work` ends with it |
 
-With gh-status, `/gh-status` opens the pane, and its **Work** and **Resume** buttons start and resume the workflow once `workPrompt` and `resumePrompt` are set
+With gh-status, `/gh-status` opens the pane, and its **Work**, **Resume** and **Plan** buttons start, resume and plan ahead once `workPrompt`, `resumePrompt` and `planPrompt` are set
 (see [gh-status options](#gh-status-options)).
 
 ## Options
@@ -188,6 +188,7 @@ Change them in `/plugin`, or under `pluginConfigs."gh-status@claude-mods".option
 | --- | --- | --- | --- |
 | `workPrompt` | `Work GitHub issue #{number} ({title}): {url}` | `/py-flow:issue-work #{number}` | Prompt the **Work** button submits; placeholders `{number} {title} {url} {repo}` |
 | `resumePrompt` | `Resume GitHub issue #{number} ({title}): {url}` | `/py-flow:issue-work resume #{number}` | Prompt the **Resume** button (on issues in work) submits; same placeholders |
+| `planPrompt` | `Plan GitHub issue #{number} ({title}): {url}. Write the plan only; don't start the work.` | `/py-flow:issue-plan #{number}` | Prompt the **Plan** button submits: a plan without starting the work; same placeholders |
 | `ciRuns` | 8 | 4 | How many CI runs to list |
 | `refreshSeconds` | 60 | 10 | Refresh interval in seconds |
 | `mergeMethod` | `squash` | `squash` | `squash`, `merge` or `rebase` |

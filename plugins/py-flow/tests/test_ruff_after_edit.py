@@ -82,6 +82,24 @@ def test_other_rules_are_still_reported(project_tmp: Path) -> None:
     assert b"T201" in result.stderr
 
 
+@pytest.mark.parametrize(("ruff_exit", "hook_exit"), [(0, 0), (1, 2), (2, 1)])
+def test_only_findings_go_back_to_claude(
+    project_tmp: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    set_stdin: Callable[[str], None],
+    ruff_exit: int,
+    hook_exit: int,
+) -> None:
+    source = project_tmp / "__init__.py"
+    source.write_text('"""Doc."""\n', encoding="utf-8")
+    done = subprocess.CompletedProcess([], ruff_exit, "", "")
+    monkeypatch.setattr(ruff_after_edit, "PROJECT_DIR", str(ROOT))
+    monkeypatch.setattr(ruff_after_edit, "run_ruff", lambda *_args: done)
+    set_stdin(json.dumps({"tool_input": {"file_path": str(source)}}))
+
+    assert ruff_after_edit.main() == hook_exit
+
+
 def test_plain_ruff_still_flags_whole_file_rules(project_tmp: Path) -> None:
     source = project_tmp / "__init__.py"
     source.write_text(

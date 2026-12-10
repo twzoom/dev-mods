@@ -645,6 +645,7 @@ def test_check_runs_all_steps_after_a_failure(
     assert check.main([], git=_changed_module(tmp_path), run=tools) == 1
     assert [command[2] for command in tools.commands] == [
         "ruff",
+        "ruff",
         "pyrefly",
         "unref",
         "typos",
@@ -687,14 +688,15 @@ def test_unref_runs_without_changed_python(tmp_path: Path, change: str) -> None:
 
 
 @pytest.mark.parametrize("flags", [[], ["--no-fix"]])
-def test_check_changed_mode_runs_only_whole_file_rules_and_writes_nothing(
+def test_check_changed_mode_runs_ruff_and_writes_nothing(
     tmp_path: Path, flags: list[str]
 ) -> None:
     tools = Tools()
     assert check.main(flags, git=_changed_module(tmp_path), run=tools) == 0
     module = f"{SRC}/domain/items.py"
     assert [x[2:] for x in tools.commands if x[2] == "ruff"] == [
-        ["ruff", "check", "--no-fix", "--select", "F401,F821,F841", module],
+        ["ruff", "check", "--no-fix", "--force-exclude", module],
+        ["ruff", "format", "--check", "--force-exclude", module],
     ]
 
 
@@ -830,7 +832,10 @@ def test_check_pytest_without_failure_section_shows_tail(
     tools = Tools(pytest=(4, report))
     assert check.main([], git=_changed_module(tmp_path), run=tools) == 1
     out = capsys.readouterr().out
-    assert "tests: failed with exit code 4 (1 file)\nline 20\n" in out
+    assert (
+        "tests: failed with exit code 4 (1 file)\n(20 earlier lines not shown)\nline 20\n"
+        in out
+    )
     assert "line 59" in out
     assert "line 19" not in out
 

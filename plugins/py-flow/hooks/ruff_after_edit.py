@@ -47,7 +47,7 @@ def in_project(file_path: Path) -> bool:
 
 
 def main() -> int:
-    """Read the PostToolUse payload from stdin; exit 2 with ruff's leftovers on stderr."""
+    """Read the PostToolUse payload from stdin; exit 2 with ruff's findings, 1 when ruff can't run."""
     data = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
     file_path = Path(data.get("tool_input", {}).get("file_path", ""))
     # Scratch scripts outside the project must not get the project's lint config.
@@ -73,12 +73,13 @@ def main() -> int:
         "concise",
         str(file_path),
     )
-    # Exit 2 feeds stderr back to Claude so it fixes what --fix could not.
-    if result.returncode != 0:
-        sys.stderr.buffer.write((result.stdout + result.stderr).encode("utf-8"))
-        sys.stderr.buffer.flush()
-        return 2
-    return 0
+    if result.returncode == 0:
+        return 0
+    sys.stderr.buffer.write((result.stdout + result.stderr).encode("utf-8"))
+    sys.stderr.buffer.flush()
+    # Exit 2 feeds stderr back to Claude so it fixes what --fix could not. Ruff exits 1 for
+    # findings; anything else (not installed, a wrong config) only the user is shown.
+    return 2 if result.returncode == 1 else 1
 
 
 if __name__ == "__main__":

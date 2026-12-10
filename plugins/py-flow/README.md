@@ -16,7 +16,7 @@ scripts run on Python 3.14 or newer, which uv fetches when it is missing; your p
 
 | Part | Names |
 | --- | --- |
-| Skills | `/py-flow:init`, `/py-flow:issue-creation`, `/py-flow:issue-work`, `/py-flow:pr-creation` |
+| Skills | `/py-flow:init`, `/py-flow:issue-creation`, `/py-flow:issue-plan`, `/py-flow:issue-work`, `/py-flow:pr-creation` |
 | Agents | `py-flow:reviewer`, `py-flow:researcher` |
 | Commands (on the Bash tool's `PATH`) | `pr-flow`, `py-check`, `py-usage` |
 | Hooks | block bare `pytest`, `python`, `pip`, `ruff` and the like; keep the main session's shell out of worktrees; ruff-fix each edited Python file of a project with a `pyproject.toml` |

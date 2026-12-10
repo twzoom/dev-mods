@@ -11,7 +11,8 @@ commands, on the Bash tool's `PATH`; `py-check -C <worktree>` checks the worktre
 `pr-flow` prints one line (`ship`: the full-suite line, then its result), or one line naming the failed step. Run
 `ship`, `test` and `merge` in the background: they can take over 10 minutes. When the repository has issue statuses,
 `pr-flow` sets them; without them, issues are only open or closed, and `pr-flow status` says so and succeeds. Never
-set a status any other way.
+set a status any other way. Start every new `py-flow:reviewer` with the model `workflow.md` "Reviewer" names, as the
+Agent `model` (none named: the agent's own).
 
 1. Fill in `${CLAUDE_SKILL_DIR}/pr.md` from the issue, the plan and the review files' statuses. Write it to a
    scratchpad file.

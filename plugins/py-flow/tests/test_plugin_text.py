@@ -219,6 +219,10 @@ def test_approved_plan_skips_planning() -> None:
     assert "`Status: approved at <sha>`" in plan_step
     assert "skip steps 1 and 2" in plan_step
     assert "`Status: draft`" in plan_step
+    # Resuming in an existing worktree still reads the issue and the plan.
+    resume = plan_step[: plan_step.index("Else,")]
+    assert "the `gh issue view` of step 1" in resume
+    assert "`.claude/plans/<n>.md`" in resume
 
 
 def test_stale_plan_goes_to_the_owner() -> None:

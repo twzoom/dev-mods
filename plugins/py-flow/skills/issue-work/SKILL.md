@@ -6,24 +6,25 @@ allowed-tools: Bash(pr-flow *), Bash(py-check *)
 
 First read `.claude/workflow.md`, the project's own rules (skip it, or a section it lacks, when missing).
 
-One session per issue: plan (unless `/py-flow:issue-plan` approved a plan ahead), code, fix review findings and ship it
-here; `/clear` after it is merged or open for
-review. Run every command from the main checkout (the repo root) and never `cd` into the
-worktree (Windows then can't delete it): use `git -C <wt>`, `uv --directory <wt>`, and absolute paths under `<wt>`
-for Read, Edit and Write. `<wt>` is `.claude/worktrees/<n>`. `pr-flow` and
-`py-check` are this plugin's commands, on the Bash tool's `PATH`; `py-check -C <wt>` checks the worktree.
+One session per issue: plan (unless `/py-flow:issue-plan` approved a plan ahead), code, fix review findings and ship
+it here; `/clear` after it is merged or open for review. Run every command from the main checkout (the repo root) and
+never `cd` into the worktree (Windows then can't delete it): use `git -C <wt>`, `uv --directory <wt>`, and absolute
+paths under `<wt>` for Read, Edit and Write. `<wt>` is `.claude/worktrees/<n>`. `pr-flow` and `py-check` are this
+plugin's commands, on the Bash tool's `PATH`; `py-check -C <wt>` checks the worktree.
 Session start: `pr-flow sweep` (cleans up merged issues, reports the CI of PRs merged since the last sweep) and report
 it.
 
 ## Steps
 
-0. **Plan.** A worktree that exists: go to step 3. Else, when `.claude/plans/<n>.md` starts with
-   `Status: approved at <sha>`, the owner approved it ahead: read it and the issue, skip steps 1 and 2 and check that
-   it still fits. `git fetch origin`, then `git diff --stat <sha> origin/main -- <the files the plan names>`, and
-   check those files still exist. A named file changed or missing: read the change; when the plan no longer fits,
-   ask the owner (AskUserQuestion: update the plan and approve it again, go ahead as written, or stop). Never change
-   an approved plan silently. A plan starting with `Status: draft`: ask the owner to approve it now or to finish the
-   planning (steps 1 and 2). No plan: steps 1 and 2.
+0. **Plan.** A worktree that exists (resuming): read the issue (the `gh issue view` of step 1), `.claude/plans/<n>.md`
+   and `.claude/plans/<n>-handoff.md` when they exist, then go to step 3. Else, when `.claude/plans/<n>.md` starts
+   with `Status: approved at <sha>`, the owner approved it ahead: read it and the issue, skip steps 1 and 2 and check
+   that it still fits. `git fetch origin`, then `git diff --stat <sha> origin/main -- <the files the plan names>`, and
+   check that the existing files it changes are still there. A named file changed or gone: read the change; when the
+   plan no longer fits, ask the owner (AskUserQuestion: update the plan and approve it again, go ahead as written, or
+   stop). Never change an approved plan silently. A plan starting with `Status: draft`: ask the owner to approve it
+   now (then mark it as `/py-flow:issue-plan` does, read the issue and go to step 3) or to finish the planning (steps
+   1 and 2). No plan: steps 1 and 2.
 1. **Issue.** `gh issue view <n> --json title,body,labels,state,comments` (`--comments` alone drops the
    body). New work: `/py-flow:issue-creation` first. At most one merge label (none: `default_merge` of
    `.claude/workflow.toml`).

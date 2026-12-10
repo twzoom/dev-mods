@@ -1,10 +1,10 @@
 # gh-status
 
-A Claude Code mod: a right-hand pane showing the GitHub state of the current repo (CI runs, PRs, issues, local branch state) with Work / Merge / Link actions. See README.md for user-facing behavior and options.
+A Claude Code mod: a right-hand pane showing the GitHub state of the current repo (CI runs, PRs, issues, local branch state) with Work / Plan / Merge / Link actions. See README.md for user-facing behavior and options.
 
 ## Layout
 
-- `hooks/register.tsx`: the plugin entry. Atoms (`snapshot`, `collapsed`, `note`, `query`, `started`), event hooks, the `ui.render` pane, and the actions (`startWork`, `merge`, `openWeb`).
+- `hooks/register.tsx`: the plugin entry. Atoms (`snapshot`, `collapsed`, `note`, `query`, `started`), event hooks, the `ui.render` pane, and the actions (`startWork` for Work, Resume and Plan, `merge`, `openWeb`).
 - `hooks/gh.ts`: pure logic with no engine imports: `gh`/`git` argv builders, parsers (`parsePrs`, `parseIssues`, `parseGitStatus`), `fetchSnapshot`, `fillTemplate`, `mergeStatus`, `workState`. Keep new logic here so it is testable.
 - `hooks/gh.test.ts`: tests for `gh.ts`.
 - `hooks/register.test.tsx`: tests for the hooks in `register.tsx`.

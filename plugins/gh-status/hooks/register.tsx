@@ -24,7 +24,16 @@ const MERGE = {
 } as const
 
 // Set by `register` from the plugin's options; read by the helpers below.
-const cfg = { ciRuns: 8, refreshMs: 60_000, workPrompt: '', resumePrompt: '', method: 'squash', deleteBranch: true }
+const cfg = { ciRuns: 8, refreshMs: 60_000, workPrompt: '', resumePrompt: '', planPrompt: '', method: 'squash', deleteBranch: true }
+
+// What each issue button says and submits. Only work and resume mark an issue as started.
+type Mode = 'work' | 'resume' | 'plan'
+const MODES = {
+  work: { ask: 'Start work on', answer: 'Start here', action: 'Work', option: 'workPrompt', marks: true },
+  resume: { ask: 'Resume work on', answer: 'Resume here', action: 'Resume', option: 'resumePrompt', marks: true },
+  plan: { ask: 'Plan', answer: 'Plan here', action: 'Plan', option: 'planPrompt', marks: false },
+} as const
+const PLAN_CHIP = '#8B008B'
 
 const run = ($: Api) => async (argv: string[]) => {
   try {
@@ -75,23 +84,22 @@ async function openWeb($: Api, kind: 'issue' | 'pr' | 'run', id: number) {
   await run($)(['gh', kind, 'view', String(id), '--web'])
 }
 
-async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][number], isResume: boolean) {
-  const verb = isResume ? 'Resume' : 'Start'
-  const [action, option] = isResume ? ['Resume', 'resumePrompt'] : ['Work', 'workPrompt']
+async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][number], mode: Mode) {
+  const { ask, answer: go, action, option, marks } = MODES[mode]
   const history = await $.session.messages()
   // /clear leaves its own caveat and command rows behind: they aren't real history.
   const real = Array.isArray(history) ? history.filter(m => !/^\s*<(local-command-|command-name>)/.test(m.text ?? '')) : []
   if (real.length > 0) {
     const answer = await $.ui.ask(
-      `This session already has history. ${verb} work on #${issue.number} here anyway?`,
-      [`${verb} here`, 'Cancel'],
+      `This session already has history. ${ask} #${issue.number} here anyway?`,
+      [go, 'Cancel'],
     )
-    if (answer !== `${verb} here`) return
+    if (answer !== go) return
   }
-  const text = fillTemplate(isResume ? cfg.resumePrompt : cfg.workPrompt, { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
+  const text = fillTemplate(cfg[option], { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
   if (!text.trim()) return flash($, `${action} prompt is empty: set ${option} in the plugin options`)
-  const isNew = !(await read($, started)).includes(issue.number)
-  await update($, started, l => (l.includes(issue.number) ? l : [...l, issue.number]))
+  const isNew = marks && !(await read($, started)).includes(issue.number)
+  if (isNew) await update($, started, l => (l.includes(issue.number) ? l : [...l, issue.number]))
   // A failed press takes back only its own mark.
   const unmark = async () => {
     if (isNew) await update($, started, l => l.filter(n => n !== issue.number))
@@ -145,6 +153,7 @@ export const register: Register = (on, options) => {
   cfg.refreshMs = Math.max(15, Number(options.refreshSeconds ?? 60)) * 1000
   cfg.workPrompt = String(options.workPrompt ?? 'Work GitHub issue #{number} ({title}): {url}')
   cfg.resumePrompt = String(options.resumePrompt ?? 'Resume GitHub issue #{number} ({title}): {url}')
+  cfg.planPrompt = String(options.planPrompt ?? "Plan GitHub issue #{number} ({title}): {url}. Write the plan only; don't start the work.")
   cfg.method = String(options.mergeMethod ?? 'squash')
   cfg.deleteBranch = options.deleteBranch !== false
 
@@ -228,14 +237,14 @@ export const register: Register = (on, options) => {
 
     // A filled chip hugging its word: the terminal's own button is only a pair of brackets. The desktop app draws a
     // native button, with its own color and padding, unless the plain Button is a card (holds a Box).
-    const chip = (key: string, label: string, onPress: () => Promise<unknown>) => (
+    const chip = (key: string, label: string, onPress: () => Promise<unknown>, background = CHIP, color = '#000000') => (
       <Button key={key} plain label={label} onPress={onPress}>
         {e.surface === 'desktop' ? (
-          <Box backgroundColor={CHIP}>
-            <Text bold color="#000000">{label}</Text>
+          <Box backgroundColor={background}>
+            <Text bold color={color}>{label}</Text>
           </Box>
         ) : (
-          <Text bold backgroundColor={CHIP} color="#000000">{label}</Text>
+          <Text bold backgroundColor={background} color={color}>{label}</Text>
         )}
       </Button>
     )
@@ -253,7 +262,8 @@ export const register: Register = (on, options) => {
         <Box key={`${section}-${i.number}`} flexDirection="column">
           <Box gap={1}>
             <Box flexShrink={0} gap={1}>
-              {chip(`${section}-go-${i.number}`, isResume ? 'Resume' : 'Work', () => startWork($, snap, i, isResume))}
+              {chip(`${section}-go-${i.number}`, isResume ? 'Resume' : 'Work', () => startWork($, snap, i, isResume ? 'resume' : 'work'))}
+              {chip(`${section}-plan-${i.number}`, 'Plan', () => startWork($, snap, i, 'plan'), PLAN_CHIP, '#ffffff')}
               {link(`${section}-link-${i.number}`, 'issue', i.number)}
             </Box>
             <Text wrap="truncate-end">#{i.number} {i.title}</Text>

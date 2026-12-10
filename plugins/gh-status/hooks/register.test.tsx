@@ -267,3 +267,148 @@ test('a status change moves the row on refresh', async ($, on) => {
   expect(await ui.find({ key: 'issues-3' })).toBeUndefined()
   await ui.unmount()
 })
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`Plan is a magenta chip between the go button and Link on ${surface}`, async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    repository(on, () => [{ number: 3, status: { name: 'Backlog' } }, { number: 4, status: { name: 'In progress' } }])
+    await $.command.run(REFRESH)
+    const ui = await $.ui.mount({ ...PANE, surface })
+
+    for (const [section, n] of [['issues', 3], ['work', 4]] as const) {
+      const row = JSON.stringify(await ui.find({ key: `${section}-${n}` }))
+      const at = (part: string) => row.indexOf(`"${section}-${part}-${n}"`)
+      expect(at('go')).toBeGreaterThan(-1)
+      expect(at('plan')).toBeGreaterThan(at('go'))
+      expect(at('link')).toBeGreaterThan(at('plan'))
+
+      const button = await ui.find({ key: `${section}-plan-${n}` })
+      const drawn = JSON.stringify(button)
+      expect(drawn).toContain('"plain":true')
+      expect(drawn).toContain('"backgroundColor":"#8B008B"')
+      expect(drawn).toContain('"color":"#ffffff"')
+      expect(drawn).not.toContain('#33c7d8')
+      expect(drawn).not.toContain('padding')
+      expect(button?.text).toBe('Plan')
+    }
+    await ui.unmount()
+  })
+}
+
+/** Records what a press submits or runs; `gh-status` itself still refreshes. */
+function recorder(on: Parameters<TestBody>[1], history: object[] = []) {
+  const sent: string[] = []
+  const commands: string[] = []
+  const toasts: string[] = []
+  on('session.messages', () => ({ value: history }) as never)
+  on('ui.toast', (_, e) => {
+    toasts.push(String((e as { text?: unknown }).text ?? JSON.stringify(e)))
+
+    return { value: undefined } as never
+  })
+  on('command.run', (_, e, next) => {
+    if (e.command === 'gh-status') return next(e)
+    commands.push(`${e.command} ${e.args}`)
+
+    return { text: '' }
+  })
+  on('prompt.submit', (_, e) => {
+    sent.push(e.text)
+
+    return { text: e.text }
+  })
+
+  return { sent, commands, toasts }
+}
+
+const IDLE: Row[] = [{ number: 3, title: 'Idle', html_url: 'u/3' } as unknown as Row]
+
+test('plan submits the plan prompt and leaves the issue where it is', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => IDLE)
+  const { sent, commands } = recorder(on)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-plan-3' })
+  expect(sent).toEqual(["Plan GitHub issue #3 (Idle): u/3. Write the plan only; don't start the work."])
+  expect(commands).toEqual([])
+  expect(await ui.find({ key: 'issues-3' })).toBeDefined()
+  expect(await ui.find({ key: 'work-3' })).toBeUndefined()
+  expect((await ui.find({ key: 'issues-go-3' }))?.text).toBe('Work')
+  await ui.unmount()
+})
+
+test('a / plan prompt runs as a command', { options: { planPrompt: '/py-flow:issue-plan #{number}' } }, async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => IDLE)
+  const { sent, commands } = recorder(on)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-plan-3' })
+  expect(commands).toEqual(['py-flow:issue-plan #3'])
+  expect(sent).toEqual([])
+  await ui.unmount()
+})
+
+test('an empty plan prompt names the option and submits nothing', { options: { planPrompt: '' } }, async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => IDLE)
+  const { sent, commands, toasts } = recorder(on)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-plan-3' })
+  expect(toasts.join(' ')).toContain('planPrompt')
+  expect(sent).toEqual([])
+  expect(commands).toEqual([])
+  expect(await ui.find({ key: 'issues-3' })).toBeDefined()
+  await ui.unmount()
+})
+
+for (const answer of ['Plan here', 'Cancel']) {
+  test(`plan in a session with history asks first: ${answer}`, async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    repository(on, () => IDLE)
+    const asked: string[] = []
+    on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+      const { questions } = e as unknown as { questions: { question: string }[] }
+      asked.push(questions[0]!.question)
+
+      return { result: { questions, answers: { [questions[0]!.question]: answer } } } as never
+    })
+    const { sent } = recorder(on, [{ role: 'user', text: 'hello' }])
+    await $.command.run(REFRESH)
+    const ui = await $.ui.mount(PANE)
+
+    await ui.press({ key: 'issues-plan-3' })
+    expect(asked).toEqual(['This session already has history. Plan #3 here anyway?'])
+    expect(sent).toEqual(answer === 'Cancel' ? [] : ["Plan GitHub issue #3 (Idle): u/3. Write the plan only; don't start the work."])
+    await ui.unmount()
+  })
+}
+
+test('a dropped plan press keeps a Work mark', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => IDLE)
+  let isDropped = false
+  on('session.messages', () => ({ value: [] }))
+  on('ui.toast', () => ({ value: undefined }) as never)
+  on('prompt.submit', (_, e) => (isDropped ? { drop: 'no' } : { text: e.text }) as never)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-go-3' })
+  isDropped = true
+  await ui.press({ key: 'work-plan-3' })
+  expect(await ui.find({ key: 'work-3' })).toBeDefined()
+  expect((await ui.find({ key: 'work-go-3' }))?.text).toBe('Resume')
+  await ui.unmount()
+})

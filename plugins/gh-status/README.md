@@ -17,6 +17,8 @@ Open it with `/gh-status`; it also opens at session start.
 
 - **Work** on an issue submits a prompt to the current session (template below). On an issue in work the button
   reads **Resume** and submits the resume prompt.
+- **Plan** (magenta, beside Work or Resume) submits the plan prompt: a plan of the issue, without starting the work.
+  It leaves the issue where it is.
 - **Merge** on a PR asks for confirmation, then runs `gh pr merge --squash --delete-branch`.
   Blocked PRs have no Merge button; waiting ones show a warning in the confirmation.
 - **Link** (blue, on issue and PR rows) opens the item in the browser; a CI run opens from its status mark.
@@ -25,7 +27,7 @@ Open it with `/gh-status`; it also opens at session start.
 
 ## Rows
 
-Issues and pull requests take two lines. The first has the **Work**, **Resume** or **Merge** button (blocked PRs have none),
+Issues and pull requests take two lines. The first has the **Work**, **Resume** or **Merge** button (blocked PRs have none), then **Plan** on issues,
 **Link** (on PRs followed by the checks mark), then the number and title; `◀` marks the PR of the current branch. The second has the merge status (PRs),
 the `merge:*` label and the other labels, then for issues the milestone, the status and assignees (in work only), PR or
 branch and "started here".
@@ -49,7 +51,7 @@ Where it has none, **In work** lists the open issues that have any of these:
 
 - an open PR that closes them, mentions `#n` in its title, or has a branch named for them
 - a local or remote branch named for them (`42-fix`, `feature/42_fix`, `issue-42`)
-- a **Work** press in the current session
+- a **Work** press in the current session (a **Plan** press doesn't count)
 
 An assignee alone does not put an issue in work. All other open issues are listed under **Issues**; a PR, branch or
 Work press is noted on their row. Search results show every match.
@@ -63,6 +65,7 @@ pane.
 | --- | --- | --- |
 | `workPrompt` | `Work GitHub issue #{number} ({title}): {url}` | Placeholders: `{number} {title} {url} {repo}` |
 | `resumePrompt` | `Resume GitHub issue #{number} ({title}): {url}` | Same placeholders |
+| `planPrompt` | `Plan GitHub issue #{number} ({title}): {url}. Write the plan only; don't start the work.` | Same placeholders |
 | `ciRuns` | 8 | How many CI runs to list |
 | `refreshSeconds` | 60 | Refresh interval; 15 s while CI is running |
 | `mergeMethod` | squash | squash, merge or rebase |

@@ -56,9 +56,10 @@ def test_counts_each_message_once_and_groups_by_agent_and_issue(tmp_path: Path) 
 
     agents, issues = usage.collect(tmp_path, "2026-11-01")
 
-    assert agents["main"].input == 110
+    assert agents["main (sonnet-5-5)"].input == 110
     coder = agents["coder (sonnet-5-5)"]
     assert (coder.runs, coder.turns, coder.input, coder.output) == (1, 2, 3020, 70)
+    assert (coder.uncached, coder.cache_write, coder.cache_read) == (20, 0, 3000)
     assert issues["96"]["coder"].input == 3020
 
 

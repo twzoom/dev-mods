@@ -133,7 +133,12 @@ def test_commands_and_names_are_the_plugin_ones(name: str) -> None:
         == []
     )
     # Skills and agent types need their namespace.
-    assert re.findall(r"`/(?:issue-work|issue-plan|issue-creation|pr-creation|init)\b", text) == []
+    assert (
+        re.findall(
+            r"`/(?:issue-work|issue-plan|issue-creation|pr-creation|init)\b", text
+        )
+        == []
+    )
     assert "A fresh `reviewer`" not in _flat(text)
 
 

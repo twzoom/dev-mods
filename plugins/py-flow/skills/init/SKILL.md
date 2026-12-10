@@ -21,7 +21,8 @@ handle CI as the steps say.
    List the differences with what you propose for each, and ask the owner (AskUserQuestion, "keep theirs" first). When
    CI is skipped, leave it out of that list. The workflow needs a uv project with ruff, pyrefly, unref, typos, pytest
    and pytest-xdist; say plainly what would not work without them.
-3. **Copy what is missing** (Read the source, then Write the target; not the CI row when CI is skipped):
+3. **Copy what is missing** (`cp -n <source> <target>` in Bash, without reading the source; not the CI row when CI is
+   skipped):
 
    | Target | Source |
    | --- | --- |

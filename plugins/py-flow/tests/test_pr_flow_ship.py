@@ -132,7 +132,7 @@ def test_ship_auto_runs_suite_opens_and_merges(
 ) -> None:
     code, lines = run_cmd(*SHIP)
     assert code == 0
-    assert lines[0] == f"#7: full suite passed at {HEAD[:8]}"
+    assert lines[0] == f"#7: full suite, web passed at {HEAD[:8]}"
     assert lines[1].startswith(f"{PR_URL} #7: merged PR #12; #7: cleaned up")
     steps = (SUITE, "push -u origin", "gh pr create", "gh pr merge")
     order = [call_index(fake, step) for step in steps]

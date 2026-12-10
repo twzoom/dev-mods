@@ -23,12 +23,8 @@ SRC = "src/sample_app"
 
 
 @pytest.fixture(autouse=True)
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make `tmp_path` the sample project: its name and its workflow settings.
-
-    No program is found on the machine, so the commands' words stay as configured.
-    """
-    monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: None)
+def project(tmp_path: Path) -> None:
+    """Make `tmp_path` the sample project: its name and its workflow settings."""
     _tree(
         tmp_path,
         {

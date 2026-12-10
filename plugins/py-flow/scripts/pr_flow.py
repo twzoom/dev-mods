@@ -263,16 +263,27 @@ def copy_from_main(root: Path, wt: Path, paths: tuple[str, ...]) -> None:
             fail("copy", f"{path}: {' '.join(str(error).split())}")
 
 
+def run_configured(
+    step: str, command: tuple[str, ...], wt: Path, *, prefer_stdout: bool = False
+) -> str:
+    """Run a configured command in the worktree, its program found as `launchable` does.
+
+    A failure names the configured program, not the path it was found at.
+    """
+    args = workflow_config.launchable(command, wt)
+    try:
+        return run(step, args, cwd=wt, prefer_stdout=prefer_stdout)
+    except OSError as error:  # the program can't be launched at all
+        fail(step, f"{command[0]}: {' '.join(str(error).split())}")
+
+
 def set_up(root: Path, wt: Path, settings: workflow_config.Worktree) -> list[str]:
     """Copy and run the setup commands in a new worktree; return their last lines."""
     copy_from_main(root, wt, settings.copy)
     notes = []
     for command in settings.setup:
         args = workflow_config.substitute(command, root=str(root), worktree=str(wt))
-        try:
-            lines = run("setup", args, cwd=wt).strip().splitlines()
-        except OSError as error:  # the program can't be launched at all
-            fail("setup", f"{args[0]}: {' '.join(str(error).split())}")
+        lines = run_configured("setup", tuple(args), wt).strip().splitlines()
         if lines:
             notes.append(lines[-1].strip())
     return notes
@@ -367,10 +378,14 @@ def cmd_start(root: Path, number: int, slug: str) -> str:
 
 
 def cmd_test(root: Path, number: int) -> str:
-    """Run the full suite in parallel in the worktree; record the head SHA on success."""
+    """Run the full suite in parallel in the worktree, then the `[[check.commands]]`.
+
+    Record the head SHA when all passed.
+    """
     wt = worktree(root, number)
     require_clean(wt)
-    env = load_config(root).test_env
+    config = load_config(root)
+    env = config.test_env
     record = record_path(wt)
     record.unlink(missing_ok=True)
     head = head_sha(wt)
@@ -383,8 +398,11 @@ def cmd_test(root: Path, number: int) -> str:
         env=env,
         prefer_stdout=True,
     )
+    for command in config.check_commands:
+        run_configured(command.name, command.command, wt, prefer_stdout=True)
     record.write_text(head, encoding="utf-8")
-    return f"#{number}: full suite passed at {head[:8]}"
+    names = ", ".join(["full suite", *(x.name for x in config.check_commands)])
+    return f"#{number}: {names} passed at {head[:8]}"
 
 
 def issue_info(root: Path, number: int) -> tuple[str, list[str]]:

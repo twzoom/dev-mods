@@ -1,6 +1,7 @@
 """Tests for reading the per-project workflow settings (`.claude/workflow.toml`)."""
 
 import importlib.util
+import shutil
 import sys
 from pathlib import Path
 
@@ -15,6 +16,8 @@ config = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(config)
 
 PACKAGE = "src/sample_app"
+# The real one: the `no_programs` fixture hides every program.
+WHICH = shutil.which
 
 
 def test_no_file_gives_the_defaults(tmp_path: Path) -> None:
@@ -102,6 +105,7 @@ def _program(folder: Path, name: str) -> Path:
 def test_launchable_finds_a_shim_on_path_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(shutil, "which", WHICH)
     shim = _program(tmp_path / "bin", "tool")
     _program(tmp_path / "here", "local")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
@@ -116,6 +120,7 @@ def test_launchable_finds_a_shim_on_path_only(
 def test_launchable_resolves_a_slash_path_from_the_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(shutil, "which", WHICH)
     root = tmp_path / "root"
     script = _program(root / "web" / "bin", "lint")
     monkeypatch.chdir(tmp_path)

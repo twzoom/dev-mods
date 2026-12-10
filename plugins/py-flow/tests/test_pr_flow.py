@@ -38,6 +38,7 @@ class Stub:
         self.dirty = False
         self.labels = "merge:auto"
         self.suite_rc = 0
+        self.failing = ""  # a program that fails, as a check command would
         self.existing_pr = ""
         self.issue_out: str | None = None
         self.cwds: list[object] = []
@@ -55,6 +56,8 @@ class Stub:
         self.calls.append(args)
         self.envs.append(env)
         self.cwds.append(cwd)
+        if (tool := self.tool_answer(args)) is not None:
+            return tool
         out, rc, err = "", 0, ""
         if args[0] == "git" and "status" in args:
             out = " M file.py\n" if self.dirty else ""
@@ -72,11 +75,20 @@ class Stub:
             out = self.existing_pr
         elif args[:3] == ["gh", "pr", "create"]:
             out = PR_URL + "\n"
-        elif "pytest" in args:
+        return subprocess.CompletedProcess(args, rc, out, err)
+
+    def tool_answer(self, args: list[str]) -> subprocess.CompletedProcess[str] | None:
+        """Answer the full suite and the check commands."""
+        if self.failing and args[0] == self.failing:
+            return subprocess.CompletedProcess(
+                args, 1, "web/a.ts:1: lint error\n", "npm: noise\n"
+            )
+        if "pytest" in args:
             rc = self.suite_rc
             out = "1 failed in 3s\n" if rc else ""
             err = "uv: warning: noise\n" if rc else ""
-        return subprocess.CompletedProcess(args, rc, out, err)
+            return subprocess.CompletedProcess(args, rc, out, err)
+        return None
 
     def repository_answer(self, args: list[str]) -> str | None:
         """Answer the questions about the repository and its issue statuses."""
@@ -165,6 +177,61 @@ def test_test_no_record_on_fail(
     assert pr_flow.main(["test", "7"]) == 1
     assert not record.exists()
     assert "full suite failed: 1 failed in 3s" in capsys.readouterr().err
+
+
+WEB = ["npm", "--prefix", "web", "run", "check"]
+
+
+def test_test_runs_the_check_commands(
+    root: Path, install: Callable[..., Stub], capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub = install()
+    assert pr_flow.main(["test", "7"]) == 0
+    suite = next(i for i, c in enumerate(stub.calls) if "pytest" in c)
+    web = stub.calls.index(WEB)
+    assert web > suite
+    assert stub.cwds[web] == root / ".claude" / "worktrees" / "7"
+    assert stub.envs[web] is None  # the normal environment, not `[test] env`
+    assert (
+        capsys.readouterr().out.strip() == f"#7: full suite, web passed at {HEAD[:8]}"
+    )
+    assert (root / "gitdir" / "pr-flow-full-suite-ok").is_file()
+
+
+def test_failing_command_leaves_no_record(
+    root: Path, install: Callable[..., Stub], capsys: pytest.CaptureFixture[str]
+) -> None:
+    install(failing="npm")
+    assert pr_flow.main(["test", "7"]) == 1
+    assert not (root / "gitdir" / "pr-flow-full-suite-ok").exists()
+    assert "web failed: web/a.ts:1: lint error" in capsys.readouterr().err
+
+
+def test_command_that_cannot_start_names_the_configured_program(
+    root: Path,
+    install: Callable[..., Stub],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stub = install()
+    found = str(root / "bin" / "npm.cmd")
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda path, *_a, **_k: found if Path(path).name == "npm" else None,
+    )
+    monkeypatch.setenv("PATH", str(root / "bin"))
+
+    def launch(args: list[str], **options: object) -> object:
+        if args[0] == found:
+            message = "not\nfound"
+            raise FileNotFoundError(message)
+        return stub(args, **options)
+
+    monkeypatch.setattr(pr_flow.subprocess, "run", launch)
+    assert pr_flow.main(["test", "7"]) == 1
+    assert "web failed: npm: not found" in capsys.readouterr().err
+    assert not (root / "gitdir" / "pr-flow-full-suite-ok").exists()
 
 
 def test_test_refuses_dirty_worktree(root: Path, install: Callable[..., Stub]) -> None:

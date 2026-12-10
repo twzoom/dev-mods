@@ -1,6 +1,7 @@
 """Shared fixtures for the hook tests."""
 
 import io
+import shutil
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12,6 +13,12 @@ if TYPE_CHECKING:
 
 # The repository root: a uv project with ruff.
 ROOT = Path(__file__).parents[3]
+
+
+@pytest.fixture(autouse=True)
+def no_programs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Find no program on the machine, so configured commands reach the stubs as written."""
+    monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: None)
 
 
 @pytest.fixture

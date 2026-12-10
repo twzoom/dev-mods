@@ -151,9 +151,9 @@ async function merge($: Api, pr: Snapshot['prs'][number]) {
 export const register: Register = (on, options) => {
   cfg.ciRuns = Math.min(30, Math.max(1, Number(options.ciRuns ?? 8)))
   cfg.refreshMs = Math.max(15, Number(options.refreshSeconds ?? 60)) * 1000
-  cfg.workPrompt = String(options.workPrompt ?? 'Work GitHub issue #{number} ({title}): {url}')
-  cfg.resumePrompt = String(options.resumePrompt ?? 'Resume GitHub issue #{number} ({title}): {url}')
-  cfg.planPrompt = String(options.planPrompt ?? "Plan GitHub issue #{number} ({title}): {url}. Write the plan only; don't start the work.")
+  cfg.workPrompt = String(options.workPrompt ?? 'Work GitHub issue #{number}: {url}')
+  cfg.resumePrompt = String(options.resumePrompt ?? 'Resume GitHub issue #{number}: {url}')
+  cfg.planPrompt = String(options.planPrompt ?? "Plan GitHub issue #{number}: {url}. Write the plan only; don't start the work.")
   cfg.method = String(options.mergeMethod ?? 'squash')
   cfg.deleteBranch = options.deleteBranch !== false
 

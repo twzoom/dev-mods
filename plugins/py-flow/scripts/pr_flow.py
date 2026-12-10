@@ -5,7 +5,7 @@ Commands: `start`, `test`, `check`, `checked`, `status`, `relabel`, `open`, `shi
 
 Run from the main checkout: `pr-flow <cmd> <issue number> ...`; the script
 lives in the plugin, the project is the git repository of the current folder. What differs between projects (worktree
-setup, the full suite's environment, the UI check) comes from its `.claude/workflow.toml` (`workflow_config.py`).
+setup, the full suite's environment and extra check commands, the UI check) comes from its `.claude/workflow.toml` (`workflow_config.py`).
 The worktree is `.claude/worktrees/<n>`; the branch is the single local `issue/<n>-*` branch.
 Success prints one line (`sweep`: one per issue; `ship`: the full-suite line, then its result) and exits 0;
 failure prints one line naming the step and the tool's error, exit 1.

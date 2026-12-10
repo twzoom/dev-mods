@@ -222,11 +222,16 @@ def test_command_that_cannot_start_names_the_configured_program(
     )
     monkeypatch.setenv("PATH", str(root / "bin"))
 
-    def launch(args: list[str], **options: object) -> object:
+    def launch(
+        args: list[str],
+        env: dict[str, str] | None = None,
+        cwd: object = None,
+        **_: object,
+    ) -> object:
         if args[0] == found:
             message = "not\nfound"
             raise FileNotFoundError(message)
-        return stub(args, **options)
+        return stub(args, env, cwd)
 
     monkeypatch.setattr(pr_flow.subprocess, "run", launch)
     assert pr_flow.main(["test", "7"]) == 1

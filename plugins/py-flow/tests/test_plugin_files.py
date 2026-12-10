@@ -77,7 +77,7 @@ def test_hooks_run_existing_scripts() -> None:
         for command in commands
     ]
 
-    assert len(commands) == 3
+    assert len(commands) == 4
     assert all(match and (PLUGIN / match.group(1)).is_file() for match in scripts)
     assert all('--python ">=3.14"' in command for command in commands)
 

@@ -32,7 +32,8 @@ a few files at a time. Cover all of them, against the issue, the decisions and t
 - Maintainability
 
 Don't pick tests by hand: run `py-check -C <worktree> --no-fix --base <base>` with
-`timeout` 600000 (ruff, pyrefly, unref, typos and the changed files' tests; it writes nothing). Batch independent reads
+`timeout` 600000 (ruff, pyrefly, unref, typos, the changed files' tests and the project's `[[check.commands]]`
+for them; it writes nothing itself, but those commands run as configured and may). Batch independent reads
 and searches in one turn; read files and the spec by section.
 
 ## Verify

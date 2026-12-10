@@ -101,7 +101,7 @@ def test_work_never_touches_the_status_line(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(("profile", "expected"), [("personal", True), ("work", False)])
 def test_the_profile_sets_py_flow_ci(
-    tmp_path: Path, profile: str, expected: bool
+    tmp_path: Path, profile: str, *, expected: bool
 ) -> None:
     write_settings(tmp_path, {"pluginConfigs": {PY: {"options": {"ci": not expected}}}})
 

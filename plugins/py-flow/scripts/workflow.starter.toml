@@ -19,6 +19,12 @@
 #   tests    extra tests `py-check` runs for changed paths: { "<path>" = ["tests/..."] }, beside the ones named
 #            after the file or importing it (also through test helpers,
 #            not `conftest.py`); a listed test that does not exist is skipped
+#   commands  extra checks, such as a web front end's: `[[check.commands]]` tables of `name`, `command` (words,
+#            no placeholders) and `paths` (optional). `py-check` runs one when a changed file is under its paths;
+#            `py-check --full` and `pr-flow test` run all, in this order, after the tests. They run as written (not
+#            through `uv run`) at the checkout's root, also with `--no-fix`; a failure fails the run. A program
+#            without a folder comes from `PATH`, shims such as `npm.cmd` included; one with a folder is a path from
+#            the root. `pr-flow test` reads the main checkout's file, so a branch's new command counts once merged.
 # [visible]   the agent UI check; without this section no check is ever due
 #   paths    changes under these paths need the check before merging
 #   app      the review app, run from the main checkout as `uv run --directory {worktree} <app>`;
@@ -43,6 +49,11 @@ default_merge = "manual"
 
 # [check.tests]
 # "path/to/data/" = ["tests/test_data.py"]
+
+# [[check.commands]]
+# name = "web"
+# paths = ["web/"]
+# command = ["npm", "--prefix", "web", "run", "check"]
 
 # [visible]
 # paths = ["src/<package>/ui/"]

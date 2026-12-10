@@ -1,5 +1,7 @@
 """Tests for the start, status and relabel commands of the scripted PR flow."""
 
+import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -9,7 +11,6 @@ from tests.test_pr_flow_merge import Fake, pr_json
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 VERSION = "snapshot-2026-01-01-0123abcd"
 BRANCH = "issue/7-a-thing"
@@ -82,6 +83,24 @@ def test_start_runs_setup_in_the_worktree(
     assert run_cmd("start", "7", "a-thing")[0] == 0
     wt = root / ".claude" / "worktrees" / "7"
     assert cwds[f"{SETUP} {root} {wt}"] == wt
+
+
+def test_start_setup_finds_a_shim(
+    root: Path,
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shim = str(root / "bin" / "uv.cmd")
+    monkeypatch.setenv("PATH", str(root / "bin"))
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda path, *_a, **_k: shim if Path(path).name == "uv" else None,
+    )
+    assert run_cmd("start", "7", "a-thing")[0] == 0
+    wt = root / ".claude" / "worktrees" / "7"
+    assert f"{shim}{SETUP.removeprefix('uv')} {root} {wt}" in fake.calls
 
 
 def test_start_refuses_existing_worktree(

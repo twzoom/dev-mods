@@ -154,6 +154,7 @@ checkout's file, never a branch's.
 | `[worktree] sync` | `["--all-extras"]` | Arguments after `uv sync` |
 | `[test] env` | nothing | Environment variables of the full test suite |
 | `[check] tests` | nothing | Extra tests to run for a changed path: `{ "<path>" = ["tests/..."] }` |
+| `[[check.commands]]` | nothing | Extra checks such as a web front end's: `name`, `command`, optional `paths`. `py-check` runs one when a changed file is under its paths; `py-check --full` and `pr-flow test` run all. Run as written at the checkout's root; `npm` finds `npm.cmd` on Windows |
 | `[visible] paths` | no UI check | Changes under these paths need a UI check before merging |
 | `[visible] app` | no review app | Command starting your app for review and for `pr-flow check`; placeholders `{worktree}`, `{port}` |
 | `[visible] review_app` | `app` | Command starting the app `review` and the review link of a `merge:manual` PR use, such as with other arguments; `check` keeps `app` |

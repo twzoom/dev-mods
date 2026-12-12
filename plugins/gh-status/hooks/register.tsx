@@ -105,6 +105,15 @@ async function isRunnable($: Api, command: string) {
 
 async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][number], mode: Mode) {
   const { ask, answer: go, action, option, marks } = MODES[mode]
+  // What can't be sent is said before any question.
+  const own = await localOptions($)
+  const text = fillTemplate(own[option] ?? cfg[option], { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
+  if (!text.trim()) return flash($, `${action} prompt is empty: set ${option} in the plugin options or .claude/settings.local.json`)
+  // A prompt starting with "/" can't go through prompt.submit: it runs as the command.
+  const slash = /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text.trim())
+  if (slash && !(await isRunnable($, slash[1]))) {
+    return flash($, `${action} not sent: /${slash[1]} needs the ${commandPlugin(slash[1])} plugin, not enabled in this session`)
+  }
   const history = await $.session.messages()
   // /clear leaves its own caveat and command rows behind: they aren't real history.
   const real = Array.isArray(history) ? history.filter(m => !/^\s*<(local-command-|command-name>)/.test(m.text ?? '')) : []
@@ -114,14 +123,6 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
       [go, 'Cancel'],
     )
     if (answer !== go) return
-  }
-  const own = await localOptions($)
-  const text = fillTemplate(own[option] ?? cfg[option], { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
-  if (!text.trim()) return flash($, `${action} prompt is empty: set ${option} in the plugin options`)
-  // A prompt starting with "/" can't go through prompt.submit: it runs as the command.
-  const slash = /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text.trim())
-  if (slash && !(await isRunnable($, slash[1]))) {
-    return flash($, `${action} not sent: /${slash[1]} needs the ${commandPlugin(slash[1])} plugin, not enabled in this session`)
   }
   const isNew = marks && !(await read($, started)).includes(issue.number)
   if (isNew) await update($, started, l => (l.includes(issue.number) ? l : [...l, issue.number]))

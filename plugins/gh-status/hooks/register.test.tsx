@@ -465,3 +465,41 @@ for (const [label, listed, enabled, isSent] of [
     await ui.unmount()
   })
 }
+
+test('a held-back prompt in a session with history says why without asking', { options: { workPrompt: '/py-flow:issue-work #{number}' } }, async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => IDLE)
+  settings(on, { merged: { enabledPlugins: {} } })
+  on('command.list', () => ({ value: [] }))
+  const asked: string[] = []
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+    asked.push('asked')
+
+    return { result: e } as never
+  })
+  const { commands, toasts } = recorder(on, [{ role: 'user', text: 'hello' }])
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-go-3' })
+  expect(asked).toEqual([])
+  expect(commands).toEqual([])
+  expect(toasts.join(' ')).toContain('needs the py-flow plugin')
+  await ui.unmount()
+})
+
+test('unreadable settings fall back to the user options and send', { options: { workPrompt: '/py-flow:issue-work #{number}' } }, async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => IDLE)
+  on('settings.read', () => ({ deny: 'no' }) as never)
+  on('command.list', () => ({ deny: 'no' }) as never)
+  const { commands } = recorder(on)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-go-3' })
+  expect(commands).toEqual(['py-flow:issue-work #3'])
+  await ui.unmount()
+})

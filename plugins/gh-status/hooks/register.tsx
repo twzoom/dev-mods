@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { EMPTY, ago, drawnRows, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, workState } from './gh'
+import { EMPTY, ago, canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -84,6 +84,25 @@ async function openWeb($: Api, kind: 'issue' | 'pr' | 'run', id: number) {
   await run($)(['gh', kind, 'view', String(id), '--web'])
 }
 
+// The project's own options, from `.claude/settings.local.json` only: a committed settings file would let whoever wrote
+// the repo choose what a press sends as the person's words. Claude Code hands `register` the user-level ones alone.
+async function localOptions($: Api): Promise<Record<string, string>> {
+  try {
+    return ownOptions(await $.settings.read({ key: 'pluginConfigs', source: 'local' }))
+  } catch {
+    return {}
+  }
+}
+
+// Whether a `/plugin:skill` command can run here. Unreadable state doesn't hold the press back.
+async function isRunnable($: Api, command: string) {
+  try {
+    return canRun(command, await $.command.list(), await $.settings.read({ key: 'enabledPlugins' }))
+  } catch {
+    return true
+  }
+}
+
 async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][number], mode: Mode) {
   const { ask, answer: go, action, option, marks } = MODES[mode]
   const history = await $.session.messages()
@@ -96,8 +115,14 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
     )
     if (answer !== go) return
   }
-  const text = fillTemplate(cfg[option], { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
+  const own = await localOptions($)
+  const text = fillTemplate(own[option] ?? cfg[option], { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
   if (!text.trim()) return flash($, `${action} prompt is empty: set ${option} in the plugin options`)
+  // A prompt starting with "/" can't go through prompt.submit: it runs as the command.
+  const slash = /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text.trim())
+  if (slash && !(await isRunnable($, slash[1]))) {
+    return flash($, `${action} not sent: /${slash[1]} needs the ${commandPlugin(slash[1])} plugin, not enabled in this session`)
+  }
   const isNew = marks && !(await read($, started)).includes(issue.number)
   if (isNew) await update($, started, l => (l.includes(issue.number) ? l : [...l, issue.number]))
   // A failed press takes back only its own mark.
@@ -105,8 +130,6 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
     if (isNew) await update($, started, l => l.filter(n => n !== issue.number))
   }
   try {
-    // A prompt starting with "/" can't go through prompt.submit: run it as the command.
-    const slash = /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text.trim())
     if (slash) {
       try {
         await $.command.run({ command: slash[1], args: slash[2] })

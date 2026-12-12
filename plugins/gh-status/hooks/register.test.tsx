@@ -350,6 +350,7 @@ test('a / plan prompt runs as a command', { options: { planPrompt: '/py-flow:iss
   mock.store(on)
   repository(on, () => IDLE)
   const { sent, commands } = recorder(on)
+  on('command.list', () => ({ value: [{ name: 'py-flow:issue-plan', description: '', source: 'plugin' }] }))
   await $.command.run(REFRESH)
   const ui = await $.ui.mount(PANE)
 
@@ -414,5 +415,91 @@ test('a dropped plan press keeps a Work mark', async ($, on) => {
   await ui.press({ key: 'work-plan-3' })
   expect(await ui.find({ key: 'work-3' })).toBeDefined()
   expect((await ui.find({ key: 'work-go-3' }))?.text).toBe('Resume')
+  await ui.unmount()
+})
+
+/** Stands for the settings files: each source's settings, and the merge for a read of no source. */
+function settings(on: Parameters<TestBody>[1], sources: Record<string, object>) {
+  on('settings.read', (_, e) => ({ value: (sources[e.source ?? 'merged'] ?? {}) as never }))
+}
+
+const OWN = (options: object) => ({ pluginConfigs: { 'gh-status@claude-mods': { options } } })
+
+test('settings.local.json prompts win over the user options; a committed settings.json is ignored', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => IDLE)
+  settings(on, { local: OWN({ workPrompt: 'Local #{number}' }), project: OWN({ workPrompt: 'Project #{number}', planPrompt: 'Project plan' }) })
+  const { sent } = recorder(on)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-go-3' })
+  await ui.press({ key: 'work-plan-3' })
+  expect(sent).toEqual(['Local #3', "Plan GitHub issue #3: u/3. Write the plan only; don't start the work."])
+  await ui.unmount()
+})
+
+for (const [label, listed, enabled, isSent] of [
+  ['not listed, plugin off: held back', [], { 'py-flow@claude-mods': false }, false],
+  ['not listed, plugin enabled: sent', [], { 'py-flow@claude-mods': true }, true],
+] as const) {
+  test(`a /plugin:skill prompt ${label}`, { options: { workPrompt: '/py-flow:issue-work #{number}' } }, async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    repository(on, () => IDLE)
+    settings(on, { merged: { enabledPlugins: enabled } })
+    on('command.list', () => ({ value: [...listed] }))
+    const { sent, commands, toasts } = recorder(on)
+    await $.command.run(REFRESH)
+    const ui = await $.ui.mount(PANE)
+
+    await ui.press({ key: 'issues-go-3' })
+    expect(commands).toEqual(isSent ? ['py-flow:issue-work #3'] : [])
+    expect(sent).toEqual([])
+    if (!isSent) {
+      expect(toasts.join(' ')).toContain('needs the py-flow plugin')
+      // Nothing was sent, so the issue isn't marked as started.
+      expect(await ui.find({ key: 'work-3' })).toBeUndefined()
+    }
+    await ui.unmount()
+  })
+}
+
+test('a held-back prompt in a session with history says why without asking', { options: { workPrompt: '/py-flow:issue-work #{number}' } }, async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => IDLE)
+  settings(on, { merged: { enabledPlugins: {} } })
+  on('command.list', () => ({ value: [] }))
+  const asked: string[] = []
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+    asked.push('asked')
+
+    return { result: e } as never
+  })
+  const { commands, toasts } = recorder(on, [{ role: 'user', text: 'hello' }])
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-go-3' })
+  expect(asked).toEqual([])
+  expect(commands).toEqual([])
+  expect(toasts.join(' ')).toContain('needs the py-flow plugin')
+  await ui.unmount()
+})
+
+test('unreadable settings fall back to the user options and send', { options: { workPrompt: '/py-flow:issue-work #{number}' } }, async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  repository(on, () => IDLE)
+  on('settings.read', () => ({ deny: 'no' }) as never)
+  on('command.list', () => ({ deny: 'no' }) as never)
+  const { commands } = recorder(on)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+
+  await ui.press({ key: 'issues-go-3' })
+  expect(commands).toEqual(['py-flow:issue-work #3'])
   await ui.unmount()
 })

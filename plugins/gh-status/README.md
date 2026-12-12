@@ -71,6 +71,25 @@ pane.
 | `mergeMethod` | squash | squash, merge or rebase |
 | `deleteBranch` | true | Pass `--delete-branch` |
 
+Claude Code hands the mod only the options set at user level. To give one project its own prompts, set them in
+that project's `.claude/settings.local.json`; they win over the user-level ones, read at each press:
+
+```json
+{
+  "pluginConfigs": {
+    "gh-status@claude-mods": {
+      "options": { "workPrompt": "/py-flow:issue-work #{number}", "planPrompt": "/py-flow:issue-plan #{number}" }
+    }
+  }
+}
+```
+
+Only `workPrompt`, `resumePrompt` and `planPrompt` are read there. A committed `.claude/settings.json` is ignored:
+whoever wrote the repository would choose what a press sends as your own words.
+
+A prompt starting with `/` runs as that command. A `/plugin:skill` prompt whose plugin isn't enabled in the session
+(the session doesn't list the command and `enabledPlugins` doesn't turn the plugin on) is not sent: the pane says why.
+
 The pane also refreshes after Bash calls that run `git push`, `gh` or `pr-flow`.
 
 ## Develop

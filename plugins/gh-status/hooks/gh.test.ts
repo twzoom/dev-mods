@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { drawnRows, fetchSnapshot, fillTemplate, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, rollup, searchArgv, workState } from './gh'
+import { canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -157,4 +157,28 @@ test('search results take their status from the open list', async () => {
   )
   expect(snap.issues.map(i => [i.number, i.status])).toEqual([[2, 'In progress']])
   expect(snap.open.map(i => i.number)).toEqual([1, 2])
+})
+
+test('ownOptions: string options of any gh-status entry', () => {
+  expect(ownOptions(undefined)).toEqual({})
+  expect(ownOptions({ 'gh-status@x': null, 'other@x': { options: { workPrompt: 'no' } } })).toEqual({})
+  expect(ownOptions({ 'gh-status@claude-mods': { options: { workPrompt: 'Do #{number}', planPrompt: '', ciRuns: 3 } } })).toEqual({
+    workPrompt: 'Do #{number}',
+    planPrompt: '',
+  })
+})
+
+test('commandPlugin: the part before the colon', () => {
+  expect(commandPlugin('py-flow:issue-work')).toBe('py-flow')
+  expect(commandPlugin('review')).toBe('')
+  expect(commandPlugin(':x')).toBe('')
+})
+
+test('canRun: listed or enabled plugin commands, any plain command', () => {
+  const listed = [{ name: 'py-flow:issue-work' }]
+  expect(canRun('review', [], {})).toBe(true)
+  expect(canRun('py-flow:issue-work', listed, {})).toBe(true)
+  expect(canRun('py-flow:issue-plan', [], { 'py-flow@claude-mods': true })).toBe(true)
+  expect(canRun('py-flow:issue-plan', [], { 'py-flow@claude-mods': false, 'py-flowx@m': true })).toBe(false)
+  expect(canRun('py-flow:issue-plan', [], undefined)).toBe(false)
 })

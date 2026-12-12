@@ -129,6 +129,36 @@ export function fillTemplate(template: string, values: Record<string, string | n
   return template.replace(/\{(\w+)\}/g, (all, key) => (key in values ? String(values[key]) : all))
 }
 
+/**
+ * The string options a settings file's `pluginConfigs` sets for this plugin, under any `gh-status@<marketplace>` key.
+ * Claude Code hands the mod only the user-level options, so a project's own come from here.
+ */
+export function ownOptions(pluginConfigs: unknown): Record<string, string> {
+  const found: Record<string, string> = {}
+  if (!pluginConfigs || typeof pluginConfigs !== 'object') return found
+  for (const [id, config] of Object.entries(pluginConfigs)) {
+    if (!id.startsWith('gh-status@')) continue
+    const options = (config as { options?: unknown } | null)?.options
+    if (!options || typeof options !== 'object') continue
+    for (const [key, value] of Object.entries(options)) if (typeof value === 'string') found[key] = value
+  }
+  return found
+}
+
+/** The plugin a `/plugin:skill` command name points at, or '' for a plain command. */
+export function commandPlugin(command: string): string {
+  const at = command.indexOf(':')
+  return at > 0 ? command.slice(0, at) : ''
+}
+
+/** Whether a plugin's command can run: the session lists it, or a `plugin@<marketplace>` key is on in `enabledPlugins`. */
+export function canRun(command: string, listed: readonly { name: string }[], enabledPlugins: unknown): boolean {
+  const plugin = commandPlugin(command)
+  if (!plugin || listed.some(c => c.name === command)) return true
+  if (!enabledPlugins || typeof enabledPlugins !== 'object') return false
+  return Object.entries(enabledPlugins).some(([id, isOn]) => id.startsWith(`${plugin}@`) && isOn === true)
+}
+
 export function ago(iso: string, now: number): string {
   const t = Date.parse(iso)
   if (!t) return ''

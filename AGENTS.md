@@ -1,4 +1,4 @@
-# claude-mods
+# dev-mods
 
 A public Claude Code plugin marketplace (`.claude-plugin/marketplace.json`) with two separate plugins and the owner's
 machine setup. See README.md.

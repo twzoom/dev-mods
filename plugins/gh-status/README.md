@@ -99,7 +99,7 @@ The [GitHub conversation panel](codex/README.md) runs separately as a local MCP 
 
 ## Install
 
-    /plugin marketplace add twzoom/claude-mods
+    /plugin marketplace add twzoom/dev-mods
     /plugin install gh-status@claude-mods
 
 Open it with `/gh-status`; it also opens at session start.

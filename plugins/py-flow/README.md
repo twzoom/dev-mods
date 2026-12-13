@@ -20,7 +20,7 @@ The init option for installing CI is independent.
 
 ## Install
 
-    /plugin marketplace add twzoom/claude-mods
+    /plugin marketplace add twzoom/dev-mods
     /plugin install py-flow@claude-mods
 
 It needs `uv`, `git` and `gh` (logged in; for an enterprise host `gh auth login --hostname <host>`). The plugin's
@@ -30,7 +30,7 @@ scripts run on Python 3.14 or newer, which uv fetches when it is missing; your p
 
 Use the same marketplace as Claude Code. In a terminal run
 
-    codex plugin marketplace add twzoom/claude-mods
+    codex plugin marketplace add twzoom/dev-mods
     codex plugin add py-flow@claude-mods
 
 Restart the agent and look for `py-flow:issue-plan` in the skills list. Inspect and trust the
@@ -55,13 +55,13 @@ only the session PATH and child processes. Closing the shell undoes it.
 
 Windows PowerShell
 
-    $flow = 'C:\path to\claude-mods\plugins\py-flow'
+    $flow = 'C:\path to\dev-mods\plugins\py-flow'
     . "$flow\activate.ps1"
     Get-Command pr-flow, py-check
 
 macOS (zsh or Bash)
 
-    flow="$HOME/dev/claude-mods/plugins/py-flow"
+    flow="$HOME/dev/dev-mods/plugins/py-flow"
     source "$flow/activate.sh" "$flow"
     command -v pr-flow py-check
 

@@ -27,7 +27,7 @@
     "claude-mods": {
       "source": {
         "source": "github",
-        "repo": "twzoom/claude-mods"
+        "repo": "twzoom/dev-mods"
       }
     }
   },

@@ -41,8 +41,8 @@ No steps beyond the ones in the skill.
 
 ## Reviewer
 
-Model: the agent's own. Name another (such as `opus`) to have the skills start the reviewer with it.
+Use the host's reviewer defaults. Keep host-specific overrides in the host's own instructions.
 
 ## Review checks
 
-- The project's rules in `CLAUDE.md`.
+- The project's rules in `AGENTS.md`.

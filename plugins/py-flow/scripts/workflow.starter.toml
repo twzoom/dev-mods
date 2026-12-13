@@ -37,7 +37,7 @@
 #            using `app`. Without it they use `app`. Its leftover processes are found like `app`'s.
 #   screenshots  the screenshot script for `pr-flow check`, run as
 #            `uv run python <script> run --issue N --steps FILE --out DIR` in the worktree (in the main checkout
-#            when the branch does not have it yet); it finds the app's port in `.claude/apps/<N>.json` and saves
+#            when the branch does not have it yet); it finds the app's port in the `app` path from `pr-flow paths <N>` and saves
 #            numbered `NN-name.png` files. Without it, `check` fails.
 
 default_merge = "manual"

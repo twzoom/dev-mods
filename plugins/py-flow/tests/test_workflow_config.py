@@ -252,3 +252,15 @@ def test_unreadable_config_fails_with_one_line(tmp_path: Path) -> None:
 
 def test_this_repository_merges_automatically() -> None:
     assert config.load(Path(__file__).parents[3]).default_merge == "auto"
+
+
+def test_shared_settings_and_conflict(tmp_path: Path) -> None:
+    shared = tmp_path / ".agents/workflow.toml"
+    shared.parent.mkdir()
+    shared.write_text("no_ci = true", encoding="utf-8")
+    assert config.load(tmp_path).no_ci
+    legacy = tmp_path / ".claude/workflow.toml"
+    legacy.parent.mkdir()
+    legacy.touch()
+    with pytest.raises(config.ConfigError, match=r"agents.*claude"):
+        config.load(tmp_path)

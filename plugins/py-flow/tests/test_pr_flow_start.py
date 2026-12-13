@@ -1,5 +1,6 @@
 """Tests for the start, status and relabel commands of the scripted PR flow."""
 
+import json
 import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -215,9 +216,9 @@ def test_start_without_config_only_syncs_all_extras(
     code, message = run_cmd("start", "7", "a-thing")
     assert (code, message) == (
         0,
-        f"#7: worktree .claude/worktrees/7 on {BRANCH} at {HEAD[:8]}",
+        f"#7: worktree .agents/worktrees/7 on {BRANCH} at {HEAD[:8]}",
     )
-    wt = root / ".claude" / "worktrees" / "7"
+    wt = root / ".agents" / "worktrees" / "7"
     steps = [call for call in fake.calls if "branch --list" not in call]
     assert steps[2] == f"uv --directory {wt} sync --all-extras"
 
@@ -390,3 +391,29 @@ def test_start_only_warns_when_the_status_question_fails(
     assert capsys.readouterr().err.strip() == (
         "#7: warning: status in-progress not set: set status failed: HTTP 401"
     )
+
+
+@pytest.mark.parametrize("base", [".agents", ".claude"])
+def test_cross_agent_resume(
+    root: Path,
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    base: str,
+) -> None:
+    tree = root / base / "worktrees/7"
+    tree.mkdir(parents=True)
+    (tree / ".git").touch()
+    plan = root / ".claude/plans/7.md"
+    plan.parent.mkdir()
+    plan.touch()
+    (root / ".agents").mkdir(exist_ok=True)
+    (root / ".claude/workflow.toml").rename(root / ".agents/workflow.toml")
+    first = run_cmd("paths", "7")
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR")
+    fake.on("--git-common-dir", out=str(root / ".git"))
+    assert run_cmd("paths", "7") == first
+    assert json.loads(first[1])["plan"] == ".claude/plans/7.md"
+    assert json.loads(first[1])["worktree"] == f"{base}/worktrees/7"
+    assert "already exists" in run_cmd("start", "7", "a-thing")[1]
+    assert not fake.ran("worktree add")

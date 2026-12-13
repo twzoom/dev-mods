@@ -25,6 +25,7 @@ BLOCKED_CD = "cd .claude/worktrees/48"
 @pytest.mark.parametrize(
     "command",
     [
+        "cd .agents/worktrees/48",
         "cd .claude/worktrees/48",
         r"cd .claude\worktrees\48 && git status",
         r"git status; cd C:\dev\x\.claude\worktrees\48",

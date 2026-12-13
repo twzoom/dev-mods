@@ -15,7 +15,7 @@ Inspect linked failures, fix and run local checks, then ship again. Sweep includ
 alongside its merged PR report.
 
 Only in repositories without CI, set top-level `no_ci = true` in the main checkout's
-`.claude/workflow.toml`. This allows an empty check list. Registered checks still count.
+`.agents/workflow.toml`. This allows an empty check list. Registered checks still count.
 The init option for installing CI is independent.
 
 ## Install
@@ -87,11 +87,41 @@ smoke test of issue <number>”. Expect a draft in chat, unchanged git status an
 
 The hooks are on in every project while the plugin is enabled.
 
+## Layout and migration
+
+Start in the main checkout. Run `pr-flow paths 34` to see where each agent will find issue 34.
+Omit the number for project settings and rules. Existing items in `.agents` or `.claude` take
+precedence individually. Missing items follow `workflow.toml`, then `workflow.md`, then `.agents`.
+If the same item exists in both, compare the reported paths and reconcile them before retrying.
+No command moves state implicitly.
+
+To opt in, close review apps and shells in worktrees. Run `pr-flow migrate` from the main checkout.
+It checks for conflicts first, adds ignore entries, moves workflow files, numbered plans and reviews,
+sweep history, mockups and app records, and uses `git worktree move` for registered numbered
+worktrees on matching issue branches. Other host files stay put. If a move fails, fix the reported
+problem and rerun. Completed moves stay in place. Review and commit the tracked path changes and
+review `AGENTS.md`, `CLAUDE.md` and project scripts for old paths. Use `pr-flow paths` to resolve them. Recreate path-dependent virtual environments as needed.
+
+Run the init skill to review shared prose and move it into `AGENTS.md`. The standalone `pr-flow init`
+only seeds missing instructions and adds a missing import. It leaves existing prose intact.
+A project can keep the following in `CLAUDE.md`:
+
+```text
+@AGENTS.md
+
+## Claude reviewer
+
+Reviewer model: opus
+```
+
+Claude uses this override before a legacy Reviewer model in workflow.md or the plugin default.
+Other hosts use their own model settings.
+
 ## Set up a project
 
-Run `/py-flow:init` in the repository. It copies only what is missing (`.claude/workflow.toml`,
-`.claude/workflow.md`, `prek.toml`, `_typos.toml`, the `pyproject.toml` tool sections, a CI workflow and a
-`CLAUDE.md` skeleton), proposes the differences where the repository has its own tooling, and runs `pr-flow init`
+Run `/py-flow:init` in the repository. It copies only what is missing (`.agents/workflow.toml`,
+`.agents/workflow.md`, `prek.toml`, `_typos.toml`, the `pyproject.toml` tool sections, a CI workflow and a
+shared `AGENTS.md` with a `CLAUDE.md` import), proposes the differences where the repository has its own tooling, and runs `pr-flow init`
 (merge labels and `.gitignore` entries). In a fresh `uv init --package` project it also offers to replace the generated
 `main`, which fails the ruff rules, and adds a smoke test when there are no tests.
 
@@ -99,8 +129,8 @@ The plugin option `ci` (on by default; change it in `/plugin`) decides whether i
 neither adds nor proposes changes to a CI workflow, leaves an existing one untouched and reports that CI was skipped;
 `/py-flow:init with CI` sets it up anyway.
 
-- `.claude/workflow.toml`: settings the scripts read; every key is explained in the file.
-- `.claude/workflow.md`: the project's own rules, which the skills and the reviewer read first.
+- `.agents/workflow.toml`: settings the scripts read; every key is explained in the file.
+- `.agents/workflow.md`: the project's own rules, which the skills and the reviewer read first.
 
 `py-check` and the test selection expect `[project].name` in `pyproject.toml` and the package under `src/`. Test
 files are those under `tests/` and under pytest's `testpaths` of `pyproject.toml`. A change selects the test files

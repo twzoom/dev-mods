@@ -939,7 +939,11 @@ def test_check_runs_from_outside_the_project(
     monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
     tools = tmp_path / "plugin"
     tools.mkdir()
-    for script in (SCRIPT, SCRIPT.with_name("workflow_config.py")):
+    for script in (
+        SCRIPT,
+        SCRIPT.with_name("workflow_config.py"),
+        SCRIPT.with_name("workflow_paths.py"),
+    ):
         shutil.copy2(script, tools / script.name)
     repo = tmp_path / "repo"
     (repo / "sub").mkdir(parents=True)

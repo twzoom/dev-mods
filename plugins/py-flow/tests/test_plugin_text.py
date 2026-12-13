@@ -64,7 +64,7 @@ ALLOWED = {
     "templates/ci.yml": {"all-extras"},
     "scripts/workflow.starter.toml": {"all-extras", "src/"},
 }
-REFERENCE = re.compile(r'workflow\.md`\s+"([^"]+)"')
+REFERENCE = re.compile(r'(?:workflow\.md|<rules>)`\s+"([^"]+)"')
 TEMPLATE_PATH = re.compile(
     r"(?:<templates>|\$\{CLAUDE_(?:SKILL_DIR|PLUGIN_ROOT)\})/[\w./-]+"
 )
@@ -105,7 +105,9 @@ def test_the_starter_config_names_no_project() -> None:
 
 @pytest.mark.parametrize("name", [*WORKFLOW_SKILLS, REVIEWER])
 def test_reads_workflow_md(name: str) -> None:
-    assert "`.claude/workflow.md`, the project's own rules" in _flat(_read(name))
+    assert "pr-flow paths" in _read(name)
+    assert "AGENTS.md" in _read(name)
+    assert "`<rules>`, the project's own rules" in _flat(_read(name))
 
 
 @pytest.mark.parametrize("name", [text for text in TEXTS if text != INIT])
@@ -242,7 +244,7 @@ def test_approved_plan_skips_planning() -> None:
     # Resuming in an existing worktree still reads the issue and the plan.
     resume = plan_step[: plan_step.index("Else,")]
     assert "`pr-flow issue <n>`" in resume
-    assert "`.claude/plans/<n>.md`" in resume
+    assert "`<plan>`" in resume
 
 
 def test_stale_plan_goes_to_the_owner() -> None:
@@ -257,10 +259,20 @@ def test_stale_plan_goes_to_the_owner() -> None:
 
 @pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_PLAN, PR_CREATION])
 def test_reviewer_model_is_the_projects(name: str) -> None:
-    assert (
-        'Start every new `py-flow:reviewer` with the model `workflow.md` "Reviewer" '
-        "names, as the Agent `model`"
-    ) in _flat(_read(name))
+    assert "host model rules in `PORTABILITY.md`" in _flat(_read(name))
+    guide = _flat(_read("PORTABILITY.md"))
+    assert "overrides in `CLAUDE.md` first, then any legacy reviewer model" in guide
+    assert "Other hosts use their own model settings" in guide
+
+
+def test_instruction_migration() -> None:
+    text = _flat(_read(INIT))
+    assert "Move shared rules from `CLAUDE.md` to `AGENTS.md`" in text
+    assert "model and effort overrides in `CLAUDE.md`" in text
+    assert "replace legacy py-flow references" in text
+    assert "verify both instruction files against the resolved paths" in text
+    assert "option defaults to on when unavailable" in _read("PORTABILITY.md")
+    assert _read("templates/CLAUDE.template.md").strip() == "@AGENTS.md"
 
 
 def test_reviewer_default_model() -> None:

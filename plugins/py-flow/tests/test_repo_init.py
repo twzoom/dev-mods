@@ -59,6 +59,8 @@ def test_init_adds_everything_once(
         "init: created the label merge:manual",
         f"init: added to .gitignore: {ENTRIES}",
         "init: wrote a starter .agents/workflow.toml",
+        "init: created AGENTS.md",
+        "init: linked CLAUDE.md to AGENTS.md",
     ]
     assert fake.ran("gh label create merge:auto --color")
     ignored = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
@@ -87,7 +89,11 @@ def test_init_keeps_existing_lines_and_files(
     (root / ".gitignore").write_bytes(old)
     (root / ".claude").mkdir()
     (root / ".claude" / "workflow.toml").write_text("[broken\n", encoding="utf-8")
-    assert init() == ["init: added to .gitignore: .claude/mockups/, .claude/apps/"]
+    assert init() == [
+        "init: added to .gitignore: .claude/mockups/, .claude/apps/",
+        "init: created AGENTS.md",
+        "init: linked CLAUDE.md to AGENTS.md",
+    ]
     added = [b"# Issue workflow (local only)", b".claude/mockups/", b".claude/apps/"]
     assert (root / ".gitignore").read_bytes() == (
         old + newline * 2 + newline.join(added) + newline
@@ -175,3 +181,18 @@ def test_this_repository_ignores_the_local_workflow_folders() -> None:
     assert all(ignored(f"{folder}file") for folder in repo_init.IGNORED)
     assert ignored(".claude/plans/sweep-state.txt")
     assert not ignored(".claude/workflow.toml")
+
+
+@pytest.mark.parametrize("link", [b"", b"\r\n@AGENTS.md", b"\r\n@./AGENTS.md"])
+def test_existing_instructions(
+    root: Path, fake: Fake, init: Callable[[], list[str]], link: bytes
+) -> None:
+    shared = root / "AGENTS.md"
+    shared.write_bytes(b"Keep this \xe2\x9c\x93")
+    claude = root / "CLAUDE.md"
+    data = b"# Claude\r\nReviewer model: opus" + link
+    claude.write_bytes(data)
+    init()
+    init()
+    assert shared.read_bytes() == b"Keep this \xe2\x9c\x93"
+    assert claude.read_bytes() == (data if link else data + b"\r\n@AGENTS.md\r\n")

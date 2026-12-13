@@ -79,12 +79,15 @@ and `merge:manual` labels and adds the local workflow folders to `.gitignore`.
 
 | File | What to do with it |
 | --- | --- |
-| `.claude/workflow.toml` | Script settings; see [Project settings](#project-settings) |
-| `.claude/workflow.md` | Your project's rules; see [Project rules](#project-rules) |
-| `CLAUDE.md` | Describe the project and fill any `<...>` placeholder left |
+| `.agents/workflow.toml` | Script settings; see [Project settings](#project-settings) |
+| `.agents/workflow.md` | Your project's rules; see [Project rules](#project-rules) |
+| `AGENTS.md` | Describe the project and fill any `<...>` placeholder left |
 | `pyproject.toml` | Gets the ruff, pyrefly and pytest sections, and the dev dependencies `prek pyrefly pytest pytest-xdist ruff typos unref` |
 | `prek.toml`, `_typos.toml` | Git hooks and spell checker settings |
 | `.github/workflows/ci.yml` | Runs the hooks and the full test suite on each pull request |
+
+Keep Claude-specific overrides in `CLAUDE.md` alongside `@AGENTS.md`. Existing `.claude` workflow
+files still work. See [layout and migration](plugins/py-flow/README.md#layout-and-migration) before moving them.
 
 With py-flow's `ci` option off (the `work` profile sets that; change it in `/plugin`), init skips CI: it neither adds
 nor proposes changes to a CI workflow, leaves an existing one untouched and says so in its report. To set up CI in one
@@ -143,7 +146,7 @@ it after the new status line shows.
 
 ### Project settings
 
-`.claude/workflow.toml`. Every key is optional, but keep the starter file's `default_merge` unless every issue gets a
+`.agents/workflow.toml`. Every key is optional, but keep the starter file's `default_merge` unless every issue gets a
 merge label. Paths are relative with forward slashes; commands are lists of words. The scripts read the main
 checkout's file, never a branch's.
 
@@ -166,7 +169,7 @@ The comments in the file describe each key in full.
 
 ### Project rules
 
-`.claude/workflow.md` is read by the skills and the reviewer. Replace the defaults with your rules, or delete a section
+`.agents/workflow.md` is read by the skills and the reviewer. Replace the defaults with your rules, or delete a section
 to keep the default behavior. Keep the headings: they are referred to by name.
 
 | Section | What to write |

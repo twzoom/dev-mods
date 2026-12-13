@@ -8,4 +8,4 @@ What goes wrong, in one sentence.
 Include the error message if there is one.
 
 **Context**
-Commit or version, and what `.claude/workflow.md` "Issues" asks for.
+Commit or version, and what `<rules>` "Issues" asks for.

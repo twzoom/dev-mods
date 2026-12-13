@@ -4,17 +4,17 @@ description: Run the full suite, push an issue's branch, open its pull request f
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
-Read `../../PORTABILITY.md` relative to this file first for command paths and host equivalents.
+Read `../../PORTABILITY.md` relative to this file first for host equivalents.
+Read `AGENTS.md` and run `pr-flow paths <n>` as described there before using any project paths.
 
-First read `.claude/workflow.md`, the project's own rules (skip it, or a section it lacks, when missing).
+First read `<rules>`, the project's own rules (skip it, or a section it lacks, when missing).
 
-Run from the main checkout. `<worktree>` is `.claude/worktrees/<n>`. `pr-flow` and `py-check` are this plugin's
+Run from the main checkout. Use the resolved worktree. `pr-flow` and `py-check` are this plugin's
 commands, available via PATH or the bundled wrappers; `py-check -C <worktree>` checks the worktree.
 `pr-flow` prints one line (`ship`: the full-suite line, then its result), or one line naming the failed step. Run
 `ship`, `test` and `merge` in the background: they can take over 10 minutes. When the repository has issue statuses,
 `pr-flow` sets them; without them, issues are only open or closed, and `pr-flow status` says so and succeeds. Never
-set a status any other way. Start every new `py-flow:reviewer` with the model `workflow.md` "Reviewer" names, as the
-Agent `model` (none named: the agent's own).
+set a status any other way. Start every new `py-flow:reviewer` using `workflow.md` "Reviewer" and the host model rules in `PORTABILITY.md`.
 
 1. Fill in `${CLAUDE_SKILL_DIR}/pr.md` from the issue, the plan and the review files' statuses. Write it to a
    scratchpad file.
@@ -28,7 +28,7 @@ Agent `model` (none named: the agent's own).
      On cancellation, timeout or API error, verify again after recovery. Report concrete blockers with the head,
      run link and needed owner decision or infrastructure recovery. Never call an unverified PR ready.
      Only an explicitly configured repository without CI can proceed with no checks.
-   - Merged: `ship` squash-merged and cleaned up (worktree, branches, `.claude/plans/<n>.md` and `<n>-*.md`).
+   - Merged: `ship` squash-merged and cleaned up (worktree, branches, `<plan>` and `<n>-*.md`).
    - `merge:manual`: the PR is open; with a review app it prints the review link `http://localhost:<port>`. The app
      keeps running until `cleanup` or `pr-flow stop <n>`.
    - `open, not merged: <why>` (exit 1): GitHub's rules refused the merge (reviews, branch protection, merge queue);
@@ -46,7 +46,7 @@ Agent `model` (none named: the agent's own).
 
 ## Agent check
 
-Only with a `[visible]` section in `.claude/workflow.toml`: without one no check is ever due, and `--visible` is not
+Only with a `[visible]` section in `<config>`: without one no check is ever due, and `--visible` is not
 passed. Due when the branch changes anything under its `paths` (`ship` checks these itself), or when the issue's
 purpose is a visible change, whatever the paths: then pass `--visible` to `ship`. It is sticky for the worktree: every
 later head needs the check too. The project's own steps (test data, other output to compare, setup) are in
@@ -57,7 +57,7 @@ effect"`, no screenshots needed). The sha is the one `check` printed, or the wor
 The record counts only for that head: after any later commit, check again.
 
 A new or redesigned view without an approved mockup: relabel. Otherwise compare with
-`.claude/mockups/<n>-mockups.html` (a small visible fix without a mockup: with the behavior the issue describes).
+`<mockup>` (a small visible fix without a mockup: with the behavior the issue describes).
 
 - App: write a step file to the scratchpad that fills the app with test data and screenshots the changed screens.
   Run `pr-flow check <n> --steps <file> --out <scratchpad dir>` (it starts the app, runs the steps and stops the app),

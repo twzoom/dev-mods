@@ -4,7 +4,8 @@ description: Prepare the current repository for the py-flow issue workflow, copy
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
-Read `../../PORTABILITY.md` relative to this file first for command paths and host equivalents.
+Read `../../PORTABILITY.md` relative to this file first for host equivalents.
+Read `AGENTS.md` if present and run `pr-flow paths` as described there before using any project paths.
 
 Prepare the repository of the current folder. Add only what is missing; never overwrite or rewrite an existing file
 without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`. `pr-flow` is this plugin's command, available via PATH or the bundled wrappers.
@@ -15,8 +16,8 @@ CI, and leave the existing CI files untouched. With any other value of the optio
 handle CI as the steps say.
 
 1. **Look.** It must be a git repository (else stop and say so). Read what exists of `pyproject.toml`,
-   `prek.toml` (or `.pre-commit-config.yaml`), `_typos.toml`, `.github/workflows/`, `CLAUDE.md`,
-   `.claude/workflow.toml`, `.claude/workflow.md` and the test layout.
+   `prek.toml` (or `.pre-commit-config.yaml`), `_typos.toml`, `.github/workflows/`, `AGENTS.md`, `CLAUDE.md`,
+   `<config>`, `<rules>` and the test layout.
 2. **Own tooling?** A repository that already has its own linter, type checker, test runner, hooks or CI that differ
    from the templates (another build tool, black, mypy, pre-commit, another CI system): don't add the competing files.
    List the differences with what you propose for each, and ask the owner (AskUserQuestion, "keep theirs" first). When
@@ -27,14 +28,23 @@ handle CI as the steps say.
 
    | Target | Source |
    | --- | --- |
-   | `.claude/workflow.toml` | `${CLAUDE_PLUGIN_ROOT}/scripts/workflow.starter.toml` |
-   | `.claude/workflow.md` | `<templates>/workflow.md` |
+   | `<config>` | `${CLAUDE_PLUGIN_ROOT}/scripts/workflow.starter.toml` |
+   | `<rules>` | `<templates>/workflow.md` |
    | `prek.toml` | `<templates>/prek.toml` |
    | `_typos.toml` | `<templates>/_typos.toml` |
    | `.github/workflows/ci.yml` | `<templates>/ci.yml` |
+   | `AGENTS.md` | `<templates>/AGENTS.template.md` |
    | `CLAUDE.md` | `<templates>/CLAUDE.template.md` |
 
-   Fill the `<...>` placeholders of `CLAUDE.md` from the repository; ask when you can't tell.
+
+   Fill only new template placeholders from the repository. Compare existing instructions before
+   copying a template. For existing projects, propose a diff and get approval before editing user files.
+   Move shared rules from `CLAUDE.md` to `AGENTS.md` verbatim, skipping duplicates and asking about
+   conflicting rules. Keep Claude-specific hooks, permissions, model and effort overrides in `CLAUDE.md`.
+   Move a legacy Claude model from the Reviewer section of `<rules>` there as well. Preserve all other
+   user content. Ensure `CLAUDE.md` imports `@AGENTS.md` exactly once. Verify both files against the
+   originals. If declined, stop before `pr-flow init` could append an unwanted import.
+   Offer `pr-flow migrate` for legacy state only with explicit approval. Refresh paths afterwards.
 4. **`pyproject.toml`.** Without one, ask the owner before running `uv init`. Add the tool sections of
    `<templates>/pyproject-tools.toml` that are missing, leaving existing sections alone. Name the missing dev
    dependencies and add them with `uv add --dev ...` after the owner's yes. `py-check` expects `[project].name` and
@@ -74,5 +84,5 @@ handle CI as the steps say.
    (`gh auth login`, for an enterprise host `gh auth login --hostname <host>`); the files above stay.
 7. **Report** what was added, what was left alone and why (when CI was skipped, say so, that the plugin option `ci` is
    off, and that `/py-flow:init with CI` sets it up here), and what remains for the owner: fill in
-   `.claude/workflow.md`, set `default_merge` and other keys in `.claude/workflow.toml`, `uv run prek install`,
+   `<rules>`, set `default_merge` and other keys in `<config>`, `uv run prek install`,
    and commit.

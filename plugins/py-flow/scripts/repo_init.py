@@ -114,6 +114,26 @@ def add_config(root: Path) -> list[str]:
     return [f"wrote a starter {path.relative_to(root).as_posix()}"]
 
 
+def add_instructions(root: Path) -> list[str]:
+    """Seed shared rules and append the import once. Leave prose migration to the skill."""
+    changes = []
+    shared = root / "AGENTS.md"
+    claude = root / "CLAUDE.md"
+    templates = STARTER.parent.parent / "templates"
+    if not shared.exists():
+        shared.write_bytes((templates / "AGENTS.template.md").read_bytes())
+        changes.append("created AGENTS.md")
+    data = claude.read_bytes() if claude.exists() else b""
+    lines = data.removeprefix(b"\xef\xbb\xbf").splitlines()
+    if not any(line.strip() in {b"@AGENTS.md", b"@./AGENTS.md"} for line in lines):
+        newline = b"\r\n" if b"\r\n" in data else b"\n"
+        separator = newline if data and not data.endswith(b"\n") else b""
+        with claude.open("ab") as stream:
+            stream.write(separator + b"@AGENTS.md" + newline)
+        changes.append("linked CLAUDE.md to AGENTS.md")
+    return changes
+
+
 def _requirements(data: dict[str, Any]) -> list[object]:
     """Return the requirement strings of a parsed `pyproject.toml`."""
     project = data.get("project", {})
@@ -143,6 +163,7 @@ def init(root: Path) -> str:
         changes = add_labels(root)
         changes += add_ignores(root)
         changes += add_config(root)
+        changes += add_instructions(root)
         if github_repo.forget(root):
             changes.append("forgot whether the repository has issue statuses")
     except OSError as error:

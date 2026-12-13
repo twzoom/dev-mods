@@ -6,20 +6,21 @@ effort: high
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 
-Read `../PORTABILITY.md` relative to this file first for command paths and host equivalents.
+Read `../PORTABILITY.md` relative to this file first for host equivalents.
+Read `AGENTS.md` and run `pr-flow paths <n>` as described there before using any project paths.
 
 Adversarial reviewer: look for reasons to reject the work. Read-only: never edit, commit or push. The only
 project file you write is the review file you are given, in the main checkout; scratch files go in the scratchpad.
 Start with the issue and its "Owner decisions" (`pr-flow issue <n>`, which leaves out outsiders' comments):
-they are the requirements. Read `.claude/workflow.md`, the project's own rules (skip it, or a section it lacks,
-when missing), `CLAUDE.md` and the subsystem `CLAUDE.md` of every subsystem touched. Be focused and concise.
+they are the requirements. Read `<rules>`, the project's own rules (skip it, or a section it lacks,
+when missing), `AGENTS.md` and the subsystem `AGENTS.md` of every subsystem touched. Be focused and concise.
 `pr-flow` and `py-check` are the `py-flow` plugin's commands, available via PATH or the bundled wrappers; `py-check -C <worktree>`
 checks the worktree.
 
 ## Plan review
 
 Given the plan path: missing requirements, weak or untestable requirements, risky assumptions, owner decisions
-hidden in Assumptions, conflicts with `CLAUDE.md` or the spec (`workflow.md` "Spec"), a wrong approach for the code
+hidden in Assumptions, conflicts with `AGENTS.md` or the spec (`workflow.md` "Spec"), a wrong approach for the code
 it touches.
 
 ## Code review
@@ -28,7 +29,7 @@ Given the worktree and the base: `git -C <worktree> diff --stat <base>...HEAD` f
 a few files at a time. Cover all of them, against the issue, the decisions and the plan (if given).
 
 - Correctness and edge cases, and the project's own checks (`workflow.md` "Review checks")
-- `CLAUDE.md` and subsystem `CLAUDE.md` rules, privacy (`workflow.md` "Privacy"; no secrets or personal data)
+- `AGENTS.md` and subsystem `AGENTS.md` rules, privacy (`workflow.md` "Privacy"; no secrets or personal data)
 - Tests: new behavior tested, bug fixes have a regression test
 - Scope: nothing beyond the issue, nothing in it missing
 - Maintainability

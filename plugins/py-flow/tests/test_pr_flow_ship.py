@@ -389,10 +389,13 @@ def test_ci_fix(
     fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]], mode: str
 ) -> None:
     fake.on("gh issue view", out=f"FEATURE: A thing\nmerge:{mode}\n")
+    fake.on("--state open", out=PR_URL)
     fake.on(pr_flow.CI_FIELDS, out=ci_view("FAILURE"))
     assert run_cmd(*SHIP)[0] == 1
     assert not fake.ran("gh pr merge")
     assert not fake.ran("status=In review")
+    if mode == "manual":
+        assert fake.ran("status=In progress")
     fake.on("rev-parse HEAD", out=NEW_HEAD)
     fake.on("--state all", out=pr_json(head=NEW_HEAD))
     green = (0, ci_view(head=NEW_HEAD), "")

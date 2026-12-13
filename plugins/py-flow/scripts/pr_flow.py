@@ -475,7 +475,7 @@ def merge_label(root: Path, number: int, labels: list[str]) -> str:
 CHECK_LIMIT = 100
 CI_WAIT = 1800
 CI_POLL = 10
-CI_FIELDS = "headRefOid,state,statusCheckRollup"
+CI_FIELDS = "headRefOid,state,statusCheckRollup,labels,baseRefName,number"
 
 
 def check_results(pr: dict[str, Any]) -> tuple[bool, list[str]]:
@@ -520,7 +520,7 @@ def check_results(pr: dict[str, Any]) -> tuple[bool, list[str]]:
     return pending, failures
 
 
-def wait_for_ci(root: Path, url: str, head: str) -> None:
+def wait_for_ci(root: Path, url: str, head: str) -> dict[str, Any]:
     """Require two consistent green snapshots to allow checks to register."""
     no_ci = load_config(root).no_ci
     deadline = time.monotonic() + CI_WAIT
@@ -547,9 +547,9 @@ def wait_for_ci(root: Path, url: str, head: str) -> None:
         checks = pr["statusCheckRollup"]
         if not checks and no_ci:
             emit(sys.stdout, f"{url} no CI configured (no_ci = true)")
-            return
+            return pr
         if checks and not pending and previous == checks:
-            return
+            return pr
         previous = None if pending else checks
         if time.monotonic() >= deadline:
             reason = "checks pending or changing" if checks else "no checks registered"
@@ -568,6 +568,8 @@ def cmd_open(root: Path, number: int, body: str, base: str = "main") -> str:
     title, labels = issue_info(root, number)
     label = "merge:manual" if base != "main" else merge_label(root, number, labels)
     head = head_sha(wt)
+    if label == "merge:manual":
+        try_status(root, number, "in-progress")
     run("git push", ["git", "-C", str(root), "push", "-u", "origin", branch])
     url = run(
         "gh pr list",
@@ -763,6 +765,19 @@ def squash_merge(root: Path, number: int, pr: dict[str, Any]) -> bool:
     raise FlowError(message)
 
 
+def require_auto(pr: dict[str, Any]) -> None:
+    """Check merge permission against the latest PR metadata."""
+    num = pr.get("number")
+    labels = [
+        label.get("name") for label in pr.get("labels") or [] if isinstance(label, dict)
+    ]
+    if "merge:auto" not in labels or "merge:manual" in labels:
+        fail("merge", f"PR #{num} is not labeled merge:auto")
+    base = pr.get("baseRefName")
+    if base != "main":
+        fail("merge", f"PR #{num} is based on {base}, not main")
+
+
 def cmd_merge(root: Path, number: int, *, visible: bool = False) -> str:
     """Squash-merge a `merge:auto` PR once the gates pass, then clean up."""
     wt = worktree(root, number)
@@ -772,11 +787,8 @@ def cmd_merge(root: Path, number: int, *, visible: bool = False) -> str:
     num, head = pr["number"], pr["headRefOid"]
     if pr["state"] != "OPEN":
         fail("merge", f"PR #{num} is {pr['state']}, not OPEN")
-    labels = [label["name"] for label in pr["labels"]]
-    if "merge:auto" not in labels or "merge:manual" in labels:
-        fail("merge", f"PR #{num} is not labeled merge:auto")
-    if pr["baseRefName"] != "main":
-        fail("merge", f"PR #{num} is based on {pr['baseRefName']}, not main")
+    require_auto(pr)
+    require_auto(wait_for_ci(root, pr["url"], head))
     run("git fetch", ["git", "-C", str(root), "fetch", "origin"])
     contains = run_raw(
         ["git", "-C", str(root), "merge-base", "--is-ancestor", "origin/main", head]
@@ -799,7 +811,6 @@ def cmd_merge(root: Path, number: int, *, visible: bool = False) -> str:
             "run check/checked, then ship again"
         )
         raise NeedsUiCheckError(message)
-    wait_for_ci(root, pr["url"], head)
     return clean_up_merged(root, number, pr, confirmed=squash_merge(root, number, pr))
 
 
@@ -1269,7 +1280,7 @@ def open_ci_lines(root: Path) -> list[str]:
                 "--limit",
                 "1000",
                 "--json",
-                f"number,url,{CI_FIELDS}",
+                f"url,{CI_FIELDS}",
             ],
             cwd=root,
         )

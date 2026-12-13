@@ -45,7 +45,14 @@ def ci_view(conclusion: str = "SUCCESS", head: str = HEAD) -> str:
         else []
     )
     return json.dumps(
-        {"state": "OPEN", "headRefOid": head, "statusCheckRollup": checks}
+        {
+            "state": "OPEN",
+            "headRefOid": head,
+            "statusCheckRollup": checks,
+            "labels": [{"name": "merge:auto"}],
+            "baseRefName": "main",
+            "number": 12,
+        }
     )
 
 

@@ -18,8 +18,8 @@ Agent `model` (none named: the agent's own).
    scratchpad file.
 2. **Agent check**, `merge:auto` only, when due (below), before `ship`.
 3. `pr-flow ship <n> --body <file> [--visible]`: runs the full suite on the clean worktree (unless recorded for the
-   head), pushes, opens the PR against `main` (or reuses the open one) with the issue's merge label, then waits for current-head CI before it merges a
-   `merge:auto` PR or starts the review app for `merge:manual`. Run `ship` again to push later fixes. Outcomes:
+   head), pushes, opens the PR against `main` (or reuses the open one) with the issue's merge label, then waits for
+   current-head CI before it merges a `merge:auto` PR or starts the review app for `merge:manual`. Run `ship` again to push later fixes. Outcomes:
    - CI failed on any push (including stacked PRs and fixes): verify the PR head again before acting.
      Discard stale results. Inspect the linked logs (`gh run view <run-id> --log-failed` for Actions), fix the cause,
      run `py-check -C <worktree>`, commit and repeat ship (stacked PRs repeat test and open). Stay until verified.

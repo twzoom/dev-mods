@@ -54,7 +54,7 @@ it.
    `origin/main`; it writes `.claude/plans/<n>-review.md`. Fix BLOCKING and MINOR findings (NITs optional) in one
    commit. Only after a BLOCKING finding: SendMessage the same reviewer to verify the fix commit once. Still
    BLOCKING, or a finding you disagree with: ask the owner with both sides.
-6. **Ship and verify CI.** Stay on this issue through every fix and push. Follow `/py-flow:pr-creation`.
+6. **Ship.** Verify CI. Stay on this issue through every fix and push. Follow `/py-flow:pr-creation`.
 
 ## Rules
 

@@ -862,3 +862,15 @@ def test_sweep_open_failures(
     code, message = run_cmd("sweep")
     assert code == 0
     assert "PR #17 https://example.org/pr CI FAILURE https://example.org/run" in message
+
+
+@pytest.mark.parametrize(
+    "change", [{"labels": [{"name": "merge:manual"}]}, {"baseRefName": "other"}]
+)
+def test_permission_changes_during_ci(
+    fake: Fake, run_cmd: Callable[..., tuple[int, str]], change: dict[str, object]
+) -> None:
+    updated = json.loads(ci_view()) | change
+    fake.then(pr_flow.CI_FIELDS, (0, ci_view(), ""), (0, json.dumps(updated), ""))
+    assert run_cmd("merge", "7")[0] == 1
+    assert not fake.ran("gh pr merge")

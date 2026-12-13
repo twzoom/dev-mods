@@ -6,6 +6,36 @@ CI runs, open pull requests and open issues, plus local branch state (ahead, beh
 It uses the `gh` CLI, so it needs `gh` installed and logged in (`gh auth login`). It reads the repo from
 the working folder and stores no tokens.
 
+## Read-only JSON
+
+Use Node.js 24.12+ with Git and an authenticated GitHub CLI on PATH. Run from this marketplace
+checkout and pass the GitHub.com checkout to inspect (defaults to the working directory).
+
+Windows PowerShell
+
+    node .\plugins\gh-status\status.mjs "C:\src\orchard"
+
+macOS
+
+    node ./plugins/gh-status/status.mjs "$HOME/src/orchard"
+
+The command uses `gh repo view` in that checkout, ignoring `GH_REPO`. It writes one JSON object to stdout.
+Version 1 includes these fields (see [record types](types/index.d.ts) for all nested fields).
+
+- `version` (1), `repo` (owner/name), `fetchedAt` (Unix milliseconds at refresh start).
+- `branch`, upstream commit counts `ahead` and `behind`, and changed path count `dirty`.
+- `runs` (latest 8) with workflow, branch and state, and `prs` (up to 30 open) with checks and merge details.
+- `issues` (all open) adds `inWork` and `notes` to each Issue. Filter on `inWork` for the pane's In work
+  list. In progress and In review statuses take precedence over PR and branch signals. Session-only
+  starts are unavailable outside Claude.
+- `errors` is empty on success (exit 0). Exit 1 lists failed sections by name. Treat their empty
+  strings, zeroes or empty arrays as unavailable. A `branch` failure covers all local counts.
+  Missing `branches` or `prs` can affect work signals. A `repo` failure stops collection.
+  A fatal `snapshot` error returns only version and errors. Diagnostics and authentication data
+  are omitted. Repository content such as issue titles may still be private.
+
+Run the offline fixtures with `node --test plugins/gh-status/status.test.mjs`.
+
 ## Codex in Windows Terminal
 
 From a GitHub.com checkout, run `node plugins/gh-status/terminal/status.mjs --watch` in a separate pane.

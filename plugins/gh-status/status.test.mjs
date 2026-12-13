@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { test } from 'node:test'
+import { fetchSnapshot, workState } from './hooks/gh.ts'
+import { repositoryStatus } from './status.mjs'
+
+const repo = 'example/orchard'
+const empty = {
+  repo: JSON.stringify({ nameWithOwner: repo, url: 'https://github.com/' + repo }),
+  status: '## main...origin/main\n', branch: 'main\n', run: '[]', pr: '[]', api: '',
+}
+function fixture(data, calls = []) {
+  return async (_, args, options) => {
+    calls.push({ args, options })
+    const stdout = data[args[0]]
+    if (stdout instanceof Error) throw stdout
+    return { stdout, stderr: '', exitCode: 0 }
+  }
+}
+
+test('checkout selects the repo, empty results are successful', async t => {
+  const previous = process.env.GH_REPO
+  t.after(() => {
+    if (previous === undefined) delete process.env.GH_REPO
+    else process.env.GH_REPO = previous
+  })
+  process.env.GH_REPO = 'wrong/project'
+  const calls = []
+  const s = await repositoryStatus('other checkout', fixture(empty, calls))
+  assert.equal(s.repo, repo)
+  assert.deepEqual([s.runs, s.prs, s.issues, s.errors], [[], [], [], []])
+  assert.equal(calls.length, 6)
+  for (const { args, options } of calls) {
+    assert.equal(options.cwd, resolve('other checkout'))
+    assert.equal(options.env.GH_REPO, undefined)
+    if (['run', 'pr'].includes(args[0])) assert.deepEqual(args.slice(-2), ['--repo', 'github.com/' + repo])
+    if (args[0] === 'api') assert.ok(args.includes('repos/example/orchard/issues?state=open&per_page=100'))
+  }
+})
+
+test('JSON agrees with the Claude pane for branch, CI, PRs and work signals', async () => {
+  const data = {
+    ...empty, status: '## topic...origin/topic [ahead 2, behind 1]\n M file\n',
+    run: '[{"databaseId":1,"status":"completed","conclusion":"success"}]',
+    pr: '[{"number":7,"title":"Fix #42"}]', branch: 'issue/9-test\n',
+    api: '{"number":42,"title":"Fruit"}\n{"number":9}\n{"number":3}\n',
+  }
+  const pane = await fetchSnapshot(([cmd, ...args]) => fixture(data)(cmd, args), 1)
+  const s = await repositoryStatus('.', fixture(data))
+  for (const key of ['repo', 'branch', 'ahead', 'behind', 'dirty', 'runs', 'prs'])
+    assert.deepEqual(s[key], pane[key])
+  assert.deepEqual(s.issues, pane.open.map(i => ({ ...i, ...workState(i, pane) })))
+  assert.deepEqual(s.issues.map(i => i.inWork), [true, true, false])
+  data.api = '{"number":42,"status":{"name":"Backlog"}}\n{"number":3,"status":{"name":"In progress"}}'
+  assert.deepEqual((await repositoryStatus('.', fixture(data))).issues.map(i => i.inWork), [false, true])
+})
+
+test('partial failures preserve healthy data without exposing diagnostics', async () => {
+  const s = await repositoryStatus('.', fixture({
+    ...empty, run: Error('secret'), pr: 'invalid secret', branch: Error('secret'), api: '{"number":5}',
+  }))
+  assert.deepEqual(s.errors, ['branches', 'prs', 'runs'])
+  assert.equal(s.branch, 'main')
+  assert.equal(s.issues[0].number, 5)
+  assert.doesNotMatch(JSON.stringify(s), /secret/)
+})
+
+test('failed or credential-bearing repository lookup stops collection', async () => {
+  for (const view of [Error('secret'), empty.repo.replace('github.com', 'secret@github.com')]) {
+    const calls = []
+    const s = await repositoryStatus('.', fixture({ ...empty, repo: view }, calls))
+    assert.equal(calls.length, 1)
+    assert.deepEqual(s.errors, ['repo'])
+    assert.doesNotMatch(JSON.stringify(s), /secret/)
+  }
+})

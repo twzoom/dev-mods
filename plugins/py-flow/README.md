@@ -135,6 +135,20 @@ Other hosts use their own model settings.
 
 ## Set up a project
 
+For an existing project, use `/py-flow:init upgrade` or run `pr-flow upgrade` in the main
+checkout. Use `--skip-ci` to exclude CI. The skill does this when the CI option is off unless
+you request CI. Review the local diff privately and checkpoint all affected files, including untracked
+ones. Stop there to cancel. Run the printed `pr-flow upgrade --apply <digest>` only for a
+preview you approve. Changed inputs require a new preview.
+
+The first upgrade treats projects without a version comment in `workflow.toml` as unversioned.
+It records the installed version there, keeps legacy and mixed paths in place, adds missing
+instructions and rules, and refreshes matching stock templates. Absent CI and hooks stay absent.
+Manual comparisons show how custom files differ from the release. Keep your overrides and
+port relevant changes by hand, including moving shared guidance into AGENTS.md. Check
+placeholders, run `pr-flow paths`, repeat the preview and run `py-check --full`.
+If interrupted, restore affected files from the checkpoint and remove only newly created files.
+
 Run `/py-flow:init` in the repository. It copies only what is missing (`.agents/workflow.toml`,
 `.agents/workflow.md`, `prek.toml`, `_typos.toml`, the `pyproject.toml` tool sections, a CI workflow and a
 shared `AGENTS.md` with a `CLAUDE.md` import), proposes the differences where the repository has its own tooling, and runs `pr-flow init`

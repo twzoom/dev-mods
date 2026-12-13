@@ -1,11 +1,19 @@
 ---
 name: init
-description: Prepare the current repository for the py-flow issue workflow, copying only what is missing and proposing differences where it already has its own tooling. Use when the owner says to set up or initialize py-flow in a project.
+description: Set up py-flow in a project or guide an existing project through an upgrade to the installed version.
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
 Read `../../PORTABILITY.md` relative to this file first for host equivalents.
 Read `AGENTS.md` if present and run `pr-flow paths` as described there before using any project paths.
+
+For an upgrade, run only `pr-flow upgrade` from the main checkout. Add `--skip-ci` when
+the CI option below is off unless the owner explicitly requests CI. Show the proposed diff and explain
+the manual comparisons separately. Keep local content private. Check the project has a checkpoint
+including untracked files. Ask for explicit approval of this preview before running its exact
+`--apply` command. On refusal stop. On conflicts or stale approval resolve with the owner and
+preview again. Never migrate state as part of an upgrade. Report the version, verification and
+recovery steps. Repeat the preview with the same options to confirm no changes remain.
 
 Prepare the repository of the current folder. Add only what is missing; never overwrite or rewrite an existing file
 without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`. `pr-flow` is this plugin's command, available via PATH or the bundled wrappers.

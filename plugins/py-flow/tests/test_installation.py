@@ -81,8 +81,15 @@ def test_installation(tmp_path: Path, layout: str) -> None:
     files = list(discovery.rglob("SKILL.md"))
     assert sorted(path.parent.name for path in files) == sorted(SKILLS)
     for path in files:
-        front = path.read_text(encoding="utf-8").split("---", 2)[1]
-        assert f"name: {path.parent.name}" in front.splitlines()
+        lines = path.read_text(encoding="utf-8").splitlines()
+        assert lines[0] == "---"
+        front = lines[1 : lines.index("---", 1)]
+        assert f"name: {path.parent.name}" in front
+        assert any(
+            line.startswith("description: ")
+            and line.removeprefix("description:").strip()
+            for line in front
+        )
 
     run("git", "init", "-q")
     suffix = ".cmd" if os.name == "nt" else ""

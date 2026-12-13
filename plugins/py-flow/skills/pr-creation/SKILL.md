@@ -4,10 +4,12 @@ description: Run the full suite, push an issue's branch, open its pull request f
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
+Read `../../PORTABILITY.md` relative to this file first for command paths and host equivalents.
+
 First read `.claude/workflow.md`, the project's own rules (skip it, or a section it lacks, when missing).
 
 Run from the main checkout. `<worktree>` is `.claude/worktrees/<n>`. `pr-flow` and `py-check` are this plugin's
-commands, on the Bash tool's `PATH`; `py-check -C <worktree>` checks the worktree.
+commands, available via PATH or the bundled wrappers; `py-check -C <worktree>` checks the worktree.
 `pr-flow` prints one line (`ship`: the full-suite line, then its result), or one line naming the failed step. Run
 `ship`, `test` and `merge` in the background: they can take over 10 minutes. When the repository has issue statuses,
 `pr-flow` sets them; without them, issues are only open or closed, and `pr-flow status` says so and succeeds. Never

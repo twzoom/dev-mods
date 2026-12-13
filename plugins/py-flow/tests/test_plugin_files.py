@@ -1,6 +1,7 @@
 """The plugin's files point at each other: wrappers, hooks and the marketplace."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -108,3 +109,65 @@ def test_marketplace_lists_the_plugins() -> None:
     for name, source in listed.items():
         manifest = REPO / source / ".claude-plugin" / "plugin.json"
         assert json.loads(manifest.read_text(encoding="utf-8"))["name"] == name
+
+
+@pytest.mark.parametrize(
+    "shell", [shell for shell in ("bash", "zsh", "powershell") if shutil.which(shell)]
+)
+def test_activate_twice_from_another_checkout(tmp_path: Path, shell: str) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    if shell == "powershell":
+        if os.name != "nt":
+            pytest.skip("Windows PowerShell wrappers")
+        script = """
+        . "$env:PLUGIN_ROOT/activate.ps1"
+        $first = $env:PATH
+        . "$env:PLUGIN_ROOT/activate.ps1"
+        if ($first -ne $env:PATH) { exit 1 }
+        foreach ($name in 'pr-flow','py-check') {
+            if ((Get-Command $name).Source -ne "$env:PLUGIN_ROOT\\bin\\$name.cmd") { exit 1 }
+            & $name --help
+            if ($LASTEXITCODE) { exit 1 }
+        }
+        """
+        args = [shell, "-NoProfile", "-Command", script]
+    else:
+        script = """
+        set -e
+        if command -v cygpath >/dev/null; then set -- "$(cygpath -u "$1")"; fi
+        . "$1/activate.sh" "$1"
+        first=$PATH
+        . "$1/activate.sh" "$1"
+        test "$first" = "$PATH"
+        for name in pr-flow py-check; do
+            test "$(command -v "$name")" = "$1/bin/$name"
+            "$name" --help
+        done
+        """
+        args = [shell, "-c", script, "test", PLUGIN.as_posix()]
+    result = subprocess.run(
+        args,
+        env={**os.environ, "PLUGIN_ROOT": str(PLUGIN)},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.count("usage:") == 2
+
+
+def test_standalone_install(tmp_path: Path) -> None:
+    root = shutil.copytree(PLUGIN, tmp_path / "skills" / "py-flow")
+    skills = list(root.glob("skills/*/SKILL.md"))
+    assert {skill.parent.name for skill in skills} == {
+        "init",
+        "issue-creation",
+        "issue-plan",
+        "issue-work",
+        "pr-creation",
+    }
+    for skill in skills:
+        assert "../../PORTABILITY.md" in skill.read_text(encoding="utf-8")
+        assert (skill.parent / "../../PORTABILITY.md").is_file()
+    assert (root / "agents/reviewer.md").is_file()
+    assert (root / "skills/issue-work/plan.md").is_file()

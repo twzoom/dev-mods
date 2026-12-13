@@ -55,7 +55,7 @@ def test_counts_each_message_once_and_groups_by_agent_and_issue(tmp_path: Path) 
         _assistant("c2", 2000, 20),
     )
     (subagents / "agent-a.meta.json").write_text(
-        json.dumps({"agentType": "coder"}), encoding="utf-8"
+        json.dumps({"agentType": "coder"}, indent=2), encoding="utf-8"
     )
 
     agents, issues = usage.collect(tmp_path, "2026-11-01")
@@ -65,6 +65,13 @@ def test_counts_each_message_once_and_groups_by_agent_and_issue(tmp_path: Path) 
     assert (coder.runs, coder.turns, coder.input, coder.output) == (1, 2, 3020, 70)
     assert (coder.uncached, coder.cache_write, coder.cache_read) == (20, 0, 3000)
     assert issues["96"]["coder"].input == 3020
+
+
+def test_malformed_agent_metadata(tmp_path: Path) -> None:
+    path = tmp_path / "agent.meta.json"
+    for content in ("{", "[]", '{"agentType": []}'):
+        path.write_text(content, encoding="utf-8")
+        assert usage.claude_agent(path) == "?"
 
 
 def test_skips_sessions_before_since(tmp_path: Path) -> None:

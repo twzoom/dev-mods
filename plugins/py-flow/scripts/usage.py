@@ -134,6 +134,17 @@ def issue_of(prompt: str) -> str:
     return next((group for group in match.groups() if group), "?") if match else "?"
 
 
+def claude_agent(path: Path) -> str:
+    """Read the complete metadata document beside a subagent transcript."""
+    try:
+        with path.open(encoding="utf-8") as stream:
+            meta = json.load(stream)
+    except OSError, ValueError, RecursionError:
+        return "?"
+    name = meta.get("agentType") if isinstance(meta, dict) else None
+    return name if isinstance(name, str) else "?"
+
+
 def collect(
     project: Path, since: str
 ) -> tuple[dict[str, Usage], dict[str, dict[str, Usage]]]:
@@ -154,10 +165,7 @@ def collect(
             )
             if not path.is_file():
                 continue
-            meta = next(records(meta_path), {})
-            agent_type = meta.get("agentType")
-            if not isinstance(agent_type, str):
-                agent_type = "?"
+            agent_type = claude_agent(meta_path)
             run = read_transcript(path)
             if not run.usage.turns:
                 continue

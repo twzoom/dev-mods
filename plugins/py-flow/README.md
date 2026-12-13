@@ -69,13 +69,26 @@ agent use the absolute wrappers in [host equivalents](PORTABILITY.md).
 
 ### Clean installation smoke test
 
-In a disposable shell set CLAUDE_CONFIG_DIR and CODEX_HOME to separate empty directories.
-Run `claude plugin marketplace add <absolute checkout>` and `claude plugin install py-flow@claude-mods`.
-Run the Codex commands above with the same absolute checkout in place of the GitHub slug.
-Verify each home has five skills under `plugins/cache/claude-mods/py-flow/<version>/skills`
-and the sibling PORTABILITY.md. Test standalone discovery in another empty home.
-In a project with an existing issue, ask the agent to “Use py-flow issue-plan for a read-only
-smoke test of issue <number>”. Expect a draft in chat, unchanged git status and no GitHub writes.
+CI runs `uv run pytest -rs plugins/py-flow/tests/test_installation.py` on Windows and macOS
+as part of the suite. It copies the plugin into temporary Claude and Codex cache layouts and
+a standalone skills tree, checks the five skill names and runs all three native wrappers
+from a disposable Git project. It checks both shared and legacy workflow paths.
+
+The two CLI installs report **skipped** by default. With the relevant CLI on PATH, set
+`PY_FLOW_TEST_CLAUDE=1` or `PY_FLOW_TEST_CODEX=1` in the test process environment and run
+the command above. Each enabled test uses the local marketplace and an empty temporary
+home. A missing CLI or failed install fails that test. A pass verifies files and commands
+only. CI leaves authenticated discovery **unverified**.
+
+For live verification, use a disposable account and shell with CLAUDE_CONFIG_DIR and
+CODEX_HOME pointing at separate empty directories. Run `claude plugin marketplace add <absolute checkout>`
+and `claude plugin install py-flow@claude-mods`, or the Codex commands above with the
+absolute checkout in place of the GitHub slug. For standalone, use another empty home
+and the copy instructions above. Sign in to the host as needed, restart it and confirm
+each of the five skills appears once. In a disposable project with GitHub read access,
+ask for a read-only issue-plan draft for an existing issue. Expect a draft in chat,
+unchanged git status and no GitHub writes. Record each host result separately as
+passed, failed or skipped with a reason.
 
 ## What it ships
 

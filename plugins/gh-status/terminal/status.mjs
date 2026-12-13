@@ -1,0 +1,444 @@
+import { executable } from './executable.mjs'
+import {
+  claim
+} from './pane.mjs'
+import {
+  connect,
+  route
+} from './send.mjs'
+import {
+  execFile,
+  execFileSync,
+  spawn
+} from 'node:child_process'
+import {
+  promisify
+} from 'node:util'
+import {
+  fileURLToPath
+} from 'node:url'
+import {
+  readFileSync,
+  writeSync
+} from 'node:fs'
+import {
+  createInterface
+} from 'node:readline'
+import {
+  fetchSnapshot,
+  workState,
+  mergeStatus,
+  mergeFirst,
+  ago,
+  EMPTY,
+  fillTemplate
+} from '../hooks/gh.ts'
+const root = process.cwd()
+let repo
+const defaults = JSON.parse(readFileSync(new URL('../.claude-plugin/plugin.json', import.meta.url), 'utf8')).userConfig
+const runFile = promisify(execFile)
+const env = {
+  ...process.env,
+  GH_PROMPT_DISABLED: '1'
+}
+delete env.GH_REPO
+async function run([cmd, ...args]) {
+  const {
+    stdout,
+    stderr
+  } = await runFile(executable(cmd), args, {
+    cwd: root,
+    env,
+    windowsHide: true,
+    timeout: 30000,
+    maxBuffer: 8388608
+  })
+  if (args[0] === 'repo') {
+    const {
+      nameWithOwner,
+      url
+    } = JSON.parse(stdout)
+    if (!/^[\w.-]+\/[\w.-]+$/.test(nameWithOwner) || url !== 'https://github.com/' + nameWithOwner || (repo && repo !== nameWithOwner)) throw Error('Unexpected repository')
+    repo = nameWithOwner
+  }
+  return {
+    stdout,
+    stderr,
+    exitCode: 0
+  }
+}
+const sample = process.argv.includes('--sample'),
+  test = process.argv.includes('--test')
+const out = process.stdout,
+  watch = process.argv.includes('--watch') && out.isTTY
+const esc = '\x1b[',
+  reset = esc + '0m',
+  dim = '38;5;246',
+  blue = '38;5;69',
+  cyan = '1;30;48;2;51;199;216',
+  pink = '1;97;48;2;174;0;155'
+const clean = s => String(s).replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+const closed = new Set()
+let snap, busy = false,
+  stale = false,
+  note = '',
+  entry = '',
+  search = false,
+  query = '',
+  scroll = 0,
+  visible = [],
+  prev = [],
+  ready = false,
+  due = 0
+
+function sampleData() {
+  const issues = [42, 39].map((number, i) => ({
+    number,
+    title: i ? 'Fix keyboard navigation' : 'Preserve filters on reload',
+    labels: [i ? 'bug' : 'enhancement'],
+    assignees: [],
+    status: '',
+    url: 'https://github.com/example/orchard/issues/' + number
+  }))
+  return {
+    ...EMPTY,
+    repo: 'example/orchard',
+    branch: 'main',
+    branches: ['issue/39-fix'],
+    issues,
+    open: issues
+  }
+}
+async function refresh(q = query) {
+  if (busy) return
+  busy = true;
+  draw()
+  try {
+    const next = sample ? sampleData() : await fetchSnapshot(run, Date.now(), {
+      ciRuns: 4,
+      query: q
+    })
+    if (next.error || !next.repo) throw Error()
+    if (query !== q) scroll = 0
+    query = q;
+    snap = next;
+    snap.fetchedAt = Date.now();
+    stale = false
+  } catch {
+    stale = true
+  }
+  busy = false
+  due = Date.now() + (snap?.runs.some(r => r.state === 'pending') || snap?.prs.some(p => p.mergeState === 'UNKNOWN') ? 15000 : 60000)
+  draw()
+}
+const target = process.argv.find(a => a.startsWith('--thread='))?.slice(9)
+const cli = process.argv.find(a => a.startsWith('--cli='))?.slice(6) || null
+const direct = Boolean(target && watch && !sample && !test)
+let copied, clearFeedback, sending = false,
+  lastSend = 0,
+  fallback
+async function submit(action, i) {
+  if (!direct) return copy(action, i)
+  if (sending || Date.now() - lastSend < 1500) return
+  if (stale) return notify('Stale data · refresh before sending')
+  clearTimeout(clearFeedback)
+  copied = undefined;
+  fallback = undefined
+  sending = true
+  const label = action + ' #' + i.number
+  notify('Sending ' + label + '…')
+  try {
+    if (!Number.isSafeInteger(i.number) || i.number <= 0 || snap.repo !== repo) throw Error('Invalid project or issue')
+    const issue = {
+      number: i.number,
+      url: 'https://github.com/' + snap.repo + '/issues/' + i.number
+    }
+    const text = prompt(action, issue)
+    await run(['gh', 'repo', 'view', '--json', 'nameWithOwner,url'])
+    await connect(cli || executable('codex'), rpc => route(rpc, target, root, text))
+    copied = {
+      action,
+      number: i.number,
+      verb: 'sent'
+    }
+    notify('✓ Sent ' + label + ' to the bound chat')
+  } catch (error) {
+    fallback = {
+      action,
+      i
+    }
+    const why = /^(Chat |Project |Delivery |Codex |Local )/.test(error.message) ? error.message : 'Check repository and Codex connection'
+    notify(why + ' · ' + label)
+  } finally {
+    lastSend = Date.now();
+    sending = false
+    clearFeedback = setTimeout(() => {
+      copied = undefined;
+      fallback = undefined;
+      note = '';
+      draw()
+    }, 15000)
+    clearFeedback.unref()
+    draw()
+  }
+}
+
+function notify(text) {
+  note = text;
+  draw()
+}
+
+function prompt(action, i) {
+  const ref = snap.repo + '#' + i.number
+  if (sample) return 'Routing test only. Reply with "' + action + ' ' + ref + '". Do not use tools or change anything.'
+  const template = defaults[action.toLowerCase() + 'Prompt'].default
+  return 'Verify the checkout matches ' + snap.repo + ' and stop on mismatch. ' + fillTemplate(template, {
+    ...i,
+    repo: snap.repo
+  }) + (action === 'Plan' ? ' Do not edit files or change issue status.' : '')
+}
+
+function copy(action, i) {
+  fallback = undefined
+  copied = undefined
+  clearTimeout(clearFeedback)
+  if (stale) return notify('Refresh before copying a prompt.')
+  const text = prompt(action, i)
+  if (!test) {
+    try {
+      execFileSync(executable('clip'), [], {
+        input: text
+      })
+    } catch {
+      return notify('Clipboard unavailable.')
+    }
+  }
+  copied = {
+    action,
+    number: i.number,
+    verb: 'copied'
+  }
+  notify(test ? text : '✓ Copied ' + action + ' #' + i.number + ' · Click chat → Ctrl+V → Enter')
+  clearFeedback = setTimeout(() => {
+    copied = undefined;
+    note = '';
+    draw()
+  }, 15000)
+  clearFeedback.unref()
+}
+
+function link(path) {
+  if (sample) return notify('Sample only')
+  execFile(executable('rundll32'), ['url.dll,FileProtocolHandler', 'https://github.com/' + snap.repo + '/' + path], {
+    windowsHide: true
+  }, err => {
+    if (err) notify('Could not open link')
+  })
+}
+
+function build() {
+  const rows = []
+
+  function line(...segments) {
+    let x = 0
+    const hits = []
+    const text = segments.map(seg => {
+      const [raw, style, fn] = Array.isArray(seg) ? seg : [seg]
+      const s = clean(raw)
+      if (fn) hits.push({
+        start: x,
+        end: x + s.length,
+        fn
+      })
+      x += s.length
+      return style ? esc + style + 'm' + s + reset : s
+    }).join('')
+    rows.push({
+      text,
+      hits
+    })
+  }
+
+  function section(name, items, empty, render, filter = false) {
+    line([(closed.has(name) ? '▸ ' : '▾ ') + name + ' (' + items.length + ')', '1', () => {
+      if (closed.has(name)) closed.delete(name);
+      else closed.add(name)
+      draw()
+    }])
+    if (closed.has(name)) return
+    if (filter) line([search ? '/ ' + entry + '▏' : query ? 'Search: ' + query : 'Search all open issues', search ? '96' : dim, () => {
+      search = true;
+      entry = query;
+      draw()
+    }], query ? ['  Clear', blue, () => refresh('')] : '')
+    if (!items.length) line(['  ' + empty, dim])
+    items.forEach(render)
+  }
+  if (snap) {
+    const s = snap
+    line([(sample ? 'Sample · ' : '') + s.repo, '1;97'])
+    line([s.branch + (s.ahead ? ' ↑' + s.ahead : '') + (s.behind ? ' ↓' + s.behind : '') + (s.dirty ? ' ~' + s.dirty : '') + ' · ' + ago(new Date(s.fetchedAt).toISOString(), Date.now()) + ' ago', dim])
+  }
+  line([busy ? '↻ Refreshing…' : '↻ Refresh', '37', () => refresh()], stale ? ['  Refresh failed · ' + (snap ? 'stale data' : 'check gh auth status'), '93'] : '')
+  if (!snap) return rows
+  const hint = direct ? 'Send to Codex · ' + target.slice(-6) + ' · idle chat only' : 'Copy prompt · Paste in chat with Ctrl+V'
+  line(fallback ? ['Copy prompt  ', blue, () => copy(fallback.action, fallback.i)] : '', note ? [note, copied ? '1;92' : '93'] : [hint, dim])
+  const mark = {
+      pass: '✓',
+      fail: '✕',
+      pending: '●',
+      none: '–'
+    },
+    color = {
+      pass: '92',
+      fail: '91',
+      pending: '93',
+      none: dim
+    }
+  section('CI', snap.runs, 'no runs', r => line([mark[r.state] + ' ' + r.workflow, color[r.state], () => link('actions/runs/' + r.id)], [' ' + r.branch + ' ' + ago(r.createdAt, Date.now()), dim]))
+  section('Pull requests', snap.prs, 'none open', p => {
+    const state = mergeStatus(p)
+    line(['Link', blue, () => link('pull/' + p.number)], [' ' + mark[p.checks], color[p.checks]], ' #' + p.number + ' ' + (snap.branch === p.branch ? '◀ ' : '') + p.title)
+    line(['  ' + [state.state, ...state.reasons, ...mergeFirst(p.labels)].join(' · '), dim])
+  })
+
+  function issue(i) {
+    const {
+      inWork,
+      notes
+    } = workState(i, snap)
+    const go = inWork ? 'Resume' : 'Work'
+    const badge = copied?.number === i.number ? [' ✓ ' + copied.action + ' ' + copied.verb, '1;92'] : ''
+    line([go, cyan, () => submit(go, i)], ' ', ['Plan', pink, () => submit('Plan', i)], ' ', ['Link', blue, () => link('issues/' + i.number)], badge, ' #' + i.number + ' ' + i.title)
+    const tags = [...mergeFirst(i.labels), i.milestone && '⚑ ' + i.milestone].filter(Boolean)
+    if (tags.length || notes.length) line(['  ' + tags.join(' · '), dim], [(tags.length && notes.length ? ' · ' : '') + notes.join(' · '), '96'])
+  }
+  section('In work', snap.open.filter(i => workState(i, snap).inWork), 'nothing in work', issue)
+  section('Issues', snap.issues.filter(i => query || !workState(i, snap).inWork), 'none open', issue, true)
+  return rows
+}
+let paneRows = out.rows || 40
+
+function draw() {
+  if (!ready) return
+  const rows = build(),
+    height = Math.max(1, paneRows - 2)
+  scroll = Math.min(Math.max(0, scroll), Math.max(0, rows.length - height))
+  visible = rows.slice(scroll, scroll + height)
+  const lines = Array.from({
+    length: height
+  }, (_, i) => visible[i]?.text || '')
+  lines.push(esc + '96m' + (entry && !search ? '> ' + clean(entry) : note) + reset, esc + dim + 'm' + (rows.length > height ? '↕ ' + (scroll + 1) + '/' + rows.length + '  ' : '') + (direct ? 'Click to send' : 'Click to copy') + ' · / search · Enter refresh · q quit' + reset)
+  let patch = ''
+  lines.forEach((line, i) => {
+    if (line !== prev[i]) patch += esc + (i + 1) + ';1H' + line + reset + esc + 'K'
+  })
+  prev = lines
+  if (patch) out.write(patch)
+}
+
+function event([kind, x, y]) {
+  if ((kind === 'ready' || kind === 'resize') && Number.isInteger(y) && y > 0) {
+    paneRows = y
+    prev = []
+    if (ready) out.write(esc + '2J' + esc + 'H')
+  }
+  if (kind === 'ready') {
+    ready = true
+    out.write(esc + '?1049h' + esc + '?25l' + esc + '?7l')
+    draw()
+    return
+  }
+  if (kind === 'click') return visible[y]?.hits.find(h => x >= h.start && x < h.end)?.fn()
+  if (kind === 'scroll') scroll += x
+  if (kind === 'resize') prev = []
+  if (kind === 'key') {
+    if (y === '\x03' || (!search && !entry && y === 'q')) process.exit()
+    if (x === 27) {
+      search = false;
+      entry = '';
+      note = ''
+    } else if (x === 38 || x === 40) scroll += x === 38 ? -1 : 1
+    else if (x === 33 || x === 34) scroll += x === 33 ? -10 : 10
+    else if (x === 8) entry = entry.slice(0, -1)
+    else if (x === 13) {
+      if (search) {
+        if (busy) return notify('Wait for refresh');
+        search = false;
+        refresh(entry.trim())
+      } else if (!entry) refresh()
+      else {
+        const m = /^([wpr])\s*#?(\d+)$/i.exec(entry.trim())
+        const i = m && snap?.open.find(i => i.number === Number(m[2]))
+        if (i) submit({
+          w: 'Work',
+          p: 'Plan',
+          r: 'Resume'
+        } [m[1].toLowerCase()], i)
+        else note = 'Use w 42, p 42 or r 42'
+      }
+      entry = ''
+    } else if (y === '/' && !search) {
+      search = true;
+      entry = query;
+      scroll = 0;
+      closed.delete('Issues')
+    } else if (y >= ' ' && entry.length < 160) entry += y
+  }
+  draw()
+}
+if (watch) {
+  if (process.platform !== 'win32') throw Error('Interactive mode needs Windows Terminal')
+  if (direct) await claim(target)
+  const child = spawn(executable('uv'), ['run', '--no-project', '--python', '>=3.14', 'python', '-u', fileURLToPath(new URL('./input.py', import.meta.url)), String(process.pid)], {
+    stdio: ['inherit', 'pipe', 'inherit'],
+    windowsHide: false
+  })
+  process.on('exit', () => {
+    if (ready) writeSync(1, reset + esc + '?7h' + esc + '?25h' + esc + '?1049l')
+  })
+  child.on('error', () => {
+    console.error('Install uv to enable terminal input.');
+    process.exit(1)
+  })
+  child.on('exit', () => process.exit(1))
+  createInterface({
+    input: child.stdout
+  }).on('line', line => event(JSON.parse(line)))
+  out.on('resize', () => {
+    prev = [];
+    draw()
+  })
+  setInterval(() => {
+    if (Date.now() >= due && !busy) refresh();
+    else draw()
+  }, 1000)
+}
+await refresh()
+if (!watch) {
+  visible = build()
+  const plain = r => r.text.replace(/\x1b\[[0-9;]*m/g, '')
+  console.log(visible.map(plain).join('\n'))
+  if (stale) process.exitCode = 1
+  if (test && sample) {
+    const {
+      default: assert
+    } = await import('node:assert/strict')
+    event(['resize', 95, 12]);
+    assert.equal(paneRows, 12)
+    event(['resize', 95, 64]);
+    assert.equal(paneRows, 64)
+    const row = visible.findIndex(r => plain(r).startsWith('Work Plan Link '))
+    event(['click', 1, row]);
+    assert.match(note, /Work example\/orchard#42/)
+    assert.match(plain(build()[row]), /✓ Work copied/)
+    event(['click', 6, row]);
+    assert.match(note, /Plan example\/orchard#42/)
+    assert.match(plain(build()[row]), /✓ Plan copied/)
+    event(['click', 3, visible.findIndex(r => plain(r).startsWith('Resume '))]);
+    assert.match(note, /Resume example\/orchard#39/)
+    event(['click', 1, visible.findIndex(r => plain(r).includes('Issues ('))]);
+    assert(closed.has('Issues'))
+    console.log('Mouse action tests passed')
+  }
+}

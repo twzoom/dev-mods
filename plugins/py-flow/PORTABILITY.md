@@ -69,8 +69,19 @@ report status and changed files. Mark unavailable paths skipped with a reason.
 
 ## Reviewers and hooks
 
-For local Codex copy both agents/py_flow_*.toml files to unused names matching the
-originals in .codex/agents/ or ~/.codex/agents/ and restart.
+Run `pr-flow profiles check` in the main checkout. It reads both scopes without writing
+and exits nonzero on missing, stale, edited or conflicting profiles. To install or refresh
+both roles, choose one command and restart Codex afterwards.
+
+- `pr-flow profiles install --scope project` uses `.codex/agents/` in this checkout.
+- `pr-flow profiles install --scope user` uses `$CODEX_HOME/agents/` (default `~/.codex/agents/`).
+
+Repeat the check after upgrades. Installation only refreshes copies whose contents still
+match their managed SHA-256 comment. It checks both scopes for duplicate role names,
+including config.toml entries. Resolve conflicts yourself before retrying. For an old
+manual copy, compare it with the bundled TOML and move it outside the agents directory
+if you want managed updates. Keep custom profiles and delegate directly if preferred.
+Never install profiles automatically during startup or upgrades.
 
 Both plugins use `hooks/hooks.json` (Codex supplies the Claude root variable for compatibility).
 Check `/hooks` for enabled, trusted commands. Avoid duplicate registrations. Standalone skills,

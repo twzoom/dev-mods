@@ -35,7 +35,8 @@ Use the same marketplace as Claude Code. In a terminal run
 
 Restart the agent and look for `py-flow:issue-plan` in the skills list. Inspect and trust the
 plugin hooks in `/hooks`. Register the optional [researcher and reviewer profiles](PORTABILITY.md#agent-invocation)
-separately. Skill discovery alone activates neither protection. Standalone users can
+with `pr-flow profiles install --scope project` or `--scope user`. Run `pr-flow profiles check`
+after upgrades. Skill discovery alone activates neither protection. Standalone users can
 [delegate both roles directly](PORTABILITY.md#agent-invocation).
 
 ### Standalone discovery

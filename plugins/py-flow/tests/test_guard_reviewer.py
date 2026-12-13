@@ -66,9 +66,11 @@ def test_allows_reading(command: str) -> None:
         (r".\plugins\py-flow\bin\pr-flow.cmd ship 7", 2),
         (r".\plugins\py-flow\bin\py-check.cmd -C tree --no-fix", 0),
         (r".\plugins\py-flow\bin\pr-flow.cmd paths 7", 0),
+        (r"git -C my\ project push", 2),
+        (r"git -C my\ project status", 0),
     ],
 )
-def test_windows_wrappers(
+def test_shell_paths(
     set_stdin: Callable[[str], None], agent: str, command: str, code: int
 ) -> None:
     set_stdin(json.dumps({"tool_input": {"command": command}, "agent_type": agent}))

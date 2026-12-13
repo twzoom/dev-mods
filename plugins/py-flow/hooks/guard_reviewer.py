@@ -39,13 +39,12 @@ MESSAGE = (
 )
 
 
-def _segments(command: str) -> Iterator[list[str]]:
+def _segments(command: str, escape: str) -> Iterator[list[str]]:
     """Split a command into its simple commands; separators inside quotes don't count."""
     lexer = shlex.shlex(command, posix=True, punctuation_chars=SEPARATORS)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
-    # PowerShell paths use literal backslashes, including before the program name.
-    lexer.escape = ""
+    lexer.escape = escape
     lexer.commenters = ""
     try:
         tokens = list(lexer)
@@ -99,7 +98,14 @@ def _blocked_segment(tokens: list[str]) -> str | None:
 
 def blocked(command: str) -> str | None:
     """Return a block message when the command changes history, an issue or a PR."""
-    messages = (_blocked_segment(segment) for segment in _segments(command))
+    # Bash escapes spaces while PowerShell uses literal path separators.
+    # Tool events can omit the shell, so deny a write under either reading.
+    escapes = ("\\", "") if "\\" in command else ("\\",)
+    messages = (
+        _blocked_segment(segment)
+        for escape in escapes
+        for segment in _segments(command, escape)
+    )
     return next((message for message in messages if message), None)
 
 

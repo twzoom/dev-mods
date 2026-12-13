@@ -136,6 +136,10 @@ def test_activate_twice_from_another_checkout(tmp_path: Path, shell: str) -> Non
         set -e
         if command -v cygpath >/dev/null; then set -- "$(cygpath -u "$1")"; fi
         . "$1/activate.sh" "$1"
+        mkdir competing
+        cp "$1/bin/pr-flow" "$1/bin/py-check" competing/
+        PATH="$PWD/competing:$PATH"
+        . "$1/activate.sh" "$1"
         first=$PATH
         . "$1/activate.sh" "$1"
         test "$first" = "$PATH"

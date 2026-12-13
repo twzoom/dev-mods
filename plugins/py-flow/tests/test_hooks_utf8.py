@@ -68,6 +68,7 @@ def test_codex_patch(project_tmp: Path, tmp_path: Path) -> None:
     patch = f"""*** Begin Patch
 *** Add File: a.py
 +x=1
++content\f*** Update File: deleted.py
 *** Update File: old.py
 *** Move to: b space.py
 *** Delete File: deleted.py

@@ -44,6 +44,8 @@ def _segments(command: str) -> Iterator[list[str]]:
     lexer = shlex.shlex(command, posix=True, punctuation_chars=SEPARATORS)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
+    # PowerShell paths use literal backslashes, including before the program name.
+    lexer.escape = ""
     lexer.commenters = ""
     try:
         tokens = list(lexer)

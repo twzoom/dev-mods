@@ -58,6 +58,23 @@ def test_allows_reading(command: str) -> None:
     assert guard.blocked(command) is None
 
 
+@pytest.mark.parametrize("agent", ["py-flow:reviewer", "py_flow_reviewer"])
+@pytest.mark.parametrize(
+    ("command", "code"),
+    [
+        (r".\plugins\py-flow\bin\py-check.cmd -C tree", 2),
+        (r".\plugins\py-flow\bin\pr-flow.cmd ship 7", 2),
+        (r".\plugins\py-flow\bin\py-check.cmd -C tree --no-fix", 0),
+        (r".\plugins\py-flow\bin\pr-flow.cmd paths 7", 0),
+    ],
+)
+def test_windows_wrappers(
+    set_stdin: Callable[[str], None], agent: str, command: str, code: int
+) -> None:
+    set_stdin(json.dumps({"tool_input": {"command": command}, "agent_type": agent}))
+    assert guard.main() == code
+
+
 @pytest.mark.parametrize(
     ("agent", "exit_code"),
     [

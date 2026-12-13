@@ -89,7 +89,7 @@ def main() -> int:
 
     cwd = Path(data.get("cwd") or Path.cwd())
     paths: set[Path] = set()
-    for line in inputs.get("command", "").splitlines():
+    for line in inputs.get("command", "").split("\n"):
         if line.startswith(("*** Update File: ", "*** Add File: ", "*** Move to: ")):
             paths.add(cwd / line.partition(": ")[2].strip())
     return max((fix_file(path) for path in sorted(paths)), default=0)

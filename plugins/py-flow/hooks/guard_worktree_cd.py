@@ -1,7 +1,7 @@
 """PreToolUse hook: keep the main session's shell out of issue worktrees.
 
 Windows cannot delete a folder a shell sits in, so a main-session shell parked in
-`.claude/worktrees/<n>` blocks removing that worktree. This hook blocks (exit 2):
+an issue worktree blocks removing that worktree. This hook blocks (exit 2):
 
 - a command that changes directory (`cd`, `pushd`, `chdir`, `Set-Location`,
   `Push-Location`, `sl`) into a worktree;
@@ -32,7 +32,7 @@ DRIVE = re.compile(r"^[a-zA-Z]:/")
 HOME = "~"
 MESSAGE = (
     "Blocked: {why}. Windows cannot delete a worktree a shell sits in, so the main "
-    "session must not cd into .claude/worktrees/. Use 'git -C <worktree> ...', "
+    "session must not cd into .claude/worktrees/ or .agents/worktrees/. Use 'git -C <worktree> ...', "
     "'uv --directory <worktree> ...' or absolute file paths instead, "
     "and 'cd' back to the main checkout if the shell is already inside a worktree."
 )
@@ -87,7 +87,7 @@ def in_worktree(path: str | None) -> bool:
         return False
     parts = [p.lower() for p in path.replace("\\", "/").split("/") if p]
     return any(
-        parts[i] == ".claude" and parts[i + 1] == "worktrees"
+        parts[i] in {".claude", ".agents"} and parts[i + 1] == "worktrees"
         for i in range(len(parts) - 2)
     )
 

@@ -5,8 +5,8 @@ Commands: `issue`, `start`, `test`, `check`, `checked`, `status`, `relabel`, `op
 
 Run from the main checkout: `pr-flow <cmd> <issue number> ...`; the script
 lives in the plugin, the project is the git repository of the current folder. What differs between projects (worktree
-setup, the full suite's environment and extra check commands, the UI check) comes from its `.claude/workflow.toml` (`workflow_config.py`).
-The worktree is `.claude/worktrees/<n>`; the branch is the single local `issue/<n>-*` branch.
+setup, the full suite's environment and extra check commands, the UI check) comes from its `workflow.toml` (`workflow_config.py`).
+The worktree is `resolved by pr-flow paths <n>`; the branch is the single local `issue/<n>-*` branch.
 Success prints one line (`sweep`: one per issue; `ship`: the full-suite line, then its result) and exits 0;
 failure prints one line naming the step and the tool's error, exit 1.
 
@@ -53,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import github_repo
 import repo_init
 import workflow_config
+import workflow_paths
 import worktree_removal as removal
 
 if TYPE_CHECKING:
@@ -62,11 +63,10 @@ RECORD = "pr-flow-full-suite-ok"
 SUITE_LOG = "pr-flow-failed-step.log"  # what the step that failed `test` printed
 UI_RECORD = "pr-flow-ui-check-ok"
 UI_VISIBLE = "pr-flow-ui-check-visible"  # marker: `--visible` was passed once
-CONFIG_TEXT = workflow_config.CONFIG.as_posix()
 NEEDS_CHECK_EXIT = 3  # not 1 (failure) or 2 (usage errors)
 PR_HEAD_WAIT = 30  # seconds for GitHub to show a pushed commit on the PR
 PR_HEAD_POLL = 2
-SWEEP_STATE = ".claude/plans/sweep-state.txt"  # when `sweep` last looked (local only)
+SWEEP_STATE = "plans/sweep-state.txt"  # when `sweep` last looked (local only)
 TIMESTAMP = "%Y-%m-%dT%H:%M:%SZ"
 FIRST_SWEEP_DAYS = 7  # how far back the first sweep looks for merged PRs
 CI_RUNNING = "CI in progress"
@@ -195,7 +195,7 @@ def worktree(root: Path, number: int) -> Path:
 
 def worktree_path(root: Path, number: int) -> Path:
     """Return where the issue's worktree belongs, whether or not it is there."""
-    return root / ".claude" / "worktrees" / str(number)
+    return workflow_paths.worktree(root, number)
 
 
 def require_worktree(wt: Path) -> None:
@@ -238,11 +238,16 @@ def load_config(root: Path) -> workflow_config.Config:
         fail("config", str(error))
 
 
+def config_name(root: Path) -> str:
+    """Name the selected settings file in diagnostics."""
+    return workflow_paths.locate(root, "workflow.toml").relative_to(root).as_posix()
+
+
 def visible_config(root: Path, why: str) -> workflow_config.Visible:
     """Return the `[visible]` settings; fail saying `why` they are needed when missing."""
     visible = load_config(root).visible
     if visible is None:
-        fail("config", f"{why} needs a [visible] section in {CONFIG_TEXT}")
+        fail("config", f"{why} needs a [visible] section in {config_name(root)}")
     return visible
 
 
@@ -384,7 +389,7 @@ def cmd_start(root: Path, number: int, slug: str, base: str = "main") -> str:
         raise FlowError(message) from error
     run("uv sync", ["uv", "--directory", str(wt), "sync", *settings.sync])
     try_status(root, number, "in-progress")
-    line = f"#{number}: worktree .claude/worktrees/{number} on {branch} at {head_sha(wt)[:8]}"
+    line = f"#{number}: worktree {wt.relative_to(root).as_posix()} on {branch} at {head_sha(wt)[:8]}"
     return ", ".join([line, *notes])
 
 
@@ -830,7 +835,7 @@ def clean_up_merged(
 
 def app_file(root: Path, number: int) -> Path:
     """Return the file recording an issue's running review app (outside the worktree)."""
-    return root / ".claude" / "apps" / f"{number}.json"
+    return workflow_paths.locate(root, f"apps/{number}.json")
 
 
 def signal_group(pgid: int, number: int) -> bool:
@@ -903,7 +908,7 @@ def cmd_review(root: Path, number: int) -> str:
     if not app:
         fail(
             "config",
-            f"the review app needs [visible] review_app or app in {CONFIG_TEXT}",
+            f"the review app needs [visible] review_app or app in {config_name(root)}",
         )
     return start_app(root, number, app)
 
@@ -961,10 +966,10 @@ def cmd_check(root: Path, number: int, steps: str, out: str) -> str:
     visible = visible_config(root, "check")
     script = visible.screenshots
     if not script:
-        fail("config", f"check needs [visible] screenshots in {CONFIG_TEXT}")
+        fail("config", f"check needs [visible] screenshots in {config_name(root)}")
     app = visible.app
     if not app:
-        fail("config", f"check needs [visible] app in {CONFIG_TEXT}")
+        fail("config", f"check needs [visible] app in {config_name(root)}")
     require_clean(wt)
     head = head_sha(wt)
     out_dir = Path(out).resolve()
@@ -1152,9 +1157,7 @@ def cmd_cleanup(root: Path, number: int) -> str:
             "git push --delete",
             ["git", "-C", str(root), "push", "origin", "--delete", branch],
         )
-    plans = root / ".claude" / "plans"
-    # Not "<n>*.md": that would take issue 50's files along with issue 5's.
-    for plan in (plans / f"{number}.md", *plans.glob(f"{number}-*.md")):
+    for plan in workflow_paths.plans(root, number):
         plan.unlink(missing_ok=True)
     run("git fetch", ["git", "-C", str(root), "fetch", "origin"])
     current = run(
@@ -1170,8 +1173,10 @@ def cmd_cleanup(root: Path, number: int) -> str:
 def issue_numbers(root: Path) -> list[int]:
     """Return the issues that have a worktree folder or a local issue branch."""
     numbers: set[int] = set()
-    folder = root / ".claude" / "worktrees"
-    if folder.is_dir():
+    for base in workflow_paths.BASES:
+        folder = root / base / "worktrees"
+        if not folder.is_dir():
+            continue
         names = (p.name.removesuffix(removal.REMOVING) for p in folder.iterdir())
         numbers.update(int(name) for name in names if name.isdigit())
     out = run(
@@ -1200,7 +1205,7 @@ def merged_ci_lines(root: Path) -> list[str]:
     window, so the next sweep reports it again, and so every PR merged after it (a
     finished result may repeat until the older run completes).
     """
-    state = root / SWEEP_STATE
+    state = workflow_paths.locate(root, SWEEP_STATE)
     now = datetime.now(UTC).strftime(TIMESTAMP)
     if state.is_file():
         since = state.read_text(encoding="utf-8").strip()
@@ -1308,7 +1313,11 @@ def open_ci_lines(root: Path) -> list[str]:
 def cmd_sweep(root: Path) -> str:
     """Clean up every issue whose PR is merged (one line per issue); then report their CI."""
     lines = []
-    for number in issue_numbers(root):
+    workflow_paths.existing(root, SWEEP_STATE)
+    numbers = issue_numbers(root)
+    for number in numbers:
+        workflow_paths.paths(root, number)
+    for number in numbers:
         if not issue_branches(root, number):
             lines.append(f"#{number}: skipped, folder without a branch")
             continue
@@ -1328,6 +1337,66 @@ def cmd_sweep(root: Path) -> str:
     lines.extend(merged_ci_lines(root))
     lines.extend(open_ci_lines(root))
     return "\n".join(lines)
+
+
+def registered_issues(root: Path) -> set[Path]:
+    """Identify legacy worktrees registered on the corresponding issue branch."""
+    listing = run(
+        "git worktree list",
+        ["git", "-C", str(root), "worktree", "list", "--porcelain", "-z"],
+    )
+    result = set()
+    for record in listing.split("\0\0"):
+        fields = record.split("\0")
+        path = Path(fields[0].removeprefix("worktree "))
+        if path.name.isdigit() and any(
+            field.startswith(f"branch refs/heads/issue/{path.name}-")
+            for field in fields
+        ):
+            result.add(path.resolve())
+    return result
+
+
+def cmd_migrate(root: Path) -> str:
+    """Explicitly relocate only py-flow files and registered issue worktrees."""
+    trees = registered_issues(root)
+    moves = workflow_paths.migration(root, trees)
+    if not moves:
+        return "migrate: nothing to move"
+    repo_init.add_ignores(root)
+    for _, target in moves:
+        if target.parent.name in workflow_paths.LOCAL:
+            run(
+                "check local ignore",
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "check-ignore",
+                    "-q",
+                    target.relative_to(root).as_posix(),
+                ],
+            )
+    for source, target in moves:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.parent.name == "worktrees":
+            run(
+                "git worktree move",
+                ["git", "-C", str(root), "worktree", "move", str(source), str(target)],
+            )
+        else:
+            source.rename(target)
+    return f"migrate: moved {len(moves)} items to .agents"
+
+
+def cmd_paths(root: Path, number: int | None = None) -> str:
+    """Print relative paths for skills and external agents."""
+    return json.dumps(
+        {
+            key: path.relative_to(root).as_posix()
+            for key, path in workflow_paths.paths(root, number).items()
+        }
+    )
 
 
 def cmd_init(root: Path) -> str:
@@ -1396,6 +1465,10 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument(
                 "--head", help="sha (7+ characters) that was looked at; must be HEAD"
             )
+    sub.add_parser("paths", help="show resolved project or issue paths").add_argument(
+        "number", nargs="?", type=int
+    )
+    sub.add_parser("migrate", help="move legacy workflow state to .agents")
     sub.add_parser("sweep", help="clean up every issue whose PR is merged")
     sub.add_parser("init", help="add the missing labels, .gitignore entries and config")
     return parser
@@ -1420,11 +1493,19 @@ def main(argv: list[str] | None = None) -> int:
         "stop": cmd_stop,
         "sweep": cmd_sweep,
         "init": cmd_init,
+        "paths": cmd_paths,
+        "migrate": cmd_migrate,
     }
     command = commands[options.pop("cmd")]
     try:
         # The parser's argument names are the commands' parameter names.
-        line = command(project_root(), **options)
+        root = project_root()
+        if command not in {cmd_issue, cmd_status, cmd_relabel, cmd_paths}:
+            workflow_paths.paths(root, options.get("number"))
+        line = command(root, **options)
+    except (workflow_paths.ConflictError, OSError) as error:
+        emit(sys.stderr, f"layout failed: {error}")
+        return 1
     except ShipStoppedError as stopped:
         emit(sys.stdout, str(stopped))
         return NEEDS_CHECK_EXIT

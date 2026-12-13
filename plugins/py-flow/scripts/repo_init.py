@@ -1,7 +1,7 @@
 """`pr-flow init`: prepare a repository for the issue workflow (stdlib only).
 
 It adds only what is missing, so running it again changes nothing: the merge labels, the `.gitignore` entries of the
-local workflow files and a starter `.claude/workflow.toml` (`workflow.starter.toml` beside this file). It forgets the
+local workflow files and a starter `workflow.toml` (`workflow.starter.toml` beside this file). It forgets the
 cached answer about issue statuses, and names the command adding pytest-xdist when the project lacks it; it never
 edits dependencies.
 """
@@ -14,14 +14,18 @@ from pathlib import Path
 from typing import Any
 
 import github_repo
-import workflow_config
+import workflow_paths
 
 STARTER = Path(__file__).resolve().with_name("workflow.starter.toml")
 LABELS = {
     "merge:auto": ("0e8a16", "Squash-merged once the local full suite and CI pass"),
     "merge:manual": ("d93f0b", "The owner reviews and merges"),
 }
-IGNORED = (".claude/worktrees/", ".claude/plans/", ".claude/mockups/", ".claude/apps/")
+IGNORED = tuple(
+    f"{base}/{folder}/"
+    for base in workflow_paths.BASES
+    for folder in workflow_paths.LOCAL
+)
 IGNORE_HEADING = "# Issue workflow (local only)"
 XDIST = re.compile(r"pytest[-_.]xdist(?![\w.-])", re.IGNORECASE)
 XDIST_HINT = (
@@ -101,13 +105,13 @@ def add_ignores(root: Path) -> list[str]:
 
 
 def add_config(root: Path) -> list[str]:
-    """Write the starter `.claude/workflow.toml` when there is none."""
-    path = root / workflow_config.CONFIG
+    """Write the starter `workflow.toml` when there is none."""
+    path = workflow_paths.locate(root, "workflow.toml")
     if path.exists():
         return []
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(STARTER.read_bytes())
-    return [f"wrote a starter {workflow_config.CONFIG.as_posix()}"]
+    return [f"wrote a starter {path.relative_to(root).as_posix()}"]
 
 
 def _requirements(data: dict[str, Any]) -> list[object]:

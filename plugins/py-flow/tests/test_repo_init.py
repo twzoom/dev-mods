@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 repo_init = pr_flow.repo_init
-ENTRIES = ".claude/worktrees/, .claude/plans/, .claude/mockups/, .claude/apps/"
+ENTRIES = ".agents/worktrees/, .agents/plans/, .agents/mockups/, .agents/apps/, .claude/worktrees/, .claude/plans/, .claude/mockups/, .claude/apps/"
 XDIST = (
     "init: pytest-xdist is missing, the full suite needs it: uv add --dev pytest-xdist"
 )
@@ -58,7 +58,7 @@ def test_init_adds_everything_once(
         "init: created the label merge:auto",
         "init: created the label merge:manual",
         f"init: added to .gitignore: {ENTRIES}",
-        "init: wrote a starter .claude/workflow.toml",
+        "init: wrote a starter .agents/workflow.toml",
     ]
     assert fake.ran("gh label create merge:auto --color")
     ignored = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
@@ -76,7 +76,14 @@ def test_init_keeps_existing_lines_and_files(
     root: Path, fake: Fake, init: Callable[[], list[str]], newline: bytes
 ) -> None:
     fake.on("gh label list", out=labels("merge:auto", "merge:manual"))
-    old = newline.join([b"build/", b"/.claude/worktrees/", b".claude/plans"])
+    old = newline.join(
+        [
+            b"build/",
+            *(entry.encode() for entry in ENTRIES.split(", ")[:4]),
+            b"/.claude/worktrees/",
+            b".claude/plans",
+        ]
+    )
     (root / ".gitignore").write_bytes(old)
     (root / ".claude").mkdir()
     (root / ".claude" / "workflow.toml").write_text("[broken\n", encoding="utf-8")

@@ -1,7 +1,7 @@
-"""The per-project settings of the issue workflow, read from `.claude/workflow.toml` (stdlib only).
+"""The per-project settings of the issue workflow, read from `workflow.toml` (stdlib only).
 
 Every key is optional; the file itself too. The defaults suit a plain src-layout uv project; the keys are
-explained in this project's `.claude/workflow.toml`. A wrong file fails with one line naming the key.
+explained in this project's `workflow.toml`. A wrong file fails with one line naming the key.
 """
 
 import os
@@ -12,7 +12,9 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
-CONFIG = Path(".claude", "workflow.toml")
+import workflow_paths
+
+CONFIG = Path("workflow.toml")
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 
 
@@ -293,15 +295,23 @@ def parse(text: str) -> Config:
 
 def load(root: Path) -> Config:
     """Read `root`'s config; the defaults when there is no file."""
-    path = root / CONFIG
+    try:
+        path = workflow_paths.paths(root)["config"]
+    except workflow_paths.ConflictError as error:
+        raise ConfigError(str(error)) from error
+    name = path.relative_to(root).as_posix()
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return Config()
     except (OSError, UnicodeError) as error:
-        message = f"{CONFIG.as_posix()}: {' '.join(str(error).split())}"
+        message = f"{name}: {' '.join(str(error).split())}"
         raise ConfigError(message) from error
-    return parse(text)
+    try:
+        return parse(text)
+    except ConfigError as error:
+        message = f"{name}: {str(error).removeprefix('workflow.toml: ')}"
+        raise ConfigError(message) from error
 
 
 def substitute(command: tuple[str, ...], **values: str) -> list[str]:

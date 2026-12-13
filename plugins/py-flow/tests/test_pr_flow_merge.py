@@ -874,3 +874,22 @@ def test_permission_changes_during_ci(
     fake.then(pr_flow.CI_FIELDS, (0, ci_view(), ""), (0, json.dumps(updated), ""))
     assert run_cmd("merge", "7")[0] == 1
     assert not fake.ran("gh pr merge")
+
+
+@pytest.mark.parametrize("item", ["plans/7-1.md", "worktrees/7"])
+def test_cleanup_conflict(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]], item: str
+) -> None:
+    duplicate = root / ".agents" / item
+    duplicate.parent.mkdir(parents=True)
+    duplicate.touch()
+    code, message = run_cmd("cleanup", "7")
+    assert code == 1
+    assert "duplicate workflow state" in message
+    assert not fake.calls
+    assert (root / ".claude" / item).exists()
+
+
+def test_shared_discovery(root: Path, fake: Fake) -> None:
+    (root / ".agents/worktrees/8").mkdir(parents=True)
+    assert pr_flow.issue_numbers(root) == [7, 8]

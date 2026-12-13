@@ -2,7 +2,7 @@
 
 Ruff only reports, unless `--full` runs it (fix, then format) on the whole project.
 unref (dead code) checks the whole project in both modes. Then come the project's `[[check.commands]]` of
-`.claude/workflow.toml`: those whose `paths` hold a changed file, all of them with `--full`. They run as
+`workflow.toml`: those whose `paths` hold a changed file, all of them with `--full`. They run as
 configured, at the checkout's root, also with `--no-fix`.
 
     py-check [-C DIR] [--base REF] [--no-fix] [--full]
@@ -10,7 +10,7 @@ configured, at the checkout's root, also with `--no-fix`.
 Works on the git checkout of DIR (default: the current directory). Prints one line per step and the
 failing tool's output for failed steps only; exits 1 when a step failed. The changed
 files select the tests by name, by import (also through the other modules of the test folders, but not through
-`conftest.py`) and by the `[check] tests` of `.claude/workflow.toml`. Test files are
+`conftest.py`) and by the `[check] tests` of `workflow.toml`. Test files are
 those below `tests/` and pytest's `testpaths`; the package is `src/<[project].name>`, both of `pyproject.toml`. A
 missing name or a wrong config fails with one line, exit 2.
 The script lives outside the project: it imports `workflow_config.py` from its own folder and runs the project's
@@ -52,7 +52,7 @@ NO_RECURSE = (
 )
 # Top folders whose modules are never test helpers, even when `testpaths` covers them:
 # imports between source modules are not followed.
-SOURCE_FOLDERS = frozenset({".claude", "scripts", "src"})
+SOURCE_FOLDERS = frozenset({".agents", ".claude", "scripts", "src"})
 # A selection of more test files than this runs in parallel: for a few files,
 # starting pytest-xdist's workers costs more than it saves.
 PARALLEL_ABOVE = 5
@@ -234,7 +234,7 @@ def _mapped_tests(root: Path, path: Path, settings: Settings) -> list[Path]:
         stem = "_".join(names[1:] or names) or settings.package
     elif path.parent == Path("scripts"):
         folder, stem = Path("tests", "scripts"), path.stem
-    elif path.parts[0] == ".claude":
+    elif path.parts[0] in {".agents", ".claude"}:
         folder, stem = Path("tests", "hooks"), path.stem
     else:
         return []

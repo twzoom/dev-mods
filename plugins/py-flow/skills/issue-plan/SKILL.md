@@ -4,11 +4,14 @@ description: Plan one GitHub issue ahead and get the plan approved, without star
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
+Read `../../PORTABILITY.md` relative to this file first for command paths and host equivalents.
+
 First read `.claude/workflow.md`, the project's own rules (skip it, or a section it lacks, when missing).
 
 One session plans one issue; a later session codes it with `/py-flow:issue-work <n>`, which starts from the approved
-plan. Run every command from the main checkout. `pr-flow` and `py-check` are this plugin's commands, on the Bash
-tool's `PATH`. Session start: `pr-flow sweep` and report it.
+plan. Run every command from the main checkout. `pr-flow` and `py-check` are this plugin's commands, available via PATH or the bundled wrappers. For a read-only smoke test, only read the issue with `pr-flow issue <n>`, inspect the relevant files and
+return a draft in chat using the plan template. Skip sweep, all writes, publishing, status changes and approval.
+Stop there. Otherwise, session start: `pr-flow sweep` and report it.
 
 ## Steps
 

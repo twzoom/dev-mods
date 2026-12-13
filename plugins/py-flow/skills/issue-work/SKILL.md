@@ -4,15 +4,17 @@ description: Work one GitHub issue from its owner decisions (or a plan approved 
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
+Read `../../PORTABILITY.md` relative to this file first for command paths and host equivalents.
+
 First read `.claude/workflow.md`, the project's own rules (skip it, or a section it lacks, when missing).
 
 One session per issue: plan (unless `/py-flow:issue-plan` approved a plan ahead), code, fix review findings and ship
 it here; `/clear` after it is merged or open for review. Run every command from the main checkout (the repo root) and
 never `cd` into the worktree (Windows then can't delete it): use `git -C <wt>`, `uv --directory <wt>`, and absolute
 paths under `<wt>` for Read, Edit and Write. `<wt>` is `.claude/worktrees/<n>`. `pr-flow` and `py-check` are this
-plugin's commands, on the Bash tool's `PATH`; `py-check -C <wt>` checks the worktree.
-Session start: `pr-flow sweep` (cleans up merged issues, reports open failures and recently merged CI) and report
-it.
+plugin's commands, available via PATH or the bundled wrappers; `py-check -C <wt>` checks the worktree.
+At session start, run `pr-flow sweep` and report the results. It cleans up merged issues and reports CI failures
+on open PRs and CI results for PRs merged since the last sweep.
 
 ## Steps
 
@@ -68,10 +70,10 @@ it.
 - Give the reviewer paths and the issue number, never pasted content. One reviewer per review: a new review starts a
   fresh one; only the verify pass of step 5 resumes the reviewer that found the problem.
 - Keep the context small: batch independent reads, read files and the spec by section, run tests with
-  `-q --tb=short`, save long output to a scratchpad file. Claude Code compacts a long conversation itself: keep
+  `-q --tb=short`, save long output to a scratchpad file. Keep
   working in this session.
 - Manual steps (captures, the owner's UI checks): exact step-by-step instructions.
 - Issues and PRs: follow `workflow.md` "Privacy"; never secrets or personal data. Never push to `main`,
   never force-push, merge only through `pr-flow ship` or `merge`, only for `merge:auto`.
-- `gh --jq` filters with inner double quotes break in PowerShell: use the Bash tool for those.
+- `gh --jq` filters with inner double quotes break in PowerShell: use Bash or parse JSON with ConvertFrom-Json.
 - Work outside an issue goes on a branch, except a small change the owner asks to commit on `main` (no push).

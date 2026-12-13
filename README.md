@@ -1,6 +1,7 @@
 # claude-mods
 
-A Claude Code plugin marketplace and the setup of the machines that use it.
+Use py-flow to take a Python project from GitHub issue to pull request in Claude Code, Codex or a standalone agent.
+For GitHub status alone, use gh-status in Claude Code, Codex or a terminal.
 
 | Path | What |
 | --- | --- |
@@ -8,15 +9,10 @@ A Claude Code plugin marketplace and the setup of the machines that use it.
 | [`plugins/py-flow`](plugins/py-flow/README.md) | The issue-to-PR workflow for uv Python projects: skills, reviewer agents, commands and hooks. |
 | [`setup`](#bootstrap-options) | Shared user settings, machine profiles, a status line and a bootstrap script. |
 
-## Set up a new project
-
-Steps 1 to 3 are once per machine; steps 4 to 7 are once per project. Lines starting with `/` are typed in Claude
-Code; the other commands go in a terminal.
-
-### 1. Install the tools
+## Shared prerequisites
 
 Install git and the [GitHub CLI](https://cli.github.com/). Bootstrap and py-flow also use
-[uv](https://docs.astral.sh/uv/). For standalone terminal status, install Node.js and skip uv.
+[uv](https://docs.astral.sh/uv/). For standalone terminal status, install Node.js 24.12+ and skip uv.
 Then log in to GitHub:
 
     gh auth login
@@ -26,50 +22,75 @@ Then log in to GitHub:
   [Nerd Font](https://www.nerdfonts.com/) in the terminal.
 - Enterprise GitHub: `gh auth login --hostname <host>`. `pr-flow` and gh-status work in the repository's own host.
 
-From this checkout, check the tools on your PATH with
+For standalone skills or optional machine settings, clone this repository once. To check the tools on your PATH, run
 
+    git clone https://github.com/twzoom/claude-mods
+    cd claude-mods
     uv run --no-project setup/bootstrap.py --shared
 
 This returns 1 if a tool is missing. It never installs tools, logs in or reads or writes host settings.
 Adding `--dry-run` gives the same report.
 
-| Host | Machine settings | Status features |
-| --- | --- | --- |
-| [Claude Code](https://code.claude.com/docs) | Optional base settings and profile in step 2 | Personal profile installs the Claude status line. Both profiles support the gh-status pane. |
-| Codex | Bootstrap leaves Codex configuration alone | [gh-status and optional usage reporting](plugins/gh-status/README.md#codex-usage) |
-| Terminal | No host profile needed | [Standalone GitHub status](plugins/gh-status/README.md) with Node.js |
+## Choose your host
 
-The remaining setup steps describe Claude Code. For Codex, see [py-flow](plugins/py-flow/README.md)
-and [gh-status](plugins/gh-status/README.md).
+Install py-flow once using [Claude Code](#claude-code), [Codex](#codex) or a
+[standalone agent](#standalone-agents). Then [set up your project](#set-up-a-new-project).
+For status only, follow the [gh-status guide](plugins/gh-status/README.md) and skip project setup.
 
-### 2. Apply the Claude Code machine settings (optional)
+### Claude Code
 
-Skip this to keep your user settings as they are and only install the plugins. Otherwise, clone this repository,
-preview the changes, then apply them:
-
-    git clone https://github.com/twzoom/claude-mods
-    cd claude-mods
-    uv run --no-project setup/bootstrap.py --profile personal --dry-run
-    uv run --no-project setup/bootstrap.py --profile personal
-
-`--dry-run` writes nothing: run the second command to apply. See [Bootstrap options](#bootstrap-options). The report
-ends with the steps left to you.
-
-### 3. Install the plugins
+In Claude Code, install [py-flow](plugins/py-flow/README.md#install). The last command adds the optional status pane.
 
     /plugin marketplace add twzoom/claude-mods
-    /plugin install gh-status@claude-mods
     /plugin install py-flow@claude-mods
+    /plugin install gh-status@claude-mods
 
 Turn on auto-update for `claude-mods` in `/plugin` -> Marketplaces; it is off for third-party marketplaces. Coming
 from the old `claude-gh-status` marketplace: `/plugin marketplace remove claude-gh-status` first.
 
-| Plugin | What it does | Needed? |
-| --- | --- | --- |
-| `py-flow` | The issue-to-PR workflow. Its hooks apply in **every** project while it is enabled: they block bare `python`, `pytest`, `pip`, `ruff` and the like, keep the main session's shell out of worktrees, and ruff-fix edited Python files of projects with a `pyproject.toml`. | For the steps below |
-| `gh-status` | A pane with the repository's CI runs, PRs and issues | Optional |
+While enabled, py-flow hooks apply in **every** project. They block bare Python tools and entering
+issue worktrees in the main session, and run Ruff on edited project Python files.
 
-### 4. Create the project and its GitHub repository
+[Machine profiles](#bootstrap-options) are optional and affect Claude Code only. To preview the
+personal profile (including the status line), then apply it, run from this checkout in a terminal:
+
+    uv run --no-project setup/bootstrap.py --profile personal --dry-run
+    uv run --no-project setup/bootstrap.py --profile personal
+
+### Codex
+
+In a terminal, install [py-flow for Codex](plugins/py-flow/README.md#codex):
+
+    codex plugin marketplace add twzoom/claude-mods
+    codex plugin add py-flow@claude-mods
+
+Restart Codex, look for `py-flow:issue-plan` in the skills list and inspect and trust the plugin
+hooks in `/hooks`. Follow the linked guide for optional reviewer profiles.
+Bootstrap leaves Codex settings alone. See also [gh-status for Codex](plugins/gh-status/README.md#codex-usage).
+
+### Standalone agents
+
+Point the agent's skill search path at this checkout's `plugins/py-flow/skills`. For recursive
+loaders, [copy the whole plugin](plugins/py-flow/README.md#standalone-discovery) instead so templates,
+scripts and agent instructions stay together. Restart and check for all five skills listed below
+(init and the four issue commands). To use `pr-flow` and `py-check` in your shell,
+[activate the wrappers](plugins/py-flow/README.md#optional-shell-commands).
+
+### When hooks or reviewers are unavailable
+
+Skill discovery alone does not enable hooks. Without hook coverage, stay in the main checkout,
+use `git -C <worktree>` and `uv run --directory <worktree>`, and run `py-check -C <worktree>`
+after edits. Use the [absolute wrappers](plugins/py-flow/PORTABILITY.md) if commands are missing.
+
+Without a registered reviewer, give a fresh independent agent the installed
+[reviewer instructions](plugins/py-flow/agents/reviewer.md), issue number, base, plan or worktree
+and report path. Allow writes only to that report and use `py-check -C <worktree> --no-fix`
+for review. If required review cannot run, pause for the owner to arrange it.
+See [reviewers and hooks](plugins/py-flow/PORTABILITY.md#reviewers-and-hooks).
+
+## Set up a new project
+
+### Create the project and its GitHub repository
 
 `my-app` is a placeholder name.
 
@@ -85,13 +106,20 @@ from the old `claude-gh-status` marketplace: `/plugin marketplace remove claude-
 - Use `--public` instead of `--private` for a public repository.
 - With an existing repository, skip this step.
 
-### 5. Initialize the workflow
+### Initialize the workflow
 
-Start `claude` in the project folder and run:
+Open the agent in the project root. Use the row for your host now and again
+[after checking and committing](#work-the-first-issue). Replace `42` with your issue number.
 
-    /py-flow:init
+| Host | Initialize | Work an existing issue |
+| --- | --- | --- |
+| Claude Code | `/py-flow:init` | `/py-flow:issue-work 42` |
+| Codex | Ask “Use py-flow:init to set up this project.” | Ask “Use py-flow:issue-work for GitHub issue #42.” |
+| Standalone | Ask “Follow plugins/py-flow/skills/init/SKILL.md to initialize this project.” | Ask “Follow plugins/py-flow/skills/issue-work/SKILL.md for issue #42.” |
 
-It copies only what is missing, asks before it changes your own files or adds dependencies, creates the `merge:auto`
+For standalone prompts, replace `plugins/py-flow` with the absolute path to your installed plugin.
+
+Init copies only what is missing, asks before it changes your own files or adds dependencies, creates the `merge:auto`
 and `merge:manual` labels and adds the local workflow folders to `.gitignore`.
 
 | File | What to do with it |
@@ -110,7 +138,7 @@ With py-flow's `ci` option off (the `work` profile sets that; change it in `/plu
 nor proposes changes to a CI workflow, leaves an existing one untouched and says so in its report. To set up CI in one
 repository anyway, ask for it: `/py-flow:init with CI`.
 
-### 6. Check everything, then commit
+### Check everything, then commit
 
 The ruff settings enable every rule, so the code `uv init` generated does not pass them, and pytest fails while there
 are no tests. In a new project `/py-flow:init` offers to replace that code and adds a smoke test.
@@ -124,9 +152,14 @@ Install the git hook, check everything, and push:
     git commit -m "Set up the issue workflow"
     git push
 
-### 7. Work the first issue
+### Work the first issue
 
-In Claude Code, one session per issue, with `/clear` in between:
+Start a fresh session in the project root. If you need an issue, ask the agent to use
+`issue-creation` with a description of the change. Then use the [host example](#initialize-the-workflow)
+with the returned number. The default starter configuration leaves the PR open for manual merge
+unless the issue has a merge label.
+
+In Claude Code, use `/clear` between issues. These are the slash commands:
 
 | Command | What it does |
 | --- | --- |
@@ -152,7 +185,7 @@ With gh-status, `/gh-status` opens the pane, and its **Work**, **Resume** and **
 | Profile | Status line | cache-tax auto keepwarm | py-flow option `ci` |
 | --- | --- | --- | --- |
 | `personal` | installs `setup/statusline.py` (model, context, rate limits, git), replacing the one you have | on | on |
-| `work` | never touched | off | off: `/py-flow:init` [skips CI](#5-initialize-the-workflow) |
+| `work` | never touched | off | off: `/py-flow:init` [skips CI](#initialize-the-workflow) |
 
 The work profile suits API billing, where the prompt cache lasts five minutes by default. cache-tax assumes a
 one-hour cache; setting Claude Code's `promptCacheTtl` to `"1h"` is an option there, which the bootstrap leaves to you.
@@ -205,7 +238,7 @@ to keep the default behavior. Keep the headings: they are referred to by name.
 
 ### gh-status options
 
-Change them in `/plugin`, or under `pluginConfigs."gh-status@claude-mods".options` in `~/.claude/settings.json`.
+In Claude Code, change them in `/plugin`, or under `pluginConfigs."gh-status@claude-mods".options` in `~/.claude/settings.json`.
 
 | Option | Plugin default | Shared settings | Meaning |
 | --- | --- | --- | --- |
@@ -221,7 +254,7 @@ Change them in `/plugin`, or under `pluginConfigs."gh-status@claude-mods".option
 
 ### Permissions
 
-A plugin cannot ship allow rules. The py-flow skills allow `pr-flow` and `py-check` themselves; to allow them outside
+In Claude Code, a plugin cannot ship allow rules. The py-flow skills allow `pr-flow` and `py-check` themselves; to allow them outside
 the skills too (such as for the reviewer agent), add to the project's `.claude/settings.json`:
 
 ```json

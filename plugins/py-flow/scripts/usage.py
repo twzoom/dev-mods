@@ -1,4 +1,4 @@
-"""Token usage of past Claude Code sessions in this project, per agent type and per issue.
+"""Token usage of Claude Code or Codex sessions in this project.
 
 Run from the project's main checkout: `py-usage [--since 2026-11-27] [--issues]`.
 
@@ -11,12 +11,17 @@ writes, cache reads and output are listed apart: each has its own price. A messa
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, TypeGuard
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 ISSUE = re.compile(
     r"plans[\\/](\d+)-|worktrees[\\/](\d+)|#(\d+)|issue[ /-]*(\d+)", re.IGNORECASE
@@ -59,33 +64,67 @@ class Transcript:
     prompt: str
 
 
+def records(path: Path) -> Iterator[dict]:
+    """Stream JSON objects, keeping malformed lines distinct from end of file."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                try:
+                    entry = json.loads(line)
+                except ValueError, RecursionError:
+                    entry = None
+                yield entry if isinstance(entry, dict) else {}
+    except OSError:
+        return
+
+
+def valid_count(value: object) -> TypeGuard[int]:
+    """Check a token counter, excluding booleans."""
+    return type(value) is int and 0 <= value <= sys.maxsize
+
+
+def claude_counts(message: dict) -> Usage | None:
+    """Read one message, allowing absent optional cache counters."""
+    counts = message.get("usage")
+    if not isinstance(counts, dict):
+        return None
+    values = (
+        counts.get("input_tokens", -1),
+        counts.get("cache_creation_input_tokens", 0),
+        counts.get("cache_read_input_tokens", 0),
+        counts.get("output_tokens", -1),
+    )
+    if not all(map(valid_count, values)):
+        return None
+    return Usage(0, 1, *values)
+
+
 def read_transcript(path: Path) -> Transcript:
     """Sum the usage of every distinct assistant message in a transcript."""
     usage = Usage(runs=1)
     seen: set[str] = set()
     model, start, prompt = "", "", ""
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        start = start or entry.get("timestamp", "")
+    for entry in records(path):
+        if isinstance(timestamp := entry.get("timestamp"), str):
+            start = start or timestamp
         message = entry.get("message")
         if not isinstance(message, dict):
             continue
         if entry.get("type") == "user" and not prompt:
             content = message.get("content")
             prompt = content if isinstance(content, str) else json.dumps(content)
-        counts = message.get("usage")
-        if entry.get("type") != "assistant" or not counts or message.get("id") in seen:
+        identifier = message.get("id")
+        if (
+            entry.get("type") != "assistant"
+            or not isinstance(identifier, str)
+            or identifier in seen
+        ):
             continue
-        seen.add(message.get("id", ""))
-        model = message.get("model") or model
-        usage.turns += 1
-        usage.uncached += counts.get("input_tokens") or 0
-        usage.cache_write += counts.get("cache_creation_input_tokens") or 0
-        usage.cache_read += counts.get("cache_read_input_tokens") or 0
-        usage.output += counts.get("output_tokens") or 0
+        if counts := claude_counts(message):
+            seen.add(identifier)
+            if isinstance(name := message.get("model"), str):
+                model = name or model
+            usage.add(counts)
     return Transcript(usage, model.removeprefix("claude-"), start, prompt)
 
 
@@ -105,7 +144,8 @@ def collect(
         main = read_transcript(session)
         if not main.start or main.start < since:
             continue
-        agents[f"main ({main.model})"].add(main.usage)
+        if main.usage.turns:
+            agents[f"main ({main.model})"].add(main.usage)
         for meta_path in sorted(
             (project / session.stem / "subagents").glob("*.meta.json")
         ):
@@ -114,13 +154,113 @@ def collect(
             )
             if not path.is_file():
                 continue
-            agent_type = json.loads(meta_path.read_text(encoding="utf-8")).get(
-                "agentType", "?"
-            )
+            meta = next(records(meta_path), {})
+            agent_type = meta.get("agentType")
+            if not isinstance(agent_type, str):
+                agent_type = "?"
             run = read_transcript(path)
+            if not run.usage.turns:
+                continue
             agents[f"{agent_type} ({run.model})"].add(run.usage)
             issues[issue_of(run.prompt)][agent_type].add(run.usage)
     return agents, issues
+
+
+@dataclass
+class Snapshot:
+    """Cumulative Codex counts. Cached input is included in input."""
+
+    session: str
+    tokens: tuple[int, int | None, int] | None = None
+
+
+def codex_counts(payload: dict) -> tuple[int, int | None, int] | None:
+    """Ignore rate-limit updates and incomplete snapshots."""
+    info = payload.get("info")
+    total = info.get("total_token_usage") if isinstance(info, dict) else None
+    if not isinstance(total, dict):
+        return None
+    incoming, cached, output = (
+        total.get(key)
+        for key in ("input_tokens", "cached_input_tokens", "output_tokens")
+    )
+    if not valid_count(incoming) or not valid_count(output):
+        return None
+    if cached is not None and (not valid_count(cached) or cached > incoming):
+        return None
+    return incoming, cached, output
+
+
+def read_rollout(path: Path, root: Path, since: str) -> Snapshot | None:
+    """Require one matching thread and checkout throughout a rollout."""
+    entries = records(path)
+    first = next(entries, {})
+    meta = first.get("payload")
+    if first.get("type") != "session_meta" or not isinstance(meta, dict):
+        return None
+    session = meta.get("id")
+    start = meta.get("timestamp") or first.get("timestamp")
+    if (
+        not isinstance(session, str)
+        or not session
+        or not path.name.endswith(f"-{session}.jsonl")
+        or not isinstance(start, str)
+        or not start
+        or start < since
+        or not isinstance(meta.get("cwd"), str)
+        or Path(meta["cwd"]) != root
+    ):
+        return None
+    snapshot = Snapshot(session)
+    for entry in entries:
+        kind, payload = entry.get("type"), entry.get("payload")
+        if kind == "session_meta":
+            return None
+        if kind == "turn_context" and (
+            not isinstance(payload, dict)
+            or (
+                "cwd" in payload
+                and (
+                    not isinstance(payload["cwd"], str) or Path(payload["cwd"]) != root
+                )
+            )
+        ):
+            return None
+        if (
+            kind == "event_msg"
+            and isinstance(payload, dict)
+            and payload.get("type") == "token_count"
+        ):
+            snapshot.tokens = codex_counts(payload) or snapshot.tokens
+    return snapshot
+
+
+def codex_sessions(folder: Path, root: Path, since: str) -> dict[str, Snapshot]:
+    """Exclude ambiguous copies instead of guessing which one is current."""
+    sessions: dict[str, Snapshot] = {}
+    seen = set()
+    for path in folder.rglob("rollout-*.jsonl"):
+        if run := read_rollout(path, root, since):
+            if run.session in seen:
+                sessions.pop(run.session, None)
+            else:
+                sessions[run.session] = run
+                seen.add(run.session)
+    return sessions
+
+
+def codex_report(sessions: dict[str, Snapshot]) -> list[str]:
+    """Show raw totals without inventing cache writes or turn counts."""
+    lines = ["session  input  cached (included)  output"]
+    for name, run in sorted(sessions.items()):
+        if run.tokens is None:
+            lines.append(f"{name}  unavailable")
+        else:
+            incoming, cached, output = run.tokens
+            lines.append(
+                f"{name}  {incoming}  {cached if cached is not None else 'unavailable'}  {output}"
+            )
+    return lines if sessions else ["Codex usage unavailable"]
 
 
 def repo_root() -> Path:
@@ -153,6 +293,8 @@ def report(
     agents: dict[str, Usage], issues: dict[str, dict[str, Usage]], *, by_issue: bool
 ) -> list[str]:
     """Return the report lines: the agent table, then optionally the issue table."""
+    if not agents:
+        return ["Claude usage unavailable"]
     header = (
         f"{'agent (model)':40} {'runs':>5} {'turns':>6} {'uncached':>9} "
         f"{'c.write':>8} {'c.read':>8} {'output':>8}"
@@ -191,11 +333,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--issues", action="store_true", help="also group subagent runs by issue"
     )
+    parser.add_argument("--host", choices=("claude", "codex"), default="claude")
     parser.add_argument("--project", type=Path, help="transcript folder")
     args = parser.parse_args(argv)
-    project = args.project or transcript_folder(repo_root())
-    agents, issues = collect(project, args.since)
-    sys.stdout.write("\n".join(report(agents, issues, by_issue=args.issues)) + "\n")
+    root = repo_root()
+    if args.host == "codex":
+        if args.issues:
+            parser.error("--issues is only available for Claude")
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+        lines = codex_report(
+            codex_sessions(args.project or home / "sessions", root, args.since)
+        )
+    else:
+        agents, issues = collect(args.project or transcript_folder(root), args.since)
+        lines = report(agents, issues, by_issue=args.issues)
+    sys.stdout.write("\n".join(lines) + "\n")
     return 0
 
 

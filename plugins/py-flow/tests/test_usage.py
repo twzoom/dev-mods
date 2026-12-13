@@ -3,6 +3,10 @@
 import importlib.util
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pytest
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "usage.py"
 _spec = importlib.util.spec_from_file_location("usage", SCRIPT)
@@ -82,3 +86,95 @@ def test_transcript_folder_is_named_after_the_project_path() -> None:
     folder = usage.transcript_folder(Path("/home/a/my_project.x"))
     assert folder.parent == Path.home() / ".claude" / "projects"
     assert folder.name.endswith("home-a-my-project-x")
+
+
+def _rollout(folder: Path, session: str, root: Path, *events: dict) -> Path:
+    path = folder / f"rollout-date-{session}.jsonl"
+    meta = {
+        "type": "session_meta",
+        "timestamp": "2026-11-28T10:00:00Z",
+        "payload": {"cwd": str(root), "id": session},
+    }
+    path.write_text("\n".join(map(json.dumps, (meta, *events))), encoding="utf-8")
+    return path
+
+
+def _tokens(**counts: object) -> dict:
+    return {
+        "type": "event_msg",
+        "payload": {"type": "token_count", "info": {"total_token_usage": counts}},
+    }
+
+
+def test_codex_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    folder = tmp_path / "sessions" / "2026"
+    folder.mkdir(parents=True)
+    root = usage.repo_root()
+    last = _tokens(input_tokens=20, cached_input_tokens=10, output_tokens=4)
+    _rollout(
+        folder,
+        "a",
+        root,
+        _tokens(input_tokens=8, output_tokens=1),
+        last,
+        last,
+        _tokens(input_tokens=True, output_tokens=0),
+    )
+    _rollout(folder, "b", root, _tokens(input_tokens=0, output_tokens=0))
+    _rollout(folder, "c", root, _tokens(input_tokens=-1, output_tokens=0))
+    _rollout(folder, "d", tmp_path, last)
+    _rollout(
+        folder,
+        "e",
+        root,
+        last,
+        {"type": "turn_context", "payload": {"cwd": str(tmp_path)}},
+    )
+    _rollout(folder, "f", root, last).rename(folder / "rollout-other-g.jsonl")
+    _rollout(folder, "h", root, last)
+    _rollout(folder.parent, "h", root, last)
+    assert usage.main(["--host", "codex"]) == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [
+        "a  20  10  4",
+        "b  0  unavailable  0",
+        "c  unavailable",
+    ]
+    assert usage.main(["--host", "codex", "--since", "2026-12-01"]) == 0
+    assert capsys.readouterr().out == "Codex usage unavailable\n"
+
+
+def test_claude_missing_and_zero(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["--project", str(tmp_path)]
+    path = tmp_path / "s.jsonl"
+    path.write_text("[]\n{\n", encoding="utf-8")
+    assert usage.main(args) == 0
+    assert capsys.readouterr().out == "Claude usage unavailable\n"
+    bad: dict[str, object] = {
+        "type": "assistant",
+        "message": {"id": "a", "usage": {"input_tokens": "bad", "output_tokens": 0}},
+    }
+    zero: dict[str, object] = {
+        "type": "assistant",
+        "message": {
+            "id": "a",
+            "model": "claude-test",
+            "usage": {"input_tokens": 0, "output_tokens": 0},
+        },
+    }
+    _write(path, "hello", bad, zero)
+    assert usage.main(args) == 0
+    assert capsys.readouterr().out.splitlines()[1].split() == [
+        "main",
+        "(test)",
+        "1",
+        "1",
+        "0.0M",
+        "0.0M",
+        "0.0M",
+        "0.0M",
+    ]

@@ -52,8 +52,12 @@ Record OS, CLI versions, source, commit, installed versions and results for each
 
 Windows baseline at `649df00` with local sources and the existing ID passed live py-flow installs on both
 hosts and a Claude gh-status install. Replacing the local source from `9d5cf07` with `649df00` upgraded
-py-flow from 0.15.0 to 0.16.0 via Claude update and Codex add. Git redirects, new IDs, restart behavior
-and macOS remain unverified. Keep both update paths available until all rows pass and the owner approves retirement.
+py-flow from 0.15.0 to 0.16.0 via Claude update and Codex add.
+
+After the rename, both hosts installed py-flow from `twzoom/dev-mods` and refreshed a marketplace
+registered using `twzoom/claude-mods` in disposable Windows homes. A version upgrade through the
+redirect, new IDs, restart behavior and macOS remain unverified. Keep both update paths available
+until all rows pass and the owner approves retirement.
 
 ## Rollback
 

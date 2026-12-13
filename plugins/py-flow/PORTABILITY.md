@@ -30,6 +30,8 @@ settings and defaults. Ignore Claude model names and effort on other hosts.
 
 ## Host tools
 
+- For init, the `ci` option defaults to on when unavailable or when the host leaves `${user_config.ci}` literal.
+
 - Use native shell, file and search tools with the host's permissions. For exclusive copies use
   `[IO.File]::Copy($source, $target, $false)` with absolute paths in PowerShell.
   Use a temporary directory for scratch files and wait for long commands if background jobs are unavailable.

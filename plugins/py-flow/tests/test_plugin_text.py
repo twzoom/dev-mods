@@ -269,6 +269,9 @@ def test_instruction_migration() -> None:
     text = _flat(_read(INIT))
     assert "Move shared rules from `CLAUDE.md` to `AGENTS.md`" in text
     assert "model and effort overrides in `CLAUDE.md`" in text
+    assert "replace legacy py-flow references" in text
+    assert "verify both instruction files against the resolved paths" in text
+    assert "option defaults to on when unavailable" in _read("PORTABILITY.md")
     assert _read("templates/CLAUDE.template.md").strip() == "@AGENTS.md"
 
 

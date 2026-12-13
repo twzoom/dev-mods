@@ -196,3 +196,26 @@ def test_existing_instructions(
     init()
     assert shared.read_bytes() == b"Keep this \xe2\x9c\x93"
     assert claude.read_bytes() == (data if link else data + b"\r\n@AGENTS.md\r\n")
+
+
+def test_init_refuses_aliased_instructions(root: Path, fake: Fake) -> None:
+    shared = root / "AGENTS.md"
+    shared.write_bytes(b"Owner instructions")
+    (root / "CLAUDE.md").hardlink_to(shared)
+    with pytest.raises(repo_init.InitError, match="linked"):
+        repo_init.init(root)
+    assert shared.read_bytes() == b"Owner instructions"
+    assert not (root / ".gitignore").exists()
+    assert not fake.calls
+
+
+def test_init_refuses_dangling_instruction_link(root: Path, fake: Fake) -> None:
+    target = root / "missing"
+    try:
+        (root / "CLAUDE.md").symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(repo_init.InitError, match=r"CLAUDE\.md"):
+        repo_init.init(root)
+    assert not target.exists()
+    assert not fake.calls

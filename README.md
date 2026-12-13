@@ -182,7 +182,7 @@ to keep the default behavior. Keep the headings: they are referred to by name.
 | Worktree | Anything to know about setting up a worktree |
 | Agent check | How to check visible changes, if `[visible]` is set |
 | Stacked PR | Extra steps for a branch built on an unmerged PR |
-| Reviewer | The reviewer's model, if not its own (sonnet) |
+| Reviewer | Use host defaults. Set Claude model overrides in `CLAUDE.md`. |
 | Review checks | What the reviewer must check |
 
 ### gh-status options

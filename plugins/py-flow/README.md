@@ -100,7 +100,7 @@ It checks for conflicts first, adds ignore entries, moves workflow files, number
 sweep history, mockups and app records, and uses `git worktree move` for registered numbered
 worktrees on matching issue branches. Other host files stay put. If a move fails, fix the reported
 problem and rerun. Completed moves stay in place. Review and commit the tracked path changes and
-update any project scripts that hardcode old paths. Recreate path-dependent virtual environments as needed.
+review `AGENTS.md`, `CLAUDE.md` and project scripts for old paths. Use `pr-flow paths` to resolve them. Recreate path-dependent virtual environments as needed.
 
 Run the init skill to review shared prose and move it into `AGENTS.md`. The standalone `pr-flow init`
 only seeds missing instructions and adds a missing import. It leaves existing prose intact.

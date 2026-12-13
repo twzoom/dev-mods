@@ -114,6 +114,19 @@ def add_config(root: Path) -> list[str]:
     return [f"wrote a starter {path.relative_to(root).as_posix()}"]
 
 
+def check_instructions(root: Path) -> None:
+    """Refuse linked instruction files before init writes anything."""
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        path = root / name
+        if not path.exists(follow_symlinks=False):
+            continue
+        if path.is_symlink() or not path.is_file() or path.stat().st_nlink > 1:
+            message = (
+                f"cannot initialize linked or non-regular instruction file: {name}"
+            )
+            raise InitError(message)
+
+
 def add_instructions(root: Path) -> list[str]:
     """Seed shared rules and append the import once. Leave prose migration to the skill."""
     changes = []
@@ -159,6 +172,7 @@ def has_xdist(root: Path) -> bool:
 def init(root: Path) -> str:
     """Prepare the repository; return one line per change, then any hint."""
     try:
+        check_instructions(root)
         # Labels first: when GitHub can't be reached, no file has changed yet.
         changes = add_labels(root)
         changes += add_ignores(root)

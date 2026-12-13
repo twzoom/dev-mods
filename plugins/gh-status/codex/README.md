@@ -3,6 +3,47 @@
 This prototype uses a local stdio server and the [thread entrypoint and active message extensions](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md).
 It runs separately from the Claude mod. Use Node 24 or newer with native TypeScript support. No npm install or hooks are required.
 
+## Native Codex CLI status line
+
+In the Codex terminal, run `/statusline`. Choose the model, context used, five-hour limit,
+weekly limit, project root and Git branch. Save the selection. Alternatively, set
+[`status_line`](https://developers.openai.com/codex/config-reference/) under the existing
+`[tui]` section of `~/.codex/config.toml` (create the section once if missing) and restart Codex.
+
+```toml
+[tui]
+status_line = ["model", "context-used", "five-hour-limit", "weekly-limit", "project-root", "git-branch"]
+```
+
+The [CLI items](https://github.com/openai/codex/blob/main/codex-rs/tui/src/bottom_pane/status_line_setup.rs)
+show context **used** and primary and secondary limits **remaining** when available.
+Run `/status` for reset details. This configuration does not add custom bars, a ticking
+countdown or a clean/dirty indicator. It works independently of the desktop tab and leaves
+the Claude status line alone.
+
+## Desktop usage preview
+
+Only `--sample` shows simulated model, context and limit readings. The bars show **used**
+capacity. For example, 42% used corresponds to 58% remaining. The header stays visible
+while scrolling except in short windows. The panel polls every 30 seconds without sending
+a chat message. Countdown updates use the local clock. An expired window disappears until
+a new deadline arrives. Failed refreshes and readings older than 65 seconds show a stale
+label. A project mismatch clears the strip. Reopen the tab in the matching project.
+
+In live mode the panel shows the configured repository, branch and working tree state.
+The [thread entrypoint](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md)
+doesn't document an active account binding, an app-server connection, or thread usage.
+The [app-server API](https://developers.openai.com/codex/app-server/) provides
+`account/rateLimits/read` with `usedPercent`, `windowDurationMins` and Unix-second
+`resetsAt` for its own account. Thread token usage requires separate thread-specific
+data. Starting another server cannot establish that it represents this tab. The panel
+therefore omits those readings and never reads credential files or searches other sessions.
+
+On Windows and macOS, open the sample below at about 296 px wide. Check the 5h and 7d
+rows, scroll the feed and refresh. The countdowns should keep decreasing. Switch projects
+and verify that sample values never appear in a live tab. Live comparison with native
+usage remains blocked until the desktop host supplies a verified source.
+
 ## Try a sample first
 
 1. In a disposable, trusted project, add this to `.codex/config.toml`. Replace the script path with the absolute path in a trusted copy of this plugin. Forward slashes work on Windows.

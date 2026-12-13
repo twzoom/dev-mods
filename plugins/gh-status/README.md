@@ -36,6 +36,11 @@ Version 1 includes these fields (see [record types](types/index.d.ts) for all ne
 
 Run the offline fixtures with `node --test plugins/gh-status/status.test.mjs`.
 
+## Codex usage
+
+See [native CLI status line setup](codex/README.md#native-codex-cli-status-line) for live limits in the terminal.
+The [desktop GitHub tab](codex/README.md#desktop-usage-preview) previews the usage strip with sample data only.
+
 ## Codex in Windows Terminal
 
 From a GitHub.com checkout, run `node plugins/gh-status/terminal/status.mjs --watch` in a separate pane.

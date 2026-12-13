@@ -26,6 +26,7 @@ test('advertise a thread tab with an MCP App resource', () => {
 
 class Element {
   children = []
+  setAttribute(key, value) { this[key] = value }
   append(child) { this.children.push(child) }
   replaceChildren() { this.children = [] }
   select() {}
@@ -35,20 +36,85 @@ class Element {
 async function panel(message = { text:{} }, data = snapshot) {
   const sent = [], nodes = { target:new Element() }
   const parent = { postMessage: msg => sent.push(msg) }
-  let receive, tick, period
+  let receive, tick, period, localTick, now = Date.now()
   const deliver = msg => receive({ source:parent, data:{ jsonrpc:'2.0', ...msg } })
   const update = structuredContent => deliver({ method:'ui/notifications/tool-result', params:{ structuredContent } })
   runInNewContext(script, {
     parent, window:{ addEventListener: (_, fn) => { receive = fn } },
     document:{ createElement: () => new Element(), getElementById: id => nodes[id] ??= new Element() },
-    setInterval: (fn, ms) => { tick = fn; period = ms }, setTimeout: () => {}, clearTimeout: () => {},
+    Date: class extends Date { static now() { return now } },
+    setInterval: (fn, ms) => {
+      if (ms === 1000) localTick = fn
+      else { tick = fn; period = ms }
+      return ms
+    },
+    clearInterval: ms => { if (ms === 1000) localTick = undefined },
+    setTimeout: () => {}, clearTimeout: () => {},
   })
   deliver({ id:sent[0].id, result:{ hostCapabilities:{ message } } })
   await Promise.resolve()
   update(data)
   const click = (row, index) => nodes.feed.children[2].children[row + 1].children[index + 1].onclick()
-  return { nodes, sent, deliver, update, click, tick, period }
+  const advance = seconds => { now += seconds * 1000; localTick?.() }
+  return { nodes, sent, deliver, update, click, tick, period, advance, now:Math.floor(now / 1000) }
 }
+
+test('sample labels used percentages and hides unverified live metrics', async () => {
+  const { nodes } = await panel()
+  const [info, short, long] = nodes.usage.children
+  assert.equal(info.textContent, 'GPT-5 · Context 38% used')
+  assert.equal(short.textContent, '5h')
+  assert.equal(short.children[0].value, 42)
+  assert.equal(short.children[1].textContent, '42% used')
+  assert.equal(long.textContent, '7d')
+  assert.equal(long.children[1].textContent, '71% used')
+  assert.match(nodes.branch.textContent, /Clean/)
+  const live = await panel(null, { ...snapshot, sample:false, dirty:2 })
+  assert.equal(live.nodes.usage.children.length, 0)
+  assert.match(live.nodes.branch.textContent, /2 changed/)
+})
+
+test('real durations, local ticks, full and expired windows without prompts', async () => {
+  const { nodes, sent, advance, now, update } = await panel()
+  const primary = { windowDurationMins:15, usedPercent:100, resetsAt:now + 61 }
+  const secondary = { windowDurationMins:60, usedPercent:0 }
+  update({ ...snapshot, usage:{ rateLimits:{ primary, secondary } } })
+  const rows = () => nodes.usage.children
+  assert.equal(rows()[0].textContent, '15m')
+  assert.equal(rows()[0].children[0].value, 100)
+  assert.equal(rows()[0].children[2].textContent, 'Reset 1m 1s')
+  const count = sent.length
+  advance(60)
+  assert.equal(rows()[0].children[2].textContent, 'Reset 1s')
+  advance(1)
+  assert.equal(rows().length, 1)
+  assert.equal(rows()[0].children[1].textContent, '0% used')
+  assert.equal(rows()[0].children.length, 2)
+  assert.equal(sent.length, count)
+})
+
+test('stale usage clears on missing values and project mismatch', async () => {
+  const { nodes, update, advance, deliver } = await panel()
+  const rows = () => nodes.usage.children
+  advance(66)
+  assert.equal(rows().at(-1).textContent, 'Stale usage')
+  update(snapshot)
+  assert.equal(rows().length, 3)
+  update(null)
+  assert.equal(rows().at(-1).textContent, 'Stale usage')
+  update({ ...snapshot, usage:{ contextUsed:null, rateLimits:{
+    primary:{ usedPercent:null, windowDurationMins:300 }, secondary:{ usedPercent:90 },
+  } } })
+  assert.equal(rows().length, 0)
+  update(snapshot)
+  update({ ...snapshot, repo:'example/other' })
+  advance(1)
+  assert.equal(rows().length, 0)
+  update(snapshot)
+  deliver({ method:'ui/resource-teardown', id:99 })
+  advance(70)
+  assert.equal(rows().length, 3)
+})
 
 for (const [action, row, index, number] of [['Work',0,0,42], ['Plan',0,1,42], ['Resume',1,0,39]]) {
   test(action + ' targets the active chat once and ignores clicks while pending', async () => {

@@ -206,3 +206,15 @@ test('poll every 30s without overlap and reconfirm after a branch change', async
   assert.equal(nodes.fallback.hidden, false)
   assert.equal(sent.filter(m => m.method === 'ui/message').length, 0)
 })
+test('live usage counts down and polling cannot make old observations fresh', async () => {
+  const live = { ...snapshot, sample:false }
+  const { nodes, update, advance, now } = await panel(null, live)
+  live.usage = { observedAt:now, rateLimits:{ primary:{ windowDurationMins:300, usedPercent:55, resetsAt:now+70 } } }
+  update(live)
+  assert.equal(nodes.usage.children[0].children[1].textContent, '55% used')
+  advance(65)
+  update(live)
+  assert.equal(nodes.usage.children.at(-1).textContent, 'Stale usage')
+  advance(5)
+  assert.equal(nodes.usage.children.length, 0)
+})

@@ -38,8 +38,10 @@ Run the offline fixtures with `node --test plugins/gh-status/status.test.mjs`.
 
 ## Codex usage
 
-See [native CLI status line setup](codex/README.md#native-codex-cli-status-line) for live limits in the terminal.
-The [desktop GitHub tab](codex/README.md#desktop-usage-preview) previews the usage strip with sample data only.
+The [desktop GitHub tab and bound Windows Terminal pane](codex/README.md#live-usage)
+show model, estimated context used, limit bars and reset countdowns from the current chat.
+Keep the `codex/usage.mjs` file alongside the terminal installation. Restart existing panes after updating.
+The [native CLI status line](codex/README.md#native-codex-cli-status-line) is configured separately.
 
 ## Codex in Windows Terminal
 

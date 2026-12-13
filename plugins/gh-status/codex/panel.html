@@ -107,8 +107,8 @@ function countdown(seconds) {
 function drawUsage() {
   const box = el('usage')
   box.replaceChildren()
-  const usage = current?.sample && current.usage
-  if (!usage) return
+  const usage = current?.usage
+  if (!usage || (!current.sample && !Number.isFinite(usage.observedAt))) return
   const now = Math.floor(Date.now() / 1000)
   const details = [typeof usage.model === 'string' && usage.model,
     percent(usage.contextUsed) && 'Context ' + usage.contextUsed + '% used'].filter(Boolean)
@@ -125,7 +125,7 @@ function drawUsage() {
     add(row, 'span', used + '% used')
     if (Number.isSafeInteger(resetsAt)) add(row, 'span', 'Reset ' + countdown(resetsAt - now))
   }
-  if (box.children.length && (stale || now - refreshedAt >= 65)) add(box, 'b', 'Stale usage')
+  if (box.children.length && (stale || now - (usage.observedAt ?? refreshedAt) >= 65 || now - refreshedAt >= 65)) add(box, 'b', 'Stale usage')
 }
 function render(data) {
   if (!data || !data.repo) return failed()
@@ -191,12 +191,12 @@ window.addEventListener('message', ({ source, data }) => {
     parent.postMessage({ jsonrpc:'2.0', id:data.id, result:{} }, '*')
   }
 })
-rpc('ui/initialize', { appInfo:{ name:'gh-status', version:'0.14.0' }, appCapabilities:{}, protocolVersion:'2026-01-26' })
+rpc('ui/initialize', { appInfo:{ name:'gh-status', version:'0.15.0' }, appCapabilities:{}, protocolVersion:'2026-01-26' })
   .then(host => {
     el('confirm').hidden = !host.hostCapabilities?.message?.text
     el('refresh').disabled = false
     parent.postMessage({ jsonrpc:'2.0', method:'ui/notifications/initialized' }, '*')
-    usageTimer = setInterval(() => { if (current?.sample) drawUsage() }, 1000)
+    usageTimer = setInterval(() => { if (current?.usage) drawUsage() }, 1000)
     timer = setInterval(refresh, 30000)
   }).catch(() => { el('stamp').textContent = 'Could not connect. Reopen GitHub in the thread.' })
 </script>

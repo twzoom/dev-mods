@@ -21,28 +21,27 @@ Run `/status` for reset details. This configuration does not add custom bars, a 
 countdown or a clean/dirty indicator. It works independently of the desktop tab and leaves
 the Claude status line alone.
 
-## Desktop usage preview
+## Live usage
 
-Only `--sample` shows simulated model, context and limit readings. The bars show **used**
-capacity. For example, 42% used corresponds to 58% remaining. The header stays visible
-while scrolling except in short windows. The panel polls every 30 seconds without sending
-a chat message. Countdown updates use the local clock. An expired window disappears until
-a new deadline arrives. Failed refreshes and readings older than 65 seconds show a stale
-label. A project mismatch clears the strip. Reopen the tab in the matching project.
+The desktop GitHub tab uses the [thread ID Codex adds to MCP tool calls](https://github.com/openai/codex/blob/main/codex-rs/app-server/src/request_processors/mcp_processor.rs).
+The Windows Terminal pane uses its SessionStart binding. Both require a local Codex rollout
+under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). The reader uses the UUIDv7 creation
+date in local time, checks the exact thread ID and checkout in the file header and reads
+new records on refresh. A missing binding, unsupported format or mismatched checkout hides
+usage. A standalone copy-mode pane has no thread binding.
 
-In live mode the panel shows the configured repository, branch and working tree state.
-The [thread entrypoint](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md)
-doesn't document an active account binding, an app-server connection, or thread usage.
-The [app-server API](https://developers.openai.com/codex/app-server/) provides
-`account/rateLimits/read` with `usedPercent`, `windowDurationMins` and Unix-second
-`resetsAt` for its own account. Thread token usage requires separate thread-specific
-data. Starting another server cannot establish that it represents this tab. The panel
-therefore omits those readings and never reads credential files or searches other sessions.
+Bars show **used** capacity. For example, 42% used corresponds to 58% remaining.
+Context is an estimate from the last turn's token count divided by its reported context
+window. Limits reflect the account at the last Codex token event in this chat. After an
+account change or activity elsewhere, wait for a new reading. The reader never opens
+credential files or borrows readings from another thread. A separate
+[app-server](https://developers.openai.com/codex/app-server/) account/rateLimits/read
+request would report that server's account without establishing the tab's identity.
 
-On Windows and macOS, open the sample below at about 296 px wide. Check the 5h and 7d
-rows, scroll the feed and refresh. The countdowns should keep decreasing. Switch projects
-and verify that sample values never appear in a live tab. Live comparison with native
-usage remains blocked until the desktop host supplies a verified source.
+The tab polls every 30 seconds and the terminal checks every 15 seconds. Countdown timers
+run locally without chat prompts. Expired windows disappear. Readings at least 65 seconds
+old show a stale label even if polling succeeds. The desktop header scrolls in short windows.
+Only `--sample` uses simulated data.
 
 ## Try a sample first
 
@@ -67,8 +66,8 @@ Install git and GitHub CLI and sign in with `gh auth login`. In the **target pro
 args = ["C:/path/to/plugins/gh-status/codex/server.mjs", "C:/path/to/orchard", "example/orchard"]
 ```
 
-Keep local paths out of version control. Start a fresh chat. The server checks the repository reported by `gh repo view` against the configured name. It reads the configured checkout even if another chat is active. Verify the displayed repository and branch against the chat before checking the send box. The host targets the active thread and supplies no verified checkout binding to this panel. Leave the box unchecked for copy only.
+Keep local paths out of version control. Start a fresh chat. The server checks the repository reported by `gh repo view` against the configured name. It reads the configured checkout even if another chat is active. Verify the displayed repository and branch against the chat before checking the send box. The host targets the active thread and does not verify the destination project for chat messages. Leave the box unchecked for copy only.
 
 The panel checks every 30 seconds while open. A failed refresh keeps the last successful data and clears send confirmation. It lists eight recent runs, up to 30 open PRs and open issues. Resume uses the Claude mod's issue status, branch and PR detection. Prompts use fixed instructions and issue numbers. Plan requests no implementation, file edits or status changes. On a disposable live issue verify that Plan produces only a plan and leaves the checkout and issue unchanged. Check chat history before pasting after a failed send. The panel never retries a message.
 
-Run `node --test plugins/gh-status/codex/panel.test.mjs` at the repository root to exercise the stdio server and simulated host.
+Run `node --test plugins/gh-status/codex/*.test.mjs` at the repository root to exercise the stdio server and simulated host.

@@ -53,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import github_repo
 import profiles
 import repo_init
+import upgrade
 import workflow_config
 import workflow_paths
 import worktree_removal as removal
@@ -1484,6 +1485,9 @@ def build_parser() -> argparse.ArgumentParser:
         "number", nargs="?", type=int
     )
     sub.add_parser("migrate", help="move legacy workflow state to .agents")
+    sub.add_parser("upgrade", help="preview project template updates").add_argument(
+        "--apply", metavar="DIGEST", help="approve the exact preview"
+    )
     sub.add_parser("sweep", help="clean up every issue whose PR is merged")
     sub.add_parser("init", help="add the missing labels, .gitignore entries and config")
     return parser
@@ -1508,6 +1512,7 @@ def main(argv: list[str] | None = None) -> int:
         "stop": cmd_stop,
         "sweep": cmd_sweep,
         "init": cmd_init,
+        "upgrade": upgrade.run,
         "profiles": cmd_profiles,
         "paths": cmd_paths,
         "migrate": cmd_migrate,

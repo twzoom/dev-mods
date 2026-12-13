@@ -17,13 +17,13 @@ import {
   fileURLToPath
 } from 'node:url'
 import {
-  readFileSync,
   writeSync
 } from 'node:fs'
 import {
   createInterface
 } from 'node:readline'
 import {
+  DEFAULTS,
   fetchSnapshot,
   workState,
   mergeArgv,
@@ -35,7 +35,6 @@ import {
 } from '../hooks/gh.ts'
 const root = process.cwd()
 let repo
-const defaults = JSON.parse(readFileSync(new URL('../.claude-plugin/plugin.json', import.meta.url), 'utf8')).userConfig
 const runFile = promisify(execFile)
 const env = {
   ...process.env,
@@ -130,7 +129,7 @@ async function refresh(q = query) {
     stale = true
   }
   busy = false
-  due = Date.now() + (snap?.runs.some(r => r.state === 'pending') || snap?.prs.some(p => p.mergeState === 'UNKNOWN') ? 15000 : 60000)
+  due = Date.now() + (snap?.runs.some(r => r.state === 'pending') || snap?.prs.some(p => p.mergeState === 'UNKNOWN') ? 15000 : DEFAULTS.refreshSeconds * 1000)
   draw()
 }
 let target = process.argv.find(a => a.startsWith('--thread='))?.slice(9)
@@ -225,8 +224,8 @@ function notify(text) {
 
 function prompt(action, i) {
   const ref = snap.repo + '#' + i.number
-  if (sample) return 'Routing test only. Reply with "' + action + ' ' + ref + '". Do not use tools or change anything.'
-  const template = defaults[action.toLowerCase() + 'Prompt'].default
+  if (sample && !test) return 'Routing test only. Reply with "' + action + ' ' + ref + '". Do not use tools or change anything.'
+  const template = DEFAULTS[action.toLowerCase() + 'Prompt']
   return 'Verify the checkout matches ' + snap.repo + ' and stop on mismatch. ' + fillTemplate(template, {
     ...i,
     repo: snap.repo
@@ -525,13 +524,13 @@ if (!watch) {
     visible = build()
     const row = visible.findIndex(r => plain(r).startsWith('Work Plan Link '))
     event(['click', 1, row]);
-    assert.match(note, /Work example\/orchard#42/)
+    assert.match(note, /^Verify the checkout matches example\/orchard and stop on mismatch\. Work GitHub issue #42: https:\/\/github.com\/example\/orchard\/issues\/42$/)
     assert.match(plain(build()[row]), /✓ Work copied/)
     event(['click', 6, row]);
-    assert.match(note, /Plan example\/orchard#42/)
+    assert.match(note, /Plan GitHub issue #42: .*Do not edit files or change issue status\.$/)
     assert.match(plain(build()[row]), /✓ Plan copied/)
     event(['click', 3, visible.findIndex(r => plain(r).startsWith('Resume '))]);
-    assert.match(note, /Resume example\/orchard#39/)
+    assert.match(note, /Resume GitHub issue #39: /)
     event(['key', 87, 'w'])
     switchChat('abcdef')
     assert.equal(entry, '')

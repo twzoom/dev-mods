@@ -1,6 +1,6 @@
 import { executable } from './executable.mjs'
 import {
-  claim
+  claim, follow
 } from './pane.mjs'
 import {
   connect,
@@ -131,7 +131,7 @@ async function refresh(q = query) {
   due = Date.now() + (snap?.runs.some(r => r.state === 'pending') || snap?.prs.some(p => p.mergeState === 'UNKNOWN') ? 15000 : 60000)
   draw()
 }
-const target = process.argv.find(a => a.startsWith('--thread='))?.slice(9)
+let target = process.argv.find(a => a.startsWith('--thread='))?.slice(9)
 const cli = process.argv.find(a => a.startsWith('--cli='))?.slice(6) || null
 const direct = Boolean(target && watch && !sample && !test)
 let copied, clearFeedback, sending = false,
@@ -145,6 +145,7 @@ async function submit(action, i) {
   copied = undefined;
   fallback = undefined
   sending = true
+  const destination = target
   const label = action + ' #' + i.number
   notify('Sending ' + label + '…')
   try {
@@ -155,7 +156,7 @@ async function submit(action, i) {
     }
     const text = prompt(action, issue)
     await run(['gh', 'repo', 'view', '--json', 'nameWithOwner,url'])
-    await connect(cli || executable('codex'), rpc => route(rpc, target, root, text))
+    await connect(cli || executable('codex'), rpc => route(rpc, destination, root, text, () => destination === target))
     copied = {
       action,
       number: i.number,
@@ -389,7 +390,15 @@ function event([kind, x, y]) {
 }
 if (watch) {
   if (process.platform !== 'win32') throw Error('Interactive mode needs Windows Terminal')
-  if (direct) await claim(target)
+  if (direct) {
+    const current = await claim(target)
+    const session = process.argv.find(a => a.startsWith('--session='))?.slice(10)
+    if (session) await follow(session, root, current, id => {
+      target = id
+      copied = fallback = undefined
+      notify('Chat switched · ' + id.slice(-6))
+    })
+  }
   const child = spawn(executable('uv'), ['run', '--no-project', '--python', '>=3.14', 'python', '-u', fileURLToPath(new URL('./input.py', import.meta.url)), String(process.pid)], {
     stdio: ['inherit', 'pipe', 'inherit'],
     windowsHide: false

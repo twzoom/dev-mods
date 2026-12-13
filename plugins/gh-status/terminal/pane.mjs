@@ -1,4 +1,5 @@
 import { executable } from './executable.mjs'
+import { createHash } from 'node:crypto'
 import {
   createConnection,
   createServer
@@ -20,12 +21,51 @@ function pipe(id) {
   return String.raw`\\.\pipe\gh-status-${id}`
 }
 
-// The pipe has no commands or data. Windows releases the name on exit.
-export function claim(id) {
+function listen(name, handler) {
   return new Promise((resolve, reject) => {
-    const server = createServer(socket => socket.destroy())
+    const server = createServer(handler)
     server.once('error', reject)
-    server.listen(pipe(id), () => resolve(server))
+    server.listen(name, () => resolve(server))
+  })
+}
+
+export function claim(id) {
+  return listen(pipe(id), socket => socket.destroy())
+}
+
+// The split pane has its own WT_SESSION. Use the original pane's ID across clears.
+function binding(session, cwd) {
+  const key = createHash('sha256').update(JSON.stringify([session, cwd.toLowerCase()])).digest('hex')
+  return String.raw`\\.\pipe\gh-status-terminal-${key}`
+}
+
+export function follow(session, cwd, current, change) {
+  return listen(binding(session, cwd), socket => {
+    let id = ''
+    socket.setTimeout(2000, () => socket.destroy())
+    socket.on('error', () => socket.destroy())
+    socket.on('data', chunk => {
+      id += chunk
+      if (id.length > 36) socket.destroy()
+      if (id.length !== 36 || !valid(id)) return
+      claim(id).then(next => {
+        current.close()
+        current = next
+        change(id, next)
+        socket.end('ok')
+      }, () => socket.destroy())
+    })
+  })
+}
+
+function rebind(session, event) {
+  return new Promise(resolve => {
+    const socket = createConnection(binding(session, event.cwd))
+    socket.setTimeout(2000, () => socket.destroy())
+    socket.once('connect', () => socket.write(event.session_id))
+    socket.once('data', () => resolve(true))
+    socket.once('error', () => socket.destroy())
+    socket.once('close', () => resolve(false))
   })
 }
 
@@ -40,7 +80,7 @@ function running(id) {
   })
 }
 export function eligible(event, env) {
-  return event.hook_event_name === 'SessionStart' && ['startup', 'resume'].includes(event.source) &&
+  return event.hook_event_name === 'SessionStart' && ['startup', 'resume', 'clear'].includes(event.source) &&
     valid(event.session_id) && isAbsolute(event.cwd || '') && !event.cwd.includes(';') &&
     Boolean(env.WT_SESSION) && !env.GH_STATUS_DISABLE
 }
@@ -56,6 +96,8 @@ export async function openPane(event, env = process.env, run = execFileSync) {
   const remote = run(executable('git'), ['remote', 'get-url', 'origin'], options).trim()
   if (!/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)[\w.-]+\/[\w.-]+$/i.test(remote)) return false
   const script = fileURLToPath(new URL('./status.mjs', import.meta.url))
-  run(executable('wt'), ['-w', '0', 'split-pane', '-V', '-s', '0.38', '-d', event.cwd, '--title', 'gh-status', process.execPath, script, '--watch', '--thread=' + event.session_id, ';', 'move-focus', 'left'], options)
+  const session = createHash('sha256').update(env.WT_SESSION).digest('hex')
+  if (await rebind(session, event)) return true
+  run(executable('wt'), ['-w', '0', 'split-pane', '-V', '-s', '0.38', '-d', event.cwd, '--title', 'gh-status', process.execPath, script, '--watch', '--session=' + session, '--thread=' + event.session_id, ';', 'move-focus', 'left'], options)
   return true
 }

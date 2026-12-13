@@ -11,6 +11,7 @@ import {
 import test from 'node:test'
 import {
   claim,
+  follow,
   openPane
 } from './pane.mjs'
 import {
@@ -68,6 +69,42 @@ test('suppress another pane for the same resumed thread', async t => {
   } finally {
     server.close()
   }
+})
+test('clear twice and send Work to the new chat without opening another pane', async t => {
+  if (process.platform !== 'win32') return t.skip('Windows named pipe')
+  const terminal = { WT_SESSION: randomUUID() }
+  const git = () => 'git@github.com:example/orchard.git'
+  let session, target = id, current = await claim(id)
+  t.after(() => current.close())
+  const launch = { ...event, session_id: randomUUID() }
+  await openPane(launch, terminal, (_, args) => {
+    if (args.includes('split-pane')) session = args.find(a => a.startsWith('--session=')).slice(10)
+    return git()
+  })
+  const listener = await follow(session, cwd, current, (next, server) => {
+    target = next
+    current = server
+  })
+  t.after(() => listener.close())
+  for (const session_id of [randomUUID(), randomUUID()]) {
+    await openPane({ ...event, source: 'clear', session_id }, terminal, (_, args) => {
+      assert.ok(!args.includes('split-pane'))
+      return git()
+    })
+    assert.equal(target, session_id)
+    assert.equal(await route(async (method, params) => {
+      assert.equal(params.threadId, session_id)
+      if (method === 'thread/read') return { thread: { id: session_id, cwd, status: { type: 'idle' } } }
+      assert.equal(method, 'turn/start')
+      return { turn: { id: 'first' } }
+    }, target, cwd, 'Work'), 'first')
+  }
+})
+test('stop when the binding changes during thread/read', async () => {
+  await assert.rejects(route(async method => {
+    assert.equal(method, 'thread/read')
+    return { thread: { id, cwd, status: { type: 'idle' } } }
+  }, id, cwd, 'Work', () => false), /Chat changed/)
 })
 test('send once to a matching idle thread, never retry on ambiguous delivery', async () => {
   for (const lost of [false, true]) {

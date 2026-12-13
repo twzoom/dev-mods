@@ -139,7 +139,7 @@ export async function connect(cli, run) {
   }
 }
 
-export async function route(rpc, threadId, root, text) {
+export async function route(rpc, threadId, root, text, stillBound = () => true) {
   if (!threadId) throw Error('No bound chat')
   const {
     thread
@@ -149,6 +149,8 @@ export async function route(rpc, threadId, root, text) {
   })
   if (thread.id !== threadId || !thread.cwd || relative(root, thread.cwd) !== '') throw Error('Project or chat mismatch')
   if (!text) return thread.status.type
+  if (!stillBound()) throw Error('Chat changed. Click again.')
+  if (thread.status.type === 'notLoaded') throw Error('Chat unloaded. Copy prompt or reopen pane.')
   if (thread.status.type !== 'idle') throw Error(thread.status.type === 'active' ? 'Chat busy' : 'Chat unavailable')
   try {
     const result = await rpc('turn/start', {

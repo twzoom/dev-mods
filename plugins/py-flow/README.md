@@ -136,7 +136,8 @@ Other hosts use their own model settings.
 ## Set up a project
 
 For an existing project, use `/py-flow:init upgrade` or run `pr-flow upgrade` in the main
-checkout. Review the local diff privately and checkpoint all affected files, including untracked
+checkout. Use `--skip-ci` to exclude CI. The skill does this when the CI option is off unless
+you request CI. Review the local diff privately and checkpoint all affected files, including untracked
 ones. Stop there to cancel. Run the printed `pr-flow upgrade --apply <digest>` only for a
 preview you approve. Changed inputs require a new preview.
 

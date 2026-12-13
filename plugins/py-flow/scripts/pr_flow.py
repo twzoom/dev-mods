@@ -1485,9 +1485,11 @@ def build_parser() -> argparse.ArgumentParser:
         "number", nargs="?", type=int
     )
     sub.add_parser("migrate", help="move legacy workflow state to .agents")
-    sub.add_parser("upgrade", help="preview project template updates").add_argument(
-        "--apply", metavar="DIGEST", help="approve the exact preview"
+    updates = sub.add_parser("upgrade", help="preview project template updates")
+    updates.add_argument(
+        "--skip-ci", action="store_true", help="leave CI out of the preview and upgrade"
     )
+    updates.add_argument("--apply", metavar="DIGEST", help="approve the exact preview")
     sub.add_parser("sweep", help="clean up every issue whose PR is merged")
     sub.add_parser("init", help="add the missing labels, .gitignore entries and config")
     return parser

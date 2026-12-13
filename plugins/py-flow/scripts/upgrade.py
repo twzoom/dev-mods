@@ -113,9 +113,11 @@ def proposal(
     return result.encode(), manual
 
 
-def run(root: Path, apply: str | None = None) -> str:
+def run(root: Path, apply: str | None = None, *, skip_ci: bool = False) -> str:
     """Bind approval to all inputs, including files kept for manual review."""
     files = targets(root)
+    if skip_ci:
+        del files[root / ".github/workflows/ci.yml"]
     snapshot = {path: read(root, path) for path in files}
     config = workflow_paths.paths(root)["config"]
     if (
@@ -163,7 +165,8 @@ def plan(
     previous = project_version(config, (snapshot[config] or b"").decode(), version)
     lines = [f"py-flow {previous} -> {version} ({config.relative_to(root)})"]
     changes = {}
-    digest = hashlib.sha256(str(root).encode())
+    flag = "" if root / ".github/workflows/ci.yml" in files else " --skip-ci"
+    digest = hashlib.sha256(repr((root.as_posix(), flag)).encode())
     for path, source in files.items():
         data = snapshot[path]
         if data is None and source.name in {"ci.yml", "prek.toml", "_typos.toml"}:
@@ -191,14 +194,14 @@ def plan(
         return f"py-flow {version}: already current"
     guidance = (
         "Check placeholders, shared instructions and settings manually. Ensure unref is installed for updated hooks.\n"
-        "Verify with pr-flow paths, pr-flow upgrade and py-check --full. Recover by restoring changed files from your checkpoint and removing newly created files."
+        f"Verify with pr-flow paths, pr-flow upgrade{flag} and py-check --full. Recover by restoring changed files from your checkpoint and removing newly created files."
     )
     if apply is None:
         return "\n".join(
             [
                 *lines,
                 guidance,
-                f"Checkpoint your files first. To approve: pr-flow upgrade --apply {token}",
+                f"Checkpoint your files first. To approve: pr-flow upgrade{flag} --apply {token}",
             ]
         )
     for path, content in changes.items():

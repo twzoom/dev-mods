@@ -59,6 +59,26 @@ def test_upgrade(tmp_path: Path, base: str, marker: str) -> None:
     assert "already current" in upgrade.run(tmp_path)
 
 
+def test_skip_ci(tmp_path: Path) -> None:
+    config = tmp_path / ".agents/workflow.toml"
+    config.parent.mkdir()
+    config.touch()
+    ci = tmp_path / ".github/workflows/ci.yml"
+    ci.parent.mkdir(parents=True)
+    ci.write_bytes(b"custom")
+    preview = upgrade.run(tmp_path, skip_ci=True)
+    assert "ci.yml" not in preview
+    assert "--skip-ci --apply" in preview
+    token = preview.split()[-1]
+    with pytest.raises(Conflict, match="preview changed"):
+        upgrade.run(tmp_path, token)
+    ci.write_bytes(b"\xff")
+    assert "upgrade --skip-ci and py-check" in upgrade.run(
+        tmp_path, token, skip_ci=True
+    )
+    assert ci.read_bytes() == b"\xff"
+
+
 def test_stale(tmp_path: Path) -> None:
     config = tmp_path / ".claude/workflow.toml"
     config.parent.mkdir()

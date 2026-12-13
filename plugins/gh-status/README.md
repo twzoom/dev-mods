@@ -6,6 +6,10 @@ CI runs, open pull requests and open issues, plus local branch state (ahead, beh
 It uses the `gh` CLI, so it needs `gh` installed and logged in (`gh auth login`). It reads the repo from
 the working folder and stores no tokens.
 
+## Codex desktop prototype
+
+The [GitHub conversation panel](codex/README.md) runs separately as a local MCP App. Start with its sample mode.
+
 ## Install
 
     /plugin marketplace add twzoom/claude-mods

@@ -1,0 +1,143 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub</title>
+<style>
+  :root { color-scheme: light dark; font: 14px/1.5 system-ui; overflow-wrap: anywhere }
+  body { margin: 14px }
+  header { display:flex; align-items:center; gap:8px }
+  strong { flex:1 }
+  small, summary { opacity:.8 }
+  summary { font-weight:600; cursor:pointer; margin:16px 0 4px }
+  section { border-bottom:1px solid #8884; padding:8px 0 }
+  button { border:1px solid #8886; border-radius:8px; padding:6px 10px; cursor:pointer; margin:4px 6px 0 0 }
+  section button:first-of-type { background:#176149; color:white }
+  section button+button { color:light-dark(#94235f,#ffa1d5) }
+  #warning:not(:empty) { padding:9px; background:#df990028; border-radius:6px }
+  textarea { width:95%; min-height:8em }
+</style>
+<header><strong id="repo">GitHub</strong><button id="refresh" disabled>Refresh</button></header>
+<div id="branch"></div><small id="stamp">Connecting…</small>
+<div id="warning" role="alert"></div>
+<label id="confirm" hidden><input type="checkbox" id="target"> This chat matches the project above. Send here.</label>
+<div id="note" role="status"></div>
+<div id="fallback" hidden><textarea readonly id="prompt"></textarea><button id="copy">Copy prompt</button></div>
+<main id="feed"></main>
+<script>
+const el = id => document.getElementById(id)
+const pending = new Map()
+let sequence = 0, sending = false, current, timer
+function rpc(method, params) {
+  const id = ++sequence
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => { pending.delete(id); reject() }, 35000)
+    pending.set(id, response => {
+      clearTimeout(timeout)
+      pending.delete(id)
+      if (response.error || !response.result || response.result.isError) reject()
+      else resolve(response.result)
+    })
+    parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*')
+  })
+}
+function offer(text, message) {
+  el('note').textContent = message
+  el('prompt').value = text
+  el('fallback').hidden = false
+  el('prompt').select()
+}
+el('copy').onclick = async () => {
+  el('prompt').select()
+  try {
+    await navigator.clipboard.writeText(el('prompt').value)
+    el('note').textContent = 'Copied'
+  } catch { el('note').textContent = 'Copy the selected prompt manually.' }
+}
+async function act(action, issue) {
+  if (sending) return
+  const ref = current.repo + '#' + issue.number
+  const task = action === 'Plan' ? 'Plan only. Do not implement, edit files or change issue status.' : action === 'Work' ? 'Start work on this issue.' : 'Resume work on this issue.'
+  const text = current.sample
+    ? 'Routing test only. Reply with "' + action + ' ' + ref + '". Do not use tools, implement or change issue status.'
+    : 'Verify the checkout matches https://github.com/' + current.repo + ' before acting. Stop on mismatch. Issue ' + ref + '. ' + task
+  if (el('warning').textContent || !el('target').checked || el('confirm').hidden) return offer(text, 'Paste in the matching project chat.')
+  sending = true
+  el('fallback').hidden = true
+  el('note').textContent = 'Sending…'
+  try {
+    await rpc('ui/message', { role:'user', content:[{ type:'text', text }],
+      _meta:{ 'openai/message':{ target:'active', send:true } } })
+    el('note').textContent = 'Submitted ' + action + ' · ' + ref
+  } catch {
+    el('target').checked = false
+    offer(text, 'Delivery unconfirmed. Check the chat before pasting.')
+  } finally { sending = false }
+}
+function add(parentNode, tag, text) {
+  const node = document.createElement(tag)
+  node.textContent = text
+  parentNode.append(node)
+  return node
+}
+function render(data) {
+  if (!data || !data.repo || (current && current.repo !== data.repo)) return failed()
+  if (!current) el('target').checked = false
+  current = data
+  el('repo').textContent = (data.sample ? 'Sample · ' : '') + data.repo
+  el('branch').textContent = data.branch + ' ↑' + data.ahead + ' ↓' + data.behind + ' · ' + data.dirty + ' changed'
+  el('stamp').textContent = 'Updated ' + new Date().toLocaleTimeString() + ' · every 30s'
+  el('warning').textContent = ''
+  const feed = el('feed')
+  const closed = [...feed.children].map(section => !section.open)
+  feed.replaceChildren()
+  function group(name, items, format) {
+    const box = add(feed, 'details', '')
+    box.open = !closed[feed.children.length - 1]
+    add(box, 'summary', name + ' · ' + items.length)
+    if (!items.length) add(box, 'small', 'No ' + name.toLowerCase())
+    for (const item of items) format(add(box, 'section', ''), item)
+  }
+  group('Recent runs', data.runs, (row, run) => {
+    row.textContent = run.state + ' · ' + run.workflow + ' · ' + run.branch
+  })
+  group('Open PRs', data.prs, (row, pr) => {
+    row.textContent = '#' + pr.number + ' ' + pr.title + ' · ' + pr.checks
+  })
+  group('Open issues', data.issues, (row, issue) => {
+    add(row, 'div', '#' + issue.number + ' ' + issue.title)
+    for (const action of [issue.inWork ? 'Resume' : 'Work', 'Plan']) {
+      add(row, 'button', action).onclick = () => act(action, issue)
+    }
+  })
+}
+function failed() {
+  el('target').checked = false
+  el('warning').textContent = (current ? 'Stale data. ' : 'No data. ') + 'Check project and gh auth status, then refresh.'
+}
+async function refresh() {
+  if (el('refresh').disabled) return
+  el('refresh').disabled = true
+  try {
+    const result = await rpc('tools/call', { name:'github_panel', arguments:{} })
+    render(result.structuredContent)
+  } catch { failed() }
+  finally { el('refresh').disabled = false }
+}
+el('refresh').onclick = refresh
+window.addEventListener('message', ({ source, data }) => {
+  if (source !== parent || data?.jsonrpc !== '2.0') return
+  if (!data.method) pending.get(data.id)?.(data)
+  if (data.method === 'ui/notifications/tool-result') render(data.params?.structuredContent)
+  if (data.method === 'ui/resource-teardown') {
+    clearInterval(timer)
+    parent.postMessage({ jsonrpc:'2.0', id:data.id, result:{} }, '*')
+  }
+})
+rpc('ui/initialize', { appInfo:{ name:'gh-status', version:'0.10.0' }, appCapabilities:{}, protocolVersion:'2026-01-26' })
+  .then(host => {
+    el('confirm').hidden = !host.hostCapabilities?.message?.text
+    el('refresh').disabled = false
+    parent.postMessage({ jsonrpc:'2.0', method:'ui/notifications/initialized' }, '*')
+    timer = setInterval(refresh, 30000)
+  }).catch(() => { el('stamp').textContent = 'Could not connect. Reopen GitHub in the thread.' })
+</script>

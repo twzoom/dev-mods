@@ -13,7 +13,7 @@ plugin's command, on the Bash tool's `PATH`.
    defers. Keep it short; drop unused optional sections.
 3. Pick the merge label. The default is `merge:<default_merge>` of `.claude/workflow.toml` (`merge:auto` without the
    key); with a `manual` default use `merge:manual` unless the owner asks for `merge:auto` (the criteria below are for an
-   `auto` default). `merge:auto`: the PR merges once the local full suite passes; this includes
+   `auto` default). `merge:auto`: the PR merges once the local full suite and CI pass; this includes
    small visible changes, which the session checks before merging (`/py-flow:pr-creation`). Use `merge:manual`
    only for larger UI additions (e.g. a new screen), art, live sites, real exported files, workflow changes, other
    things tests and an agent can't verify, or when the owner asks for it; say why in the issue. UI mockups are still

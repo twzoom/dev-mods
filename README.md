@@ -149,7 +149,8 @@ checkout's file, never a branch's.
 
 | Key | If not set | Meaning |
 | --- | --- | --- |
-| `default_merge` | an issue without a merge label fails (the starter file sets `"manual"`) | Merge mode of such an issue. `"auto"`: the PR merges once the local full suite passes. `"manual"`: you merge it |
+| `no_ci` | false | Allow empty check results only for repositories without CI |
+| `default_merge` | an issue without a merge label fails (the starter file sets `"manual"`) | Merge mode of such an issue. `"auto"`: the PR merges once the local full suite and CI pass. `"manual"`: you merge it |
 | `[worktree] copy` | nothing | Files or folders copied from the main checkout into a new worktree, such as local config |
 | `[worktree] setup` | nothing | Commands run in a new worktree before `uv sync`; placeholders `{root}`, `{worktree}` |
 | `[worktree] sync` | `["--all-extras"]` | Arguments after `uv sync` |

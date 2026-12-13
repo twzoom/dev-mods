@@ -4,6 +4,20 @@ An issue-to-PR workflow for Python projects built with uv: one GitHub issue, wor
 session at a time, with reviewer subagents for the plan and the code. The tools are uv, ruff, pyrefly, unref (dead
 code), prek, typos and pytest (with pytest-xdist).
 
+## PR checks
+
+`pr-flow open` and `ship` wait after each push. Manual PRs stay open for review.
+`merge` independently checks the current head alongside the local suite and UI gates.
+GitHub checks and commit statuses must settle for two polls ten seconds apart. Skipped and neutral
+jobs are allowed. Empty or pending results wait up to 30 minutes. Cancellation, unknown results,
+potentially truncated lists (100 or more checks), API errors and head changes block completion.
+Inspect linked failures, fix and run local checks, then ship again. Sweep includes open failures
+alongside its merged PR report.
+
+Only in repositories without CI, set top-level `no_ci = true` in the main checkout's
+`.claude/workflow.toml`. This allows an empty check list. Registered checks still count.
+The init option for installing CI is independent.
+
 ## Install
 
     /plugin marketplace add twzoom/claude-mods

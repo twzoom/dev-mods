@@ -8,6 +8,7 @@ import pytest
 from tests.test_pr_flow import (
     HEAD,
     PR_URL,
+    ci_view,
     make_worktree,
     pr_flow,
     use_project_config,
@@ -234,6 +235,7 @@ def test_visible_requirement_persists_without_flag(
     assert run_cmd(*SHIP, "--visible")[0] == 3
     write_check_record(root, HEAD)
     fake.on("rev-parse HEAD", out=f"{NEW_HEAD}\n")
+    fake.on(pr_flow.CI_FIELDS, out=ci_view(head=NEW_HEAD))
     fake.on("--state all", out=pr_json(head=NEW_HEAD))
     code, lines = run_cmd(*SHIP)
     assert code == 3
@@ -380,3 +382,55 @@ def test_ship_default_merge_decides_for_an_unlabeled_issue(
     assert pr_flow.main(list(SHIP)) == 0, capsys.readouterr().err
     assert fake.ran(f"--add-label merge:{default}")
     assert fake.ran("gh pr merge") is (default == "auto")
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_ci_fix(
+    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]], mode: str
+) -> None:
+    fake.on("gh issue view", out=f"FEATURE: A thing\nmerge:{mode}\n")
+    fake.on(pr_flow.CI_FIELDS, out=ci_view("FAILURE"))
+    assert run_cmd(*SHIP)[0] == 1
+    assert not fake.ran("gh pr merge")
+    assert not fake.ran("status=In review")
+    fake.on("rev-parse HEAD", out=NEW_HEAD)
+    fake.on("--state all", out=pr_json(head=NEW_HEAD))
+    green = (0, ci_view(head=NEW_HEAD), "")
+    fake.then(pr_flow.CI_FIELDS, (0, ci_view("", NEW_HEAD), ""), green, green)
+    assert run_cmd(*SHIP)[0] == 0
+    assert fake.ran("gh pr merge") == (mode == "auto")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (0, ci_view(head=NEW_HEAD), ""),
+        (1, "", "unavailable"),
+        (0, "{}", ""),
+        (0, ci_view("UNKNOWN"), ""),
+    ],
+)
+def test_unverified_ci(
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, list[str]]],
+    answer: tuple[int, str, str],
+) -> None:
+    fake.then(pr_flow.CI_FIELDS, (0, ci_view(), ""), answer)
+    assert run_cmd(*SHIP)[0] == 1
+    assert not fake.ran("gh pr merge")
+
+
+def test_no_ci_requires_opt_out(
+    root: Path,
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, list[str]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake.on("gh issue view", out="FEATURE: A thing\nmerge:manual\n")
+    fake.on(pr_flow.CI_FIELDS, out=ci_view(""))
+    monkeypatch.setattr(pr_flow, "CI_WAIT", 0)
+    code, lines = run_cmd(*SHIP)
+    assert code == 1
+    assert "no checks registered" in lines[0]
+    (root / ".claude" / "workflow.toml").write_text("no_ci = true", encoding="utf-8")
+    assert run_cmd(*SHIP)[0] == 0

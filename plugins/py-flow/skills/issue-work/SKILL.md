@@ -11,7 +11,7 @@ it here; `/clear` after it is merged or open for review. Run every command from 
 never `cd` into the worktree (Windows then can't delete it): use `git -C <wt>`, `uv --directory <wt>`, and absolute
 paths under `<wt>` for Read, Edit and Write. `<wt>` is `.claude/worktrees/<n>`. `pr-flow` and `py-check` are this
 plugin's commands, on the Bash tool's `PATH`; `py-check -C <wt>` checks the worktree.
-Session start: `pr-flow sweep` (cleans up merged issues, reports the CI of PRs merged since the last sweep) and report
+Session start: `pr-flow sweep` (cleans up merged issues, reports open failures and recently merged CI) and report
 it.
 
 ## Steps
@@ -54,12 +54,12 @@ it.
    `origin/main`; it writes `.claude/plans/<n>-review.md`. Fix BLOCKING and MINOR findings (NITs optional) in one
    commit. Only after a BLOCKING finding: SendMessage the same reviewer to verify the fix commit once. Still
    BLOCKING, or a finding you disagree with: ask the owner with both sides.
-6. **Ship.** `/py-flow:pr-creation`.
+6. **Ship and verify CI.** Stay on this issue through every fix and push. Follow `/py-flow:pr-creation`.
 
 ## Rules
 
 - The issue's state follows the work. When the repository has issue statuses, `pr-flow` sets them: `start` sets In
-  progress, opening a `merge:manual` PR sets In review, closing it through the merge sets Done. Without statuses,
+  progress, passing CI on a `merge:manual` PR sets In review, closing it through the merge sets Done. Without statuses,
   issues are only open or closed, and `pr-flow status` says so and succeeds. Never set a status any other way.
   Work dropped or paused: `pr-flow status <n> backlog`.
 - Product and rules questions go to the owner; small wording and test choices you may decide, and say so.

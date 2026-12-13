@@ -81,7 +81,7 @@ function add(parentNode, tag, text) {
 }
 function render(data) {
   if (!data || !data.repo || (current && current.repo !== data.repo)) return failed()
-  if (!current) el('target').checked = false
+  if (!current || current.branch !== data.branch) el('target').checked = false
   current = data
   el('repo').textContent = (data.sample ? 'Sample · ' : '') + data.repo
   el('branch').textContent = data.branch + ' ↑' + data.ahead + ' ↓' + data.behind + ' · ' + data.dirty + ' changed'
@@ -133,7 +133,7 @@ window.addEventListener('message', ({ source, data }) => {
     parent.postMessage({ jsonrpc:'2.0', id:data.id, result:{} }, '*')
   }
 })
-rpc('ui/initialize', { appInfo:{ name:'gh-status', version:'0.10.0' }, appCapabilities:{}, protocolVersion:'2026-01-26' })
+rpc('ui/initialize', { appInfo:{ name:'gh-status', version:'0.10.1' }, appCapabilities:{}, protocolVersion:'2026-01-26' })
   .then(host => {
     el('confirm').hidden = !host.hostCapabilities?.message?.text
     el('refresh').disabled = false

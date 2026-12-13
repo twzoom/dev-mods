@@ -35,19 +35,19 @@ class Element {
 async function panel(message = { text:{} }, data = snapshot) {
   const sent = [], nodes = { target:new Element() }
   const parent = { postMessage: msg => sent.push(msg) }
-  let receive
+  let receive, tick, period
   const deliver = msg => receive({ source:parent, data:{ jsonrpc:'2.0', ...msg } })
   const update = structuredContent => deliver({ method:'ui/notifications/tool-result', params:{ structuredContent } })
   runInNewContext(script, {
     parent, window:{ addEventListener: (_, fn) => { receive = fn } },
     document:{ createElement: () => new Element(), getElementById: id => nodes[id] ??= new Element() },
-    setInterval: () => {}, setTimeout: () => {}, clearTimeout: () => {},
+    setInterval: (fn, ms) => { tick = fn; period = ms }, setTimeout: () => {}, clearTimeout: () => {},
   })
   deliver({ id:sent[0].id, result:{ hostCapabilities:{ message } } })
   await Promise.resolve()
   update(data)
   const click = (row, index) => nodes.feed.children[2].children[row + 1].children[index + 1].onclick()
-  return { nodes, sent, deliver, update, click }
+  return { nodes, sent, deliver, update, click, tick, period }
 }
 
 for (const [action, row, index, number] of [['Work',0,0,42], ['Plan',0,1,42], ['Resume',1,0,39]]) {
@@ -111,6 +111,30 @@ test('refresh retains stale rows but disables sending until reconfirmed', async 
   assert.equal(sent.at(-1).method, 'tools/call')
   deliver({ id:sent.at(-1).id, result:{ isError:true } })
   await done
+  assert.equal(nodes.target.checked, false)
+  await click(0,0)
+  assert.equal(nodes.fallback.hidden, false)
+  assert.equal(sent.filter(m => m.method === 'ui/message').length, 0)
+})
+
+test('poll every 30s without overlap and reconfirm after a branch change', async () => {
+  const { nodes, sent, deliver, tick, period, click } = await panel()
+  assert.equal(period, 30000)
+  nodes.target.checked = true
+  const first = tick()
+  await tick()
+  const calls = sent.filter(m => m.method === 'tools/call')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].params.name, 'github_panel')
+  deliver({ id:calls[0].id, result:{ structuredContent:snapshot } })
+  await first
+  assert.equal(nodes.target.checked, true)
+  const second = tick()
+  const changed = { ...snapshot, branch:'next', issues:[{ number:17, title:'Refresh me' }] }
+  deliver({ id:sent.at(-1).id, result:{ structuredContent:changed } })
+  await second
+  assert.match(nodes.branch.textContent, /^next /)
+  assert.equal(nodes.feed.children[2].children[1].children[0].textContent, '#17 Refresh me')
   assert.equal(nodes.target.checked, false)
   await click(0,0)
   assert.equal(nodes.fallback.hidden, false)

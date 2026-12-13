@@ -59,7 +59,7 @@ async function snapshot() {
 async function request(method, params) {
   switch (method) {
     case 'initialize': return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
-      serverInfo: { name: 'gh-status', version: '0.10.0' } }
+      serverInfo: { name: 'gh-status', version: '0.10.1' } }
     case 'ping': return {}
     case 'tools/list': return { tools: [tool] }
     case 'resources/list': return { resources: [resource] }

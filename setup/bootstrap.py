@@ -1,8 +1,9 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Set up Claude Code on a machine: merge the shared settings and a machine profile into the user settings.
+"""Check shared tools or apply a Claude Code machine profile.
 
+    uv run --no-project setup/bootstrap.py --shared
     uv run --no-project setup/bootstrap.py --profile personal|work [--dry-run]
 
 `settings.base.json` only fills gaps: a value the machine already has is kept. `profiles/<name>.json` holds what makes
@@ -15,6 +16,7 @@ import argparse
 import copy
 import json
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -194,12 +196,28 @@ def bootstrap(profile_name: str, claude_dir: Path, *, dry_run: bool) -> list[str
 def main(argv: list[str] | None = None) -> int:
     """Run the bootstrap; return a process exit code."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
-    parser.add_argument("--profile", required=True, choices=PROFILES)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--shared", action="store_true", help="only check shared tools on PATH"
+    )
+    mode.add_argument("--profile", choices=PROFILES, help="apply Claude Code settings")
     parser.add_argument("--dry-run", action="store_true", help="only report")
     parser.add_argument(
         "--claude-dir", type=Path, help="settings folder (default: ~/.claude)"
     )
     args = parser.parse_args(argv)
+    if args.shared:
+        if args.claude_dir is not None:
+            parser.error("--claude-dir requires --profile")
+        missing = False
+        for tool in ("uv", "git", "gh"):
+            found = shutil.which(tool)
+            sys.stdout.write(f"{tool}: {'found' if found else 'missing'}\n")
+            if not found:
+                missing = True
+        sys.stdout.write("Check gh auth status and run gh auth login if needed.\n")
+        return int(missing)
+
     claude_dir = (args.claude_dir or default_claude_dir()).expanduser().resolve()
     try:
         report = bootstrap(args.profile, claude_dir, dry_run=args.dry_run)

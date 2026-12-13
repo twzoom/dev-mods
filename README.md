@@ -15,8 +15,9 @@ Code; the other commands go in a terminal.
 
 ### 1. Install the tools
 
-You need [Claude Code](https://code.claude.com/docs), [uv](https://docs.astral.sh/uv/), git and the
-[GitHub CLI](https://cli.github.com/). Then log in to GitHub:
+Install git and the [GitHub CLI](https://cli.github.com/). Bootstrap and py-flow also use
+[uv](https://docs.astral.sh/uv/). For standalone terminal status, install Node.js and skip uv.
+Then log in to GitHub:
 
     gh auth login
 
@@ -25,7 +26,23 @@ You need [Claude Code](https://code.claude.com/docs), [uv](https://docs.astral.s
   [Nerd Font](https://www.nerdfonts.com/) in the terminal.
 - Enterprise GitHub: `gh auth login --hostname <host>`. `pr-flow` and gh-status work in the repository's own host.
 
-### 2. Apply the machine settings (optional)
+From this checkout, check the tools on your PATH with
+
+    uv run --no-project setup/bootstrap.py --shared
+
+This returns 1 if a tool is missing. It never installs tools, logs in or reads or writes host settings.
+Adding `--dry-run` gives the same report.
+
+| Host | Machine settings | Status features |
+| --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs) | Optional base settings and profile in step 2 | Personal profile installs the Claude status line. Both profiles support the gh-status pane. |
+| Codex | Bootstrap leaves Codex configuration alone | [gh-status and optional usage reporting](plugins/gh-status/README.md#codex-usage) |
+| Terminal | No host profile needed | [Standalone GitHub status](plugins/gh-status/README.md) with Node.js |
+
+The remaining setup steps describe Claude Code. For Codex, see [py-flow](plugins/py-flow/README.md)
+and [gh-status](plugins/gh-status/README.md).
+
+### 2. Apply the Claude Code machine settings (optional)
 
 Skip this to keep your user settings as they are and only install the plugins. Otherwise, clone this repository,
 preview the changes, then apply them:
@@ -127,7 +144,8 @@ With gh-status, `/gh-status` opens the pane, and its **Work**, **Resume** and **
 
 | Option | Meaning |
 | --- | --- |
-| `--profile personal` or `work` | Required: which machine profile to apply |
+| `--shared` | Check common tools only. Choose this or a profile. |
+| `--profile personal` or `work` | Apply a Claude Code machine profile |
 | `--dry-run` | Only report what would change |
 | `--claude-dir <folder>` | Settings folder; default `$CLAUDE_CONFIG_DIR`, else `~/.claude` |
 
@@ -139,7 +157,7 @@ With gh-status, `/gh-status` opens the pane, and its **Work**, **Resume** and **
 The work profile suits API billing, where the prompt cache lasts five minutes by default. cache-tax assumes a
 one-hour cache; setting Claude Code's `promptCacheTtl` to `"1h"` is an option there, which the bootstrap leaves to you.
 
-`setup/settings.base.json` holds the shared marketplaces, plugins (skins, filetree, cache-tax, subagent-progress,
+`setup/settings.base.json` holds the marketplaces shared by both Claude profiles, plugins (skins, filetree, cache-tax, subagent-progress,
 gh-status, py-flow) and their options. It only adds what is missing; a profile's values are set even over existing
 ones. No key is ever removed, and a file is backed up before it changes. If you delete an old status line script, do
 it after the new status line shows.

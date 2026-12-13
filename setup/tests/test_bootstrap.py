@@ -177,6 +177,36 @@ def test_unreadable_settings_are_left_alone(
     assert [path.name for path in tmp_path.iterdir()] == ["settings.json"]
 
 
+def test_shared_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for key in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(key, str(tmp_path))
+    folder = tmp_path / ".claude"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(folder))
+    monkeypatch.setattr(
+        bootstrap.shutil, "which", {"uv": "uv", "git": "git", "gh": "gh"}.get
+    )
+    assert bootstrap.main(["--shared", "--dry-run"]) == 0
+    assert not list(tmp_path.iterdir())
+    preview = capsys.readouterr().out
+    folder.mkdir()
+    original = write_settings(folder, {"custom": True})
+    for _ in range(2):
+        assert bootstrap.main(["--shared"]) == 0
+        assert capsys.readouterr().out == preview
+        assert list(tmp_path.rglob("*")) == [folder, folder / "settings.json"]
+        assert (folder / "settings.json").read_text(encoding="utf-8") == original
+
+
+def test_shared_missing_tool(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(bootstrap.shutil, "which", {"uv": "uv", "git": "git"}.get)
+    assert bootstrap.main(["--shared"]) == 1
+    assert "gh: missing" in capsys.readouterr().out
+
+
 def test_work_login_names_a_host(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

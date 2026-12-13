@@ -20,9 +20,14 @@ Agent `model` (none named: the agent's own).
    scratchpad file.
 2. **Agent check**, `merge:auto` only, when due (below), before `ship`.
 3. `pr-flow ship <n> --body <file> [--visible]`: runs the full suite on the clean worktree (unless recorded for the
-   head), pushes, opens the PR against `main` (or reuses the open one) with the issue's merge label, then merges a
-   `merge:auto` PR or starts the review app for `merge:manual`. It does not wait for CI: `sweep` reports the PR's CI
-   at the next session start, and a red run gets its own fix. Run `ship` again to push later fixes. Outcomes:
+   head), pushes, opens the PR against `main` (or reuses the open one) with the issue's merge label, then waits for
+   current-head CI before it merges a `merge:auto` PR or starts the review app for `merge:manual`. Run `ship` again to push later fixes. Outcomes:
+   - CI failed on any push (including stacked PRs and fixes): verify the PR head again before acting.
+     Discard stale results. Inspect the linked logs (`gh run view <run-id> --log-failed` for Actions), fix the cause,
+     run `py-check -C <worktree>`, commit and repeat ship (stacked PRs repeat test and open). Stay until verified.
+     On cancellation, timeout or API error, verify again after recovery. Report concrete blockers with the head,
+     run link and needed owner decision or infrastructure recovery. Never call an unverified PR ready.
+     Only an explicitly configured repository without CI can proceed with no checks.
    - Merged: `ship` squash-merged and cleaned up (worktree, branches, `.claude/plans/<n>.md` and `<n>-*.md`).
    - `merge:manual`: the PR is open; with a review app it prints the review link `http://localhost:<port>`. The app
      keeps running until `cleanup` or `pr-flow stop <n>`.

@@ -5,8 +5,9 @@
 # branch's.
 # The workflow needs pytest-xdist: the full suite and larger test selections run with `-n auto`.
 #
+# no_ci      Set true only when the repository has no CI. Defaults to false.
 # default_merge  "auto" or "manual": the merge label of an issue that has none (`merge:auto`: the PR merges once the
-#            local full suite passes; `merge:manual`: a person merges). Without it, such an issue fails.
+#            local full suite and CI pass; `merge:manual`: a person merges). Without it, such an issue fails.
 # [worktree]  how `pr-flow start` sets up a new worktree, in this order:
 #   copy     files or folders copied from the main checkout (default: none)
 #   setup    commands run in the new worktree, before `uv sync`, so without the project environment

@@ -18,10 +18,10 @@ the merge (required reviews, branch protection, a merge queue), the PR stays ope
 the command fails with one line saying why; it is not retried. An issue without a merge label gets the configured
 `default_merge`.
 
-`merge` does not wait for CI (no check is required to merge; the local full suite is the gate). CI runs on the PR only, not on `main`. `sweep` reports the CI result of the PRs merged since
-the last sweep (and any run still in progress), so a red run on a merged PR is seen at the next session start.
+Open and ship wait for head checks before review. Merge independently verifies CI.
+Sweep reports open failures and recently merged runs.
 
-`start` sets the issue's GitHub status to In progress and opening a `merge:manual` PR sets In review; GitHub sets
+`start` sets the issue's GitHub status to In progress and verifying a `merge:manual` PR sets In review; GitHub sets
 Done itself when the merged PR closes the issue. A status that can't be set is a warning, never a failed step. Where
 the repository's host has no issue statuses (`github_repo.py`), nothing is set and nothing warned: issues are only
 open or closed, and `status` says so.
@@ -472,6 +472,91 @@ def merge_label(root: Path, number: int, labels: list[str]) -> str:
     return found[0]
 
 
+CHECK_LIMIT = 100
+CI_WAIT = 1800
+CI_POLL = 10
+CI_FIELDS = "headRefOid,state,statusCheckRollup,labels,baseRefName,number"
+
+
+def check_results(pr: dict[str, Any]) -> tuple[bool, list[str]]:
+    """Return pending flag and links to unsuccessful checks."""
+    checks = pr.get("statusCheckRollup")
+    if not isinstance(checks, list) or len(checks) >= CHECK_LIMIT:
+        fail("CI", "missing or potentially truncated checks")
+    failures = []
+    pending = False
+    for check in checks:
+        if not isinstance(check, dict):
+            fail("CI", "invalid check")
+        if check.get("__typename") == "CheckRun":
+            state = check.get("status")
+            if state == "COMPLETED":
+                state = check.get("conclusion")
+            elif state not in (
+                "PENDING",
+                "QUEUED",
+                "IN_PROGRESS",
+                "WAITING",
+                "REQUESTED",
+            ):
+                fail("CI", "unknown check status")
+            link = check.get("detailsUrl")
+        elif check.get("__typename") == "StatusContext":
+            state = check.get("state")
+            link = check.get("targetUrl")
+        else:
+            fail("CI", "unknown check type")
+        if state in (
+            "PENDING",
+            "QUEUED",
+            "IN_PROGRESS",
+            "WAITING",
+            "REQUESTED",
+            "EXPECTED",
+        ):
+            pending = True
+        elif state not in ("SUCCESS", "SKIPPED", "NEUTRAL"):
+            failures.append(f"{state or 'unknown'} {link or pr.get('url', '')}")
+    return pending, failures
+
+
+def wait_for_ci(root: Path, url: str, head: str) -> dict[str, Any]:
+    """Require two consistent green snapshots to allow checks to register."""
+    no_ci = load_config(root).no_ci
+    deadline = time.monotonic() + CI_WAIT
+    previous = None
+    while True:
+        raw = run(f"CI {url}", ["gh", "pr", "view", url, "--json", CI_FIELDS], cwd=root)
+        try:
+            pr = json.loads(raw)
+        except json.JSONDecodeError:
+            fail("CI", f"{url} unreadable results")
+        if (
+            not isinstance(pr, dict)
+            or pr.get("state") != "OPEN"
+            or pr.get("headRefOid") != head
+        ):
+            fail(
+                "CI",
+                f"{url} no longer open at {head[:8]}, discard results and verify current head",
+            )
+        pr["url"] = url
+        pending, failures = check_results(pr)
+        if failures:
+            fail("CI", f"{url} at {head[:8]} " + ", ".join(failures))
+        checks = pr["statusCheckRollup"]
+        if not checks and no_ci:
+            emit(sys.stdout, f"{url} no CI configured (no_ci = true)")
+            return pr
+        if checks and not pending and previous == checks:
+            return pr
+        previous = None if pending else checks
+        if time.monotonic() >= deadline:
+            reason = "checks pending or changing" if checks else "no checks registered"
+            fail("CI", f"{url} timed out at {head[:8]} ({reason})")
+        time.sleep(CI_POLL)
+
+
 def cmd_open(root: Path, number: int, body: str, base: str = "main") -> str:
     """Push the branch, create the PR against `base` and copy the merge label to it.
 
@@ -482,6 +567,9 @@ def cmd_open(root: Path, number: int, body: str, base: str = "main") -> str:
     require_clean(wt)
     title, labels = issue_info(root, number)
     label = "merge:manual" if base != "main" else merge_label(root, number, labels)
+    head = head_sha(wt)
+    if label == "merge:manual":
+        try_status(root, number, "in-progress")
     run("git push", ["git", "-C", str(root), "push", "-u", "origin", branch])
     url = run(
         "gh pr list",
@@ -520,6 +608,8 @@ def cmd_open(root: Path, number: int, body: str, base: str = "main") -> str:
         )
         url = created.strip().splitlines()[-1]
     run("gh pr edit", ["gh", "pr", "edit", url, "--add-label", label], cwd=root)
+    wait_for_pr_head(root, branch, head)
+    wait_for_ci(root, url, head)
     # A `merge:auto` PR waits for nobody: it stays in progress until it merges.
     try_status(root, number, "in-review" if label == "merge:manual" else "in-progress")
     return url
@@ -675,6 +765,19 @@ def squash_merge(root: Path, number: int, pr: dict[str, Any]) -> bool:
     raise FlowError(message)
 
 
+def require_auto(pr: dict[str, Any]) -> None:
+    """Check merge permission against the latest PR metadata."""
+    num = pr.get("number")
+    labels = [
+        label.get("name") for label in pr.get("labels") or [] if isinstance(label, dict)
+    ]
+    if "merge:auto" not in labels or "merge:manual" in labels:
+        fail("merge", f"PR #{num} is not labeled merge:auto")
+    base = pr.get("baseRefName")
+    if base != "main":
+        fail("merge", f"PR #{num} is based on {base}, not main")
+
+
 def cmd_merge(root: Path, number: int, *, visible: bool = False) -> str:
     """Squash-merge a `merge:auto` PR once the gates pass, then clean up."""
     wt = worktree(root, number)
@@ -684,10 +787,8 @@ def cmd_merge(root: Path, number: int, *, visible: bool = False) -> str:
     num, head = pr["number"], pr["headRefOid"]
     if pr["state"] != "OPEN":
         fail("merge", f"PR #{num} is {pr['state']}, not OPEN")
-    if "merge:auto" not in [label["name"] for label in pr["labels"]]:
-        fail("merge", f"PR #{num} is not labeled merge:auto")
-    if pr["baseRefName"] != "main":
-        fail("merge", f"PR #{num} is based on {pr['baseRefName']}, not main")
+    require_auto(pr)
+    require_auto(wait_for_ci(root, pr["url"], head))
     run("git fetch", ["git", "-C", str(root), "fetch", "origin"])
     contains = run_raw(
         ["git", "-C", str(root), "merge-base", "--is-ancestor", "origin/main", head]
@@ -948,7 +1049,6 @@ def cmd_ship(root: Path, number: int, body: str, *, visible: bool = False) -> st
         suite = cmd_test(root, number)
     emit(sys.stdout, suite)
     url = cmd_open(root, number, body)
-    wait_for_pr_head(root, find_branch(root, number), head)
     if label == "merge:manual":
         settings = load_config(root).visible
         if settings is None or not settings.review_command:
@@ -1165,6 +1265,46 @@ def _pr_ci_line(root: Path, pr: dict[str, Any]) -> str:
     return f"{label}: CI {latest.get('conclusion')} {latest.get('url')}"
 
 
+def open_ci_lines(root: Path) -> list[str]:
+    """Include open PRs without a local worktree."""
+    lines = []
+    try:
+        raw = run(
+            "open PRs",
+            [
+                "gh",
+                "pr",
+                "list",
+                "--state",
+                "open",
+                "--limit",
+                "1000",
+                "--json",
+                f"url,{CI_FIELDS}",
+            ],
+            cwd=root,
+        )
+        for pr in json.loads(raw):
+            if (
+                not isinstance(pr, dict)
+                or pr.get("state") != "OPEN"
+                or "statusCheckRollup" not in pr
+            ):
+                continue
+            try:
+                _, failures = check_results(pr)
+            except FlowError as error:
+                lines.append(f"{pr.get('url')} {error}")
+                continue
+            if failures:
+                lines.append(
+                    f"PR #{pr.get('number')} {pr.get('url')} CI " + ", ".join(failures)
+                )
+    except (FlowError, ValueError, TypeError) as error:
+        lines.append(f"CI of open PRs not checked: {error}")
+    return lines
+
+
 def cmd_sweep(root: Path) -> str:
     """Clean up every issue whose PR is merged (one line per issue); then report their CI."""
     lines = []
@@ -1186,6 +1326,7 @@ def cmd_sweep(root: Path) -> str:
     if not lines:
         lines.append("nothing to clean")
     lines.extend(merged_ci_lines(root))
+    lines.extend(open_ci_lines(root))
     return "\n".join(lines)
 
 

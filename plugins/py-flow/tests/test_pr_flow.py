@@ -30,6 +30,32 @@ API = "gh api --hostname github.com"
 ISSUE = '{"number": 7, "status": null}'  # a repository with issue statuses
 
 
+def ci_view(conclusion: str = "SUCCESS", head: str = HEAD) -> str:
+    """Return a current PR snapshot with one run or no registered checks."""
+    checks = (
+        [
+            {
+                "__typename": "CheckRun",
+                "status": "COMPLETED",
+                "conclusion": conclusion,
+                "detailsUrl": "https://example.org/run",
+            }
+        ]
+        if conclusion
+        else []
+    )
+    return json.dumps(
+        {
+            "state": "OPEN",
+            "headRefOid": head,
+            "statusCheckRollup": checks,
+            "labels": [{"name": "merge:auto"}],
+            "baseRefName": "main",
+            "number": 12,
+        }
+    )
+
+
 class Stub:
     """Fake subprocess.run: records calls, answers by command."""
 
@@ -73,7 +99,11 @@ class Stub:
             if out is None:
                 out = "FEATURE: A thing\n" + self.labels
         elif args[:3] == ["gh", "pr", "list"]:
-            out = self.existing_pr
+            out = (
+                json.dumps([{"state": "OPEN", "headRefOid": HEAD}])
+                if "all" in args
+                else self.existing_pr
+            )
         elif args[:3] == ["gh", "pr", "create"]:
             out = PR_URL + "\n"
         return subprocess.CompletedProcess(args, rc, out, err)
@@ -93,6 +123,8 @@ class Stub:
 
     def repository_answer(self, args: list[str]) -> str | None:
         """Answer the questions about the repository and its issue statuses."""
+        if pr_flow.CI_FIELDS in args:
+            return ci_view()
         if "--absolute-git-dir" in args:
             return f"{self.root / 'gitdir'}\n"
         if "get-url" in args:
@@ -123,6 +155,7 @@ def use_project_config(root: Path) -> None:
 
 @pytest.fixture
 def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(pr_flow.time, "sleep", lambda _: None)
     make_worktree(tmp_path)
     (tmp_path / "gitdir").mkdir()
     use_project_config(tmp_path)

@@ -18,7 +18,7 @@ import workflow_config
 
 STARTER = Path(__file__).resolve().with_name("workflow.starter.toml")
 LABELS = {
-    "merge:auto": ("0e8a16", "Squash-merged once the local full suite passes"),
+    "merge:auto": ("0e8a16", "Squash-merged once the local full suite and CI pass"),
     "merge:manual": ("d93f0b", "The owner reviews and merges"),
 }
 IGNORED = (".claude/worktrees/", ".claude/plans/", ".claude/mockups/", ".claude/apps/")

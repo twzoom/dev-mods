@@ -79,6 +79,7 @@ class Config:
     check_commands: tuple[CheckCommand, ...] = ()
     visible: Visible | None = None
     default_merge: str = ""
+    no_ci: bool = False
 
 
 MERGE_MODES = ("auto", "manual")
@@ -272,9 +273,12 @@ def parse(text: str) -> Config:
     except tomllib.TOMLDecodeError as error:
         message = f"{CONFIG.as_posix()}: {error}"
         raise ConfigError(message) from error
-    unknown = sorted(set(data) - set(SECTIONS) - {"default_merge"})
+    unknown = sorted(set(data) - set(SECTIONS) - {"default_merge", "no_ci"})
     if unknown:
         _fail(unknown[0], "unknown section")
+    no_ci = data.get("no_ci", False)
+    if not isinstance(no_ci, bool):
+        _fail("no_ci", "must be a boolean")
     check = _section(data, "check")
     return Config(
         worktree=_worktree(_section(data, "worktree")),
@@ -282,6 +286,7 @@ def parse(text: str) -> Config:
         check_tests=_check_tests(check),
         check_commands=_check_commands(check),
         visible=_visible(_section(data, "visible")),
+        no_ci=no_ci,
         default_merge=_default_merge(data.get("default_merge")),
     )
 

@@ -11,6 +11,7 @@ from tests.test_pr_flow import (
     HEAD,
     ISSUE,
     ORIGIN,
+    ci_view,
     make_worktree,
     pr_flow,
     use_project_config,
@@ -32,6 +33,7 @@ class Fake:
         """Start with no routes: unmatched commands succeed with no output."""
         self.calls: list[str] = []
         self.routes: list[tuple[str, list[tuple[int, str, str]]]] = []
+        self.on(pr_flow.CI_FIELDS, out=ci_view())
         self.on("Get-CimInstance", out="[]")  # the process listing: nothing runs
         self.on("remote get-url origin", out=f"{ORIGIN}\n")
         self.on("--git-common-dir", out=f"{root / 'common'}\n")
@@ -722,6 +724,7 @@ def test_sweep_reports_gh_error(
     assert message.splitlines() == [
         "#7: skipped, gh pr list failed: boom",
         "CI of merged PRs not checked: boom",
+        "CI of open PRs not checked: open PRs failed: boom",
     ]
 
 
@@ -836,3 +839,38 @@ def test_merge_with_an_unreadable_state_leaves_it_to_cleanup(
     else:
         assert code == 1
         assert message.startswith(f"#7: PR {PR_LINK} merge state unknown: cleanup")
+
+
+def test_direct_merge_requires_ci(
+    fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    fake.on(pr_flow.CI_FIELDS, out=ci_view("CANCELLED"))
+    code, message = run_cmd("merge", "7")
+    assert code == 1
+    assert "CANCELLED" in message
+    assert not fake.ran("gh pr merge")
+
+
+def test_sweep_open_failures(
+    fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    pr = json.loads(ci_view("FAILURE"))
+    fake.on(
+        "--state open",
+        out=json.dumps([dict(pr, number=17, url="https://example.org/pr")]),
+    )
+    code, message = run_cmd("sweep")
+    assert code == 0
+    assert "PR #17 https://example.org/pr CI FAILURE https://example.org/run" in message
+
+
+@pytest.mark.parametrize(
+    "change", [{"labels": [{"name": "merge:manual"}]}, {"baseRefName": "other"}]
+)
+def test_permission_changes_during_ci(
+    fake: Fake, run_cmd: Callable[..., tuple[int, str]], change: dict[str, object]
+) -> None:
+    updated = json.loads(ci_view()) | change
+    fake.then(pr_flow.CI_FIELDS, (0, ci_view(), ""), (0, json.dumps(updated), ""))
+    assert run_cmd("merge", "7")[0] == 1
+    assert not fake.ran("gh pr merge")

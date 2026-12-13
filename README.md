@@ -1,4 +1,4 @@
-# claude-mods
+# dev-mods
 
 Use py-flow to take a Python project from GitHub issue to pull request in Claude Code, Codex or a standalone agent.
 For GitHub status alone, use gh-status in Claude Code, Codex or a terminal.
@@ -24,14 +24,17 @@ Then log in to GitHub:
 
 For standalone skills or optional machine settings, clone this repository once. To check the tools on your PATH, run
 
-    git clone https://github.com/twzoom/claude-mods
-    cd claude-mods
+    git clone https://github.com/twzoom/dev-mods
+    cd dev-mods
     uv run --no-project setup/bootstrap.py --shared
 
 This returns 1 if a tool is missing. It never installs tools, logs in or reads or writes host settings.
 Adding `--dry-run` gives the same report.
 
 ## Choose your host
+
+The [repository moved to dev-mods](docs/neutral-branding.md). The marketplace name stays
+`claude-mods`, so keep using `@claude-mods` in install commands and settings.
 
 Install py-flow once using [Claude Code](#claude-code), [Codex](#codex) or a
 [standalone agent](#standalone-agents). Then [set up your project](#set-up-a-new-project).
@@ -41,7 +44,7 @@ For status only, follow the [gh-status guide](plugins/gh-status/README.md) and s
 
 In Claude Code, install [py-flow](plugins/py-flow/README.md#install). The last command adds the optional status pane.
 
-    /plugin marketplace add twzoom/claude-mods
+    /plugin marketplace add twzoom/dev-mods
     /plugin install py-flow@claude-mods
     /plugin install gh-status@claude-mods
 
@@ -61,7 +64,7 @@ personal profile (including the status line), then apply it, run from this check
 
 In a terminal, install [py-flow for Codex](plugins/py-flow/README.md#codex):
 
-    codex plugin marketplace add twzoom/claude-mods
+    codex plugin marketplace add twzoom/dev-mods
     codex plugin add py-flow@claude-mods
 
 Restart Codex, look for `py-flow:issue-plan` in the skills list and inspect and trust the plugin

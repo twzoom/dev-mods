@@ -154,7 +154,7 @@ def owner_steps(profile: str, claude_dir: Path, base: Settings) -> list[str]:
     steps = [
         f"Check that uv, git and gh are installed, then run: {login}",
         f"In Claude Code: /plugin marketplace remove {OLD_MARKETPLACE} (if listed)",
-        "In /plugin, check the marketplaces; if claude-mods is missing: /plugin marketplace add twzoom/claude-mods",
+        "In /plugin, check the marketplaces; if claude-mods is missing: /plugin marketplace add twzoom/dev-mods",
         "Install what is missing: "
         + ", ".join(f"/plugin install {name}" for name in base["enabledPlugins"]),
         "In /plugin -> Marketplaces: turn on auto-update for claude-mods",

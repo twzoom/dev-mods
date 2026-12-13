@@ -111,14 +111,20 @@ def test_marketplace_lists_the_plugins() -> None:
         assert json.loads(manifest.read_text(encoding="utf-8"))["name"] == name
 
 
-@pytest.mark.parametrize(
-    "shell", [shell for shell in ("bash", "zsh", "powershell") if shutil.which(shell)]
-)
+def _activation_shells() -> list[str]:
+    if os.name != "nt":
+        return [name for name in ("bash", "zsh") if shutil.which(name)]
+    # System32/bash.exe launches WSL, even on runners without a distribution.
+    git = shutil.which("git")
+    assert git
+    bash = Path(git).parent.parent / "bin" / "bash.exe"
+    return ["powershell", str(bash)] if bash.is_file() else ["powershell"]
+
+
+@pytest.mark.parametrize("shell", _activation_shells())
 def test_activate_twice_from_another_checkout(tmp_path: Path, shell: str) -> None:
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     if shell == "powershell":
-        if os.name != "nt":
-            pytest.skip("Windows PowerShell wrappers")
         script = """
         . "$env:PLUGIN_ROOT/activate.ps1"
         $first = $env:PATH
@@ -158,7 +164,7 @@ def test_activate_twice_from_another_checkout(tmp_path: Path, shell: str) -> Non
         text=True,
         check=False,
     )
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 0, result.stderr or result.stdout
     assert result.stdout.count("usage:") == 2
 
 

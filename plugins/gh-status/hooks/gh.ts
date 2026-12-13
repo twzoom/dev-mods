@@ -74,6 +74,7 @@ export function parsePrs(text: string): Pr[] {
     title: r.title ?? '',
     author: r.author?.login ?? '',
     isDraft: Boolean(r.isDraft),
+    head: r.headRefOid ?? '',
     branch: r.headRefName ?? '',
     url: r.url ?? '',
     review: r.reviewDecision ?? '',
@@ -286,7 +287,7 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
     run(['git', 'status', '-sb', '--porcelain=v1']),
     run(['git', 'branch', '-a', '--format=%(refname:short)']),
     run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? 8), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,url']),
-    run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,labels,headRefName,url,closingIssuesReferences']),
+    run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,labels,headRefName,headRefOid,url,closingIssuesReferences']),
     run(openIssuesArgv(host, name)),
     query ? run(searchArgv(query)) : undefined,
   ])

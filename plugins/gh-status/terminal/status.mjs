@@ -25,6 +25,7 @@ import {
 import {
   fetchSnapshot,
   workState,
+  mergeArgv,
   mergeStatus,
   mergeFirst,
   ago,
@@ -102,6 +103,7 @@ function sampleData() {
     ...EMPTY,
     repo: 'example/orchard',
     branch: 'main',
+    prs: [{ number: 40, title: 'Improve navigation', checks: 'pending', mergeState: 'CLEAN', labels: [], closes: [] }],
     branches: ['issue/39-fix'],
     issues,
     open: issues
@@ -109,6 +111,7 @@ function sampleData() {
 }
 async function refresh(q = query) {
   if (busy) return
+  confirming = undefined
   busy = true;
   draw()
   try {
@@ -256,6 +259,32 @@ function link(path) {
   })
 }
 
+let confirming
+async function confirmMerge(pr) {
+  if (busy || stale || confirming !== pr) return
+  confirming = undefined
+  if (sample || test) return notify('Sample only')
+  busy = true
+  notify('Merging #' + pr.number + '…')
+  const scope = ['--repo', 'github.com/' + snap.repo]
+  let failure
+  try {
+    await run([...mergeArgv(pr.number, 'squash', true), ...scope, '--match-head-commit', pr.head])
+  } catch (error) {
+    failure = clean(error.stderr?.trim().split('\n')[0] || 'Check GitHub')
+  }
+  // Branch cleanup can fail after GitHub accepts the merge.
+  try {
+    const result = await run(['gh', 'pr', 'view', String(pr.number), ...scope, '--json', 'state', '--jq', '.state'])
+    note = result.stdout.trim() === 'MERGED' ? 'Merged #' + pr.number
+      : '#' + pr.number + ' · ' + (failure || 'Merge pending · check GitHub')
+  } catch {
+    note = 'Could not verify #' + pr.number + ' · check GitHub'
+  }
+  busy = false
+  await refresh()
+}
+
 function build() {
   const rows = []
 
@@ -318,7 +347,15 @@ function build() {
   section('CI', snap.runs, 'no runs', r => line([mark[r.state] + ' ' + r.workflow, color[r.state], () => link('actions/runs/' + r.id)], [' ' + r.branch + ' ' + ago(r.createdAt, Date.now()), dim]))
   section('Pull requests', snap.prs, 'none open', p => {
     const state = mergeStatus(p)
-    line(['Link', blue, () => link('pull/' + p.number)], [' ' + mark[p.checks], color[p.checks]], ' #' + p.number + ' ' + (snap.branch === p.branch ? '◀ ' : '') + p.title)
+    const canMerge = !busy && !stale && state.state !== 'blocked' && (sample || /^[a-f0-9]{40}$/.test(p.head))
+    line(canMerge ? ['Merge', cyan, () => { confirming = p; draw() }] : '', canMerge ? ' ' : '',
+      ['Link', blue, () => link('pull/' + p.number)], [' ' + mark[p.checks], color[p.checks]], ' #' + p.number + ' ' + (snap.branch === p.branch ? '◀ ' : '') + p.title)
+    if (confirming === p && canMerge) {
+      line(['  Squash #' + p.number + ' and delete branch?', '93'])
+      if (state.reasons.length) line([state.reasons.join(' · '), '93'])
+      line(['Cancel', blue, () => { confirming = undefined; draw() }], '  ',
+        [state.reasons.length ? 'Merge anyway' : 'Confirm merge', pink, () => confirmMerge(p)])
+    }
     line(['  ' + [state.state, ...state.reasons, ...mergeFirst(p.labels)].join(' · '), dim])
   })
 
@@ -375,6 +412,7 @@ function event([kind, x, y]) {
   if (kind === 'key') {
     if (y === '\x03' || (!search && !entry && y === 'q')) process.exit()
     if (x === 27) {
+      confirming = undefined
       search = false;
       entry = '';
       note = ''
@@ -451,6 +489,21 @@ if (!watch) {
     assert.equal(paneRows, 12)
     event(['resize', 95, 64]);
     assert.equal(paneRows, 64)
+    const prRow = visible.findIndex(r => plain(r).startsWith('Merge Link '))
+    assert(prRow >= 0)
+    event(['click', 1, prRow])
+    visible = build()
+    assert.match(plain(visible[prRow + 1]), /Squash #40 and delete branch/)
+    assert.match(plain(visible[prRow + 2]), /checks running/)
+    assert.match(plain(visible[prRow + 3]), /Merge anyway/)
+    event(['click', 1, prRow + 3])
+    assert.equal(confirming, undefined)
+    event(['click', 1, prRow])
+    await event(['click', 9, prRow + 3])
+    assert.equal(note, 'Sample only')
+    snap.prs[0].isDraft = true
+    assert.match(plain(build()[prRow]), /^Link /)
+    visible = build()
     const row = visible.findIndex(r => plain(r).startsWith('Work Plan Link '))
     event(['click', 1, row]);
     assert.match(note, /Work example\/orchard#42/)

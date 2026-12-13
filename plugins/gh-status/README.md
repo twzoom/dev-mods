@@ -46,6 +46,10 @@ Click Work, Resume or Plan to copy a prompt. Click Link to open GitHub. Press `/
 refresh, or `q` to quit. Scroll with the wheel or arrow keys. The view refreshes every minute and every
 15 seconds during CI. A failed refresh keeps the last successful rows.
 
+Click **Merge** to review warnings, then confirm a squash merge and branch deletion or press Esc
+to cancel. This runs GitHub CLI directly, even in copy mode. Blocked PRs and stale snapshots
+have no Merge button. GitHub rejects the merge if the PR head changed since refresh.
+
 For automatic startup, use a trusted, stable copy of the plugin. Add the following group to the
 `hooks.SessionStart` array in your user `~/.codex/hooks.json`, adjusting the absolute path.
 

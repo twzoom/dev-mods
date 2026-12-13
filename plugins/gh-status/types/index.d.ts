@@ -11,6 +11,7 @@ export type Run = {
 }
 
 export type Pr = {
+  head?: string
   number: number
   title: string
   author: string

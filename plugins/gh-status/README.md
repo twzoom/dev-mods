@@ -6,6 +6,42 @@ CI runs, open pull requests and open issues, plus local branch state (ahead, beh
 It uses the `gh` CLI, so it needs `gh` installed and logged in (`gh auth login`). It reads the repo from
 the working folder and stores no tokens.
 
+## Codex in Windows Terminal
+
+From a GitHub.com checkout, run `node plugins/gh-status/terminal/status.mjs --watch` in a separate pane.
+Use an absolute script path for other repositories. This requires Node 24+, uv with Python 3.14+, Git and
+an authenticated GitHub CLI. Add `--sample` to try the controls offline. Omit `--watch` for a single snapshot.
+
+Click Work, Resume or Plan to copy a prompt. Click Link to open GitHub. Press `/` to search, Enter to
+refresh, or `q` to quit. Scroll with the wheel or arrow keys. The view refreshes every minute and every
+15 seconds during CI. A failed refresh keeps the last successful rows.
+
+For automatic startup, use a trusted, stable copy of the plugin. Add the following group to the
+`hooks.SessionStart` array in your user `~/.codex/hooks.json`, adjusting the absolute path.
+
+```json
+{
+  "matcher": "^(startup|resume)$",
+  "hooks": [{
+    "type": "command",
+    "command": "node \"C:/path/to/gh-status/terminal/start.mjs\"",
+    "timeout": 10
+  }]
+}
+```
+
+Review the command in Codex with `/hooks` and trust it before restarting. The hook looks for
+`WT_SESSION` and a GitHub.com origin, splits the active Windows Terminal tab and returns focus left.
+Keep the target tab active during startup. Set `GH_STATUS_DISABLE=1` to skip startup. Close the pane
+when switching threads. A running pane stays bound to its original session.
+
+**In a bound pane, clicking Work, Resume or Plan submits directly** to the named Codex thread through
+`codex app-server proxy`. This requires a local shared Codex server. The dashboard checks the project
+directory and idle status first. If sending fails, check chat history before using Copy prompt.
+The keyboard equivalents are `w 42`, `r 42` and `p 42` followed by Enter.
+
+Run `node --test plugins/gh-status/terminal/terminal.test.mjs` to check startup and routing offline.
+
 ## Codex desktop prototype
 
 The [GitHub conversation panel](codex/README.md) runs separately as a local MCP App. Start with its sample mode.

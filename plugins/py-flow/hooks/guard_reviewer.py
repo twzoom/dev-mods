@@ -2,8 +2,8 @@
 
 Its instructions say it is read-only, but it has the Bash tool to run the checks. This hook
 blocks (exit 2) what would change history or the pull request: git's history commands, the
-`gh` commands that change an issue or a PR, and `pr-flow` other than `issue`. It acts on the
-`py-flow:reviewer` agent only. Best-effort like `enforce_uv.py`: scripts and variables evade it.
+`gh` commands that change an issue or a PR, and mutating workflow commands.
+Best-effort when the host supplies reviewer identity: scripts and variables evade it.
 """
 
 import json
@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-REVIEWER = "py-flow:reviewer"
+REVIEWERS = {"py-flow:reviewer", "py_flow_reviewer"}
 GIT_WRITES = {
     "am",
     "cherry-pick",
@@ -80,7 +80,13 @@ def _blocked_segment(tokens: list[str]) -> str | None:
         what = f"git {sub}"
     elif program == "gh" and args[:1] in (["pr"], ["issue"]) and args[1:2]:
         what = f"gh {args[0]} {args[1]}" if args[1] in GH_WRITES else None
-    elif program == "pr-flow" and args and args[0] not in {"issue", "-h", "--help"}:
+    elif program == "py-check" and "--no-fix" not in args:
+        what = "py-check without --no-fix"
+    elif (
+        program == "pr-flow"
+        and args
+        and args[0] not in {"paths", "issue", "-h", "--help"}
+    ):
         what = f"pr-flow {args[0]}"
     elif program in SHELLS:
         for i, token in enumerate(args):
@@ -99,7 +105,7 @@ def main() -> int:
     """Read the PreToolUse payload from stdin; exit 2 (block) with a message."""
     # Explicit UTF-8: sys.stdin/stderr use the locale (cp1252 on Windows).
     data = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
-    if data.get("agent_type") != REVIEWER:
+    if data.get("agent_type") not in REVIEWERS:
         return 0
     message = blocked((data.get("tool_input") or {}).get("command", ""))
     if message:

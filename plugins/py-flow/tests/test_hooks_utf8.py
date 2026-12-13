@@ -1,10 +1,12 @@
-"""The Claude hooks must read and write UTF-8 even under the Windows cp1252 locale."""
+"""Both hosts' hooks must handle UTF-8 even under the Windows cp1252 locale."""
 
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).parents[3]
 HOOKS = Path(__file__).parents[1] / "hooks"
@@ -33,6 +35,58 @@ def run_hook(
         env=env,
         cwd=ROOT,
     )
+
+
+@pytest.mark.parametrize(
+    ("script", "command", "code"),
+    [
+        ("enforce_uv", "pytest", 2),
+        ("enforce_uv", "uv run pytest", 0),
+        ("guard_worktree_cd", "cd .agents/worktrees/7", 2),
+        ("guard_worktree_cd", "git -C .agents/worktrees/7 status", 0),
+        ("guard_reviewer", "git push", 2),
+        ("guard_reviewer", "pr-flow paths 7", 0),
+    ],
+)
+def test_codex_shell(script: str, command: str, code: int) -> None:
+    payload: dict[str, object] = {
+        "tool_name": "Bash",
+        "cwd": "/project",
+        "tool_input": {"command": command},
+    }
+    if script == "guard_reviewer":
+        payload["agent_type"] = "py_flow_reviewer"
+    assert run_hook(HOOKS / f"{script}.py", payload).returncode == code
+
+
+def test_codex_patch(project_tmp: Path, tmp_path: Path) -> None:
+    (project_tmp / "__init__.py").write_text('"""Package."""\n', encoding="utf-8")
+    paths = [project_tmp / name for name in ("a.py", "b space.py", "deleted.py")]
+    outside = tmp_path / "outside.py"
+    for path in [*paths, outside]:
+        path.write_text('"""Test."""\nx=1\n', encoding="utf-8")
+    patch = f"""*** Begin Patch
+*** Add File: a.py
++x=1
+*** Update File: old.py
+*** Move to: b space.py
+*** Delete File: deleted.py
+*** Update File: {outside}
+*** End Patch"""
+    result = run_hook(
+        HOOKS / "ruff_after_edit.py",
+        {
+            "tool_name": "apply_patch",
+            "cwd": str(project_tmp),
+            "tool_input": {"command": patch},
+        },
+    )
+    assert result.returncode == 2
+    assert b"N999" in result.stderr  # Space in module name, both files still formatted.
+    for path in paths[:2]:
+        assert "x = 1" in path.read_text(encoding="utf-8")
+    for path in (paths[2], outside):
+        assert "x=1" in path.read_text(encoding="utf-8")
 
 
 def test_ruff_hook_reports_non_cp1252_output(project_tmp: Path) -> None:

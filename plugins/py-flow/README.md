@@ -28,13 +28,14 @@ scripts run on Python 3.14 or newer, which uv fetches when it is missing; your p
 
 ### Codex
 
-Use the same marketplace and plugin manifest as Claude Code. In a terminal run
+Use the same marketplace as Claude Code. In a terminal run
 
     codex plugin marketplace add twzoom/claude-mods
     codex plugin add py-flow@claude-mods
 
-Restart the agent and look for `py-flow:issue-plan` in the skills list. Claude-specific hooks,
-reviewer registration and PATH setup depend on the host. See [host equivalents](PORTABILITY.md).
+Restart the agent and look for `py-flow:issue-plan` in the skills list. Inspect and trust the
+plugin hooks in `/hooks`. Register the optional [reviewer profile](PORTABILITY.md#reviewers-and-hooks)
+separately. Skill discovery alone activates neither protection.
 
 ### Standalone discovery
 
@@ -85,7 +86,7 @@ smoke test of issue <number>”. Expect a draft in chat, unchanged git status an
 | Commands (on the Bash tool's `PATH`) | `pr-flow`, `py-check`, `py-usage` |
 | Hooks | block bare `pytest`, `python`, `pip`, `ruff` and the like; keep the main session's shell out of worktrees; keep the reviewer from committing, pushing or merging; ruff-fix each edited Python file of a project with a `pyproject.toml` |
 
-The hooks are on in every project while the plugin is enabled.
+Check hook availability and trust for the current host before relying on these safeguards.
 
 ## Layout and migration
 

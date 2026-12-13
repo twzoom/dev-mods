@@ -46,10 +46,8 @@ def in_project(file_path: Path) -> bool:
     return Path(resolved).is_relative_to(root)
 
 
-def main() -> int:
-    """Read the PostToolUse payload from stdin; exit 2 with ruff's findings, 1 when ruff can't run."""
-    data = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
-    file_path = Path(data.get("tool_input", {}).get("file_path", ""))
+def fix_file(file_path: Path) -> int:
+    """Format one project file and report any remaining findings."""
     # Scratch scripts outside the project must not get the project's lint config.
     if (
         file_path.suffix != ".py"
@@ -80,6 +78,21 @@ def main() -> int:
     # Exit 2 feeds stderr back to Claude so it fixes what --fix could not. Ruff exits 1 for
     # findings; anything else (not installed, a wrong config) only the user is shown.
     return 2 if result.returncode == 1 else 1
+
+
+def main() -> int:
+    """Handle a Claude edit or the surviving destinations of a Codex patch."""
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
+    inputs = data.get("tool_input") or {}
+    if data.get("tool_name") != "apply_patch":
+        return fix_file(Path(inputs.get("file_path", "")))
+
+    cwd = Path(data.get("cwd") or Path.cwd())
+    paths: set[Path] = set()
+    for line in inputs.get("command", "").splitlines():
+        if line.startswith(("*** Update File: ", "*** Add File: ", "*** Move to: ")):
+            paths.add(cwd / line.partition(": ")[2].strip())
+    return max((fix_file(path) for path in sorted(paths)), default=0)
 
 
 if __name__ == "__main__":

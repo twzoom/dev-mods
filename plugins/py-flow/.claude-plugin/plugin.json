@@ -1,6 +1,6 @@
 {
   "name": "py-flow",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "An issue-to-PR workflow for uv Python projects: skills, reviewer agents, the pr-flow and py-check commands and uv, ruff and worktree hooks.",
   "author": { "name": "twzoom" },
   "userConfig": {

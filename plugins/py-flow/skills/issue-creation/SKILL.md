@@ -4,8 +4,10 @@ description: Create a GitHub issue for a bug or a feature from the templates bes
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
+Read `../../PORTABILITY.md` relative to this file first for command paths and host equivalents.
+
 First read `.claude/workflow.md`, the project's own rules (skip it, or a section it lacks, when missing). `pr-flow` is this
-plugin's command, on the Bash tool's `PATH`.
+plugin's command, available via PATH or the bundled wrappers.
 
 1. Pick a template: `${CLAUDE_SKILL_DIR}/feature.md` or `${CLAUDE_SKILL_DIR}/bug.md`.
 2. Fill it in from the conversation, with what `workflow.md` "Issues" asks for. Ask the owner only for what's missing

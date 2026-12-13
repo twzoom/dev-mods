@@ -1,6 +1,6 @@
 # py-flow
 
-An issue-to-PR workflow for Python projects built with uv: one GitHub issue, worktree, pull request and Claude Code
+An issue-to-PR workflow for Python projects built with uv: one GitHub issue, worktree, pull request and agent
 session at a time, with reviewer subagents for the plan and the code. The tools are uv, ruff, pyrefly, unref (dead
 code), prek, typos and pytest (with pytest-xdist).
 
@@ -11,6 +11,56 @@ code), prek, typos and pytest (with pytest-xdist).
 
 It needs `uv`, `git` and `gh` (logged in; for an enterprise host `gh auth login --hostname <host>`). The plugin's
 scripts run on Python 3.14 or newer, which uv fetches when it is missing; your project may use any version.
+
+### Codex
+
+Use the same marketplace and plugin manifest as Claude Code. In a terminal run
+
+    codex plugin marketplace add twzoom/claude-mods
+    codex plugin add py-flow@claude-mods
+
+Restart the agent and look for `py-flow:issue-plan` in the skills list. Claude-specific hooks,
+reviewer registration and PATH setup depend on the host. See [host equivalents](PORTABILITY.md).
+
+### Standalone discovery
+
+For a recursive skill loader, copy the entire `plugins/py-flow` directory into an unused
+`py-flow` folder under its skills root (for example `~/.codex/skills/py-flow`). For a loader
+that accepts a search directory, point it at the checkout's `plugins/py-flow/skills`.
+Keep the adjacent templates, scripts, agent and wrappers. Choose one discovery method per host
+to avoid duplicate skills. Restart and verify init, issue-creation, issue-plan, issue-work and pr-creation.
+
+### Optional shell commands
+
+Use a stable checkout of this repository. Set the absolute path below to its plugin directory.
+Activate in the shell that launches the agent. Repeat in new shells as needed. This changes
+only the session PATH and child processes. Closing the shell undoes it.
+
+Windows PowerShell
+
+    $flow = 'C:\path to\claude-mods\plugins\py-flow'
+    . "$flow\activate.ps1"
+    Get-Command pr-flow, py-check
+
+macOS (zsh or Bash)
+
+    flow="$HOME/dev/claude-mods/plugins/py-flow"
+    source "$flow/activate.sh" "$flow"
+    command -v pr-flow py-check
+
+From another project's checkout, activate twice, confirm both paths are under that bin directory,
+then run `pr-flow --help` and `py-check --help`. Both should print usage. For an already running
+agent use the absolute wrappers in [host equivalents](PORTABILITY.md).
+
+### Clean installation smoke test
+
+In a disposable shell set CLAUDE_CONFIG_DIR and CODEX_HOME to separate empty directories.
+Run `claude plugin marketplace add <absolute checkout>` and `claude plugin install py-flow@claude-mods`.
+Run the Codex commands above with the same absolute checkout in place of the GitHub slug.
+Verify each home has five skills under `plugins/cache/claude-mods/py-flow/<version>/skills`
+and the sibling PORTABILITY.md. Test standalone discovery in another empty home.
+In a project with an existing issue, ask the agent to “Use py-flow issue-plan for a read-only
+smoke test of issue <number>”. Expect a draft in chat, unchanged git status and no GitHub writes.
 
 ## What it ships
 

@@ -4,9 +4,10 @@ description: Prepare the current repository for the py-flow issue workflow, copy
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
+Read `../../PORTABILITY.md` relative to this file first for command paths and host equivalents.
+
 Prepare the repository of the current folder. Add only what is missing; never overwrite or rewrite an existing file
-without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`. `pr-flow` is this plugin's command, on
-the Bash tool's `PATH`.
+without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`. `pr-flow` is this plugin's command, available via PATH or the bundled wrappers.
 
 **CI** is skipped when the plugin option `ci`, here `${user_config.ci}`, is `false` and the owner's request does not
 ask for CI. Skipping covers any CI system: don't add `.github/workflows/ci.yml`, don't propose or ask about changes to

@@ -5,11 +5,11 @@ import {
 import {
   execFileSync
 } from 'node:child_process'
-import {
-  fileURLToPath
-} from 'node:url'
 import test from 'node:test'
-import { toNamespacedPath } from 'node:path'
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, toNamespacedPath } from 'node:path'
+import { DEFAULTS } from '../hooks/gh.ts'
 import {
   claim,
   bindPane,
@@ -178,8 +178,21 @@ test('reject busy or unloaded chats, another thread and another directory', asyn
     }, id, cwd, 'Work'), /busy|unloaded|mismatch/)
   }
 })
-test('exercise sample clicks, sections and resizing without writing the clipboard', () => {
-  const script = fileURLToPath(new URL('./status.mjs', import.meta.url))
+test('shared defaults match every Claude option', () => {
+  const manifest = new URL('../.claude-plugin/plugin.json', import.meta.url)
+  const { userConfig } = JSON.parse(readFileSync(manifest, 'utf8'))
+  assert.deepEqual(DEFAULTS, Object.fromEntries(
+    Object.entries(userConfig).map(([key, option]) => [key, option.default])
+  ))
+})
+
+test('exercise sample actions without a Claude installation or clipboard writes', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh-status-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  for (const path of ['terminal', 'hooks/gh.ts', 'codex/usage.mjs']) {
+    cpSync(new URL('../' + path, import.meta.url), join(dir, path), { recursive: true })
+  }
+  const script = join(dir, 'terminal', 'status.mjs')
   assert.match(execFileSync(process.execPath, [script, '--sample', '--test'], {
     encoding: 'utf8'
   }), /Mouse action tests passed/)

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { EMPTY, ago, canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
+import { DEFAULTS, EMPTY, ago, canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -24,7 +24,7 @@ const MERGE = {
 } as const
 
 // Set by `register` from the plugin's options; read by the helpers below.
-const cfg = { ciRuns: 8, refreshMs: 60_000, workPrompt: '', resumePrompt: '', planPrompt: '', method: 'squash', deleteBranch: true }
+const cfg = { ...DEFAULTS, refreshMs: DEFAULTS.refreshSeconds * 1000 }
 
 // What each issue button says and submits. Only work and resume mark an issue as started.
 type Mode = 'work' | 'resume' | 'plan'
@@ -156,7 +156,7 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
 async function merge($: Api, pr: Snapshot['prs'][number]) {
   const { state: readiness, reasons: warnings } = mergeStatus(pr)
   if (readiness === 'blocked') return flash($, `#${pr.number} is blocked: ${warnings.join(', ')}`)
-  const what = `${cfg.method} merge #${pr.number} "${pr.title}"${cfg.deleteBranch ? ' and delete its branch' : ''}`
+  const what = `${cfg.mergeMethod} merge #${pr.number} "${pr.title}"${cfg.deleteBranch ? ' and delete its branch' : ''}`
   const question = warnings.length
     ? `Warning: ${warnings.join(', ')}. Really ${what}?`
     : `${what[0].toUpperCase()}${what.slice(1)}?`
@@ -164,7 +164,7 @@ async function merge($: Api, pr: Snapshot['prs'][number]) {
   if (!answer.startsWith('Merge')) return
 
   await flash($, `Merging #${pr.number}…`)
-  const result = await run($)(mergeArgv(pr.number, cfg.method, cfg.deleteBranch))
+  const result = await run($)(mergeArgv(pr.number, cfg.mergeMethod, cfg.deleteBranch))
   // gh can merge remotely and still fail to tidy a local branch: ask GitHub.
   const state = await run($)(['gh', 'pr', 'view', String(pr.number), '--json', 'state', '-q', '.state'])
   if (state.stdout.trim() === 'MERGED') await flash($, `Merged #${pr.number}`)
@@ -173,13 +173,13 @@ async function merge($: Api, pr: Snapshot['prs'][number]) {
 }
 
 export const register: Register = (on, options) => {
-  cfg.ciRuns = Math.min(30, Math.max(1, Number(options.ciRuns ?? 8)))
-  cfg.refreshMs = Math.max(15, Number(options.refreshSeconds ?? 60)) * 1000
-  cfg.workPrompt = String(options.workPrompt ?? 'Work GitHub issue #{number}: {url}')
-  cfg.resumePrompt = String(options.resumePrompt ?? 'Resume GitHub issue #{number}: {url}')
-  cfg.planPrompt = String(options.planPrompt ?? "Plan GitHub issue #{number}: {url}. Write the plan only; don't start the work.")
-  cfg.method = String(options.mergeMethod ?? 'squash')
-  cfg.deleteBranch = options.deleteBranch !== false
+  cfg.ciRuns = Math.min(30, Math.max(1, Number(options.ciRuns ?? DEFAULTS.ciRuns)))
+  cfg.refreshMs = Math.max(15, Number(options.refreshSeconds ?? DEFAULTS.refreshSeconds)) * 1000
+  cfg.workPrompt = String(options.workPrompt ?? DEFAULTS.workPrompt)
+  cfg.resumePrompt = String(options.resumePrompt ?? DEFAULTS.resumePrompt)
+  cfg.planPrompt = String(options.planPrompt ?? DEFAULTS.planPrompt)
+  cfg.mergeMethod = String(options.mergeMethod ?? DEFAULTS.mergeMethod)
+  cfg.deleteBranch = (options.deleteBranch ?? DEFAULTS.deleteBranch) !== false
 
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'gh-status', description: 'Show GitHub status (CI, PRs, issues) in a pane' })

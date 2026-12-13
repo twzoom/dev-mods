@@ -3,6 +3,16 @@ import type { Check, Issue, Pr, Run, Snapshot } from '../types'
 export type RunResult = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated?: boolean }
 export type Runner = (argv: string[]) => Promise<RunResult>
 
+export const DEFAULTS = {
+  workPrompt: 'Work GitHub issue #{number}: {url}',
+  resumePrompt: 'Resume GitHub issue #{number}: {url}',
+  planPrompt: "Plan GitHub issue #{number}: {url}. Write the plan only; don't start the work.",
+  ciRuns: 8,
+  refreshSeconds: 60,
+  mergeMethod: 'squash',
+  deleteBranch: true,
+}
+
 export const EMPTY: Snapshot = {
   repo: '',
   branch: '',
@@ -286,7 +296,7 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
   const [git, branches, runs, prs, open, found] = await Promise.all([
     run(['git', 'status', '-sb', '--porcelain=v1']),
     run(['git', 'branch', '-a', '--format=%(refname:short)']),
-    run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? 8), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,url']),
+    run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? DEFAULTS.ciRuns), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,url']),
     run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,labels,headRefName,headRefOid,url,closingIssuesReferences']),
     run(openIssuesArgv(host, name)),
     query ? run(searchArgv(query)) : undefined,

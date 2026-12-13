@@ -34,8 +34,9 @@ Use the same marketplace as Claude Code. In a terminal run
     codex plugin add py-flow@claude-mods
 
 Restart the agent and look for `py-flow:issue-plan` in the skills list. Inspect and trust the
-plugin hooks in `/hooks`. Register the optional [reviewer profile](PORTABILITY.md#reviewers-and-hooks)
-separately. Skill discovery alone activates neither protection.
+plugin hooks in `/hooks`. Register the optional [researcher and reviewer profiles](PORTABILITY.md#agent-invocation)
+separately. Skill discovery alone activates neither protection. Standalone users can
+[delegate both roles directly](PORTABILITY.md#agent-invocation).
 
 ### Standalone discovery
 

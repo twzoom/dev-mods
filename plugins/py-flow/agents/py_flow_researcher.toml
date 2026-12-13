@@ -1,0 +1,8 @@
+name = "py_flow_researcher"
+description = "Answer research questions with sources and no writes."
+sandbox_mode = "read-only"
+developer_instructions = """
+Read the plugin's agents/researcher.md at the absolute path supplied by the parent.
+Follow its body and ignore Claude frontmatter. If unavailable, stop and report it.
+Use read-only tools, decline edits and cite a URL or file path for each fact.
+"""

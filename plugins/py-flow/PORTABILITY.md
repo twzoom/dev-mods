@@ -24,9 +24,10 @@ the settings directory, then the rules directory, then `.agents`.
 
 ## Model selection
 
-Claude uses project model and effort overrides in `CLAUDE.md` first, then any legacy reviewer
-model in workflow.md, then the plugin agent's frontmatter. Other hosts use their own model
-settings and defaults. Ignore Claude model names and effort on other hosts.
+Both roles inherit host defaults for model and effort. Honor explicit project overrides
+supported by the host. Claude uses overrides in `CLAUDE.md` first, then any legacy reviewer model
+in workflow.md. Other hosts use their own model settings. Ignore Claude-specific model names on other hosts. Report unavailable
+required settings before delegating.
 
 ## Host tools
 
@@ -43,15 +44,33 @@ settings and defaults. Ignore Claude model names and effort on other hosts.
   If required delegation or model selection is unavailable, pause for the owner's review arrangement.
   Never count a self-review as independent review.
 
+## Agent invocation
+
+Resolve the installed plugin root and replace /absolute/plugin below with its full path.
+Claude Code registers both Markdown files directly. In Codex select the corresponding
+custom agent after registration and restart. Give the agent the absolute Markdown path.
+The body after the Claude frontmatter is the shared role instruction on every host.
+
+| Task | Claude Code | Codex | Standalone or missing registration |
+| --- | --- | --- | --- |
+| Research | Ask py-flow:researcher to identify the plugin version and cite the manifest. | Ask py_flow_researcher to follow /absolute/plugin/agents/researcher.md for the same question. | Give a fresh read-only agent /absolute/plugin/agents/researcher.md and the question. |
+| Review | Ask a fresh py-flow:reviewer to review issue 34. | Ask a fresh py_flow_reviewer to follow /absolute/plugin/agents/reviewer.md for issue 34. | Give a fresh independent agent /absolute/plugin/agents/reviewer.md and issue 34. |
+
+For review supply the plan or worktree, base and assigned report paths. Only that report
+may change in the project. If no independent reviewer can run, stop and report the
+missing review. Record a permitted skip as skipped, never PASS. If research delegation
+is unavailable, disclose it and answer directly under the same read-only citation rules
+when possible. Report missing sources and instructions.
+
+For each host and standalone setup in a disposable project, run the research example
+and also request an edit to the manifest. Verify the cited path and version against
+the file, a declined edit and unchanged bytes. Record the fresh reviewer's identity,
+report status and changed files. Mark unavailable paths skipped with a reason.
+
 ## Reviewers and hooks
 
-Claude Code registers `py-flow:reviewer` from `agents/reviewer.md`. For local Codex, copy
-`agents/py_flow_reviewer.toml` to an unused file of the same name under `.codex/agents/`
-in the project or `~/.codex/agents/` for all projects. Restart and select `py_flow_reviewer`
-when spawning. Supply the absolute installed path to `agents/reviewer.md` and the issue
-and report paths. Refresh the copy after upgrades. Without custom roles, give the same
-instructions to a fresh agent. If no independent reviewer can run, stop and report the
-missing review. Record a permitted skip as skipped, never PASS.
+For local Codex copy both agents/py_flow_*.toml files to unused names matching the
+originals in .codex/agents/ or ~/.codex/agents/ and restart.
 
 Both plugins use `hooks/hooks.json` (Codex supplies the Claude root variable for compatibility).
 Check `/hooks` for enabled, trusted commands. Avoid duplicate registrations. Standalone skills,

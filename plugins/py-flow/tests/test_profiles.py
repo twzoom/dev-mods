@@ -116,3 +116,11 @@ def test_split_scopes(tmp_path: Path) -> None:
     (tmp_path / ".codex" / "agents" / REVIEW).rename(folder / REVIEW)
     assert check() == 1
     assert install("user") == 1
+
+
+def test_shared_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / ".codex"))
+    assert install("user") == 0
+    assert check() == 0
+    assert install("project") == 0
+    assert (tmp_path / ".codex" / "agents" / REVIEW).is_file()

@@ -78,29 +78,37 @@ def _write(path: Path, previous: bytes | None, desired: bytes) -> None:
         Path(stream.name).replace(path)
 
 
-def manage(root: Path, scope: str | None = None) -> str:
-    """Preflight both scopes before writing. An omitted scope always means check."""
+def _locations(root: Path, scope: str | None) -> tuple[Path, dict[str, Path]]:
     homes = {
         "project": root / ".codex",
         "user": Path(os.getenv("CODEX_HOME") or Path.home() / ".codex"),
     }
+    if homes["project"].absolute() == homes["user"].absolute():
+        del homes["user"]
+        if scope == "user":
+            scope = "project"
     existing = {key: _scan(home) for key, home in homes.items()}
-    if all(existing.values()):
+    if sum(bool(items) for items in existing.values()) > 1:
         msg = f"conflict across project and user profiles in {homes}"
         raise ProfileError(msg)
+    if scope and any(items for key, items in existing.items() if key != scope):
+        msg = f"conflict with profiles outside {scope} scope in {homes}"
+        raise ProfileError(msg)
+    return homes[scope or "project"] / "agents", {
+        role: path for items in existing.values() for role, path in items.items()
+    }
+
+
+def manage(root: Path, scope: str | None = None) -> str:
+    """Preflight both scopes before writing. An omitted scope always means check."""
+    folder, existing = _locations(root, scope)
     actions = []
     results = []
     for role in ROLES:
         filename = f"{role}.toml"
         desired = _managed((SOURCE / filename).read_text(encoding="utf-8").encode())
-        matches = [items[role] for items in existing.values() if role in items]
-        if matches and scope and role not in existing[scope]:
-            msg = f"conflict for {role} at {', '.join(map(str, matches))}"
-            raise ProfileError(msg)
-        path = (
-            matches[0] if matches else homes[scope or "project"] / "agents" / filename
-        )
-        previous = path.read_bytes() if matches else None
+        path = existing.get(role, folder / filename)
+        previous = path.read_bytes() if role in existing else None
         if previous == desired:
             results.append(f"current {path}")
             continue
@@ -108,11 +116,11 @@ def manage(root: Path, scope: str | None = None) -> str:
             msg = f"edited or unmanaged profile at {path}"
             raise ProfileError(msg)
         actions.append((path, previous, desired))
-        results.append(f"stale {path}" if matches else f"missing {role}")
+        results.append(f"stale {path}" if previous is not None else f"missing {role}")
     if actions and scope is None:
         raise ProfileError(", ".join(results))
     for path, previous, desired in actions:
         _write(path, previous, desired)
     if actions:
-        return f"installed {len(actions)} profiles in {homes[scope or 'project'] / 'agents'}. Restart Codex."
+        return f"installed {len(actions)} profiles in {folder}. Restart Codex."
     return ", ".join(results)

@@ -9,9 +9,11 @@ import {
   fileURLToPath
 } from 'node:url'
 import test from 'node:test'
+import { toNamespacedPath } from 'node:path'
 import {
   claim,
   bindPane,
+  previewPane,
   openPane
 } from './pane.mjs'
 import {
@@ -70,6 +72,27 @@ test('suppress another pane for the same resumed thread', async t => {
     server.close()
   }
 })
+test('preview before SessionStart, bind in place and detach on the next launch', async t => {
+  if (process.platform !== 'win32') return t.skip('Windows named pipe')
+  const terminal = { WT_SESSION: randomUUID() }
+  let session, target
+  await previewPane(cwd, terminal, (_, args) => {
+    if (args.includes('split-pane')) {
+      assert.ok(!args.some(a => a.startsWith('--thread=')))
+      session = args.find(a => a.startsWith('--session=')).slice(10)
+    }
+    return 'https://github.com/example/orchard'
+  })
+  assert.ok(session)
+  t.after(await bindPane(session, cwd, undefined, next => { target = next }))
+  const unexpected = () => assert.fail('Should reuse the preview pane')
+  await openPane(event, terminal, unexpected)
+  assert.equal(target, id)
+  await previewPane(cwd, terminal, unexpected)
+  assert.equal(target, undefined)
+  await openPane(event, terminal, unexpected)
+  assert.equal(target, id)
+})
 test('clear twice and send Work to the new chat without opening another pane', async t => {
   if (process.platform !== 'win32') return t.skip('Windows named pipe')
   const terminal = { WT_SESSION: randomUUID() }
@@ -83,17 +106,16 @@ test('clear twice and send Work to the new chat without opening another pane', a
   t.after(close)
   for (const session_id of [randomUUID(), randomUUID()]) {
     const previous = target
-    await openPane({ ...event, source: 'clear', session_id }, terminal, (_, args) => {
-      assert.ok(!args.includes('split-pane'))
-      return git()
-    })
+    const hookDir = toNamespacedPath(cwd) + '\\'
+    await openPane({ ...event, cwd: hookDir, source: 'clear', session_id }, terminal,
+      () => assert.fail('Rebinding should not depend on git or launch another pane'))
     assert.equal(target, session_id)
     const released = await claim(previous)
     released.close()
     assert.equal(await openPane({ ...event, session_id }, terminal, () => assert.fail()), false)
     assert.equal(await route(async (method, params) => {
       assert.equal(params.threadId, session_id)
-      if (method === 'thread/read') return { thread: { id: session_id, cwd, status: { type: 'idle' } } }
+      if (method === 'thread/read') return { thread: { id: session_id, cwd: hookDir, status: { type: 'idle' } } }
       assert.equal(method, 'turn/start')
       return { turn: { id: 'first' } }
     }, target, cwd, 'Work'), 'first')

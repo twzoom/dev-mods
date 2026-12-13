@@ -131,19 +131,20 @@ async function refresh(q = query) {
 }
 let target = process.argv.find(a => a.startsWith('--thread='))?.slice(9)
 const cli = process.argv.find(a => a.startsWith('--cli='))?.slice(6) || null
-const direct = Boolean(target && watch && !sample && !test)
+let direct = Boolean(target && watch && !sample && !test)
 let copied, clearFeedback, fallback, pendingSend
 let lastSend = 0
 
 function switchChat(id) {
   target = id
+  direct = Boolean(id && watch && !sample && !test)
   pendingSend = undefined
   lastSend = 0
   clearTimeout(clearFeedback)
   copied = fallback = undefined
   entry = ''
   search = false
-  notify('Chat switched · ' + id.slice(-6))
+  notify(id ? 'Chat switched · ' + id.slice(-6) : 'Waiting for Codex · Copy prompt')
 }
 
 async function deliver(action, i, threadId, stillBound) {
@@ -408,8 +409,8 @@ function event([kind, x, y]) {
 }
 if (watch) {
   if (process.platform !== 'win32') throw Error('Interactive mode needs Windows Terminal')
-  if (direct) {
-    const session = process.argv.find(a => a.startsWith('--session='))?.slice(10)
+  const session = process.argv.find(a => a.startsWith('--session='))?.slice(10)
+  if (direct || (session && !sample && !test)) {
     await bindPane(session, root, target, switchChat)
   }
   const child = spawn(executable('uv'), ['run', '--no-project', '--python', '>=3.14', 'python', '-u', fileURLToPath(new URL('./input.py', import.meta.url)), String(process.pid)], {

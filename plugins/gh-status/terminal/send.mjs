@@ -6,9 +6,8 @@ import {
   randomUUID,
   createHash
 } from 'node:crypto'
-import {
-  relative
-} from 'node:path'
+import { isAbsolute } from 'node:path'
+import { directoryKey } from './pane.mjs'
 
 // A short-lived connection to the local Codex control socket. No listener or remote control.
 export async function connect(cli, run) {
@@ -147,7 +146,7 @@ export async function route(rpc, threadId, root, text, stillBound = () => true) 
     threadId,
     includeTurns: false
   })
-  if (thread.id !== threadId || !thread.cwd || relative(root, thread.cwd) !== '') throw Error('Project or chat mismatch')
+  if (thread.id !== threadId || !isAbsolute(thread.cwd || '') || directoryKey(root) !== directoryKey(thread.cwd)) throw Error('Project or chat mismatch')
   if (!text) return thread.status.type
   if (!stillBound()) throw Error('Chat changed. Click again.')
   if (thread.status.type === 'notLoaded') throw Error('Chat unloaded. Copy prompt or reopen pane.')

@@ -64,7 +64,16 @@ Review the command in Codex with `/hooks` and trust it before restarting. The ho
 `WT_SESSION` and a GitHub.com origin, splits the active Windows Terminal tab and returns focus left.
 Keep the target tab active during startup. Set `GH_STATUS_DISABLE=1` to skip startup. Close the pane
 when switching threads manually. After `/clear`, the hook reconnects the pane to the new chat
-in the same terminal and directory, even before the first message.
+in the same terminal and directory when Codex emits the event.
+
+For an immediate pane before the first message, install the plugin at
+`~/.codex/gh-status`, keep the hook above and add this line to your PowerShell `$PROFILE`.
+
+    . "$HOME/.codex/gh-status/terminal/codex.ps1"
+
+Open a new PowerShell tab and run `codex`, `codex resume` or `codex fork`. The wrapper opens
+the pane in copy mode and the hook connects it to the chat once Codex supplies a thread ID.
+Calling `codex.exe` directly bypasses the wrapper.
 
 **In a bound pane, clicking Work, Resume or Plan submits directly** to the named Codex thread through
 `codex app-server proxy`. This requires a local shared Codex server. The dashboard checks the project

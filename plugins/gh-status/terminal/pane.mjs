@@ -1,18 +1,9 @@
-import { executable } from './executable.mjs'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  createConnection,
-  createServer
-} from 'node:net'
-import {
-  execFileSync
-} from 'node:child_process'
-import {
-  fileURLToPath
-} from 'node:url'
-import {
-  isAbsolute
-} from 'node:path'
+import { createConnection, createServer } from 'node:net'
+import { isAbsolute } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { executable } from './executable.mjs'
 
 const valid = id => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id)
 
@@ -39,23 +30,38 @@ function binding(session, cwd) {
   return String.raw`\\.\pipe\gh-status-terminal-${key}`
 }
 
-export function follow(session, cwd, current, change) {
-  return listen(binding(session, cwd), socket => {
+export async function bindPane(session, cwd, threadId, change) {
+  let current = await claim(threadId)
+  let listener
+  try {
+    if (session) listener = await listen(binding(session, cwd), receive)
+  } catch (error) {
+    current.close()
+    throw error
+  }
+
+  return () => {
+    listener?.close()
+    current.close()
+  }
+
+  function receive(socket) {
     let id = ''
     socket.setTimeout(2000, () => socket.destroy())
     socket.on('error', () => socket.destroy())
-    socket.on('data', chunk => {
+    socket.on('data', function readId(chunk) {
       id += chunk
-      if (id.length > 36) socket.destroy()
-      if (id.length !== 36 || !valid(id)) return
+      if (id.length < 36) return
+      if (!valid(id)) return socket.destroy()
+      socket.off('data', readId)
       claim(id).then(next => {
         current.close()
         current = next
-        change(id, next)
+        change(id)
         socket.end('ok')
       }, () => socket.destroy())
     })
-  })
+  }
 }
 
 function rebind(session, event) {
@@ -73,17 +79,19 @@ function running(id) {
   return new Promise(resolve => {
     const socket = createConnection(pipe(id))
     socket.once('connect', () => {
-      socket.destroy();
+      socket.destroy()
       resolve(true)
     })
     socket.once('error', () => resolve(false))
   })
 }
+
 export function eligible(event, env) {
   return event.hook_event_name === 'SessionStart' && ['startup', 'resume', 'clear'].includes(event.source) &&
     valid(event.session_id) && isAbsolute(event.cwd || '') && !event.cwd.includes(';') &&
     Boolean(env.WT_SESSION) && !env.GH_STATUS_DISABLE
 }
+
 export async function openPane(event, env = process.env, run = execFileSync) {
   if (!eligible(event, env) || await running(event.session_id)) return false
   const options = {

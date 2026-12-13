@@ -142,9 +142,10 @@ def test_activate_twice_from_another_checkout(tmp_path: Path, shell: str) -> Non
         . "$1/activate.sh" "$1"
         first=$PATH
         . "$1/activate.sh" "$1"
-        test "$first" = "$PATH"
+        test "$first" = "$PATH" || { echo "PATH changed on repeat" >&2; exit 1; }
         for name in pr-flow py-check; do
-            test "$(command -v "$name")" = "$1/bin/$name"
+            resolved=$(command -v "$name") || { echo "Missing $name" >&2; exit 1; }
+            test "$resolved" = "$1/bin/$name" || { echo "Found $resolved" >&2; exit 1; }
             "$name" --help
         done
         """
@@ -155,8 +156,9 @@ def test_activate_twice_from_another_checkout(tmp_path: Path, shell: str) -> Non
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
+    assert result.returncode == 0, result.stderr
     assert result.stdout.count("usage:") == 2
 
 

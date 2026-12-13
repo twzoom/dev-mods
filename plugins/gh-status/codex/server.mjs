@@ -35,6 +35,16 @@ const tool = {
   },
 }
 
+// Keep the simulated reset deadlines fixed across refreshes.
+const epoch = Math.floor(Date.now() / 1000)
+const sampleUsage = {
+  model: 'GPT-5', contextUsed: 38,
+  rateLimits: {
+    primary: { windowDurationMins: 300, usedPercent: 42, resetsAt: epoch + 7500 },
+    secondary: { windowDurationMins: 10080, usedPercent: 71, resetsAt: epoch + 298800 },
+  },
+}
+
 async function snapshot() {
   if (checkout !== '--sample') {
     if (!checkout || !isAbsolute(checkout) || !/^[\w.-]+\/[\w.-]+$/.test(expected ?? ''))
@@ -51,7 +61,7 @@ async function snapshot() {
       })),
     }
   }
-  return { sample: true, repo: 'example/orchard', branch: 'main', ahead: 0, behind: 0, dirty: 0,
+  return { sample: true, usage: sampleUsage, repo: 'example/orchard', branch: 'main', ahead: 0, behind: 0, dirty: 0,
     runs: [], prs: [], issues: [{ number: 42, title: 'Preserve filters on reload', inWork: false },
       { number: 39, title: 'Fix keyboard navigation', inWork: true }] }
 }
@@ -59,7 +69,7 @@ async function snapshot() {
 async function request(method, params) {
   switch (method) {
     case 'initialize': return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
-      serverInfo: { name: 'gh-status', version: '0.10.1' } }
+      serverInfo: { name: 'gh-status', version: '0.14.0' } }
     case 'ping': return {}
     case 'tools/list': return { tools: [tool] }
     case 'resources/list': return { resources: [resource] }

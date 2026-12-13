@@ -1,6 +1,6 @@
 {
   "name": "gh-status",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "A right-hand pane showing the GitHub state of the current repo: CI runs, open PRs and issues, with click actions to start or plan work on an issue or squash-merge a PR.",
   "types": "./types/index.d.ts",
   "userConfig": {

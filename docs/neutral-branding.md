@@ -1,16 +1,17 @@
-# A neutral name for the repository and marketplace
+# Moving to dev-mods
 
-Proposal for [#56](https://github.com/twzoom/claude-mods/issues/56). Existing users need take no action.
-The owner must approve the name and rollout separately before anything moves.
+The owner chose **dev-mods** for [#56](https://github.com/twzoom/claude-mods/issues/56).
+The name covers GitHub status and issue workflows across Claude Code, Codex and standalone tools.
+Existing users need take no action. The rollout still needs owner approval.
 
-| Candidate | Why it fits | Trade-off |
-| --- | --- | --- |
-| `dev-mods` | Keeps the familiar suffix and includes terminal tools and machine setup. | Broad enough to need a descriptive tagline. |
-| `agent-mods` | Makes support for multiple assistants explicit. | Still suggests an agent is required. |
-| `repo-kit` | Describes the GitHub tools without naming a host. | Leaves machine setup less obvious. |
+## When to rename on GitHub
 
-I recommend **dev-mods** with the tagline “GitHub status and issue workflows for Claude Code, Codex and the terminal.”
-Check repository availability and marketplace name conflicts before announcing it.
+Merge this plan first. Complete the backup in step 1 and stage the link and setup edits from step 2
+on a branch. Confirm the old source works and the destination is still free. Then the owner can
+[rename the existing repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository)
+to `dev-mods` in Settings under General. Leave the marketplace ID alone.
+Immediately test both Git URLs and the existing marketplace registrations before merging the staged edits.
+If either source fails, follow the rollback steps below.
 
 ## What depends on the name
 

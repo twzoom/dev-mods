@@ -1,3 +1,4 @@
+import { usageReader } from './usage.mjs'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -45,7 +46,8 @@ const sampleUsage = {
   },
 }
 
-async function snapshot() {
+const readUsage = usageReader(checkout)
+async function snapshot(threadId) {
   if (checkout !== '--sample') {
     if (!checkout || !isAbsolute(checkout) || !/^[\w.-]+\/[\w.-]+$/.test(expected ?? ''))
       throw new Error('Supply an absolute checkout and owner/repo')
@@ -53,7 +55,7 @@ async function snapshot() {
     if (snap.error || snap.repo !== expected) throw new Error('Refresh failed')
     const { repo, branch, ahead, behind, dirty } = snap
     return {
-      repo, branch, ahead, behind, dirty,
+      repo, branch, ahead, behind, dirty, usage: await readUsage(threadId),
       runs: snap.runs.map(({ workflow, branch, state }) => ({ workflow, branch, state })),
       prs: snap.prs.map(({ number, title, checks }) => ({ number, title, checks })),
       issues: snap.issues.map(issue => ({
@@ -69,7 +71,7 @@ async function snapshot() {
 async function request(method, params) {
   switch (method) {
     case 'initialize': return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
-      serverInfo: { name: 'gh-status', version: '0.14.0' } }
+      serverInfo: { name: 'gh-status', version: '0.15.0' } }
     case 'ping': return {}
     case 'tools/list': return { tools: [tool] }
     case 'resources/list': return { resources: [resource] }
@@ -80,7 +82,7 @@ async function request(method, params) {
     case 'tools/call':
       if (params?.name !== tool.name) break
       try {
-        return { content: [], structuredContent: await snapshot() }
+        return { content: [], structuredContent: await snapshot(params._meta?.threadId) }
       } catch {
         return { isError: true, content: [{ type: 'text', text: 'Check project, git and gh auth status.' }] }
       }

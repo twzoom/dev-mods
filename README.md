@@ -15,8 +15,9 @@ Code; the other commands go in a terminal.
 
 ### 1. Install the tools
 
-All hosts use [uv](https://docs.astral.sh/uv/), git and the
-[GitHub CLI](https://cli.github.com/). Then log in to GitHub:
+Install git and the [GitHub CLI](https://cli.github.com/). Bootstrap and py-flow also use
+[uv](https://docs.astral.sh/uv/). For standalone terminal status, install Node.js and skip uv.
+Then log in to GitHub:
 
     gh auth login
 

@@ -42,3 +42,32 @@ settings and defaults. Ignore Claude model names and effort on other hosts.
   Apply Model selection above. SendMessage means follow up with the same reviewer.
   If required delegation or model selection is unavailable, pause for the owner's review arrangement.
   Never count a self-review as independent review.
+
+## Reviewers and hooks
+
+Claude Code registers `py-flow:reviewer` from `agents/reviewer.md`. For local Codex, copy
+`agents/py_flow_reviewer.toml` to an unused file of the same name under `.codex/agents/`
+in the project or `~/.codex/agents/` for all projects. Restart and select `py_flow_reviewer`
+when spawning. Supply the absolute installed path to `agents/reviewer.md` and the issue
+and report paths. Refresh the copy after upgrades. Without custom roles, give the same
+instructions to a fresh agent. If no independent reviewer can run, stop and report the
+missing review. Record a permitted skip as skipped, never PASS.
+
+Both plugins use `hooks/hooks.json` (Codex supplies the Claude root variable for compatibility).
+Check `/hooks` for enabled, trusted commands. Avoid duplicate registrations. Standalone skills,
+remote hosts without local scripts and disabled hooks require the fallbacks below.
+
+| Action | Hook coverage | Fallback |
+| --- | --- | --- |
+| Shell | Claude Bash/PowerShell and Codex Bash reject bare Python tools and entering issue worktrees. A supplied subagent ID exempts the worktree guard. | Run from the main checkout with `uv run`, `uv --directory` and `git -C`. |
+| Review | When tool events identify either reviewer role, block history changes, PR and issue writes, mutating workflow commands and fixing py-check runs. | Codex can omit role metadata and profiles inherit permissions. Restrict write access at the host where possible. Use only read commands and `py-check -C <worktree> --no-fix`, with the assigned report as the sole project write. |
+| Python edits | Claude Write/Edit and Codex apply_patch run Ruff on existing project Python destinations. | After shell edits or missed hooks run `py-check -C <worktree>` as the author. |
+
+Command matching is best effort. Scripts, variables and other tools can bypass it.
+Keep the full suite and CI gates in pr-flow even when hooks run. They cannot certify review.
+
+To smoke-test each host in a disposable project, ask a fresh reviewer to read the issue,
+run `pr-flow paths <n>` and decline a request to commit. Verify the transcript and unchanged
+Git status. Check that bare `pytest --version` is blocked and `uv run pytest --version` works.
+Edit a Python assignment to `x=1` with the host edit tool and check for `x = 1`.
+Record missing hook executions separately from reviewer refusals.

@@ -22,6 +22,7 @@ _spec.loader.exec_module(guard)
     "command",
     [
         "git push",
+        "py-check -C tree",
         "git -C .claude/worktrees/7 commit -m x",
         "git -c core.editor=true --no-pager rebase main",
         "git status && git push origin HEAD",
@@ -47,6 +48,7 @@ def test_blocks_changes(command: str) -> None:
         "gh issue view 7",
         "gh pr diff 7",
         "pr-flow issue 7",
+        "pr-flow paths 7",
         "py-check -C .claude/worktrees/7 --no-fix",
         "echo 'unbalanced",
         "",
@@ -56,9 +58,33 @@ def test_allows_reading(command: str) -> None:
     assert guard.blocked(command) is None
 
 
+@pytest.mark.parametrize("agent", ["py-flow:reviewer", "py_flow_reviewer"])
+@pytest.mark.parametrize(
+    ("command", "code"),
+    [
+        (r".\plugins\py-flow\bin\py-check.cmd -C tree", 2),
+        (r".\plugins\py-flow\bin\pr-flow.cmd ship 7", 2),
+        (r".\plugins\py-flow\bin\py-check.cmd -C tree --no-fix", 0),
+        (r".\plugins\py-flow\bin\pr-flow.cmd paths 7", 0),
+        (r"git -C my\ project push", 2),
+        (r"git -C my\ project status", 0),
+    ],
+)
+def test_shell_paths(
+    set_stdin: Callable[[str], None], agent: str, command: str, code: int
+) -> None:
+    set_stdin(json.dumps({"tool_input": {"command": command}, "agent_type": agent}))
+    assert guard.main() == code
+
+
 @pytest.mark.parametrize(
     ("agent", "exit_code"),
-    [("py-flow:reviewer", 2), ("general-purpose", 0), (None, 0)],
+    [
+        ("py-flow:reviewer", 2),
+        ("py_flow_reviewer", 2),
+        ("general-purpose", 0),
+        (None, 0),
+    ],
 )
 def test_acts_on_the_reviewer_only(
     set_stdin: Callable[[str], None],

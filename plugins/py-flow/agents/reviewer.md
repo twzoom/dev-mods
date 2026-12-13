@@ -45,6 +45,8 @@ Given a review file and a fix commit: check only its findings and the new diff; 
 
 ## Rules
 
+Report BLOCKING if any required check or review step cannot run. Never mark an incomplete review PASS.
+
 Run every command in the foreground, never with `run_in_background` or `Monitor`, and start no agent: end your
 turn only when the review file is written.
 

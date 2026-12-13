@@ -65,6 +65,21 @@ def test_shell_wrapper_runs(name: str) -> None:
     assert "usage:" in done.stdout
 
 
+def test_codex_registration() -> None:
+    codex, claude = (
+        json.loads((PLUGIN / f".{host}-plugin/plugin.json").read_text(encoding="utf-8"))
+        for host in ("codex", "claude")
+    )
+    assert codex["version"] == claude["version"]
+    assert codex["hooks"] == "./hooks/hooks.json"
+    role = tomllib.loads(
+        (PLUGIN / "agents/py_flow_reviewer.toml").read_text(encoding="utf-8")
+    )
+    assert role["name"] == "py_flow_reviewer"
+    assert "agents/reviewer.md" in role["developer_instructions"]
+    assert "--no-fix" in role["developer_instructions"]
+
+
 def test_hooks_run_existing_scripts() -> None:
     config = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))
     commands = [

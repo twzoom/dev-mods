@@ -170,6 +170,15 @@ skills too (such as for the reviewer agent), add to the project's `.claude/setti
 }
 ```
 
+## Token usage
+
+Run `py-usage` from the main checkout for Claude's agent totals. Add `--issues` for subagent usage by issue.
+Use `py-usage --host codex` for separate session totals from `$CODEX_HOME/sessions` (default `~/.codex/sessions`).
+Only rollouts matching the checkout and session filename qualify. Duplicate sessions and checkout changes
+are excluded. Each row uses the latest valid cumulative counts. Input includes cached tokens.
+Missing counts show as unavailable. Codex does not provide the Claude issue breakdown.
+Both hosts accept `--since YYYY-MM-DD` and `--project DIR` to override the transcript directory.
+
 ## Windows and macOS
 
 Both are supported. Each command ships as an `sh` script (macOS, Git Bash) and a `.cmd` (PowerShell). On Windows,

@@ -1,8 +1,6 @@
 ---
 name: reviewer
 description: Adversarially reviews an issue's plan or its branch, for the main session that wrote them.
-model: sonnet
-effort: high
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 

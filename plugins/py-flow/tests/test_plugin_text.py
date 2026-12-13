@@ -275,7 +275,26 @@ def test_instruction_migration() -> None:
     assert _read("templates/CLAUDE.template.md").strip() == "@AGENTS.md"
 
 
-def test_reviewer_default_model() -> None:
-    frontmatter = _read(REVIEWER).split("---")[1]
-
-    assert "\nmodel: sonnet\n" in frontmatter
+@pytest.mark.parametrize("role", ["reviewer", "researcher"])
+def test_portable_roles(role: str) -> None:
+    _, metadata, body = _read(f"agents/{role}.md").split("---", 2)
+    assert "model:" not in metadata
+    assert "effort:" not in metadata
+    if role == "researcher":
+        assert "tools: Read, Grep, Glob, WebSearch, WebFetch" in metadata
+        assert "Decline edits" in body
+        assert "URL or" in body
+        assert "file path" in body
+    guide = _flat(_read("PORTABILITY.md"))
+    assert "inherit host defaults" in guide
+    assert "explicit project overrides" in guide
+    assert "If no independent reviewer can run, stop" in guide
+    assert "Standalone or missing registration" in guide
+    row = next(
+        line
+        for line in _read("PORTABILITY.md").splitlines()
+        if f"py-flow:{role}" in line and line.startswith("|")
+    )
+    assert f"py_flow_{role}" in row
+    assert "fresh" in row.split("|")[-2]
+    assert f"/absolute/plugin/agents/{role}.md" in row.split("|")[-2]

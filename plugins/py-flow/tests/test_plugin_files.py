@@ -78,6 +78,14 @@ def test_codex_registration() -> None:
     assert role["name"] == "py_flow_reviewer"
     assert "agents/reviewer.md" in role["developer_instructions"]
     assert "--no-fix" in role["developer_instructions"]
+    research = tomllib.loads(
+        (PLUGIN / "agents/py_flow_researcher.toml").read_text(encoding="utf-8")
+    )
+    assert research["name"] == "py_flow_researcher"
+    assert research["sandbox_mode"] == "read-only"
+    assert "agents/researcher.md" in research["developer_instructions"]
+    for profile in (role, research):
+        assert {"model", "model_reasoning_effort"}.isdisjoint(profile)
 
 
 def test_hooks_run_existing_scripts() -> None:

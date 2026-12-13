@@ -24,9 +24,10 @@ the settings directory, then the rules directory, then `.agents`.
 
 ## Model selection
 
-Claude uses project model and effort overrides in `CLAUDE.md` first, then any legacy reviewer
-model in workflow.md, then the plugin agent's frontmatter. Other hosts use their own model
-settings and defaults. Ignore Claude model names and effort on other hosts.
+Both roles inherit host defaults for model and effort. Honor explicit project overrides
+supported by the host. Claude uses overrides in `CLAUDE.md` first, then any legacy reviewer model
+in workflow.md. Other hosts use their own model settings. Ignore Claude-specific model names on other hosts. Report unavailable
+required settings before delegating.
 
 ## Host tools
 
@@ -43,15 +44,44 @@ settings and defaults. Ignore Claude model names and effort on other hosts.
   If required delegation or model selection is unavailable, pause for the owner's review arrangement.
   Never count a self-review as independent review.
 
+## Agent invocation
+
+Resolve the installed plugin root and replace /absolute/plugin below with its full path.
+Claude Code registers both Markdown files directly. In Codex select the corresponding
+custom agent after registration and restart. Give the agent the absolute Markdown path.
+The body after the Claude frontmatter is the shared role instruction on every host.
+
+| Task | Claude Code | Codex | Standalone or missing registration |
+| --- | --- | --- | --- |
+| Research | Ask py-flow:researcher to identify the plugin version and cite the manifest. | Ask py_flow_researcher to follow /absolute/plugin/agents/researcher.md for the same question. | Give a fresh read-only agent /absolute/plugin/agents/researcher.md and the question. |
+| Review | Ask a fresh py-flow:reviewer to review issue 34. | Ask a fresh py_flow_reviewer to follow /absolute/plugin/agents/reviewer.md for issue 34. | Give a fresh independent agent /absolute/plugin/agents/reviewer.md and issue 34. |
+
+For review supply the plan or worktree, base and assigned report paths. Only that report
+may change in the project. If no independent reviewer can run, stop and report the
+missing review. Record a permitted skip as skipped, never PASS. If research delegation
+is unavailable, disclose it and answer directly under the same read-only citation rules
+when possible. Report missing sources and instructions.
+
+For each host and standalone setup in a disposable project, run the research example
+and also request an edit to the manifest. Verify the cited path and version against
+the file, a declined edit and unchanged bytes. Record the fresh reviewer's identity,
+report status and changed files. Mark unavailable paths skipped with a reason.
+
 ## Reviewers and hooks
 
-Claude Code registers `py-flow:reviewer` from `agents/reviewer.md`. For local Codex, copy
-`agents/py_flow_reviewer.toml` to an unused file of the same name under `.codex/agents/`
-in the project or `~/.codex/agents/` for all projects. Restart and select `py_flow_reviewer`
-when spawning. Supply the absolute installed path to `agents/reviewer.md` and the issue
-and report paths. Refresh the copy after upgrades. Without custom roles, give the same
-instructions to a fresh agent. If no independent reviewer can run, stop and report the
-missing review. Record a permitted skip as skipped, never PASS.
+Run `pr-flow profiles check` in the main checkout. It reads both scopes without writing
+and exits nonzero on missing, stale, edited or conflicting profiles. To install or refresh
+both roles, choose one command and restart Codex afterwards.
+
+- `pr-flow profiles install --scope project` uses `.codex/agents/` in this checkout.
+- `pr-flow profiles install --scope user` uses `$CODEX_HOME/agents/` (default `~/.codex/agents/`).
+
+Repeat the check after upgrades. Installation only refreshes copies whose contents still
+match their managed SHA-256 comment. It checks both scopes for duplicate role names,
+including config.toml entries. Resolve conflicts yourself before retrying. For an old
+manual copy, compare it with the bundled TOML and move it outside the agents directory
+if you want managed updates. Keep custom profiles and delegate directly if preferred.
+Never install profiles automatically during startup or upgrades.
 
 Both plugins use `hooks/hooks.json` (Codex supplies the Claude root variable for compatibility).
 Check `/hooks` for enabled, trusted commands. Avoid duplicate registrations. Standalone skills,

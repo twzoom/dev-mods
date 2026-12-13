@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TextIO
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import github_repo
+import profiles
 import repo_init
 import workflow_config
 import workflow_paths
@@ -1389,6 +1390,15 @@ def cmd_migrate(root: Path) -> str:
     return f"migrate: moved {len(moves)} items to .agents"
 
 
+def cmd_profiles(root: Path, scope: str | None = None) -> str:
+    """Inspect profiles or explicitly install them in the selected scope."""
+    try:
+        return profiles.manage(root, scope)
+    except (profiles.ProfileError, OSError) as error:
+        msg = f"profiles: {error}"
+        raise FlowError(msg) from error
+
+
 def cmd_paths(root: Path, number: int | None = None) -> str:
     """Print relative paths for skills and external agents."""
     return json.dumps(
@@ -1465,6 +1475,11 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument(
                 "--head", help="sha (7+ characters) that was looked at; must be HEAD"
             )
+    roles = sub.add_parser("profiles", help="check or install Codex roles")
+    actions = roles.add_subparsers(required=True)
+    actions.add_parser("check", help="inspect project and user profiles")
+    install = actions.add_parser("install", help="install or refresh managed profiles")
+    install.add_argument("--scope", choices=("project", "user"), required=True)
     sub.add_parser("paths", help="show resolved project or issue paths").add_argument(
         "number", nargs="?", type=int
     )
@@ -1493,6 +1508,7 @@ def main(argv: list[str] | None = None) -> int:
         "stop": cmd_stop,
         "sweep": cmd_sweep,
         "init": cmd_init,
+        "profiles": cmd_profiles,
         "paths": cmd_paths,
         "migrate": cmd_migrate,
     }

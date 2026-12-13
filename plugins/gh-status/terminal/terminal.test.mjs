@@ -11,6 +11,7 @@ import {
 import test from 'node:test'
 import {
   claim,
+  bindPane,
   openPane
 } from './pane.mjs'
 import {
@@ -69,6 +70,41 @@ test('suppress another pane for the same resumed thread', async t => {
     server.close()
   }
 })
+test('clear twice and send Work to the new chat without opening another pane', async t => {
+  if (process.platform !== 'win32') return t.skip('Windows named pipe')
+  const terminal = { WT_SESSION: randomUUID() }
+  const git = () => 'git@github.com:example/orchard.git'
+  let session, target = id
+  await openPane(event, terminal, (_, args) => {
+    if (args.includes('split-pane')) session = args.find(a => a.startsWith('--session=')).slice(10)
+    return git()
+  })
+  const close = await bindPane(session, cwd, id, next => { target = next })
+  t.after(close)
+  for (const session_id of [randomUUID(), randomUUID()]) {
+    const previous = target
+    await openPane({ ...event, source: 'clear', session_id }, terminal, (_, args) => {
+      assert.ok(!args.includes('split-pane'))
+      return git()
+    })
+    assert.equal(target, session_id)
+    const released = await claim(previous)
+    released.close()
+    assert.equal(await openPane({ ...event, session_id }, terminal, () => assert.fail()), false)
+    assert.equal(await route(async (method, params) => {
+      assert.equal(params.threadId, session_id)
+      if (method === 'thread/read') return { thread: { id: session_id, cwd, status: { type: 'idle' } } }
+      assert.equal(method, 'turn/start')
+      return { turn: { id: 'first' } }
+    }, target, cwd, 'Work'), 'first')
+  }
+})
+test('stop when the binding changes during thread/read', async () => {
+  await assert.rejects(route(async method => {
+    assert.equal(method, 'thread/read')
+    return { thread: { id, cwd, status: { type: 'idle' } } }
+  }, id, cwd, 'Work', () => false), /Chat changed/)
+})
 test('send once to a matching idle thread, never retry on ambiguous delivery', async () => {
   for (const lost of [false, true]) {
     let calls = 0
@@ -99,9 +135,10 @@ test('send once to a matching idle thread, never retry on ambiguous delivery', a
     assert.equal(calls, 1)
   }
 })
-test('reject a busy thread, another thread and another directory', async () => {
+test('reject busy or unloaded chats, another thread and another directory', async () => {
   for (const [threadId, dir, type] of [
       [id, cwd, 'active'],
+      [id, cwd, 'notLoaded'],
       [randomUUID(), cwd, 'idle'],
       [id, cwd + '/other', 'idle']
     ]) {
@@ -116,7 +153,7 @@ test('reject a busy thread, another thread and another directory', async () => {
           }
         }
       }
-    }, id, cwd, 'Work'), /busy|mismatch/)
+    }, id, cwd, 'Work'), /busy|unloaded|mismatch/)
   }
 })
 test('exercise sample clicks, sections and resizing without writing the clipboard', () => {

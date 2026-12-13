@@ -1,7 +1,5 @@
 import { executable } from './executable.mjs'
-import {
-  claim
-} from './pane.mjs'
+import { bindPane } from './pane.mjs'
 import {
   connect,
   route
@@ -131,31 +129,53 @@ async function refresh(q = query) {
   due = Date.now() + (snap?.runs.some(r => r.state === 'pending') || snap?.prs.some(p => p.mergeState === 'UNKNOWN') ? 15000 : 60000)
   draw()
 }
-const target = process.argv.find(a => a.startsWith('--thread='))?.slice(9)
+let target = process.argv.find(a => a.startsWith('--thread='))?.slice(9)
 const cli = process.argv.find(a => a.startsWith('--cli='))?.slice(6) || null
 const direct = Boolean(target && watch && !sample && !test)
-let copied, clearFeedback, sending = false,
-  lastSend = 0,
-  fallback
-async function submit(action, i) {
+let copied, clearFeedback, fallback, pendingSend
+let lastSend = 0
+
+function switchChat(id) {
+  target = id
+  pendingSend = undefined
+  lastSend = 0
+  clearTimeout(clearFeedback)
+  copied = fallback = undefined
+  entry = ''
+  search = false
+  notify('Chat switched · ' + id.slice(-6))
+}
+
+async function deliver(action, i, threadId, stillBound) {
+  if (!Number.isSafeInteger(i.number) || i.number <= 0 || snap.repo !== repo) throw Error('Invalid project or issue')
+  const issue = {
+    number: i.number,
+    url: 'https://github.com/' + snap.repo + '/issues/' + i.number
+  }
+  const text = prompt(action, issue)
+  await run(['gh', 'repo', 'view', '--json', 'nameWithOwner,url'])
+  await connect(cli || executable('codex'), rpc => route(rpc, threadId, root, text, stillBound))
+}
+
+function submit(action, i) {
   if (!direct) return copy(action, i)
-  if (sending || Date.now() - lastSend < 1500) return
+  return send(action, i, deliver)
+}
+
+async function send(action, i, deliverPrompt) {
+  if (pendingSend || Date.now() - lastSend < 1500) return
   if (stale) return notify('Stale data · refresh before sending')
   clearTimeout(clearFeedback)
   copied = undefined;
   fallback = undefined
-  sending = true
+  const destination = { threadId: target }
+  pendingSend = destination
+  const stillBound = () => pendingSend === destination
   const label = action + ' #' + i.number
   notify('Sending ' + label + '…')
   try {
-    if (!Number.isSafeInteger(i.number) || i.number <= 0 || snap.repo !== repo) throw Error('Invalid project or issue')
-    const issue = {
-      number: i.number,
-      url: 'https://github.com/' + snap.repo + '/issues/' + i.number
-    }
-    const text = prompt(action, issue)
-    await run(['gh', 'repo', 'view', '--json', 'nameWithOwner,url'])
-    await connect(cli || executable('codex'), rpc => route(rpc, target, root, text))
+    await deliverPrompt(action, i, destination.threadId, stillBound)
+    if (!stillBound()) return
     copied = {
       action,
       number: i.number,
@@ -163,6 +183,7 @@ async function submit(action, i) {
     }
     notify('✓ Sent ' + label + ' to the bound chat')
   } catch (error) {
+    if (!stillBound()) return
     fallback = {
       action,
       i
@@ -170,16 +191,11 @@ async function submit(action, i) {
     const why = /^(Chat |Project |Delivery |Codex |Local )/.test(error.message) ? error.message : 'Check repository and Codex connection'
     notify(why + ' · ' + label)
   } finally {
-    lastSend = Date.now();
-    sending = false
-    clearFeedback = setTimeout(() => {
-      copied = undefined;
-      fallback = undefined;
-      note = '';
-      draw()
-    }, 15000)
-    clearFeedback.unref()
-    draw()
+    if (stillBound()) {
+      pendingSend = undefined
+      lastSend = Date.now()
+      expireFeedback()
+    }
   }
 }
 
@@ -219,10 +235,13 @@ function copy(action, i) {
     verb: 'copied'
   }
   notify(test ? text : '✓ Copied ' + action + ' #' + i.number + ' · Click chat → Ctrl+V → Enter')
+  expireFeedback()
+}
+
+function expireFeedback() {
   clearFeedback = setTimeout(() => {
-    copied = undefined;
-    note = '';
-    draw()
+    copied = fallback = undefined
+    notify('')
   }, 15000)
   clearFeedback.unref()
 }
@@ -389,7 +408,10 @@ function event([kind, x, y]) {
 }
 if (watch) {
   if (process.platform !== 'win32') throw Error('Interactive mode needs Windows Terminal')
-  if (direct) await claim(target)
+  if (direct) {
+    const session = process.argv.find(a => a.startsWith('--session='))?.slice(10)
+    await bindPane(session, root, target, switchChat)
+  }
   const child = spawn(executable('uv'), ['run', '--no-project', '--python', '>=3.14', 'python', '-u', fileURLToPath(new URL('./input.py', import.meta.url)), String(process.pid)], {
     stdio: ['inherit', 'pipe', 'inherit'],
     windowsHide: false
@@ -437,6 +459,21 @@ if (!watch) {
     assert.match(plain(build()[row]), /✓ Plan copied/)
     event(['click', 3, visible.findIndex(r => plain(r).startsWith('Resume '))]);
     assert.match(note, /Resume example\/orchard#39/)
+    event(['key', 87, 'w'])
+    switchChat('abcdef')
+    assert.equal(entry, '')
+    assert.equal(copied, undefined)
+    assert.match(note, /Chat switched.*abcdef/)
+    for (const failed of [false, true]) {
+      const pending = send('Work', snap.open[0], async () => {
+        if (failed) throw Error('Delivery unconfirmed')
+      })
+      switchChat('123456')
+      await pending
+      assert.equal(copied, undefined)
+      assert.equal(fallback, undefined)
+      assert.match(note, /Chat switched.*123456/)
+    }
     event(['click', 1, visible.findIndex(r => plain(r).includes('Issues ('))]);
     assert(closed.has('Issues'))
     console.log('Mouse action tests passed')

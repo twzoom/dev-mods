@@ -51,7 +51,7 @@ For automatic startup, use a trusted, stable copy of the plugin. Add the followi
 
 ```json
 {
-  "matcher": "^(startup|resume)$",
+  "matcher": "^(startup|resume|clear)$",
   "hooks": [{
     "type": "command",
     "command": "node \"C:/path/to/gh-status/terminal/start.mjs\"",
@@ -63,7 +63,8 @@ For automatic startup, use a trusted, stable copy of the plugin. Add the followi
 Review the command in Codex with `/hooks` and trust it before restarting. The hook looks for
 `WT_SESSION` and a GitHub.com origin, splits the active Windows Terminal tab and returns focus left.
 Keep the target tab active during startup. Set `GH_STATUS_DISABLE=1` to skip startup. Close the pane
-when switching threads. A running pane stays bound to its original session.
+when switching threads manually. After `/clear`, the hook reconnects the pane to the new chat
+in the same terminal and directory, even before the first message.
 
 **In a bound pane, clicking Work, Resume or Plan submits directly** to the named Codex thread through
 `codex app-server proxy`. This requires a local shared Codex server. The dashboard checks the project

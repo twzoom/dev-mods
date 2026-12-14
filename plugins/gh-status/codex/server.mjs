@@ -1,4 +1,3 @@
-import { usageReader } from './usage.mjs'
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -36,18 +35,7 @@ const tool = {
   },
 }
 
-// Keep the simulated reset deadlines fixed across refreshes.
-const epoch = Math.floor(Date.now() / 1000)
-const sampleUsage = {
-  model: 'GPT-5', contextUsed: 38,
-  rateLimits: {
-    primary: { windowDurationMins: 300, usedPercent: 42, resetsAt: epoch + 7500 },
-    secondary: { windowDurationMins: 10080, usedPercent: 71, resetsAt: epoch + 298800 },
-  },
-}
-
-const readUsage = usageReader(checkout)
-async function snapshot(threadId) {
+async function snapshot() {
   if (checkout !== '--sample') {
     if (!checkout || !isAbsolute(checkout) || !/^[\w.-]+\/[\w.-]+$/.test(expected ?? ''))
       throw new Error('Supply an absolute checkout and owner/repo')
@@ -55,7 +43,7 @@ async function snapshot(threadId) {
     if (snap.error || snap.repo !== expected) throw new Error('Refresh failed')
     const { repo, branch, ahead, behind, dirty } = snap
     return {
-      repo, branch, ahead, behind, dirty, usage: await readUsage(threadId),
+      repo, branch, ahead, behind, dirty,
       runs: snap.runs.map(({ workflow, branch, state }) => ({ workflow, branch, state })),
       prs: snap.prs.map(({ number, title, checks }) => ({ number, title, checks })),
       issues: snap.issues.map(issue => ({
@@ -63,7 +51,7 @@ async function snapshot(threadId) {
       })),
     }
   }
-  return { sample: true, usage: sampleUsage, repo: 'example/orchard', branch: 'main', ahead: 0, behind: 0, dirty: 0,
+  return { sample: true, repo: 'example/orchard', branch: 'main', ahead: 0, behind: 0, dirty: 0,
     runs: [], prs: [], issues: [{ number: 42, title: 'Preserve filters on reload', inWork: false },
       { number: 39, title: 'Fix keyboard navigation', inWork: true }] }
 }
@@ -82,7 +70,7 @@ async function request(method, params) {
     case 'tools/call':
       if (params?.name !== tool.name) break
       try {
-        return { content: [], structuredContent: await snapshot(params._meta?.threadId) }
+        return { content: [], structuredContent: await snapshot() }
       } catch {
         return { isError: true, content: [{ type: 'text', text: 'Check project, git and gh auth status.' }] }
       }

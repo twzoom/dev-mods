@@ -21,28 +21,6 @@ Run `/status` for reset details. This configuration does not add custom bars, a 
 countdown or a clean/dirty indicator. It works independently of the desktop tab and leaves
 the Claude status line alone.
 
-## Live usage
-
-The desktop GitHub tab uses the [thread ID Codex adds to MCP tool calls](https://github.com/openai/codex/blob/main/codex-rs/app-server/src/request_processors/mcp_processor.rs).
-The Windows Terminal pane uses its SessionStart binding. Both require a local Codex rollout
-under `$CODEX_HOME/sessions` (default `~/.codex/sessions`). The reader uses the UUIDv7 creation
-date in local time, checks the exact thread ID and checkout in the file header and reads
-new records on refresh. A missing binding, unsupported format or mismatched checkout hides
-usage. A standalone copy-mode pane has no thread binding.
-
-Bars show **used** capacity. For example, 42% used corresponds to 58% remaining.
-Context is an estimate from the last turn's token count divided by its reported context
-window. Limits reflect the account at the last Codex token event in this chat. After an
-account change or activity elsewhere, wait for a new reading. The reader never opens
-credential files or borrows readings from another thread. A separate
-[app-server](https://developers.openai.com/codex/app-server/) account/rateLimits/read
-request would report that server's account without establishing the tab's identity.
-
-The tab polls every 30 seconds and the terminal checks every 15 seconds. Countdown timers
-run locally without chat prompts. Expired windows disappear. Readings at least 65 seconds
-old show a stale label even if polling succeeds. The desktop header scrolls in short windows.
-Only `--sample` uses simulated data.
-
 ## Try a sample first
 
 1. In a disposable, trusted project, add this to `.codex/config.toml`. Replace the script path with the absolute path in a trusted copy of this plugin. Forward slashes work on Windows.

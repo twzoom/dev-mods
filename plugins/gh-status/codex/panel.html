@@ -6,11 +6,6 @@
   :root { color-scheme: light dark; font: 14px/1.5 system-ui; overflow-wrap: anywhere }
   body { margin: 14px }
   #overview { position:sticky; top:0; background:Canvas; z-index:1; padding-bottom:6px; border-bottom:1px solid #8884 }
-  #usage { font:12px/2 monospace; font-variant-numeric:tabular-nums }
-  #usage:not(:empty) { border-top:1px solid #8884; margin-top:6px; padding-top:4px }
-  #usage div { display:flex; align-items:center; flex-wrap:wrap; gap:5px }
-  #usage progress { flex:1; width:0; min-width:36px; height:12px; accent-color:light-dark(#137960,#74d8c0) }
-  #usage div:last-child progress { accent-color:light-dark(#245aa2,#91afff) }
   @media (max-height:360px) { #overview { position:static } }
   header { display:flex; align-items:center; gap:8px }
   strong { flex:1 }
@@ -26,7 +21,6 @@
 <div id="overview">
 <header><strong id="repo">GitHub</strong><button id="refresh" disabled>Refresh</button></header>
 <div id="branch"></div><small id="stamp">Connecting…</small>
-<div id="usage"></div>
 </div>
 <div id="warning" role="alert"></div>
 <label id="confirm" hidden><input type="checkbox" id="target"> This chat matches the project above. Send here.</label>
@@ -89,55 +83,13 @@ function add(parentNode, tag, text) {
   parentNode.append(node)
   return node
 }
-let usageTimer, refreshedAt, stale = false
-const percent = value => Number.isFinite(value) && value >= 0 && value <= 100
-function duration(minutes) {
-  if (minutes % 1440 === 0) return minutes / 1440 + 'd'
-  return minutes % 60 === 0 ? minutes / 60 + 'h' : minutes + 'm'
-}
-function countdown(seconds) {
-  const units = [[86400,'d'], [3600,'h'], [60,'m'], [1,'s']]
-  const index = units.findIndex(([size]) => seconds >= size)
-  return units.slice(index, index + 2).map(([size, label]) => {
-    const value = Math.floor(seconds / size)
-    seconds %= size
-    return value + label
-  }).join(' ')
-}
-function drawUsage() {
-  const box = el('usage')
-  box.replaceChildren()
-  const usage = current?.usage
-  if (!usage || (!current.sample && !Number.isFinite(usage.observedAt))) return
-  const now = Math.floor(Date.now() / 1000)
-  const details = [typeof usage.model === 'string' && usage.model,
-    percent(usage.contextUsed) && 'Context ' + usage.contextUsed + '% used'].filter(Boolean)
-  if (details.length) add(box, 'div', details.join(' · '))
-  for (const window of [usage.rateLimits?.primary, usage.rateLimits?.secondary]) {
-    const { windowDurationMins: mins, usedPercent: used, resetsAt } = window ?? {}
-    if (!Number.isSafeInteger(mins) || mins <= 0 || !percent(used)) continue
-    if (Number.isSafeInteger(resetsAt) && resetsAt <= now) continue
-    const row = add(box, 'div', duration(mins))
-    const bar = add(row, 'progress', '')
-    bar.max = 100
-    bar.value = used
-    bar.setAttribute('aria-label', duration(mins) + ' used')
-    add(row, 'span', used + '% used')
-    if (Number.isSafeInteger(resetsAt)) add(row, 'span', 'Reset ' + countdown(resetsAt - now))
-  }
-  if (box.children.length && (stale || now - (usage.observedAt ?? refreshedAt) >= 65 || now - refreshedAt >= 65)) add(box, 'b', 'Stale usage')
-}
 function render(data) {
   if (!data || !data.repo) return failed()
   if (current && (current.repo !== data.repo || current.sample !== data.sample)) {
-    current.usage = undefined
     return failed()
   }
   if (!current || current.branch !== data.branch) el('target').checked = false
-  current = { ...data }
-  stale = false
-  refreshedAt = Math.floor(Date.now() / 1000)
-  drawUsage()
+  current = data
   el('repo').textContent = (data.sample ? 'Sample · ' : '') + data.repo
   el('branch').textContent = data.branch + ' ↑' + data.ahead + ' ↓' + data.behind + ' · ' + (data.dirty === 0 ? 'Clean' : data.dirty + ' changed')
   el('stamp').textContent = 'Updated ' + new Date().toLocaleTimeString() + ' · every 30s'
@@ -166,8 +118,6 @@ function render(data) {
   })
 }
 function failed() {
-  stale = true
-  drawUsage()
   el('target').checked = false
   el('warning').textContent = (current ? 'Stale data. ' : 'No data. ') + 'Check project and gh auth status, then refresh.'
 }
@@ -187,7 +137,6 @@ window.addEventListener('message', ({ source, data }) => {
   if (data.method === 'ui/notifications/tool-result') render(data.params?.structuredContent)
   if (data.method === 'ui/resource-teardown') {
     clearInterval(timer)
-    clearInterval(usageTimer)
     parent.postMessage({ jsonrpc:'2.0', id:data.id, result:{} }, '*')
   }
 })
@@ -196,7 +145,6 @@ rpc('ui/initialize', { appInfo:{ name:'gh-status', version:'0.15.0' }, appCapabi
     el('confirm').hidden = !host.hostCapabilities?.message?.text
     el('refresh').disabled = false
     parent.postMessage({ jsonrpc:'2.0', method:'ui/notifications/initialized' }, '*')
-    usageTimer = setInterval(() => { if (current?.usage) drawUsage() }, 1000)
     timer = setInterval(refresh, 30000)
   }).catch(() => { el('stamp').textContent = 'Could not connect. Reopen GitHub in the thread.' })
 </script>

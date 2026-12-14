@@ -189,11 +189,11 @@ test('shared defaults match every Claude option', () => {
 test('exercise sample actions without a Claude installation or clipboard writes', t => {
   const dir = mkdtempSync(join(tmpdir(), 'gh-status-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  for (const path of ['terminal', 'hooks/gh.ts', 'codex/usage.mjs']) {
+  for (const path of ['terminal', 'hooks/gh.ts']) {
     cpSync(new URL('../' + path, import.meta.url), join(dir, path), { recursive: true })
   }
   const script = join(dir, 'terminal', 'status.mjs')
   assert.match(execFileSync(process.execPath, [script, '--sample', '--test'], {
-    encoding: 'utf8'
+    encoding: 'utf8', env: { ...process.env, CODEX_HOME: join(dir, 'empty') }
   }), /Mouse action tests passed/)
 })

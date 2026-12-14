@@ -16,7 +16,7 @@ Update snapshot types in `types/index.d.ts` and cover shared behavior in `hooks/
 - `hooks/register.tsx` connects the Claude Code pane and actions to the shared logic.
   Read [CLAUDE.md](CLAUDE.md) for lifecycle, settings and test details.
 - `codex/server.mjs` serves the [Codex integration](codex/README.md) over stdio.
-  `codex/panel.html` renders the panel and `codex/usage.mjs` reads usage data.
+  `codex/panel.html` renders the panel.
 - `terminal/start.mjs` launches the terminal integration. `terminal/pane.mjs` displays status from
   `terminal/status.mjs` and `terminal/send.mjs` routes input.
 

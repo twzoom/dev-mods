@@ -38,10 +38,9 @@ Run the offline fixtures with `node --test plugins/gh-status/status.test.mjs`.
 
 ## Codex usage
 
-The [desktop GitHub tab and bound Windows Terminal pane](codex/README.md#live-usage)
-show model, estimated context used, limit bars and reset countdowns from the current chat.
-Keep the `codex/usage.mjs` file alongside the terminal installation. Restart existing panes after updating.
-The [native CLI status line](codex/README.md#native-codex-cli-status-line) is configured separately.
+Run `/statusline` in Codex CLI to choose [native usage indicators](codex/README.md#native-codex-cli-status-line).
+The desktop GitHub tab and Windows Terminal pane work without local Codex session files.
+
 
 ## Codex in Windows Terminal
 

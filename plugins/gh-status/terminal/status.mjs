@@ -1,4 +1,3 @@
-import { usageReader, usageLines } from '../codex/usage.mjs'
 import { executable } from './executable.mjs'
 import { bindPane } from './pane.mjs'
 import {
@@ -138,22 +137,8 @@ let direct = Boolean(target && watch && !sample && !test)
 let copied, clearFeedback, fallback, pendingSend
 let lastSend = 0
 
-const readUsage = usageReader(root)
-let usage
-async function refreshUsage() {
-  const id = target
-  if (!id || sample || test) return
-  const next = await readUsage(id)
-  if (id === target) {
-    usage = next
-    draw()
-  }
-}
-
 function switchChat(id) {
-  usage = undefined
   target = id
-  void refreshUsage()
   direct = Boolean(id && watch && !sample && !test)
   pendingSend = undefined
   lastSend = 0
@@ -393,13 +378,11 @@ let paneRows = out.rows || 40
 function draw() {
   if (!ready) return
   const rows = build()
-  const header = usageLines(usage).slice(0, Math.max(0, paneRows - 4))
-    .map(text => ({ text: esc + '96m' + clean(text) + reset, hits: [] }))
-  const height = Math.max(1, paneRows - 2 - header.length)
+  const height = Math.max(1, paneRows - 2)
   scroll = Math.min(Math.max(0, scroll), Math.max(0, rows.length - height))
-  visible = header.concat(rows.slice(scroll, scroll + height))
+  visible = rows.slice(scroll, scroll + height)
   const lines = Array.from({
-    length: height + header.length
+    length: height
   }, (_, i) => visible[i]?.text || '')
   lines.push(esc + '96m' + (entry && !search ? '> ' + clean(entry) : note) + reset, esc + dim + 'm' + (rows.length > height ? '↕ ' + (scroll + 1) + '/' + rows.length + '  ' : '') + (direct ? 'Click to send' : 'Click to copy') + ' · / search · Enter refresh · q quit' + reset)
   let patch = ''
@@ -467,8 +450,6 @@ if (watch) {
   if (direct || (session && !sample && !test)) {
     await bindPane(session, root, target, switchChat)
   }
-  void refreshUsage()
-  setInterval(refreshUsage, 15000)
   const child = spawn(executable('uv'), ['run', '--no-project', '--python', '>=3.14', 'python', '-u', fileURLToPath(new URL('./input.py', import.meta.url)), String(process.pid)], {
     stdio: ['inherit', 'pipe', 'inherit'],
     windowsHide: false

@@ -264,6 +264,68 @@ class Snapshot:
 
     session: str
     tokens: tuple[int, int | None, int] | None = None
+    parent: str = ""
+    agent: str = "main"
+    mentions: Mentions = field(default_factory=Mentions)
+
+    def prompt(self, text: object) -> None:
+        """Prefer the first user issue over tool references."""
+        if not isinstance(text, str) or text.startswith(
+            ("# AGENTS.md", "<environment_context>")
+        ):
+            return
+        match = re.search(
+            r"(?:/issues/|\bissue(?:-work|-plan)?\s*#?\s*|(?<!\w)#)([1-9]\d*)\b",
+            text,
+            re.IGNORECASE,
+        )
+        if match and not self.mentions.number:
+            self.mentions.number = match[1]
+
+    def read_issue(self, kind: object, payload: dict) -> None:
+        """Collect issue hints from user messages and command calls."""
+        item = payload.get("type")
+        if kind == "event_msg" and item == "user_message":
+            self.prompt(payload.get("message"))
+        elif kind == "response_item":
+            content = payload.get("content")
+            if (
+                item == "message"
+                and payload.get("role") == "user"
+                and isinstance(content, list)
+            ):
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") == "input_text":
+                        self.prompt(part.get("text"))
+            elif item in ("function_call", "custom_tool_call"):
+                command = payload.get("arguments") or payload.get("input")
+                if isinstance(command, str):
+                    self.mentions.named.update(PR_FLOW.findall(command))
+
+    def identify(self, source: object) -> None:
+        """Read Codex thread ancestry and role from session metadata."""
+        if not isinstance(source, dict) or "subagent" not in source:
+            return
+        self.agent = "subagent"
+        sub = source["subagent"]
+        if not isinstance(sub, dict):
+            return
+        if sub.get("other") == "guardian":
+            self.agent = "guardian"
+        spawn = sub.get("thread_spawn")
+        if isinstance(spawn, dict):
+            parent = spawn.get("parent_thread_id")
+            self.parent = parent if isinstance(parent, str) else ""
+            path = spawn.get("agent_path")
+            role = spawn.get("agent_role") or (
+                path.split("/")[-1] if isinstance(path, str) else None
+            )
+            if (
+                isinstance(role, str)
+                and role != "main"
+                and re.fullmatch(r"[\w:-]{1,64}", role)
+            ):
+                self.agent = role
 
 
 def codex_counts(payload: dict) -> tuple[int, int | None, int] | None:
@@ -304,6 +366,7 @@ def read_rollout(path: Path, root: Path, since: str) -> Snapshot | None:
     ):
         return None
     snapshot = Snapshot(session)
+    snapshot.identify(meta.get("source"))
     for entry in entries:
         kind, payload = entry.get("type"), entry.get("payload")
         if kind == "session_meta":
@@ -324,6 +387,8 @@ def read_rollout(path: Path, root: Path, since: str) -> Snapshot | None:
             and payload.get("type") == "token_count"
         ):
             snapshot.tokens = codex_counts(payload) or snapshot.tokens
+        elif isinstance(payload, dict):
+            snapshot.read_issue(kind, payload)
     return snapshot
 
 
@@ -353,6 +418,40 @@ def codex_report(sessions: dict[str, Snapshot]) -> list[str]:
                 f"{name}  {incoming}  {cached if cached is not None else 'unavailable'}  {output}"
             )
     return lines if sessions else ["Codex usage unavailable"]
+
+
+def codex_issues(sessions: dict[str, Snapshot]) -> list[str]:
+    """Count latest snapshots once, following parents within this checkout."""
+    groups: dict[str, dict[str, Usage]] = defaultdict(lambda: defaultdict(Usage))
+    for run in sessions.values():
+        if run.tokens is None:
+            continue
+        owner = run
+        seen = {run.session}
+        while owner.parent in sessions and owner.parent not in seen:
+            seen.add(owner.parent)
+            owner = sessions[owner.parent]
+        issue = owner.mentions.issue if owner.agent == "main" else "?"
+        totals = groups[issue][run.agent]
+        totals.runs += 1
+        incoming, cached, output = run.tokens
+        totals.cache_read += cached or 0
+        totals.uncached += incoming - (cached or 0)
+        totals.output += output
+    lines = []
+    for issue, agents in sorted(
+        groups.items(), key=lambda pair: (len(pair[0]), pair[0])
+    ):
+        incoming = sum(u.input for u in agents.values())
+        output = sum(u.output for u in agents.values())
+        parts = "  ".join(
+            f"{name} {u.runs}x {u.input}"
+            for name, u in sorted(
+                agents.items(), key=lambda pair: (pair[0] != "main", pair[0])
+            )
+        )
+        lines.append(f"#{issue}  {incoming} in  {output} out  {parts}")
+    return lines
 
 
 def repo_root() -> Path:
@@ -435,12 +534,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = repo_root()
     if args.host == "codex":
-        if args.issues:
-            parser.error("--issues is only available for Claude")
         home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-        lines = codex_report(
-            codex_sessions(args.project or home / "sessions", root, args.since)
-        )
+        sessions = codex_sessions(args.project or home / "sessions", root, args.since)
+        lines = codex_report(sessions)
+        if args.issues and (grouped := codex_issues(sessions)):
+            lines.extend(["", *grouped])
     else:
         agents, issues = collect(args.project or transcript_folder(root), args.since)
         lines = report(agents, issues, by_issue=args.issues)

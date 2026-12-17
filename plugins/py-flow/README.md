@@ -252,7 +252,10 @@ subagents, with input and output tokens. A main session counts under one issue, 
 Use `py-usage --host codex` for separate session totals from `$CODEX_HOME/sessions` (default `~/.codex/sessions`).
 Only rollouts matching the checkout and session filename qualify. Duplicate sessions and checkout changes
 are excluded. Each row uses the latest valid cumulative counts. Input includes cached tokens.
-Missing counts show as unavailable. Codex does not provide the Claude issue breakdown.
+Missing counts show as unavailable. Use `py-usage --host codex --issues` to append exact input and output
+totals per issue and input per role. The first user issue reference wins, followed by the most frequent
+`pr-flow` issue number. Spawned threads follow their main session. Unlinked agents and unidentified
+sessions appear under `?`. Sessions without valid counts are omitted from the sums.
 Both hosts accept `--since YYYY-MM-DD` and `--project DIR` to override the transcript directory.
 
 ## Windows and macOS

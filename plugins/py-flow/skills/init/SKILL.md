@@ -4,8 +4,9 @@ description: Set up py-flow in a project or guide an existing project through an
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
-Read `../../PORTABILITY.md` relative to this file first for host equivalents.
-Read `AGENTS.md` if present and run `pr-flow paths` as described there before using any project paths.
+Read `../../PORTABILITY.md` relative to this file only when the host isn't Claude Code or a command is missing.
+Read `AGENTS.md` if present, then run `pr-flow paths`: angle-bracket paths are the values it prints. Stop on a
+conflict it reports.
 
 For an upgrade, run only `pr-flow upgrade` from the main checkout. Add `--skip-ci` when
 the CI option below is off unless the owner explicitly requests CI. Show the proposed diff and explain
@@ -16,7 +17,7 @@ preview again. Never migrate state as part of an upgrade. Report the version, ve
 recovery steps. Repeat the preview with the same options to confirm no changes remain.
 
 Prepare the repository of the current folder. Add only what is missing; never overwrite or rewrite an existing file
-without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`. `pr-flow` is this plugin's command, available via PATH or the bundled wrappers.
+without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`.
 
 **CI** is skipped when the plugin option `ci`, here `${user_config.ci}`, is `false` and the owner's request does not
 ask for CI. Skipping covers any CI system: don't add `.github/workflows/ci.yml` or `merge.yml`, don't propose or ask about changes to
@@ -29,7 +30,7 @@ handle CI as the steps say.
    is a symbolic link, hard link or non-regular file. Report the path and leave the target intact.
 2. **Own tooling?** A repository that already has its own linter, type checker, test runner, hooks or CI that differ
    from the templates (another build tool, black, mypy, pre-commit, another CI system): don't add the competing files.
-   List the differences with what you propose for each, and ask the owner (AskUserQuestion, "keep theirs" first). When
+   List the differences with what you propose for each, and ask the owner ("keep theirs" first). When
    CI is skipped, leave it out of that list. The workflow needs a uv project with ruff, pyrefly, unref, typos, pytest
    and pytest-xdist; say plainly what would not work without them.
 3. **Copy what is missing** (`cp -n <source> <target>` in Bash, without reading the source; not the two CI rows when CI

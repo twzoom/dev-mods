@@ -10,13 +10,14 @@ rules, or delete a section to keep the default behavior.
 
 ## Plan review
 
-Needed when the issue changes public APIs or stored data, or needs more than one commit.
+Only for a migration or anything that deletes data. Plans themselves come from the planner subagent when an issue
+needs more than one commit or changes stored data or a public API; one-commit issues are planned by the session.
 
 ## Code review
 
-Needed, except for a change that meets all of these: at most 30 changed lines outside tests and prose docs; a behavior
-change has a test; no change to public APIs, stored data, security or privacy, dependencies, CI, or the instructions
-agents follow; and `py-check` passes.
+Needed, except for a change that meets all of these: at most 100 changed lines outside tests and prose docs; a
+behavior change has a test; no change to public APIs, stored data, security or privacy, dependencies, CI, or the
+instructions agents follow; and `py-check` passes. One pass, with no verify pass.
 
 ## Privacy
 
@@ -41,7 +42,8 @@ No steps beyond the ones in the skill.
 
 ## Reviewer
 
-Use the host's reviewer defaults. Keep host-specific overrides in the host's own instructions.
+The reviewer runs on the model of its tier (`[models]` in `workflow.toml`). Only a model named here or in the
+host's own instructions overrides it.
 
 ## Review checks
 

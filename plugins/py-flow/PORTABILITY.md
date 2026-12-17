@@ -14,7 +14,8 @@ Read root and applicable subsystem `AGENTS.md` files on every host. Claude also 
 `CLAUDE.md` at each level. If shared rules still live only in a legacy `CLAUDE.md`, follow
 those rules on every host. Keep Claude-only settings local to Claude.
 
-From the main checkout run `pr-flow paths` (or `pr-flow paths <n>` for an issue).
+`pr-flow` and `py-check` are the plugin's commands. From the main checkout run `pr-flow paths` (or
+`pr-flow paths <n>` for an issue).
 Use its JSON values for angle-bracket paths in the skills, including `<config>`, `<rules>`,
 `<worktree>`, `<plan>`, `<plan_review>`, `<review>` and `<mockup>`. Each is relative to
 the checkout. Create missing parent folders when writing. Recheck after a sweep or migration.
@@ -24,10 +25,10 @@ the settings directory, then the rules directory, then `.agents`.
 
 ## Model selection
 
-Both roles inherit host defaults for model and effort. Honor explicit project overrides
-supported by the host. Claude uses overrides in `CLAUDE.md` first, then any legacy reviewer model
-in workflow.md. Other hosts use their own model settings. Ignore Claude-specific model names on other hosts. Report unavailable
-required settings before delegating.
+Start each subagent with the model and effort `pr-flow model <role>` prints (`plan`, `review`, `research`; `code`
+names the coding session's). On Codex add `--host codex`; on other hosts use the host's default. Only explicit project
+overrides win: a model named for the role in `CLAUDE.md` (Claude Code), else in workflow.md "Reviewer". Ignore
+Claude-specific model names on other hosts. Report unavailable required settings before delegating.
 
 ## Host tools
 
@@ -36,12 +37,12 @@ required settings before delegating.
 - Use native shell, file and search tools with the host's permissions. For exclusive copies use
   `[IO.File]::Copy($source, $target, $false)` with absolute paths in PowerShell.
   Use a temporary directory for scratch files and wait for long commands if background jobs are unavailable.
-- For AskUserQuestion, ask directly and wait for the answer. For /clear, start a new conversation.
+- To ask the owner, ask directly and wait for the answer.
   For /py-flow:<name>, invoke the named skill or read and follow skills/<name>/SKILL.md.
   Use the actual agent for attribution.
 - For py-flow:planner or py-flow:reviewer, give a fresh independent agent agents/planner.md or
   agents/reviewer.md and the requested paths.
-  Apply Model selection above. SendMessage means follow up with the same reviewer.
+  Apply Model selection above. A follow-up goes to the same agent.
   If required delegation or model selection is unavailable, pause for the owner's review arrangement.
   Never count a self-review as independent review.
 

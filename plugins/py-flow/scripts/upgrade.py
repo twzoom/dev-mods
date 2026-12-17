@@ -24,6 +24,7 @@ OLD = {
         "c0f02393ac02147ea7da4a7a5138946c28281d1f165c8262b34d2647cdeeccca",
     },
     "workflow.md": {
+        "584a60816a5f1323f75ce6c23275218e722adbfc9123c9e9a3943bab553c02d9",
         "c7c090cd47bd582c3cefb941fe5d630d3bc083e2719c59511fcaf77ec151be2e",
         "a0ded4ca2b3186bdc26548d9cc7f925206d1cc212ac052f1eb8c3e593e97ffa0",
         "31a58aa9ccb5ef6dbee279a9eb3ea45ea765fd98713b1a2e3f3b2353895aadc3",

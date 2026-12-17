@@ -24,7 +24,7 @@ without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`.
    the templates, don't add competing files: list each difference with your proposal and ask the owner ("keep theirs"
    first). The workflow needs a uv project with ruff, pyrefly, unref, typos, pytest and pytest-xdist; say what would
    not work without them.
-3. **Copy what is missing** (`cp -n <source> <target>`, without reading the source):
+3. **Copy what is missing** (`cp -n <source> <target>` in Bash, without reading the source):
 
    | Target | Source |
    | --- | --- |

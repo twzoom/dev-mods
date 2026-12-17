@@ -36,7 +36,7 @@ Read only when it applies:
    - `open, not merged: <why>`: GitHub's rules refused the merge. Don't retry; report it.
 
    **Resuming** an open PR: for a red run read its logs (`gh run view <run-id> --log-failed`), fix, run `py-check`,
-   commit, `ship`. Green and unchanged: `pr-flow merge <n>`. Never call a PR with unverified CI ready.
+   commit, `ship`. Behind `main`: merge it as above and `ship`. Green and unchanged: `pr-flow merge <n>`. Never call a PR with unverified CI ready.
 3. Report the PR link, whether it merged or waits for CI, any review link and any agent check.
 
 Never push to `main`, never force-push, never merge except through `pr-flow ship` or `merge`. PRs follow `workflow.md`

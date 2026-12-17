@@ -256,6 +256,14 @@ def test_approved_plan_skips_planning() -> None:
     assert "`<plan>`" in resume
 
 
+def test_resuming_keeps_the_worktree_and_scope() -> None:
+    text = _flat(_read(ISSUE_WORK))
+    assert "A worktree that exists: continue from its commits." in text
+    assert "narrows the scope" in text
+    assert "read the issue and go to step 3" in text
+    assert "Behind `main`: merge it" in _flat(_read(PR_CREATION))
+
+
 def test_stale_plan_goes_to_the_owner() -> None:
     text = _flat(_read(ISSUE_WORK))
 

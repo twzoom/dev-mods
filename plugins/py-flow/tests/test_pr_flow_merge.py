@@ -398,19 +398,37 @@ def test_cleanup_closes_an_issue_left_open(
     code, message = run_cmd(*command)
     assert code == 0
     assert fake.ran(CLOSE) is (state == "OPEN")
-    said = f"#7: closed {ISSUE_URL}, still open after PR #12 merged"
-    assert (said in message) is (state == "OPEN")
+    said = f"; closed {ISSUE_URL}, still open after PR #12 merged"
+    done = "#7: cleaned up, main updated" + (said if state == "OPEN" else "")
+    assert message.splitlines()[0] == done
 
 
-def test_cleanup_goes_on_when_the_issue_cannot_be_closed(
-    fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+def test_cleanup_says_it_closed_the_issue_when_removal_fails(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
 ) -> None:
     fake.on("gh pr list", out=pr_json("MERGED"))
     fake.on("closingIssuesReferences", out=REFS)
     fake.on("gh issue view", out=json.dumps({"state": "OPEN"}))
-    fake.on("gh issue close", rc=1, err="HTTP 502")
+    fake.on(f"-C {root / '.claude' / 'worktrees' / '7'} status", out=" M file.py\n")
     code, message = run_cmd("cleanup", "7")
-    assert (code, message) == (0, "#7: cleaned up, main updated")
+    assert code == 1
+    assert "dirty" in message
+    assert f"; closed {ISSUE_URL}" in message
+
+
+@pytest.mark.parametrize("failing", ["closingIssuesReferences", "gh issue close"])
+def test_cleanup_goes_on_when_the_issue_cannot_be_closed(
+    fake: Fake, capsys: pytest.CaptureFixture[str], failing: str
+) -> None:
+    fake.on("gh pr list", out=pr_json("MERGED"))
+    fake.on("closingIssuesReferences", out=REFS)
+    fake.on("gh issue view", out=json.dumps({"state": "OPEN"}))
+    fake.on(failing, rc=1, err="HTTP 502")
+    assert pr_flow.main(["cleanup", "7"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.strip() == "#7: cleaned up, main updated"
+    assert "#7: warning: " in captured.err
+    assert "HTTP 502" in captured.err
     assert fake.ran("branch -D " + BRANCH)
 
 

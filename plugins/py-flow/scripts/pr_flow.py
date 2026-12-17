@@ -1241,8 +1241,15 @@ def pane_reason(error: Exception) -> str:
 
 def cmd_cleanup(root: Path, number: int, merged: list[str] | None = None) -> str:
     """Claim a pane's merged PR once across hosts. Manual retries remain possible."""
+    closed: list[str] = []  # reported whether or not the cleanup then succeeds
     if merged is None:
-        return clean_branch(root, number)
+        try:
+            return clean_branch(root, number, closed=closed) + "".join(closed)
+        except FlowError as error:
+            if not closed:
+                raise
+            message = f"{error}{''.join(closed)}"
+            raise FlowError(message) from error
     url, sha = merged
     try:
         remote = github_repo.origin(root)
@@ -1267,9 +1274,10 @@ def cmd_cleanup(root: Path, number: int, merged: list[str] | None = None) -> str
         return f"#{number}: cleanup pending or interrupted. Check before running pr-flow cleanup {number}"
     with stream:
         try:
-            result = clean_branch(root, number, merged)
+            result = clean_branch(root, number, merged, closed=closed)
         except (FlowError, OSError, workflow_paths.ConflictError) as error:
             result = f"#{number}: skipped, {pane_reason(error)}. Retry with pr-flow cleanup {number}"
+        result += "".join(closed)
         stream.write(result)
     return result
 
@@ -1287,13 +1295,14 @@ def verify_pane_head(wt: Path, branch: str, local: str) -> None:
         fail("cleanup", "local head changed or detached")
 
 
-def close_issues(root: Path, number: int, pr: dict[str, Any]) -> None:
-    """Close the still open issues that a PR merged into main names, and say so.
+def close_issues(root: Path, number: int, pr: dict[str, Any]) -> list[str]:
+    """Close the still open issues that a PR merged into main names; return what to say.
 
     GitHub leaves them open after the merge workflow's merge. A failure only warns.
     """
+    closed: list[str] = []
     if pr["baseRefName"] != "main":
-        return
+        return closed
 
     def warn(what: str, error: Exception) -> None:
         emit(sys.stderr, f"#{number}: warning: {what} not closed: {error}")
@@ -1305,7 +1314,7 @@ def close_issues(root: Path, number: int, pr: dict[str, Any]) -> None:
         urls = [x["url"] for x in json.loads(out)["closingIssuesReferences"]]
     except (FlowError, ValueError, KeyError, TypeError) as error:
         warn(f"issues of {merged}", error)
-        return
+        return closed
     for url in urls:
         try:
             view = ["gh", "issue", "view", url, "--json", "state"]
@@ -1316,7 +1325,8 @@ def close_issues(root: Path, number: int, pr: dict[str, Any]) -> None:
         except (FlowError, ValueError, KeyError, TypeError) as error:
             warn(url, error)
             continue
-        emit(sys.stdout, f"#{number}: closed {url}, still open after {merged} merged")
+        closed.append(f"; closed {url}, still open after {merged} merged")
+    return closed
 
 
 def merged_head(root: Path, branch: str, merged: list[str] | None) -> dict[str, Any]:
@@ -1336,11 +1346,19 @@ def merged_head(root: Path, branch: str, merged: list[str] | None) -> dict[str, 
     return pr
 
 
-def clean_branch(root: Path, number: int, merged: list[str] | None = None) -> str:
-    """Remove a merged issue's worktree, branches and plans."""
+def clean_branch(
+    root: Path,
+    number: int,
+    merged: list[str] | None = None,
+    closed: list[str] | None = None,
+) -> str:
+    """Remove a merged issue's worktree, branches and plans; `closed` gets what to add to the result."""
     branch = find_branch(root, number)
     pr = merged_head(root, branch, merged)
-    close_issues(root, number, pr)
+    # The PR is merged, so its issues are closed even if the removal below fails.
+    notes = close_issues(root, number, pr)
+    if closed is not None:
+        closed += notes
     local = pr["headRefOid"]
     ref = f"refs/heads/{branch}"
     remote = run(

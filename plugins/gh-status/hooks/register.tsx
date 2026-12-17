@@ -201,14 +201,11 @@ export const register: Register = (on, options) => {
   })
 
   // /clear (and /resume, /branch) swap the conversation without a new session.start:
-  // bring the pane back and refill it. Not `session.load`: see CLAUDE.md.
-  on('classic.SessionStart', async ($, e, next) => {
+  // bring the pane back and refill it.
+  on('session.load', async ($, e, next) => {
     const result = await next(e)
-    // `startup` is session.start's job, and `compact` swaps no conversation.
-    if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
-      // Let the new conversation bind before redrawing.
-      void $.clock.after(500, () => revive($))
-    }
+    // Let the new conversation bind before redrawing.
+    void $.clock.after(500, () => revive($))
 
     return result
   })

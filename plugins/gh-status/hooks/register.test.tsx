@@ -1,16 +1,14 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
-// Each source with whether it swaps the conversation of a running session.
-const SOURCES = [
-  ['clear', true],
-  ['resume', true],
-  ['fork', true],
-  ['startup', false],
-  ['compact', false],
+// The conversation swaps that raise no session.start, by what `session.load` is handed.
+const SWAPS = [
+  ['clear', { messages: [] }],
+  ['resume', { id: 'saved' }],
+  ['rewind', { id: 'running', messages: [] }],
 ] as const
 
-for (const [source, isSwap] of SOURCES) {
-  test(`SessionStart ${source} ${isSwap ? 'revives' : 'leaves'} the pane`, async ($, on) => {
+for (const [swap, input] of SWAPS) {
+  test(`a ${swap} revives the pane`, async ($, on) => {
     const clock = mock.clock(on)
     mock.store(on)
     const opened: string[] = []
@@ -27,16 +25,16 @@ for (const [source, isSwap] of SOURCES) {
 
       return { value: { exitCode: 1, stdout: '', stderr: 'no gh', isStdoutTruncated: false, isStderrTruncated: false } }
     })
-    // Stands for the settings hooks beneath the plugin.
-    on('classic.SessionStart', () => ({ additionalContext: ['from settings'] }))
+    // Stands for the engine beneath. Only the engine itself may answer `{ id }`; the pane revives after either result.
+    on('session.load', () => ({ skip: 'no engine here' }))
 
-    const result = await $.classic.SessionStart({ source })
+    const result = await $.session.load(input)
 
-    expect(result.additionalContext).toEqual(['from settings'])
+    expect(result).toEqual({ skip: 'no engine here' })
     expect(opened).toEqual([])
     await clock.advance(500)
-    expect(opened).toEqual(isSwap ? ['gh-status'] : [])
-    expect(ran.some(command => command.startsWith('gh '))).toBe(isSwap)
+    expect(opened).toEqual(['gh-status'])
+    expect(ran.some(command => command.startsWith('gh '))).toBe(true)
   })
 }
 

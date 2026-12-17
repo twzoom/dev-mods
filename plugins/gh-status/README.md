@@ -98,6 +98,8 @@ The [GitHub conversation panel](codex/README.md) runs separately as a local MCP 
 
 ## Install
 
+Needs Claude Code 2.1.333 or later.
+
     /plugin marketplace add twzoom/dev-mods
     /plugin install gh-status@claude-mods
 

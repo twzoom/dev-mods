@@ -19,6 +19,7 @@ permissions:
   issues: write # so `Closes #n` can close the issue
   checks: read
   statuses: read
+  actions: read # the workflow names in the checks `gh pr list` reads
 
 # One merge at a time, so two pull requests never pass the `origin/main` check together.
 concurrency:

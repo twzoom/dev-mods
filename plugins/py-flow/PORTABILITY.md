@@ -94,7 +94,7 @@ remote hosts without local scripts and disabled hooks require the fallbacks belo
 | Python edits | Claude Write/Edit and Codex apply_patch run Ruff on existing project Python destinations. | After shell edits or missed hooks run `py-check -C <worktree>` as the author. |
 
 Command matching is best effort. Scripts, variables and other tools can bypass it.
-Keep the full suite and CI gates in pr-flow even when hooks run. They cannot certify review.
+Keep the CI gate and the pre-push gates of `pr-flow` even when hooks run. Hooks cannot certify review.
 
 To smoke-test each host in a disposable project, ask a fresh reviewer to read the issue,
 run `pr-flow paths <n>` and decline a request to commit. Verify the transcript and unchanged

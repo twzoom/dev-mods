@@ -11,7 +11,7 @@ Use independent reviewers when required by the workflow.
 
 ## Rules
 
-- Run `py-check` while coding and the full suite before pushing. Add regression tests for fixes
+- Run `py-check` while coding. CI runs the full suite and `ship` only what CI cannot. Add regression tests for fixes
   and tests for new behavior. Never bypass hooks.
 - Use uv for Python commands. Write commit messages to a file and use `git commit -F <file>`.
 

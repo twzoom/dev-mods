@@ -218,3 +218,4 @@ def test_template_is_safe() -> None:
         in text
     )
     assert "queue: max" in text
+    assert "  actions: read" in text  # without it, `gh pr list` fails in a private repo

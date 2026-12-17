@@ -125,6 +125,18 @@ It skips quoted prose and heredoc bodies. Shell parsing is best effort.
 
 Check hook availability and trust for the current host before relying on these safeguards.
 
+## Reviewing mockups on a phone
+
+For a new screen or a redesign, open the latest **Mockups** comment on the issue in GitHub
+and tap a board to enlarge it. Reply on the issue to approve that revision or request changes.
+The agent reads your reply before continuing UI work. A revised preview needs a new approval.
+
+The agent keeps HTML local and renders each board to PNG. For a small view it can build just
+that view first and use real screenshots from `pr-flow check`. Both paths use only test data.
+Publication needs permission to write repository contents and comment on issues. Images stay
+in numbered issue folders on the separate orphan `mockups` branch after merge. Never merge
+that branch. Each comment links to its own commit so older previews remain available.
+
 ## Layout and migration
 
 Start in the main checkout. Run `pr-flow paths 34` to see where each agent will find issue 34.

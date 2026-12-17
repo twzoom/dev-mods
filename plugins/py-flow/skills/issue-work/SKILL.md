@@ -35,11 +35,13 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    **Plan review** only when `workflow.md` "Plan review" calls for it (without it: a migration or anything that
    deletes data): a fresh `py-flow:reviewer` checks `<plan>` and writes `<plan_review>`. Fix BLOCKING and MINOR findings in the plan;
    a `needs-owner` finding goes to the owner.
-   **Mockups** only for a new screen or a redesign: get `<mockup>` approved before any UI or template code.
 3. **Worktree.** `pr-flow start <n> <slug>` (a few words of the title, joined by `-`) creates `<wt>` from
    `origin/main` and sets it up (`workflow.md` "Worktree"). Building on an unmerged PR: ask the owner first and read
    `../pr-creation/stacked.md`, relative to this file. A worktree that exists: continue from its commits.
-4. **Code.** Follow `AGENTS.md`'s mandatory steps, subsystem files included. Test with `py-check -C <wt>` (foreground,
+4. **Code.** Follow `AGENTS.md`'s mandatory steps, subsystem files included.
+   **Mockups** only for a new screen or a redesign. Even on resume, follow `mockups.md` beside this file
+   before any UI or template code. Only the small view preview described there may precede approval.
+   Test with `py-check -C <wt>` (foreground,
    `timeout` 600000). Commit in logical steps (`git -C <wt> commit -F <scratchpad file>`, with the attribution
    trailer); never `--no-verify`, never push by hand. A step of an approved plan that doesn't fit the code: ask the
    owner.

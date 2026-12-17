@@ -48,6 +48,7 @@ PROJECT_WORDS = (
 )
 # Which sections of `workflow.md` each file sends its reader to.
 REFERENCES = {
+    "skills/issue-work/mockups.md": {"Privacy"},
     ISSUE_WORK: {
         "Spec",
         "Plan review",
@@ -376,6 +377,37 @@ def test_host_neutral(name: str) -> None:
     for line in text.splitlines():
         if "PORTABILITY.md`" in line:
             assert "only when the host isn't Claude Code" in line
+
+
+def test_mockup_approval_on_issue() -> None:
+    work = _read(ISSUE_WORK)
+    assert (
+        work.index("**Worktree.**")
+        < work.index("mockups.md")
+        < work.index("**Code review**")
+    )
+    guide = _flat(_read("skills/issue-work/mockups.md"))
+    for term in (
+        "HTML local at `<mockup>`",
+        "each board",
+        "PNG",
+        "small view",
+        "pr-flow check <n>",
+        "only test data",
+        "orphan `mockups`",
+        "base_tree",
+        "empty array for the first commit",
+        "<n>/01-board.png",
+        "one issue comment headed **Mockups**",
+        "blob/SHA/N/01-board.png?raw=true",
+        "pr-flow issue <n>",
+        "owner's own comment after the latest Mockups post",
+        "before any further UI or template code",
+        "fresh approval",
+    ):
+        assert term in guide
+    assert "Hold shipping until approved" in _read(PR_CREATION)
+    assert "approved images" in _read(AGENT_CHECK)
 
 
 def test_rare_paths_are_linked() -> None:

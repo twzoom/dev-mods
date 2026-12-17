@@ -21,7 +21,7 @@ reports. Then read `<rules>`, the project's own rules (skip it, or a section it 
    small visible changes, which the session checks before merging (`/py-flow:pr-creation`). Use `merge:manual`
    only for larger UI additions (e.g. a new screen), art, live sites, real exported files, workflow changes, other
    things tests and an agent can't verify, or when the owner asks for it; say why in the issue. A new screen or a
-   redesign still needs mockups the owner approves before UI or template code.
+   redesign still needs owner approval on the issue. See `../issue-work/mockups.md` for the small view exception.
 4. Write the body to a scratchpad file and create the issue (keep the quotes: PowerShell needs them):
    ```
    gh issue create --title "<FEATURE|BUG>: <title>" --label <enhancement|bug> --label <merge:auto|merge:manual> --assignee "@me" --body-file <file>

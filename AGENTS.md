@@ -1,6 +1,6 @@
 # dev-mods
 
-A public Claude Code plugin marketplace (`.claude-plugin/marketplace.json`) with two separate plugins and the owner's
+A private Claude Code plugin marketplace (`.claude-plugin/marketplace.json`) with two separate plugins and the owner's
 machine setup. See README.md.
 
 ## Layout
@@ -23,7 +23,7 @@ Run the [gh-status checks](plugins/gh-status/AGENTS.md#checks) for changes to th
 
 ## Rules
 
-- **Nothing work-related** (host names, company, repository names) ever goes into this public repo.
+- **Nothing work-related** (host names, company, repository names) ever goes into this repo.
 - Skills, agents and templates are project-independent: new projects use `.agents/workflow.md`.
   Use `pr-flow paths <n>` to locate existing rules, including legacy `.claude/workflow.md`. A test
   holds a list of words they may not contain.

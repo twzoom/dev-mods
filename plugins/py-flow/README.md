@@ -1,7 +1,7 @@
 # py-flow
 
 An issue-to-PR workflow for Python projects built with uv: one GitHub issue, worktree, pull request and agent
-session at a time, with reviewer subagents for the plan and the code. The tools are uv, ruff, pyrefly, unref (dead
+session at a time, with a planner subagent for larger issues and a reviewer subagent for the code. The tools are uv, ruff, pyrefly, unref (dead
 code), prek, typos and pytest (with pytest-xdist).
 
 ## PR checks
@@ -49,10 +49,11 @@ Use the same marketplace as Claude Code. In a terminal run
     codex plugin add py-flow@claude-mods
 
 Restart the agent and look for `py-flow:issue-plan` in the skills list. Inspect and trust the
-plugin hooks in `/hooks`. Register the optional [researcher and reviewer profiles](PORTABILITY.md#agent-invocation)
+plugin hooks in `/hooks`. Register the optional [planner, researcher and reviewer profiles](PORTABILITY.md#agent-invocation)
 with `pr-flow profiles install --scope project` or `--scope user`. Run `pr-flow profiles check`
-after upgrades. Skill discovery alone activates neither protection. Standalone users can
-[delegate both roles directly](PORTABILITY.md#agent-invocation).
+after upgrades; after an upgrade to 0.18.0 it fails until you install again, which adds the planner.
+Skill discovery alone activates neither protection. Standalone users can
+[delegate the roles directly](PORTABILITY.md#agent-invocation).
 
 ### Standalone discovery
 
@@ -112,9 +113,9 @@ passed, failed or skipped with a reason.
 | Part | Names |
 | --- | --- |
 | Skills | `/py-flow:init`, `/py-flow:issue-creation`, `/py-flow:issue-plan`, `/py-flow:issue-work`, `/py-flow:pr-creation` |
-| Agents | `py-flow:reviewer`, `py-flow:researcher` |
+| Agents | `py-flow:planner`, `py-flow:reviewer`, `py-flow:researcher` |
 | Commands (on the Bash tool's `PATH`) | `pr-flow`, `py-check`, `py-usage` |
-| Hooks | block bare `pytest`, `python`, `pip`, `ruff` and the like; keep the main session's shell out of worktrees; keep the reviewer from committing, pushing or merging; ruff-fix each edited Python file of a project with a `pyproject.toml` |
+| Hooks | block bare `pytest`, `python`, `pip`, `ruff` and the like; keep the main session's shell out of worktrees; keep the planner and reviewer from committing, pushing or merging; ruff-fix each edited Python file of a project with a `pyproject.toml` |
 
 Check hook availability and trust for the current host before relying on these safeguards.
 
@@ -145,8 +146,32 @@ A project can keep the following in `CLAUDE.md`:
 Reviewer model: opus
 ```
 
-Claude uses this override before a legacy Reviewer model in workflow.md or the plugin default.
-Other hosts use their own model settings.
+Claude uses this override before a Reviewer model in workflow.md and before the model tiers below.
+
+## Models
+
+Each role runs on a tier: `plan` and `review` on `strongest`, `code` on `balanced`, `research` on `fast`. Change a
+role in the project's `workflow.toml`:
+
+```toml
+[models]
+review = { tier = "balanced", effort = "high" }
+```
+
+py-flow maps the tiers to models per host (Claude Code: `opus`, `sonnet`, `haiku`). To change that on your machine,
+for example on a small plan, write `~/.py-flow/models.toml`:
+
+```toml
+[claude]
+strongest = "sonnet"
+
+[codex]
+fast = { model = "gpt-6-luna", effort = "low" }
+```
+
+Claude values are the aliases its subagent tool takes, not full `claude-...` model IDs. `pr-flow model <role>` prints
+what a role gets; `--host codex` asks for Codex. The skills pass it when they start a subagent. `code` names the model
+to start the coding session with; no skill switches it.
 
 ## Set up a project
 
@@ -176,7 +201,7 @@ neither adds nor proposes changes to a CI workflow, leaves an existing one untou
 `/py-flow:init with CI` sets it up anyway.
 
 - `.agents/workflow.toml`: settings the scripts read; every key is explained in the file.
-- `.agents/workflow.md`: the project's own rules, which the skills and the reviewer read first.
+- `.agents/workflow.md`: the project's own rules, which the skills, planner and reviewer read first.
 
 `py-check` and the test selection expect `[project].name` in `pyproject.toml` and the package under `src/`. Test
 files are those under `tests/` and under pytest's `testpaths` of `pyproject.toml`. A change selects the test files
@@ -190,7 +215,7 @@ nothing in the project uses: list them in the module's `__all__` or in `[tool.un
 ## Permissions
 
 A plugin cannot ship allow rules. The skills allow `pr-flow` and `py-check` themselves; to allow them outside the
-skills too (such as for the reviewer agent), add to the project's `.claude/settings.json`:
+skills too (such as for the planner and reviewer agents), add to the project's `.claude/settings.json`:
 
 ```json
 {

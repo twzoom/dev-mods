@@ -202,7 +202,9 @@ skills too (such as for the reviewer agent), add to the project's `.claude/setti
 
 ## Token usage
 
-Run `py-usage` from the main checkout for Claude's agent totals. Add `--issues` for subagent usage by issue.
+Run `py-usage` from the main checkout for Claude's agent totals. Add `--issues` for whole issues: main sessions and their
+subagents, with input and output tokens. A main session counts under one issue, from its `issue-work` or
+`issue-plan` invocation or its `pr-flow` commands; those without a number go under `?`.
 Use `py-usage --host codex` for separate session totals from `$CODEX_HOME/sessions` (default `~/.codex/sessions`).
 Only rollouts matching the checkout and session filename qualify. Duplicate sessions and checkout changes
 are excluded. Each row uses the latest valid cumulative counts. Input includes cached tokens.

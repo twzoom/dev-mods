@@ -260,8 +260,7 @@ Both hosts accept `--since YYYY-MM-DD` and `--project DIR` to override the trans
 
 ## Windows and macOS
 
-Both are supported. Each command ships as an `sh` script (macOS, Git Bash) and a `.cmd` (PowerShell). On Windows,
-never `cd` the main session into an issue worktree: Windows cannot delete a folder a shell sits in.
+Both are supported. Each command ships as an `sh` script (macOS, Git Bash) and a `.cmd` (PowerShell).
 
 ## Updates
 

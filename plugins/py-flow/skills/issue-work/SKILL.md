@@ -8,8 +8,8 @@ Read `../../PORTABILITY.md` relative to this file only when the host isn't Claud
 Read `AGENTS.md`, then run `pr-flow paths <n>`: angle-bracket paths are the values it prints. Stop on a conflict;
 never create a second plan or worktree. Then read `<rules>`, the project's own rules (skip what is missing).
 
-One session per issue: start a new conversation once it is merged or open for review. Run every command from the main checkout and never `cd` into `<wt>` (`<worktree>`): use
-`git -C <wt>`, `uv --directory <wt>`, `py-check -C <wt>` and absolute paths. First run `pr-flow sweep` and report it.
+One session per issue: start a new conversation once it is merged or open for review. For `<wt>` (`<worktree>`),
+`git -C <wt>`, `uv --directory <wt>`, `py-check -C <wt>` and absolute paths work from anywhere. First run `pr-flow sweep` and report it.
 A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask the owner before deleting any file.
 
 ## Steps

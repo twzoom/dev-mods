@@ -1,0 +1,133 @@
+name: Merge
+
+# Squash-merges a `merge:auto` pull request once its CI run has passed, so no agent waits for CI.
+# GitHub runs this file as it is on the default branch, never as a pull request changed it, and no pull
+# request code runs here.
+# - Further pull request workflows belong in `workflows:` below: this job waits 10 minutes for their checks.
+# - A merge by `GITHUB_TOKEN` starts no `on: push` workflow. A project that deploys from `main` merges with
+#   `pr-flow merge <n>`, or gives this job its own token.
+# - A pull request that changes `.github/workflows/` may stay open: merge it with `pr-flow merge <n>`.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write # so `Closes #n` can close the issue
+  checks: read
+  statuses: read
+  actions: read # the workflow names in the checks `gh pr list` reads
+
+# One merge at a time, so two pull requests never pass the `origin/main` check together.
+concurrency:
+  group: merge
+  queue: max
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Merge the tested commit
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ENTERPRISE_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          import json
+          import os
+          import subprocess
+          import sys
+          import time
+
+          os.environ["GH_HOST"] = os.environ["GITHUB_SERVER_URL"].split("://")[-1]
+          REPO, BRANCH, SHA = (os.environ[x] for x in ("GH_REPO", "BRANCH", "SHA"))
+          FIELDS = "number,headRefOid,baseRefName,isCrossRepository,labels,statusCheckRollup"
+          PENDING = {"PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "EXPECTED"}
+          PASSED = {"SUCCESS", "SKIPPED", "NEUTRAL"}
+
+
+          def stop(level, why, code):
+              print(f"::{level}::not merged: {why}")
+              sys.exit(code)
+
+
+          def refuse(why):
+              stop("error", why, 1)
+
+
+          def skip(why):
+              stop("notice", why, 0)
+
+
+          def gh(*args):
+              result = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
+              if result.returncode != 0:
+                  lines = (result.stderr or result.stdout).strip().splitlines()
+                  refuse(f"gh {args[0]}: {lines[-1] if lines else result.returncode}")
+              return result.stdout
+
+
+          def tested_pr():
+              found = json.loads(gh("pr", "list", "--head", BRANCH, "--state", "open", "--json", FIELDS))
+              prs = [x for x in found if not x["isCrossRepository"]]
+              if not prs:
+                  skip(f"no open pull request for {BRANCH}")
+              if len(prs) > 1:
+                  refuse(f"{len(prs)} open pull requests for {BRANCH}")
+              pr = prs[0]
+              labels = {x["name"] for x in pr["labels"]}
+              if "merge:auto" not in labels or "merge:manual" in labels:
+                  skip(f"#{pr['number']} is not labeled merge:auto alone")
+              if pr["headRefOid"] != SHA:
+                  skip(f"#{pr['number']} has moved on from {SHA[:8]}")
+              if pr["baseRefName"] != "main":
+                  refuse(f"#{pr['number']} is based on {pr['baseRefName']}, not main")
+              return pr
+
+
+          def pending(checks):
+              if not isinstance(checks, list) or not checks or len(checks) >= 100:
+                  refuse("missing or potentially truncated checks")
+              waiting = False
+              for check in checks:
+                  if check.get("__typename") == "CheckRun":
+                      state = check.get("status")
+                      if state == "COMPLETED":
+                          state = check.get("conclusion")
+                  elif check.get("__typename") == "StatusContext":
+                      state = check.get("state")
+                  else:
+                      refuse("unknown check type")
+                  if state in PENDING:
+                      waiting = True
+                  elif state not in PASSED:
+                      refuse(f"a check is {state or 'unknown'}")
+              return waiting
+
+
+          try:
+              deadline = time.monotonic() + 600
+              pr = tested_pr()
+              while pending(pr["statusCheckRollup"]):
+                  if time.monotonic() >= deadline:
+                      refuse("checks still pending after 10 minutes")
+                  time.sleep(20)
+                  pr = tested_pr()
+              behind = json.loads(gh("api", f"repos/{REPO}/compare/main...{SHA}"))["behind_by"]
+              if behind != 0:
+                  refuse(f"#{pr['number']} does not contain main: merge main into the branch")
+              gh("pr", "merge", str(pr["number"]), "--squash", "--match-head-commit", SHA)
+              print(f"merged #{pr['number']} at {SHA[:8]}")
+          except (ValueError, KeyError, TypeError, AttributeError) as error:
+              refuse(f"unreadable answer from gh: {type(error).__name__}")

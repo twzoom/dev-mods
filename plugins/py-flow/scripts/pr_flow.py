@@ -10,18 +10,20 @@ The worktree is `resolved by pr-flow paths <n>`; the branch is the single local 
 Success prints one line (`sweep`: one per issue; `ship`: the full-suite line, then its result) and exits 0;
 failure prints one line naming the step and the tool's error, exit 1.
 
-`ship` runs the full suite (unless recorded for the head), pushes and opens the PR, then merges a `merge:auto` PR or
-starts the review app (if configured) for `merge:manual`. `ship` and `merge` merge a PR that needs the agent UI check
-only with a `checked` record for its head: it is needed for changes under the `[visible] paths`, and, once
-`--visible` was passed, for every later head. `ship` stopping for that check says so and exits 3. When GitHub refuses
+CI is the full-suite gate. `ship` runs only the `[test] local_only` selection (the full suite with `no_ci`), pushes,
+opens the PR and returns: the merge workflow (`templates/merge.yml`) merges a `merge:auto` PR once CI passes, and
+`ship` starts the review app (if configured) for `merge:manual`. With `no_ci`, `ship` merges itself. A pushed
+`merge:auto` PR can merge by itself, so `ship` and `open` check `origin/main`, the local tests and the UI check before
+the push; `merge` checks them too, and waits for CI. The agent UI check is needed for changes under the
+`[visible] paths`, and, once `--visible` was passed, for every later head; it takes a `checked` record for the head.
+`ship` stopping for that check says so and exits 3. When GitHub refuses
 the merge (required reviews, branch protection, a merge queue), the PR stays open, the issue is set to In review and
 the command fails with one line saying why; it is not retried. An issue without a merge label gets the configured
 `default_merge`.
 
-Open and ship wait for head checks before review. Merge independently verifies CI.
-Sweep reports open failures and recently merged runs.
+Sweep reports open failures, green `merge:auto` PRs that are still open and recently merged runs.
 
-`start` sets the issue's GitHub status to In progress and verifying a `merge:manual` PR sets In review; GitHub sets
+`start` sets the issue's GitHub status to In progress and opening a `merge:manual` PR sets In review; GitHub sets
 Done itself when the merged PR closes the issue. A status that can't be set is a warning, never a failed step. Where
 the repository's host has no issue statuses (`github_repo.py`), nothing is set and nothing warned: issues are only
 open or closed, and `status` says so.
@@ -62,6 +64,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 RECORD = "pr-flow-full-suite-ok"
+LOCAL_RECORD = "pr-flow-local-tests-ok"
+MERGE_WORKFLOW = ".github/workflows/merge.yml"
 SUITE_LOG = "pr-flow-failed-step.log"  # what the step that failed `test` printed
 UI_RECORD = "pr-flow-ui-check-ok"
 UI_VISIBLE = "pr-flow-ui-check-visible"  # marker: `--visible` was passed once
@@ -105,7 +109,7 @@ class NeedsUiCheckError(FlowError):
 
 
 class ShipStoppedError(Exception):
-    """`ship` stopped on purpose before merging; the message is its result line."""
+    """`ship` stopped on purpose before pushing or merging; the message is its result line."""
 
 
 def fail(step: str, detail: str) -> NoReturn:
@@ -423,6 +427,33 @@ def cmd_test(root: Path, number: int) -> str:
     return f"#{number}: {names} passed at {head[:8]}"
 
 
+def run_local_tests(root: Path, number: int) -> str:
+    """Run the `[test] local_only` selection and record the head; say so when there is none."""
+    wt = worktree(root, number)
+    config = load_config(root)
+    head = head_sha(wt)
+    if recorded(wt, head):
+        return f"#{number}: full suite already passed at {head[:8]}"
+    if not config.local_only:
+        return f"#{number}: no local tests configured, CI runs the suite"
+    if recorded(wt, head, LOCAL_RECORD):
+        return f"#{number}: local tests already passed at {head[:8]}"
+    record = record_path(wt, LOCAL_RECORD)
+    record.unlink(missing_ok=True)
+    run_suite_step(
+        "local tests",
+        (
+            *("uv", "run", "--directory", str(wt), "pytest"),
+            *("-m", "slow or not slow", "-n", "auto", "-q"),
+            *config.local_only,
+        ),
+        wt,
+        config.test_env,
+    )
+    record.write_text(head, encoding="utf-8")
+    return f"#{number}: local tests passed at {head[:8]}"
+
+
 def cmd_issue(root: Path, number: int) -> str:
     """Return the issue as JSON, with only the comments of the repository's own people."""
     out = run(
@@ -564,10 +595,13 @@ def wait_for_ci(root: Path, url: str, head: str) -> dict[str, Any]:
         time.sleep(CI_POLL)
 
 
-def cmd_open(root: Path, number: int, body: str, base: str = "main") -> str:
-    """Push the branch, create the PR against `base` and copy the merge label to it.
+def cmd_open(
+    root: Path, number: int, body: str, base: str = "main", *, visible: bool = False
+) -> str:
+    """Push the branch and open the PR against `base` with the merge label; don't wait for CI.
 
-    A stacked PR (a base other than main) is always `merge:manual`.
+    A stacked PR (a base other than main) is always `merge:manual`. A `merge:auto` PR can
+    merge by itself once pushed, so its gates come before the push.
     """
     wt = worktree(root, number)
     branch = find_branch(root, number)
@@ -575,48 +609,39 @@ def cmd_open(root: Path, number: int, body: str, base: str = "main") -> str:
     title, labels = issue_info(root, number)
     label = "merge:manual" if base != "main" else merge_label(root, number, labels)
     head = head_sha(wt)
-    if label == "merge:manual":
+    pr = lookup_pr(root, branch)
+    if pr is not None and pr["state"] != "OPEN":
+        pr = None
+    if label == "merge:auto":
+        if pr is not None and "merge:manual" in label_names(pr):
+            fail(
+                "merge label",
+                f"PR #{pr.get('number')} is labeled merge:manual: remove that label "
+                "for it to merge by itself",
+            )
+        require_main(root, head, head[:8])
+        require_local_tests(root, wt, head)
+        require_ui_check(root, wt, head, head[:8], visible=visible)
+    else:
         try_status(root, number, "in-progress")
+    # Label before the push: fast CI must not finish before the label is there.
+    url = "" if pr is None else str(pr["url"])
+    if url:
+        run("gh pr edit", ["gh", "pr", "edit", url, "--add-label", label], cwd=root)
     run("git push", ["git", "-C", str(root), "push", "-u", "origin", branch])
-    url = run(
-        "gh pr list",
-        [
-            "gh",
-            "pr",
-            "list",
-            "--head",
-            branch,
-            "--state",
-            "open",
-            "--json",
-            "url",
-            "--jq",
-            ".[0].url // empty",
-        ],
-        cwd=root,
-    ).strip()
     if not url:
         created = run(
             "gh pr create",
             [
-                "gh",
-                "pr",
-                "create",
-                "--base",
-                base,
-                "--head",
-                branch,
-                "--title",
-                f"#{number}: {title}",
-                "--body-file",
-                str(Path(body).resolve()),
+                *("gh", "pr", "create", "--base", base, "--head", branch),
+                *("--title", f"#{number}: {title}"),
+                *("--body-file", str(Path(body).resolve())),
+                *("--label", label),
             ],
             cwd=root,
         )
         url = created.strip().splitlines()[-1]
-    run("gh pr edit", ["gh", "pr", "edit", url, "--add-label", label], cwd=root)
     wait_for_pr_head(root, branch, head)
-    wait_for_ci(root, url, head)
     # A `merge:auto` PR waits for nobody: it stays in progress until it merges.
     try_status(root, number, "in-review" if label == "merge:manual" else "in-progress")
     return url
@@ -772,17 +797,70 @@ def squash_merge(root: Path, number: int, pr: dict[str, Any]) -> bool:
     raise FlowError(message)
 
 
+def label_names(pr: dict[str, Any]) -> list[str]:
+    """Return the names of the PR's labels."""
+    return [
+        str(label.get("name"))
+        for label in pr.get("labels") or []
+        if isinstance(label, dict)
+    ]
+
+
 def require_auto(pr: dict[str, Any]) -> None:
     """Check merge permission against the latest PR metadata."""
     num = pr.get("number")
-    labels = [
-        label.get("name") for label in pr.get("labels") or [] if isinstance(label, dict)
-    ]
+    labels = label_names(pr)
     if "merge:auto" not in labels or "merge:manual" in labels:
         fail("merge", f"PR #{num} is not labeled merge:auto")
     base = pr.get("baseRefName")
     if base != "main":
         fail("merge", f"PR #{num} is based on {base}, not main")
+
+
+def require_main(root: Path, head: str, what: str) -> None:
+    """Refuse a head without a freshly fetched `origin/main`."""
+    run("git fetch", ["git", "-C", str(root), "fetch", "origin"])
+    contains = run_raw(
+        ["git", "-C", str(root), "merge-base", "--is-ancestor", "origin/main", head]
+    )
+    if contains.returncode not in {0, 1}:
+        fail("git merge-base", (contains.stderr.strip().splitlines() or ["error"])[-1])
+    if contains.returncode == 1:
+        fail(
+            "merge",
+            f"{what} does not contain origin/main: merge origin/main into the "
+            "branch (no rebase, no force-push), then ship again",
+        )
+
+
+def recorded(wt: Path, head: str, name: str = RECORD) -> bool:
+    """Return whether the record `name` is for `head`."""
+    record = record_path(wt, name)
+    return record.is_file() and record.read_text(encoding="utf-8").strip() == head
+
+
+def require_local_tests(root: Path, wt: Path, head: str) -> None:
+    """Require the records that apply: the full suite with `no_ci`, else `local_only`."""
+    config = load_config(root)
+    if recorded(wt, head):
+        return
+    if config.no_ci:
+        fail("merge", f"no full-suite record for head {head[:8]}: run test first")
+    if config.local_only and not recorded(wt, head, LOCAL_RECORD):
+        fail("merge", f"no local-tests record for head {head[:8]}: run ship first")
+
+
+def require_ui_check(
+    root: Path, wt: Path, head: str, what: str, *, visible: bool
+) -> None:
+    """Refuse a head that needs the agent UI check and has no record of it."""
+    needed = ui_check_needed(root, wt, head, visible=visible)
+    if needed and ui_check_record(wt, head=head) is None:
+        message = (
+            f"merge failed: {what} needs the agent UI check at {head[:8]}: "
+            "run check/checked, then ship again"
+        )
+        raise NeedsUiCheckError(message)
 
 
 def cmd_merge(root: Path, number: int, *, visible: bool = False) -> str:
@@ -796,28 +874,9 @@ def cmd_merge(root: Path, number: int, *, visible: bool = False) -> str:
         fail("merge", f"PR #{num} is {pr['state']}, not OPEN")
     require_auto(pr)
     require_auto(wait_for_ci(root, pr["url"], head))
-    run("git fetch", ["git", "-C", str(root), "fetch", "origin"])
-    contains = run_raw(
-        ["git", "-C", str(root), "merge-base", "--is-ancestor", "origin/main", head]
-    )
-    if contains.returncode not in {0, 1}:
-        fail("git merge-base", (contains.stderr.strip().splitlines() or ["error"])[-1])
-    if contains.returncode == 1:
-        fail(
-            "merge",
-            f"PR #{num} does not contain origin/main: merge origin/main into the "
-            "branch (no rebase, no force-push), push, and re-run test",
-        )
-    record = record_path(wt)
-    if not record.is_file() or record.read_text(encoding="utf-8").strip() != head:
-        fail("merge", f"no full-suite record for head {head[:8]}: run test first")
-    needed = ui_check_needed(root, wt, head, visible=visible)
-    if needed and ui_check_record(wt, head=head) is None:
-        message = (
-            f"merge failed: PR #{num} needs the agent UI check at {head[:8]}: "
-            "run check/checked, then ship again"
-        )
-        raise NeedsUiCheckError(message)
+    require_main(root, head, f"PR #{num}")
+    require_local_tests(root, wt, head)
+    require_ui_check(root, wt, head, f"PR #{num}", visible=visible)
     return clean_up_merged(root, number, pr, confirmed=squash_merge(root, number, pr))
 
 
@@ -1042,34 +1101,59 @@ def wait_for_pr_head(root: Path, branch: str, head: str) -> None:
 
 
 def cmd_ship(root: Path, number: int, body: str, *, visible: bool = False) -> str:
-    """Test, push and open the PR, then merge it (auto) or start the review app (manual)."""
+    """Test what CI can't, push and open the PR; then leave the merge to CI or review it."""
     wt = worktree(root, number)
     if visible:
         mark_visible(root, wt)
     require_clean(wt)
     label = merge_label(root, number, issue_info(root, number)[1])
+    config = load_config(root)
     head = head_sha(wt)
-    record = record_path(wt)
-    if record.is_file() and record.read_text(encoding="utf-8").strip() == head:
-        suite = f"#{number}: full suite already passed at {head[:8]}"
+    if not config.no_ci:
+        emit(sys.stdout, run_local_tests(root, number))
+        if config.check_commands:
+            names = ", ".join(x.name for x in config.check_commands)
+            emit(sys.stdout, f"#{number}: not run here, CI must cover: {names}")
+    elif recorded(wt, head):
+        emit(sys.stdout, f"#{number}: full suite already passed at {head[:8]}")
     else:
-        suite = cmd_test(root, number)
-    emit(sys.stdout, suite)
-    url = cmd_open(root, number, body)
+        emit(sys.stdout, cmd_test(root, number))
+    pr = lookup_pr(root, find_branch(root, number))
+    pushed = pr is not None and pr["state"] == "OPEN" and pr["headRefOid"] == head
+    try:
+        url = cmd_open(root, number, body, visible=visible)
+    except NeedsUiCheckError as error:
+        message = (
+            f"#{number}: nothing pushed: needs the agent UI check at {head[:8]} "
+            "(pr-flow check/checked, then ship again)"
+        )
+        raise ShipStoppedError(message) from error
     if label == "merge:manual":
-        settings = load_config(root).visible
+        settings = config.visible
         if settings is None or not settings.review_command:
             return f"{url} #{number}: no review app configured"
         return f"{url} {cmd_review(root, number)}"
-    try:
-        merged = cmd_merge(root, number, visible=visible)
-    except NeedsUiCheckError as error:
-        message = (
-            f"#{number}: PR {url} open, not merged: needs the agent UI check at "
-            f"{head[:8]} (pr-flow check/checked, then ship again)"
+    if config.no_ci:
+        return f"{url} {cmd_merge(root, number, visible=visible)}"
+    return f"{url} #{number}: {merge_outlook(root, number, pushed=pushed)}"
+
+
+def merge_outlook(root: Path, number: int, *, pushed: bool) -> str:
+    """Say how a `merge:auto` PR just shipped gets merged."""
+    found = run_raw(
+        ["git", "-C", str(root), "cat-file", "-e", f"origin/main:{MERGE_WORKFLOW}"]
+    )
+    if found.returncode != 0:
+        return (
+            f"won't merge by itself, origin/main has no {MERGE_WORKFLOW}: run "
+            f"pr-flow upgrade, or pr-flow merge {number} once CI passes"
         )
-        raise ShipStoppedError(message) from error
-    return f"{url} {merged}"
+    if pushed:
+        # No new CI run starts, so nothing may trigger the merge workflow again.
+        return (
+            f"nothing new to push; if CI has already passed, run pr-flow merge {number}"
+        )
+    return "merges once CI passes"
 
 
 def app_words(root: Path) -> tuple[tuple[str, ...], ...]:
@@ -1272,6 +1356,25 @@ def _pr_ci_line(root: Path, pr: dict[str, Any]) -> str:
     return f"{label}: CI {latest.get('conclusion')} {latest.get('url')}"
 
 
+def green_auto(pr: dict[str, Any]) -> bool:
+    """Return whether an open `merge:auto` PR's checks all passed."""
+    labels = label_names(pr)
+    pending, failures = check_results(pr)
+    return (
+        "merge:auto" in labels
+        and "merge:manual" not in labels
+        and bool(pr.get("statusCheckRollup"))
+        and not pending
+        and not failures
+    )
+
+
+def issue_of(pr: dict[str, Any]) -> str:
+    """Return the issue number of the PR's branch, for `merge`; a placeholder otherwise."""
+    match = re.match(r"issue/(\d+)-", str(pr.get("headRefName", "")))
+    return match.group(1) if match else "<issue>"
+
+
 def open_ci_lines(root: Path) -> list[str]:
     """Include open PRs without a local worktree."""
     lines = []
@@ -1287,7 +1390,7 @@ def open_ci_lines(root: Path) -> list[str]:
                 "--limit",
                 "1000",
                 "--json",
-                f"url,{CI_FIELDS}",
+                f"url,headRefName,{CI_FIELDS}",
             ],
             cwd=root,
         )
@@ -1306,6 +1409,11 @@ def open_ci_lines(root: Path) -> list[str]:
             if failures:
                 lines.append(
                     f"PR #{pr.get('number')} {pr.get('url')} CI " + ", ".join(failures)
+                )
+            elif green_auto(pr):
+                lines.append(
+                    f"PR #{pr.get('number')} {pr.get('url')} CI passed, not merged: "
+                    f"run pr-flow merge {issue_of(pr)}"
                 )
     except (FlowError, ValueError, TypeError) as error:
         lines.append(f"CI of open PRs not checked: {error}")
@@ -1436,9 +1544,9 @@ def build_parser() -> argparse.ArgumentParser:
         "checked": "record that the agent UI check was done at the current head",
         "status": "set the issue's GitHub status",
         "relabel": "switch the issue and its open PR to merge:manual",
-        "open": "push the branch, open the PR and label it",
-        "ship": "test, open the PR, then merge it or start the review app, as labeled",
-        "merge": "squash-merge a merge:auto PR once the gates pass, then clean up",
+        "open": "push the branch and open the labeled PR",
+        "ship": "run the local tests and open the PR, for CI to merge or you to review",
+        "merge": "by hand: wait for CI, squash-merge a merge:auto PR and clean up",
         "cleanup": "stop the review app, remove a merged issue's worktree, branches and plans",
         "review": "start the configured review app and print its link",
         "stop": "stop the issue's review app",

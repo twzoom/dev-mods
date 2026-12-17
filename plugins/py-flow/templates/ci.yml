@@ -1,18 +1,52 @@
 name: CI
+# The merge workflow (merge.yml) merges a `merge:auto` pull request when this workflow succeeds: keep its name,
+# or list the new one there. CI is the only run of the full suite.
 
 on:
   # Once per PR. Not on `main`: a squash-merge adds no code the PR run did not test
-  # (`pr-flow merge` refuses a PR without `origin/main`), and `pr-flow sweep` reports a red PR run.
+  # (a PR without `origin/main` is not merged), and `pr-flow sweep` reports a red PR run.
+  # No `paths-ignore`: a docs-only run must still finish with success, or nothing merges.
   pull_request:
 
 permissions:
   contents: read
+
+# A new push cancels the PR's older run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # the PR's merge commit and its base, for the changed files
+
+      # Only prose and pictures changed: skip the type check, dead code and tests below.
+      - name: Docs only?
+        id: changes
+        shell: python
+        run: |
+          import os
+          import subprocess
+
+          IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp")
+
+
+          def is_docs(path):
+              name = path.rsplit("/", 1)[-1]
+              picture = path.startswith("docs/") and name.lower().endswith(IMAGES)
+              return name.endswith(".md") or name.startswith("LICENSE") or picture
+
+
+          command = ["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"]
+          result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+          files = [x for x in result.stdout.split("\0") if x]
+          docs_only = result.returncode == 0 and bool(files) and all(map(is_docs, files))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"docs_only={str(docs_only).lower()}\n")
 
       # setup-uv publishes no major tags: pin the full version.
       - uses: astral-sh/setup-uv@v10.3.3
@@ -22,8 +56,22 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-extras --locked
 
-      - name: Hooks (ruff, pyrefly, unref, typos)
+      - name: Hooks (ruff, typos)
         run: uv run prek run --all-files
 
+      - name: Type check
+        if: steps.changes.outputs.docs_only != 'true'
+        run: uv run pyrefly check
+
+      - name: Dead code
+        if: steps.changes.outputs.docs_only != 'true'
+        run: uv run unref
+
+      # `-m` here replaces one in pytest's `addopts`. Tests CI can't run (`[test] local_only` in
+      # workflow.toml) are deselected with `-m "not local_only"`. Set `[test] env` of workflow.toml as this
+      # step's `env`.
       - name: Full test suite
-        run: uv run pytest -n auto
+        if: steps.changes.outputs.docs_only != 'true'
+        run: uv run pytest -m "slow or not slow" -n auto
+
+      # `ship` leaves the `[[check.commands]]` of workflow.toml to CI: add them as steps or a job.

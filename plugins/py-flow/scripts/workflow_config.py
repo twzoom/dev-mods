@@ -77,6 +77,7 @@ class Config:
 
     worktree: Worktree = field(default_factory=Worktree)
     test_env: dict[str, str] = field(default_factory=dict)
+    local_only: tuple[str, ...] = ()
     check_tests: dict[str, tuple[str, ...]] = field(default_factory=dict)
     check_commands: tuple[CheckCommand, ...] = ()
     visible: Visible | None = None
@@ -87,7 +88,7 @@ class Config:
 MERGE_MODES = ("auto", "manual")
 SECTIONS = {
     "worktree": {"sync", "copy", "setup"},
-    "test": {"env"},
+    "test": {"env", "local_only"},
     "check": {"tests", "commands"},
     "visible": {"paths", "app", "review_app", "screenshots"},
 }
@@ -160,6 +161,14 @@ def _test_env(section: dict[str, Any] | None) -> dict[str, str]:
     if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
         _fail("test.env", "must be a table of strings")
     return dict(env)
+
+
+def _local_only(section: dict[str, Any] | None) -> tuple[str, ...]:
+    words = [] if section is None else section.get("local_only", [])
+    args = _strings(words, "test.local_only")
+    if not all(args):
+        _fail("test.local_only", "must not hold empty words")
+    return args
 
 
 def _check_tests(section: dict[str, Any] | None) -> dict[str, tuple[str, ...]]:
@@ -285,6 +294,7 @@ def parse(text: str) -> Config:
     return Config(
         worktree=_worktree(_section(data, "worktree")),
         test_env=_test_env(_section(data, "test")),
+        local_only=_local_only(_section(data, "test")),
         check_tests=_check_tests(check),
         check_commands=_check_commands(check),
         visible=_visible(_section(data, "visible")),

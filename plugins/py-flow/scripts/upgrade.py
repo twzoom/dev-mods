@@ -15,6 +15,7 @@ MARK = "# py-flow version: "
 # digest when changing a template. Never infer ownership from a filename.
 OLD = {
     "workflow.starter.toml": {
+        "4b39f32588a7682fc976e4e6b77bc2a1055107a18e16300c892c302072179fe3",
         "3c62091beca61f4b2e5166ecd978a324f591d57e07f78c350311c2a9f08e0c90",
         "88163276715ee2438c309cf953fe7181864ab4dd21ddd7c58404386f96c71a1b",
         "fc09e386149ba7919bd8f9bcc7e319b09c14faf092f117bf1ff5651e319117d7",
@@ -26,8 +27,14 @@ OLD = {
         "a0ded4ca2b3186bdc26548d9cc7f925206d1cc212ac052f1eb8c3e593e97ffa0",
         "31a58aa9ccb5ef6dbee279a9eb3ea45ea765fd98713b1a2e3f3b2353895aadc3",
     },
-    "ci.yml": {"e13c1b78dd8c3e78f44145d0eceb52a9f643b382ad317878edadb1be8962b94f"},
-    "prek.toml": {"81d3e37d26dbbdb368780339855adc231594ba652cbee97d564bb4b0ab57549c"},
+    "ci.yml": {
+        "dbec791cb4a2a44af2ae670848978bc7030f865adfa8f206daa730300b959f05",
+        "e13c1b78dd8c3e78f44145d0eceb52a9f643b382ad317878edadb1be8962b94f",
+    },
+    "prek.toml": {
+        "da1809c8dd62d15a37b1803a5e2b1a319a27f8713db5a8d83eef350ef4568d6a",
+        "81d3e37d26dbbdb368780339855adc231594ba652cbee97d564bb4b0ab57549c",
+    },
     "_typos.toml": {"28c190a5ea4819d962065f7480bc6841e9a174bc322de14dc1d5709adcea67d4"},
 }
 
@@ -63,6 +70,7 @@ def targets(root: Path) -> dict[Path, Path]:
         root / "AGENTS.md": templates / "AGENTS.template.md",
         root / "CLAUDE.md": templates / "CLAUDE.template.md",
         root / ".github/workflows/ci.yml": templates / "ci.yml",
+        root / ".github/workflows/merge.yml": templates / "merge.yml",
         root / "prek.toml": templates / "prek.toml",
         root / "_typos.toml": templates / "_typos.toml",
         paths["config"]: PLUGIN / "scripts/workflow.starter.toml",
@@ -118,6 +126,7 @@ def run(root: Path, apply: str | None = None, *, skip_ci: bool = False) -> str:
     files = targets(root)
     if skip_ci:
         del files[root / ".github/workflows/ci.yml"]
+        del files[root / ".github/workflows/merge.yml"]
     snapshot = {path: read(root, path) for path in files}
     config = workflow_paths.paths(root)["config"]
     if (
@@ -151,6 +160,45 @@ def project_version(config: Path, text: str, version: str) -> str:
     return previous
 
 
+def merges_after(ci: bytes | None, *, no_ci: bool) -> bool:
+    """Return whether the merge workflow would follow the project's CI: `CI`, on pull requests."""
+    if no_ci or ci is None:
+        return False
+    text = ci.decode("utf-8", errors="replace")
+    named = re.search(r"""(?m)^name:[ \t]*["']?CI["']?[ \t]*\r?$""", text)
+    triggered = re.search(r"(?m)^(on:.*|[ \t]+-?[ \t]*)\bpull_request\b", text)
+    return bool(named and triggered)
+
+
+BY_HAND = (
+    "Not proposed: .github/workflows/merge.yml (no CI named `CI` on pull_request, or no_ci). To have "
+    "`merge:auto` PRs merge by themselves, copy the plugin's templates/merge.yml there and list your CI "
+    "workflow in its `workflows:`."
+)
+
+
+def write(
+    root: Path, changes: dict[Path, bytes], snapshot: dict[Path, bytes | None]
+) -> None:
+    """Write the approved files, unless one changed since the preview."""
+    for path, content in changes.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if read(root, path) != snapshot[path]:
+            message = f"{path} changed during upgrade; restore your checkpoint"
+            raise workflow_paths.ConflictError(message)
+        with path.open("xb" if snapshot[path] is None else "wb") as stream:
+            stream.write(content)
+
+
+def left_out(source: str, data: bytes | None, *, merging: bool) -> bool:
+    """Return whether an absent file stays absent: projects add these themselves."""
+    if data is not None:
+        return False
+    if source == "merge.yml":
+        return not merging
+    return source in {"ci.yml", "prek.toml", "_typos.toml"}
+
+
 def plan(
     root: Path,
     files: dict[Path, Path],
@@ -167,9 +215,16 @@ def plan(
     changes = {}
     flag = "" if root / ".github/workflows/ci.yml" in files else " --skip-ci"
     digest = hashlib.sha256(repr((root.as_posix(), flag)).encode())
+    note = []
+    merging = merges_after(
+        snapshot.get(root / ".github/workflows/ci.yml"),
+        no_ci=workflow_config.load(root).no_ci,
+    )
     for path, source in files.items():
         data = snapshot[path]
-        if data is None and source.name in {"ci.yml", "prek.toml", "_typos.toml"}:
+        if left_out(source.name, data, merging=merging):
+            if source.name == "merge.yml":
+                note = [BY_HAND]
             continue
         after, manual = proposal(path, data, source, version)
         name = path.relative_to(root).as_posix()
@@ -191,24 +246,22 @@ def plan(
         message = "preview changed or invalid approval; rerun pr-flow upgrade"
         raise workflow_paths.ConflictError(message)
     if not changes:
-        return f"py-flow {version}: already current"
+        return "\n".join([f"py-flow {version}: already current", *note])
     guidance = (
-        "Check placeholders, shared instructions and settings manually. Ensure unref is installed for updated hooks.\n"
+        "Check placeholders, shared instructions and settings manually.\n"
+        "`ship` no longer runs the full suite: CI must run it, slow tests included, plus pyrefly and unref (the "
+        "hooks no longer do) and every `[[check.commands]]`, with the `[test] env` set; deselect `local_only` "
+        'tests with -m "not local_only". Merges by the merge workflow start no `on: push` workflow.\n'
         f"Verify with pr-flow paths, pr-flow upgrade{flag} and py-check --full. Recover by restoring changed files from your checkpoint and removing newly created files."
     )
     if apply is None:
         return "\n".join(
             [
                 *lines,
+                *note,
                 guidance,
                 f"Checkpoint your files first. To approve: pr-flow upgrade{flag} --apply {token}",
             ]
         )
-    for path, content in changes.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if read(root, path) != snapshot[path]:
-            message = f"{path} changed during upgrade; restore your checkpoint"
-            raise workflow_paths.ConflictError(message)
-        with path.open("xb" if snapshot[path] is None else "wb") as stream:
-            stream.write(content)
+    write(root, changes, snapshot)
     return f"Applied py-flow {version} to {len(changes)} files.\n{guidance}"

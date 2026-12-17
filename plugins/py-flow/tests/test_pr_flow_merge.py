@@ -142,14 +142,38 @@ def test_merge_refuses_manual_label(
     assert not fake.ran("gh pr merge")
 
 
-def test_merge_refuses_stale_suite_record(
-    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+LOCAL_ONLY = '[test]\nlocal_only = ["-m", "x"]\n'
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("", {}, ""),
+        ("no_ci = true\n", {}, "run test first"),
+        ("no_ci = true\n", {"pr-flow-local-tests-ok": HEAD}, "run test first"),
+        ("no_ci = true\n", {"pr-flow-full-suite-ok": HEAD}, ""),
+        (LOCAL_ONLY, {}, "run ship first"),
+        (LOCAL_ONLY, {"pr-flow-local-tests-ok": "old"}, "run ship first"),
+        (LOCAL_ONLY, {"pr-flow-local-tests-ok": HEAD}, ""),
+        (LOCAL_ONLY, {"pr-flow-full-suite-ok": HEAD}, ""),
+    ],
+)
+def test_merge_records_by_mode(
+    root: Path,
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, str]],
+    case: tuple[str, dict[str, str], str],
 ) -> None:
-    (root / "gitdir" / "pr-flow-full-suite-ok").write_text("old", encoding="utf-8")
+    config, records, refusal = case
+    (root / ".claude" / "workflow.toml").write_text(config, encoding="utf-8")
+    (root / "gitdir" / "pr-flow-full-suite-ok").unlink()
+    for name, head in records.items():
+        (root / "gitdir" / name).write_text(head, encoding="utf-8")
+    fake.then("gh pr list", (0, pr_json(), ""), (0, pr_json("MERGED"), ""))
     code, message = run_cmd("merge", "7")
-    assert code == 1
-    assert "run test first" in message
-    assert not fake.ran("gh pr merge")
+    assert code == (1 if refusal else 0), message
+    assert refusal in message
+    assert fake.ran("gh pr merge") is not bool(refusal)
 
 
 UI_DIFF = "src/sample_app/ui/app.py\nsrc/sample_app/report/templates/a.html\n"
@@ -862,6 +886,69 @@ def test_sweep_open_failures(
     code, message = run_cmd("sweep")
     assert code == 0
     assert "PR #17 https://example.org/pr CI FAILURE https://example.org/run" in message
+
+
+@pytest.mark.parametrize(
+    ("changes", "advice"),
+    [
+        ({"headRefName": "issue/9-x"}, "run pr-flow merge 9"),
+        ({"headRefName": "other"}, "run pr-flow merge <issue>"),
+        ({"labels": [{"name": "merge:auto"}, {"name": "merge:manual"}]}, ""),
+        ({"labels": [{"name": "merge:manual"}]}, ""),
+        ({"statusCheckRollup": []}, ""),
+    ],
+)
+def test_sweep_reports_green_unmerged_auto_pr(
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, str]],
+    changes: dict[str, object],
+    advice: str,
+) -> None:
+    pr = json.loads(ci_view()) | {
+        "number": 17,
+        "url": "https://example.org/pr",
+        "headRefName": "issue/9-x",
+    }
+    fake.on("--state open", out=json.dumps([pr | changes]))
+    code, message = run_cmd("sweep")
+    assert code == 0
+    assert ("CI passed, not merged" in message) is bool(advice)
+    assert advice in message
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (0, ci_view(head="f" * 40), ""),
+        (1, "", "unavailable"),
+        (0, "{}", ""),
+        (0, ci_view("UNKNOWN"), ""),
+    ],
+)
+def test_unverified_ci(
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, str]],
+    answer: tuple[int, str, str],
+) -> None:
+    fake.then(pr_flow.CI_FIELDS, (0, ci_view(), ""), answer)
+    assert run_cmd("merge", "7")[0] == 1
+    assert not fake.ran("gh pr merge")
+
+
+def test_merge_no_checks_needs_no_ci(
+    root: Path,
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake.on(pr_flow.CI_FIELDS, out=ci_view(""))
+    monkeypatch.setattr(pr_flow, "CI_WAIT", 0)
+    code, message = run_cmd("merge", "7")
+    assert code == 1
+    assert "no checks registered" in message
+    (root / ".claude" / "workflow.toml").write_text("no_ci = true", encoding="utf-8")
+    fake.then("gh pr list", (0, pr_json(), ""), (0, pr_json("MERGED"), ""))
+    assert run_cmd("merge", "7")[0] == 0
 
 
 @pytest.mark.parametrize(

@@ -133,6 +133,7 @@ and `merge:manual` labels and adds the local workflow folders to `.gitignore`.
 | `pyproject.toml` | Gets the ruff, pyrefly and pytest sections, and the dev dependencies `prek pyrefly pytest pytest-xdist ruff typos unref` |
 | `prek.toml`, `_typos.toml` | Git hooks and spell checker settings |
 | `.github/workflows/ci.yml` | Runs the hooks and the full test suite on each pull request |
+| `.github/workflows/merge.yml` | Squash-merges a `merge:auto` PR once CI passes; see [PR checks](plugins/py-flow/README.md#pr-checks) |
 
 Keep Claude-specific overrides in `CLAUDE.md` alongside `@AGENTS.md`. Existing `.claude` workflow
 files still work. See [layout and migration](plugins/py-flow/README.md#layout-and-migration) before moving them.
@@ -206,14 +207,15 @@ checkout's file, never a branch's.
 
 | Key | If not set | Meaning |
 | --- | --- | --- |
-| `no_ci` | false | Allow empty check results only for repositories without CI |
-| `default_merge` | an issue without a merge label fails (the starter file sets `"manual"`) | Merge mode of such an issue. `"auto"`: the PR merges once the local full suite and CI pass. `"manual"`: you merge it |
+| `no_ci` | false | Only for repositories without CI: `ship` runs the full suite and merges itself, and empty check results are allowed |
+| `default_merge` | an issue without a merge label fails (the starter file sets `"manual"`) | Merge mode of such an issue. `"auto"`: the PR merges once CI passes. `"manual"`: you merge it |
 | `[worktree] copy` | nothing | Files or folders copied from the main checkout into a new worktree, such as local config |
 | `[worktree] setup` | nothing | Commands run in a new worktree before `uv sync`; placeholders `{root}`, `{worktree}` |
 | `[worktree] sync` | `["--all-extras"]` | Arguments after `uv sync` |
-| `[test] env` | nothing | Environment variables of the full test suite |
+| `[test] env` | nothing | Environment variables of the full test suite and `local_only` |
+| `[test] local_only` | nothing | pytest arguments naming the tests CI can't run, which `ship` runs locally |
 | `[check] tests` | nothing | Extra tests to run for a changed path: `{ "<path>" = ["tests/..."] }` |
-| `[[check.commands]]` | nothing | Extra checks such as a web front end's: `name`, `command`, optional `paths`. `py-check` runs one when a changed file is under its paths; `py-check --full` and `pr-flow test` run all. Run as written at the checkout's root; `npm` finds `npm.cmd` on Windows |
+| `[[check.commands]]` | nothing | Extra checks such as a web front end's: `name`, `command`, optional `paths`. `py-check` runs one when a changed file is under its paths; `py-check --full` and `pr-flow test` run all. `ship` leaves them to CI (it runs them only with `no_ci`). Run as written at the checkout's root; `npm` finds `npm.cmd` on Windows |
 | `[visible] paths` | no UI check | Changes under these paths need a UI check before merging |
 | `[visible] app` | no review app | Command starting your app for review and for `pr-flow check`; placeholders `{worktree}`, `{port}` |
 | `[visible] review_app` | `app` | Command starting the app `review` and the review link of a `merge:manual` PR use, such as with other arguments; `check` keeps `app` |

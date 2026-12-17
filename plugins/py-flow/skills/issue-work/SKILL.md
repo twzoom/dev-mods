@@ -57,12 +57,13 @@ on open PRs and CI results for PRs merged since the last sweep.
    `origin/main`; it writes `<review>`. Fix BLOCKING and MINOR findings (NITs optional) in one
    commit. Only after a BLOCKING finding: SendMessage the same reviewer to verify the fix commit once. Still
    BLOCKING, or a finding you disagree with: ask the owner with both sides.
-6. **Ship.** Verify CI. Stay on this issue through every fix and push. Follow `/py-flow:pr-creation`.
+6. **Ship.** Follow `/py-flow:pr-creation`. Don't wait for CI: the session ends after `ship`. A red run is reported
+   by the next `sweep`, and work resumes on that issue.
 
 ## Rules
 
 - The issue's state follows the work. When the repository has issue statuses, `pr-flow` sets them: `start` sets In
-  progress, passing CI on a `merge:manual` PR sets In review, closing it through the merge sets Done. Without statuses,
+  progress, opening a `merge:manual` PR sets In review, closing it through the merge sets Done. Without statuses,
   issues are only open or closed, and `pr-flow status` says so and succeeds. Never set a status any other way.
   Work dropped or paused: `pr-flow status <n> backlog`.
 - Product and rules questions go to the owner; small wording and test choices you may decide, and say so.

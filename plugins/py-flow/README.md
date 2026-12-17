@@ -6,17 +6,32 @@ code), prek, typos and pytest (with pytest-xdist).
 
 ## PR checks
 
-`pr-flow open` and `ship` wait after each push. Manual PRs stay open for review.
-`merge` independently checks the current head alongside the local suite and UI gates.
-GitHub checks and commit statuses must settle for two polls ten seconds apart. Skipped and neutral
-jobs are allowed. Empty or pending results wait up to 30 minutes. Cancellation, unknown results,
-potentially truncated lists (100 or more checks), API errors and head changes block completion.
-Inspect linked failures, fix and run local checks, then ship again. Sweep includes open failures
-alongside its merged PR report.
+CI is the full-suite gate, and no session waits for it. `pr-flow ship` runs only the tests CI can't run (`[test]
+local_only` in `workflow.toml`), pushes, opens the PR and returns. The merge workflow
+([templates/merge.yml](templates/merge.yml), `.github/workflows/merge.yml` in your project) then squash-merges a
+`merge:auto` PR when the `CI` run succeeds: only the tested commit, only with every check successful, skipped or
+neutral (it waits up to 10 minutes for pending ones), and only when it contains `origin/main`. Anything else leaves
+the PR open. A red run is reported by the next `pr-flow sweep`, which also names green `merge:auto` PRs that are
+still open.
+
+A pushed `merge:auto` PR can merge by itself, so `ship` and `open` check `origin/main`, the local tests and the UI
+check before the push. `[[check.commands]]` are left to CI: add them to your CI workflow. `ship` names them as a
+reminder.
+
+`pr-flow merge <n>` is the by-hand fallback: it waits up to 30 minutes for the checks and applies the same gates. Use
+it when:
+
+- the project has no merge workflow on `main` (`ship` says so);
+- nothing new was pushed, so no CI run starts again;
+- the PR changes `.github/workflows/`, which the workflow's token may not be allowed to merge;
+- a merge must start `on: push` workflows, such as a deployment: merges by `GITHUB_TOKEN` start none. A project that
+  always needs that gives the merge job its own token.
+
+Further pull request workflows belong in the merge workflow's `workflows:` list.
 
 Only in repositories without CI, set top-level `no_ci = true` in the main checkout's
-`.agents/workflow.toml`. This allows an empty check list. Registered checks still count.
-The init option for installing CI is independent.
+`.agents/workflow.toml`. `ship` then runs the full suite and the `[[check.commands]]` itself and merges. This allows
+an empty check list. Registered checks still count. The init option for installing CI is independent.
 
 ## Install
 
@@ -143,7 +158,8 @@ preview you approve. Changed inputs require a new preview.
 
 The first upgrade treats projects without a version comment in `workflow.toml` as unversioned.
 It records the installed version there, keeps legacy and mixed paths in place, adds missing
-instructions and rules, and refreshes matching stock templates. Absent CI and hooks stay absent.
+instructions and rules, and refreshes matching stock templates. Absent CI and hooks stay absent, except `merge.yml`, which is proposed beside a CI workflow named `CI` that runs on
+`pull_request` (not with `--skip-ci` or `no_ci`).
 Manual comparisons show how custom files differ from the release. Keep your overrides and
 port relevant changes by hand, including moving shared guidance into AGENTS.md. Check
 placeholders, run `pr-flow paths`, repeat the preview and run `py-check --full`.
@@ -151,7 +167,7 @@ If interrupted, restore affected files from the checkpoint and remove only newly
 
 Run `/py-flow:init` in the repository. It copies only what is missing (`.agents/workflow.toml`,
 `.agents/workflow.md`, `prek.toml`, `_typos.toml`, the `pyproject.toml` tool sections, a CI workflow and a
-shared `AGENTS.md` with a `CLAUDE.md` import), proposes the differences where the repository has its own tooling, and runs `pr-flow init`
+shared `AGENTS.md` with a `CLAUDE.md` import; CI means `ci.yml` and `merge.yml`), proposes the differences where the repository has its own tooling, and runs `pr-flow init`
 (merge labels and `.gitignore` entries). In a fresh `uv init --package` project it also offers to replace the generated
 `main`, which fails the ruff rules, and adds a smoke test when there are no tests.
 

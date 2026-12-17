@@ -21,6 +21,7 @@ ISSUE_CREATION = "skills/issue-creation/SKILL.md"
 PR_CREATION = "skills/pr-creation/SKILL.md"
 STACKED = "skills/pr-creation/stacked.md"
 MANUAL = "skills/pr-creation/manual.md"
+AGENT_CHECK = "skills/pr-creation/agent-check.md"
 TEMPLATE = "templates/workflow.md"
 INIT = "skills/init/SKILL.md"
 REVIEWER = "agents/reviewer.md"
@@ -60,7 +61,8 @@ REFERENCES = {
     ISSUE_CREATION: {"Issues", "Privacy"},
     "skills/issue-creation/bug.md": {"Issues"},
     "skills/issue-creation/feature.md": {"Spec"},
-    PR_CREATION: {"Agent check", "Privacy"},
+    PR_CREATION: {"Privacy"},
+    AGENT_CHECK: {"Agent check"},
     STACKED: {"Stacked PR"},
     REVIEWER: {"Spec", "Review checks", "Privacy"},
     PLANNER: {"Spec"},
@@ -329,7 +331,8 @@ def test_planning_rules() -> None:
         assert "a migration or anything that deletes data" in text.lower()
         assert "stored data or a public API" in text
         assert "more than one commit" in text.lower()
-        assert "migration or" in text and "deletes data" in text
+        assert "migration or" in text
+        assert "deletes data" in text
     assert "a fresh `py-flow:planner`" in skill
     assert "A one-commit issue: plan in this session." in skill
     assert "at most 100 changed lines" in template
@@ -351,7 +354,7 @@ def test_decisions_are_reported(name: str) -> None:
     assert 'headed "Decisions made"' in text
 
 
-@pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_CREATION, PR_CREATION])
+@pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_CREATION, AGENT_CHECK])
 def test_mockups_only_for_new_screens(name: str) -> None:
     text = _flat(_read(name)).lower()
     assert "new screen or a redesign" in text
@@ -371,6 +374,10 @@ def test_rare_paths_are_linked() -> None:
     skill = _read(PR_CREATION)
     assert "`${CLAUDE_SKILL_DIR}/stacked.md`" in skill
     assert "`${CLAUDE_SKILL_DIR}/manual.md`" in skill
+    assert "`${CLAUDE_SKILL_DIR}/agent-check.md`" in skill
+    init = _read(INIT)
+    assert "`${CLAUDE_SKILL_DIR}/upgrade.md`" in init
+    assert "`${CLAUDE_SKILL_DIR}/starter.md`" in init
     work = _read(ISSUE_WORK)
     # Read by issue-plan too, where placeholders stay literal.
     assert "${CLAUDE_" not in work

@@ -5,79 +5,64 @@ allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
 Read `../../PORTABILITY.md` relative to this file only when the host isn't Claude Code or a command is missing.
-Read `AGENTS.md`, then run `pr-flow paths <n>`: angle-bracket paths are the values it prints. Stop on a conflict it
-reports and never create a second plan or worktree. Then read `<rules>`, the project's own rules (skip it, or a
-section it lacks, when missing).
+Read `AGENTS.md`, then run `pr-flow paths <n>`: angle-bracket paths are the values it prints. Stop on a conflict;
+never create a second plan or worktree. Then read `<rules>`, the project's own rules (skip what is missing).
 
-One session per issue; start a new conversation once it is merged or open for review. Run every command from the main
-checkout and never `cd` into `<wt>` (`<worktree>`; Windows then can't delete it): use `git -C <wt>`,
-`uv --directory <wt>`, `py-check -C <wt>` and absolute paths.
-At session start, run `pr-flow sweep` and report the results: merged issues cleaned up and CI results of PRs. When a
-cleanup fails, read `../pr-creation/manual.md`, relative to this file; ask the owner before deleting any file.
+One session per issue. Run every command from the main checkout and never `cd` into `<wt>` (`<worktree>`): use
+`git -C <wt>`, `uv --directory <wt>`, `py-check -C <wt>` and absolute paths. First run `pr-flow sweep` and report it.
+A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask the owner before deleting any file.
 
 ## Steps
 
-0. **Plan.** A worktree that exists (resuming): read the issue (`pr-flow issue <n>`) and `<plan>` when it
-   exists, then go to step 3. Else, when `<plan>` starts
-   with `Status: approved at <sha>`, the owner approved it ahead: read it and the issue, skip steps 1 and 2 and check
-   that it still fits. `git fetch origin`, then `git diff --stat <sha> origin/main -- <the files the plan names>`, and
-   check that the existing files it changes are still there. A named file changed or gone: read the change; when the
-   plan no longer fits, ask the owner (update the plan and approve it again, go ahead as written, or stop). Never
-   change an approved plan silently. A plan starting with `Status: draft`: ask the owner to approve it now (then mark
-   it as `/py-flow:issue-plan` does, read the issue and go to step 3) or to finish the planning (steps 1 and 2). No
-   plan: steps 1 and 2.
-1. **Issue.** `pr-flow issue <n>` prints the issue as JSON, without the comments of people outside the
-   repository (`hidden_comments` counts them: tell the owner). New work: `/py-flow:issue-creation` first. At most one
-   merge label (none: `default_merge` of `<config>`).
-   **Split** it only when it is likely to pass about 1,000 changed lines outside tests, prose docs and data files and
-   its parts can each ship on their own: the issue keeps the first part, the others become new issues with the same
-   labels, and you work the first. A comment on the original says which requirements stay and which moved to which
-   issue: from then it narrows the scope. Read no other open issues.
-2. **Plan.** A one-commit issue: plan in this session. More than one commit, or a change to stored data or a public
-   API, a migration or anything that deletes data: a fresh `py-flow:planner` with the issue number writes `<plan>`. Where none can run, write `<plan>` yourself
-   from `plan.md` beside this file and say so.
+0. **Plan.** A worktree that exists: read the issue (`pr-flow issue <n>`) and `<plan>` if any, go to step 3. Else,
+   when `<plan>` starts with `Status: approved at <sha>`: read it and the issue and skip steps 1 and 2.
+   `git fetch origin`, then `git diff --stat <sha> origin/main -- <the files the plan names>`. A named file changed or
+   gone and the plan no longer fits: ask the owner (update the plan and approve it again, go ahead as written, or
+   stop). Never change an approved plan silently. A plan starting `Status: draft`: ask the owner to approve it (then
+   mark it as `/py-flow:issue-plan` does and go to step 3) or to finish planning. No plan: steps 1 and 2.
+1. **Issue.** `pr-flow issue <n>` (report `hidden_comments`: outsiders' comments left out). New work:
+   `/py-flow:issue-creation` first. At most one merge label (none: `default_merge` of `<config>`).
+   **Split** only when it is likely to pass about 1,000 changed lines outside tests, prose docs and data files and its
+   parts can each ship on their own: this issue keeps the first, the rest become new issues with the same labels, and
+   a comment here says which requirements stay and which moved where. Read no other open issues.
+2. **Plan.** A one-commit issue: plan in this session. More than one commit, a change to stored data or a public API,
+   a migration or anything that deletes data: a fresh `py-flow:planner` with the issue number writes `<plan>` (none
+   available: write it yourself from `plan.md` beside this file and say so).
    **Decide.** Ask the owner only about public APIs, stored data, product direction and anything hard to undo, the
-   planner's questions included, all in one round (recommended option first, each question self-contained). Post the
-   answers as one issue comment headed "Owner decisions", and send them to the planner as a follow-up. Settle every
-   other choice yourself with your recommended option, and list them, the planner's choices included, in one comment
-   headed "Decisions made".
-   **Plan review** only when `workflow.md` "Plan review" calls for it (without that section: a migration or anything
-   that deletes data): a fresh `py-flow:reviewer` checks `<plan>` and writes `<plan_review>`. Fix BLOCKING and MINOR
-   findings in the plan, with no verify pass.
-   **Mockups** only for a new screen or a redesign of an existing one: draw them (`<mockup>`) and get them approved
-   before any UI or template code. Other visible changes follow the issue's description.
-3. **Worktree.** `pr-flow start <n> <slug>` (slug: a few lowercase words of the title, joined by `-`). It creates
-   `<wt>` on `issue/<n>-<slug>` from `origin/main` and sets it up (`[worktree]` of `<config>`, then `uv sync`;
-   `workflow.md` "Worktree"). If the issue builds on an unmerged PR, ask the owner first and read
-   `../pr-creation/stacked.md`, relative to this file. A worktree that exists: continue from its commits.
-4. **Code.** Follow `AGENTS.md`'s mandatory steps and the subsystem `AGENTS.md`s. Test while coding with
-   `py-check -C <wt>` (foreground, `timeout` 600000). Commit in logical steps (message in
-   a scratchpad file, `git -C <wt> commit -F <file>`, the attribution trailer); never `--no-verify`,
-   never push by hand. A step of an approved plan that doesn't fit the code: ask the owner, don't change the plan
-   silently.
+   planner's questions included, in one round (recommended option first, each self-contained). Post the answers as one
+   comment headed "Owner decisions" and send them to the planner. Decide the rest yourself and list those choices, the
+   planner's included, in one comment headed "Decisions made".
+   **Plan review** only when `workflow.md` "Plan review" calls for it (without it: a migration or anything that
+   deletes data): a fresh `py-flow:reviewer` writes `<plan_review>`. Fix BLOCKING and MINOR findings in the plan.
+   **Mockups** only for a new screen or a redesign: get `<mockup>` approved before any UI code.
+3. **Worktree.** `pr-flow start <n> <slug>` (a few words of the title, joined by `-`) creates `<wt>` from
+   `origin/main` and sets it up (`workflow.md` "Worktree"). Building on an unmerged PR: ask the owner first and read
+   `../pr-creation/stacked.md`, relative to this file.
+4. **Code.** Follow `AGENTS.md`'s mandatory steps, subsystem files included. Test with `py-check -C <wt>` (foreground,
+   `timeout` 600000). Commit in logical steps (`git -C <wt> commit -F <scratchpad file>`, with the attribution
+   trailer); never `--no-verify`, never push by hand. A step of an approved plan that doesn't fit the code: ask the
+   owner.
 5. **Code review**, unless `workflow.md` "Code review" lets this change skip it. Without that section, skip it only
-   when all of these hold, judged from `git -C <wt> diff --stat origin/main...HEAD` and the diff: at most 100 changed
-   lines outside tests and prose docs; a behavior change has a test; no change to public APIs, stored data, security
-   or privacy, dependencies, CI, or the instructions agents follow (skills, agents, hooks, `AGENTS.md`, `CLAUDE.md`); and
-   `py-check -C <wt>` passes. When unsure, or the owner asks for it: review. Skipped: say so and why in the PR.
-   The review: a fresh `py-flow:reviewer` with the issue number, `<wt>`, the plan path (if any) and the base
-   `origin/main`; it writes `<review>`. One pass: fix BLOCKING and MINOR findings (NITs optional) in one commit, with
-   no verify pass. A finding you disagree with: ask the owner with both sides.
-6. **Ship.** Follow `/py-flow:pr-creation`. Don't wait for CI: a red run is reported by the next `sweep`.
+   when all of these hold (see `git -C <wt> diff origin/main...HEAD`): at most 100 changed lines outside tests and
+   prose docs; a behavior change has a test; no change to public APIs, stored data, security or privacy, dependencies,
+   CI, or the instructions agents follow (skills, agents, hooks, `AGENTS.md`, `CLAUDE.md`); `py-check` passes. When
+   unsure, review. Skipped: say so and why in the PR.
+   A fresh `py-flow:reviewer` gets the issue number, `<wt>`, the plan path and base `origin/main`, and writes
+   `<review>`. Fix BLOCKING and MINOR findings in one commit, with no verify pass. A finding you disagree with: ask the
+   owner with both sides.
+6. **Ship.** Follow `/py-flow:pr-creation`. Don't wait for CI.
 
 ## Rules
 
-- When the repository has issue statuses, `pr-flow` sets them as the work moves; without them, issues are only open
-  or closed, and `pr-flow status` says so and succeeds. Never set a status any other way. Work dropped or paused:
-  `pr-flow status <n> backlog`.
+- When the repository has issue statuses, `pr-flow` sets them; without them, issues are only open or closed, and
+  `pr-flow status` says so. Never set a status any other way. Work dropped or paused: `pr-flow status <n> backlog`.
 - Start each subagent with the model and effort `pr-flow model <role>` prints (`plan`, `review`, `research`); a model
   named for that role in `CLAUDE.md`, or in `workflow.md` "Reviewer", wins. Omit a null value, and the effort when the
-  subagent tool takes none.
-- Give a subagent paths and the issue number, never pasted content. A new review starts a fresh reviewer.
-- Keep the context small: batch reads, read files and the spec (`workflow.md` "Spec") by section, run tests with
-  `-q --tb=short`, save long output to a scratchpad file.
-- Manual steps for the owner: exact step-by-step instructions.
-- Issues and PRs: follow `workflow.md` "Privacy"; never secrets or personal data. Never push to `main`,
-  never force-push, merge only through `pr-flow ship` or `merge`, only for `merge:auto`.
-- `gh --jq` filters with inner double quotes break in PowerShell: use Bash or parse JSON with ConvertFrom-Json.
-- Work outside an issue goes on a branch, except a small change the owner asks to commit on `main` (no push).
+  subagent tool takes none. Give it paths and the issue number, never pasted content.
+- Keep context small: batch reads, read the spec (`workflow.md` "Spec") by section, run tests with `-q --tb=short`,
+  save long output to a file.
+- Manual steps for the owner: exact, step by step.
+- Issues and PRs follow `workflow.md` "Privacy"; never secrets or personal data. Never push to `main` or force-push;
+  merge only through `pr-flow ship` or `merge`, only for `merge:auto`.
+- `gh --jq` filters with inner double quotes break in PowerShell.
+- Work outside an issue goes on a branch, unless the owner asks for a small commit on `main` (no push).

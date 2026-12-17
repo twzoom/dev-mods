@@ -20,6 +20,7 @@ export type Pr = {
   url: string
   review: string
   checks: Check
+  fork?: boolean
   failures?: string[]
   conflicts: boolean
   behind: boolean

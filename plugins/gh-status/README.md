@@ -196,7 +196,7 @@ On a failed PR, Work resumes the matching open issue. Ambiguous matches show the
 
 ### Merged issues
 
-The Claude pane, Codex panel and watched terminal use uv and an installed py-flow 0.20+ to run
+The Claude pane, Codex panel and watched terminal use uv and an installed py-flow 0.20.1+ to run
 pr-flow cleanup from the main checkout for a matching merged issue branch. Put the installed bin
 directory on PATH or use the standard claude-mods plugin cache. Cleanup removes the worktree,
 branch and plans and can fast-forward a clean main. Each PR head is claimed once in the Git common

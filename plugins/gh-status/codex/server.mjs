@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { isAbsolute } from 'node:path'
-import { cleanupMerged, failedIssue, fetchSnapshot, workState } from '../hooks/gh.ts'
+import { failedIssue, fetchSnapshot, workState } from '../hooks/gh.ts'
 
 const execute = promisify(execFile)
 const [checkout, expected] = process.argv.slice(2)
@@ -40,10 +40,10 @@ async function snapshot() {
   if (checkout !== '--sample') {
     if (!checkout || !isAbsolute(checkout) || !/^[\w.-]+\/[\w.-]+$/.test(expected ?? ''))
       throw new Error('Supply an absolute checkout and owner/repo')
-    const snap = await fetchSnapshot(run, Date.now())
+    const snap = await fetchSnapshot(run, Date.now(), { pane: { previous: cleanup } })
     if (snap.error || snap.repo !== expected) throw new Error('Refresh failed')
     const { repo, branch, ahead, behind, dirty } = snap
-    cleanup = await cleanupMerged(run, snap, cleanup)
+    cleanup = snap.cleanup ?? cleanup
     return {
       repo, branch, ahead, behind, dirty, cleanup,
       runs: snap.runs.map(({ workflow, branch, state }) => ({ workflow, branch, state })),
@@ -64,7 +64,7 @@ async function snapshot() {
 async function request(method, params) {
   switch (method) {
     case 'initialize': return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
-      serverInfo: { name: 'gh-status', version: '0.15.0' } }
+      serverInfo: { name: 'gh-status', version: '0.20.1' } }
     case 'ping': return {}
     case 'tools/list': return { tools: [tool] }
     case 'resources/list': return { resources: [resource] }

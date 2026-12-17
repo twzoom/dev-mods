@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 
 test('launch installed py-flow with spaces', { skip: !process.env.GH_STATUS_TEST_UV }, () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'test cleanup '))
-  const plugin = resolve(dir, 'plugins/cache/claude-mods/py-flow/0.20.0')
+  const plugin = resolve(dir, 'plugins/cache/claude-mods/py-flow/0.20.1')
   const cwd = resolve(dir, 'repo')
   mkdirSync(cwd)
   execFileSync('git', ['init', '-q'], { cwd })
@@ -18,7 +18,7 @@ test('launch installed py-flow with spaces', { skip: !process.env.GH_STATUS_TEST
   assert.match(invoke(), /Install py-flow/)
   for (const name of ['bin/pr-flow','.claude-plugin/plugin.json','scripts/pr_flow.py']) {
     mkdirSync(resolve(plugin, name, '..'), {recursive:true})
-    writeFileSync(resolve(plugin,name), name.endsWith('.py') ? 'import sys; print(*sys.argv[1:])' : '{"name":"py-flow","version":"0.20.0"}')
+    writeFileSync(resolve(plugin,name), name.endsWith('.py') ? 'import sys; print(*sys.argv[1:])' : '{"name":"py-flow","version":"0.20.1"}')
   }
   assert.match(invoke(), /^cleanup 7 --merged /)
 })
@@ -93,4 +93,27 @@ test('failed or credential-bearing repository lookup stops collection', async ()
     assert.deepEqual(s.errors, ['repo'])
     assert.doesNotMatch(JSON.stringify(s), /secret/)
   }
+})
+
+test('live Node panes clean once while stale and read-only snapshots do nothing', async () => {
+  const branch = 'issue/7-fix'
+  let count = 0
+  let stale = false
+  async function run(argv) {
+    let stdout = empty[argv[1]] ?? ''
+    if (argv[1] === 'branch') stdout = branch
+    if (argv.includes('--head')) stdout = JSON.stringify([{ headRefName:branch, number:8,
+      headRefOid:'a'.repeat(40), url:'https://github.com/' + repo + '/pull/8', isCrossRepository:false, state:'MERGED' }])
+    if (argv[0] === 'uv') { count++; stdout = '#7: skipped, unpushed commits' }
+    return {stdout, stderr:'', exitCode:stale && argv[1] === 'status' ? 1 : 0}
+  }
+  const pane = {previous:[]}
+  await fetchSnapshot(run, 1)
+  stale = true
+  await fetchSnapshot(run, 2, {pane})
+  assert.equal(count, 0)
+  stale = false
+  pane.previous = (await fetchSnapshot(run, 3, {pane})).cleanup
+  assert.deepEqual((await fetchSnapshot(run, 4, {pane})).cleanup, ['PR #8: #7: skipped, unpushed commits'])
+  assert.equal(count, 1)
 })

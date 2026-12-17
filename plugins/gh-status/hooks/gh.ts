@@ -89,6 +89,7 @@ export function parsePrs(text: string): Pr[] {
     url: r.url ?? '',
     review: r.reviewDecision ?? '',
     checks: rollup(r.statusCheckRollup),
+    fork: Boolean(r.isCrossRepository),
     failures: (r.statusCheckRollup ?? []).filter((c: Raw) => rollup([c]) === 'fail')
       .map((c: Raw) => c.name || c.context || 'CI'),
     conflicts: r.mergeable === 'CONFLICTING' || r.mergeStateStatus === 'DIRTY',
@@ -101,7 +102,7 @@ export function parsePrs(text: string): Pr[] {
 
 export function failedIssue(pr: Pr, snap: Snapshot): Issue | undefined {
   if (snap.error || pr.checks !== 'fail') return undefined
-  const matches = snap.open.filter(i => pr.closes.includes(i.url) || isIssueBranch(pr.branch, i.number))
+  const matches = snap.open.filter(i => (i.url && pr.closes.includes(i.url)) || (!pr.fork && pr.branch.startsWith('issue/' + i.number + '-')))
   return matches.length === 1 ? matches[0] : undefined
 }
 
@@ -258,7 +259,7 @@ export function mergeArgv(number: number, method: string, deleteBranch: boolean)
   return argv
 }
 
-export type FetchOptions = { ciRuns?: number; query?: string }
+export type FetchOptions = { ciRuns?: number; query?: string; pane?: { previous: string[]; repo?: string } }
 
 // GitHub search returns no more than this.
 const SEARCH_LIMIT = 1000
@@ -305,7 +306,7 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
     run(['git', 'status', '-sb', '--porcelain=v1']),
     run(['git', 'branch', '-a', '--format=%(refname:short)']),
     run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? DEFAULTS.ciRuns), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,url']),
-    run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,statusCheckRollup,labels,headRefName,headRefOid,url,closingIssuesReferences']),
+    run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,isCrossRepository,statusCheckRollup,labels,headRefName,headRefOid,url,closingIssuesReferences']),
     run(openIssuesArgv(host, name)),
     query ? run(searchArgv(query)) : undefined,
   ])
@@ -314,7 +315,7 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
   // Search results carry no status: take the open list's entry.
   const matches = found && parseIssues(found.stdout).map(i => all.issues.find(o => o.number === i.number) ?? i)
 
-  return {
+  const snap: Snapshot = {
     repo: name,
     ...status,
     runs: parseRuns(runs.stdout),
@@ -328,6 +329,10 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
       [runs, prs, open, found].find(r => r && r.exitCode !== 0)?.stderr.trim().split('\n')[0] ??
       (open.isStdoutTruncated ? 'Too many open issues: the oldest are missing' : ''),
   }
+  if (opts.pane && ![git, branches, runs, prs, open, found].some(r => r && (r.exitCode || r.isStdoutTruncated))) {
+    snap.cleanup = await cleanupMerged(run, snap, opts.pane.repo && opts.pane.repo !== name ? [] : opts.pane.previous)
+  }
+  return snap
 }
 
 // Use the installed script on both platforms. execFile cannot launch a Windows .cmd.
@@ -350,11 +355,11 @@ const LAUNCH = [
   '    manifest=d/".claude-plugin/plugin.json"',
   '    if not manifest.is_file(): continue',
   '    info=json.loads(manifest.read_bytes())',
-  '    if info.get("name")!="py-flow" or tuple(map(int,info["version"].split(".")))<(0,20,0): continue',
+  '    if info.get("name")!="py-flow" or tuple(map(int,info["version"].split(".")))<(0,20,1): continue',
   '    sys.argv[0]=str(script)',
   '    runpy.run_path(str(script),run_name="__main__")',
   '    break',
-  'else: print("Install py-flow 0.20+ to clean merged issues")',
+  'else: print("Install py-flow 0.20.1+ to clean merged issues")',
 ].join('\n')
 
 export function cleanupArgv(number: number, url: string, sha: string): string[] {
@@ -380,7 +385,7 @@ export async function cleanupMerged(run: Runner, snap: Snapshot, previous: strin
       if (!pr || other || rows.some(r => r.state === 'OPEN') || !/^[a-f0-9]{40}$/.test(pr.headRefOid) ||
           !Number.isSafeInteger(pr.number) || !String(pr.url).endsWith('/' + snap.repo + '/pull/' + pr.number)) continue
       const prefix = 'PR #' + pr.number + ': '
-      if (results.some(line => line.startsWith(prefix) && !line.endsWith('already claimed'))) continue
+      if (results.some(line => line.startsWith(prefix))) continue
       const result = await run(cleanupArgv(number, pr.url, pr.headRefOid))
       const message = result.exitCode ? 'Cleanup unavailable. Check py-flow and origin.' : result.stdout.trim()
       const line = prefix + message.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300)

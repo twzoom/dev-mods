@@ -164,3 +164,11 @@ test('Work on a failing PR resumes the issue', async () => {
   await work.onclick()
   assert.match(nodes.prompt.value, /Resume example\/orchard#42/)
 })
+
+test('show the cleanup outcome', async () => {
+  const { nodes, update } = await panel()
+  nodes.feed.children[1].open = false
+  update({ ...snapshot, cleanup:['#7: skipped, dirty worktree'] })
+  assert.equal(nodes.feed.children[1].open, false)
+  assert.match(nodes.feed.children.at(-1).textContent, /dirty worktree/)
+})

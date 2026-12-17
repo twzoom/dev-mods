@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { DEFAULTS, EMPTY, cleanupMerged, ago, canRun, commandPlugin, drawnRows, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
+import { DEFAULTS, EMPTY, ago, canRun, commandPlugin, drawnRows, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -44,10 +44,11 @@ const run = ($: Api) => async (argv: string[]) => {
 }
 
 async function refresh($: Api) {
-  const next = await fetchSnapshot(run($), await $.clock.now(), { ciRuns: cfg.ciRuns, query: await read($, query) })
-  // Keep the last good data when a refresh fails outright.
   const prev = await read($, snapshot)
-  next.cleanup = await cleanupMerged(run($), next, prev.repo === next.repo ? prev.cleanup : [])
+  const next = await fetchSnapshot(run($), await $.clock.now(), {
+    ciRuns: cfg.ciRuns, query: await read($, query), pane: { previous: prev.cleanup ?? [], repo: prev.repo },
+  })
+  // Keep the last good data when a refresh fails outright.
   await update($, snapshot, () => (next.repo || !prev.repo ? next : { ...prev, error: next.error }))
 }
 

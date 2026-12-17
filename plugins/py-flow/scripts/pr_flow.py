@@ -1221,6 +1221,23 @@ def require_unchanged_leftover(root: Path, wt: Path, branch: str) -> None:
         )
 
 
+def pane_reason(error: Exception) -> str:
+    """Keep command output, filenames and process details out of pane data."""
+    for fragment, reason in (
+        ("is dirty", "dirty worktree"),
+        ("not pushed", "unpushed commits"),
+        ("in use", "folder in use"),
+        ("could not stop", "folder in use"),
+        ("remote head changed", "remote head changed"),
+        ("local head changed", "local head changed"),
+        ("still checked out", "branch still checked out"),
+        ("git push --delete", "remote deletion refused"),
+    ):
+        if fragment in str(error):
+            return reason
+    return "check the checkout and run pr-flow cleanup manually"
+
+
 def cmd_cleanup(root: Path, number: int, merged: list[str] | None = None) -> str:
     """Claim a pane's merged PR once across hosts. Manual retries remain possible."""
     if merged is None:
@@ -1240,21 +1257,37 @@ def cmd_cleanup(root: Path, number: int, merged: list[str] | None = None) -> str
     try:
         stream = claim.open("x", encoding="utf-8")
     except FileExistsError:
-        return (
-            claim.read_text(encoding="utf-8") or f"#{number}: cleanup already claimed"
-        )
+        # The other pane may already have removed the branch. Wait on the
+        # claim itself and never take ownership after an interruption.
+        for _ in range(80):
+            if completed := claim.read_text(encoding="utf-8"):
+                return completed
+            time.sleep(0.1)
+        return f"#{number}: cleanup pending or interrupted. Check before running pr-flow cleanup {number}"
     with stream:
         try:
             result = clean_branch(root, number, merged)
         except (FlowError, OSError, workflow_paths.ConflictError) as error:
-            result = f"#{number}: skipped, {error}"
+            result = f"#{number}: skipped, {pane_reason(error)}. Retry with pr-flow cleanup {number}"
         stream.write(result)
     return result
 
 
-def clean_branch(root: Path, number: int, merged: list[str] | None = None) -> str:
-    """Remove a merged issue's worktree, branches and plans; never drop unpushed work."""
-    branch = find_branch(root, number)
+def verify_pane_head(wt: Path, branch: str, local: str) -> None:
+    """Require the issue worktree to be at the merged commit."""
+    if not wt.exists(follow_symlinks=False):
+        return
+    if not removal.is_worktree(wt):
+        fail("cleanup", "missing issue worktree")
+    git = ["git", "-C", str(wt)]
+    current = run("worktree branch", [*git, "branch", "--show-current"]).strip()
+    tip = run("worktree head", [*git, "rev-parse", "HEAD"]).strip()
+    if current != branch or tip != local:
+        fail("cleanup", "local head changed or detached")
+
+
+def merged_head(root: Path, branch: str, merged: list[str] | None) -> str:
+    """Verify that the local branch matches the merged PR."""
     pr = find_pr(root, branch)
     if pr["state"] != "MERGED":
         fail("cleanup", f"PR #{pr['number']} is {pr['state']}, not MERGED")
@@ -1267,18 +1300,35 @@ def clean_branch(root: Path, number: int, merged: list[str] | None = None) -> st
     local = run("git rev-parse", ["git", "-C", str(root), "rev-parse", branch]).strip()
     if local != pr["headRefOid"]:
         fail("cleanup", f"{branch} has commits that were not pushed: skipped")
+    return local
+
+
+def clean_branch(root: Path, number: int, merged: list[str] | None = None) -> str:
+    """Remove a merged issue's worktree, branches and plans."""
+    branch = find_branch(root, number)
+    local = merged_head(root, branch, merged)
     ref = f"refs/heads/{branch}"
     remote = run(
         "git ls-remote", ["git", "-C", str(root), "ls-remote", "--heads", "origin", ref]
     ).strip()
     if remote and remote.split() != [local, ref]:
         fail("cleanup", "remote head changed since merge")
+    wt = worktree_path(root, number)
+    if merged:
+        verify_pane_head(wt, branch, local)
     stop_app(root, number)
     try:
-        remove_worktree(root, worktree_path(root, number), branch)
+        remove_worktree(root, wt, branch)
     except removal.RemovalError as error:
         fail("remove worktree", str(error))
-    run("git branch -D", ["git", "-C", str(root), "branch", "-D", branch])
+    if merged:
+        git = ["git", "-C", str(root)]
+        trees = run("git worktree list", [*git, "worktree", "list", "--porcelain"])
+        if f"branch {ref}" in trees.splitlines():
+            fail("cleanup", "branch still checked out")
+        run("local head changed", [*git, "update-ref", "-d", ref, local])
+    else:
+        run("git branch -D", ["git", "-C", str(root), "branch", "-D", branch])
     if remote:
         run(
             "git push --delete",

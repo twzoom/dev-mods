@@ -503,3 +503,26 @@ test('unreadable settings fall back to the user options and send', { options: { 
   expect(commands).toEqual(['py-flow:issue-work #3'])
   await ui.unmount()
 })
+
+test('a merged branch reports cleanup without a click', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const branch = 'issue/4-fix'
+  let calls = 0
+  on('process.run', (_, e) => {
+    let stdout = ''
+    if (e.argv[1] === 'repo') stdout = '{"nameWithOwner":"a/b"}'
+    if (e.argv[1] === 'branch') stdout = branch
+    if (e.argv.includes('--head')) stdout = JSON.stringify([{number:8, url:'https://github.com/a/b/pull/8',
+      headRefName:branch, isCrossRepository:false, state:'MERGED', headRefOid:'a'.repeat(40)}])
+    if (e.argv[0] === 'uv') { calls++; stdout = '#4: skipped, folder in use' }
+    return { value:{stdout, exitCode:0, stderr:'', isStdoutTruncated:false, isStderrTruncated:false} }
+  })
+  await $.command.run(REFRESH)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({type:'Text',text:/folder in use/})).toBeDefined()
+  expect(calls).toBe(1)
+  await ui.unmount()
+})

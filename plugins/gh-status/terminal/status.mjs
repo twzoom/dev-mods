@@ -23,7 +23,6 @@ import {
 } from 'node:readline'
 import {
   DEFAULTS,
-  cleanupMerged,
   failedIssue,
   fetchSnapshot,
   workState,
@@ -118,12 +117,12 @@ async function refresh(q = query) {
   try {
     const next = sample ? sampleData() : await fetchSnapshot(run, Date.now(), {
       ciRuns: 4,
+      pane: watch ? { previous: snap?.cleanup ?? [] } : undefined,
       query: q
     })
     if (next.error || !next.repo) throw Error()
     if (query !== q) scroll = 0
     query = q;
-    if (watch && !sample) next.cleanup = await cleanupMerged(run, next, snap?.cleanup)
     snap = next;
     snap.fetchedAt = Date.now();
     stale = false
@@ -518,6 +517,8 @@ if (!watch) {
     assert.match(plain(build()[row]), /✓ Plan copied/)
     event(['click', 3, visible.findIndex(r => plain(r).startsWith('Resume '))]);
     assert.match(note, /Resume GitHub issue #39: /)
+    snap.cleanup = ['#39: skipped, unpushed commits']
+    assert(build().some(r => plain(r).includes('unpushed commits')))
     Object.assign(snap.prs[0], { checks:'fail', failures:['lint'], branch:'issue/39-fix' })
     visible = build()
     event(['click', 1, visible.findIndex(r => plain(r).startsWith('Work lint'))])

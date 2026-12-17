@@ -104,7 +104,6 @@ function render(data) {
     if (!items.length) add(box, 'small', 'No ' + name.toLowerCase())
     for (const item of items) format(add(box, 'section', ''), item)
   }
-  for (const result of data.cleanup ?? []) add(feed, 'div', result)
   group('Recent runs', data.runs, (row, run) => {
     row.textContent = run.state + ' · ' + run.workflow + ' · ' + run.branch
   })
@@ -119,6 +118,7 @@ function render(data) {
       add(row, 'button', action).onclick = () => act(action, issue)
     }
   })
+  for (const result of data.cleanup ?? []) add(feed, 'div', result)
 }
 function failed() {
   el('target').checked = false

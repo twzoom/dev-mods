@@ -190,6 +190,8 @@ test('failed auto PR resumes only an unambiguous open issue', () => {
   expect(pr!.failures).toEqual(['lint','test'])
   expect(failedIssue(pr!, { ...EMPTY, open })?.number).toBe(7)
   expect(failedIssue({ ...pr!, closes:['b'] }, { ...EMPTY, open })).toBe(undefined)
+  expect(failedIssue({ ...pr!, fork:true }, { ...EMPTY, open })).toBe(undefined)
+  expect(failedIssue({ ...pr!, branch:'feature/7-fix' }, { ...EMPTY, open })).toBe(undefined)
   expect(failedIssue({ ...pr!, checks:'pass' }, { ...EMPTY, open })).toBe(undefined)
 })
 

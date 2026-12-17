@@ -59,7 +59,8 @@ In Claude Code, install [py-flow](plugins/py-flow/README.md#install). The last c
 Turn on auto-update for `claude-mods` in `/plugin` -> Marketplaces; it is off for third-party marketplaces. Coming
 from the old `claude-gh-status` marketplace: `/plugin marketplace remove claude-gh-status` first.
 
-While enabled, py-flow hooks apply in **every** project. They block bare Python tools and entering
+While enabled, py-flow hooks apply in **every** project. They run simple Python commands through
+`uv run`, block pip and complex bare invocations, prevent entering
 issue worktrees in the main session, and run Ruff on edited project Python files.
 
 [Machine profiles](#bootstrap-options) are optional and affect Claude Code only. To preview the

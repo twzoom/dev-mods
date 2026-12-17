@@ -40,6 +40,8 @@ BLOCKED = [
     "Start-Process -FilePath python",
     "(python -V)",
     "echo $(python -V)",
+    'echo "$(pytest)"',
+    "uv run python -mpip list",
     "echo `python -V`",
     "bash -c 'python -V'",
     'sh -c "ls; pytest"',
@@ -101,10 +103,95 @@ def test_pip_through_uv_points_at_uv_add() -> None:
     assert "uv add" in message
 
 
-def test_quoted_text_is_not_exempt() -> None:
-    # Known limitation, documented in CLAUDE.md: quotes are not honored.
-    message = enforce_uv.blocked("git commit -m 'fix; pytest passes'")
-    assert "git commit -F" in message
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git commit -m 'fix; pytest passes'",
+        'git commit -m "fix; pytest passes"',
+        r'echo "say \"hello; python\""',
+        "cat <<'EOF'\npytest\n; ruff\nEOF\n",
+        "cat <<-END\npip list\n\tEND\n",
+        "bash -c 'echo \"ok; pytest\"'",
+    ],
+)
+def test_literal_text(command: str) -> None:
+    assert enforce_uv.blocked(command) is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python -V",
+        "python3.14 -c 'print(42); print(1)'",
+        "pytest -q",
+        "ruff check .",
+        "pyrefly check",
+        "mutmut run",
+        "prek run",
+    ],
+)
+@pytest.mark.parametrize(
+    "host",
+    [
+        {"tool_name": "Bash", "permission_mode": "default"},
+        {"tool_name": "PowerShell", "permission_mode": "default"},
+        {"tool_name": "Bash", "turn_id": "abc"},
+    ],
+)
+def test_rewrite(
+    command: str,
+    host: dict[str, str],
+    set_stdin: Callable[[str], None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    inputs = {"command": command, "timeout": 5000}
+    set_stdin(json.dumps({**host, "tool_input": inputs}))
+    assert enforce_uv.main() == 0
+    result = capsys.readouterr()
+    assert not result.err
+    output = json.loads(result.out)["hookSpecificOutput"]
+    assert output["hookEventName"] == "PreToolUse"
+    assert output["updatedInput"] == {**inputs, "command": "uv run " + command}
+    assert output.get("permissionDecision") == ("allow" if "turn_id" in host else None)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "python -m pip install x",
+        "python -I -m 'pip' list",
+        "pip list",
+        "uv pip list",
+        "uv run pip list",
+        "pytest && echo ok",
+        "pytest | cat",
+        "ruff check; echo ok",
+        "env pytest",
+        "bash -lc 'echo ok; pytest'",
+        "cat <<EOF\ntext\nEOF\npytest",
+        "echo 'text'; python",
+        "python $(pytest)",
+        "py -V",
+        "python.exe -V",
+        "python <<EOF\npass\nEOF",
+    ],
+)
+def test_no_rewrite(
+    command: str, set_stdin: Callable[[str], None], capsys: pytest.CaptureFixture[str]
+) -> None:
+    set_stdin(
+        json.dumps(
+            {
+                "tool_name": "Bash",
+                "permission_mode": "default",
+                "tool_input": {"command": command},
+            }
+        )
+    )
+    assert enforce_uv.main() == 2
+    result = capsys.readouterr()
+    assert not result.out
+    assert "Blocked" in result.err
 
 
 @pytest.mark.parametrize(

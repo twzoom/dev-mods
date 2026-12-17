@@ -15,6 +15,7 @@ MARK = "# py-flow version: "
 # digest when changing a template. Never infer ownership from a filename.
 OLD = {
     "workflow.starter.toml": {
+        "c427e457239831c6167d578adffcccc6ae346c19ccdff7514de2d9fd6ad517c1",
         "4b39f32588a7682fc976e4e6b77bc2a1055107a18e16300c892c302072179fe3",
         "3c62091beca61f4b2e5166ecd978a324f591d57e07f78c350311c2a9f08e0c90",
         "88163276715ee2438c309cf953fe7181864ab4dd21ddd7c58404386f96c71a1b",

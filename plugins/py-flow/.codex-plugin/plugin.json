@@ -1,6 +1,6 @@
 {
   "name": "py-flow",
-  "version": "0.23.0",
+  "version": "0.23.1",
   "description": "Issue-to-PR workflow for uv Python projects.",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json"

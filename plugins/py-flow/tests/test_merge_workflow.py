@@ -35,6 +35,7 @@ def pr(**changes: object) -> dict[str, object]:
         "isCrossRepository": False,
         "labels": [{"name": "merge:auto"}],
         "statusCheckRollup": [check()],
+        "closingIssuesReferences": [],
     } | changes
 
 
@@ -202,6 +203,33 @@ def test_unreadable_json_leaves_the_pr_open(run_merge: Callable[[Gh], int]) -> N
     gh.raw = "<html>"
     assert run_merge(gh) == 1
     assert not gh.merged()
+
+
+ISSUES = [f"https://github.com/example/repo/issues/{n}" for n in (7, 8)]
+CLOSING = pr(closingIssuesReferences=[{"url": url} for url in ISSUES])
+
+
+@pytest.mark.parametrize("failing", ["", "close"])
+def test_closes_the_issues_after_the_merge(
+    run_merge: Callable[[Gh], int],
+    capsys: pytest.CaptureFixture[str],
+    failing: str,
+) -> None:
+    gh = Gh([CLOSING])
+    gh.failing = failing
+    assert run_merge(gh) == 0
+    closes = [["gh", "issue", "close", x, "--reason", "completed"] for x in ISSUES]
+    assert gh.calls[-3][1:3] == ["pr", "merge"]
+    assert gh.calls[-2:] == closes
+    warned = [f"::warning::{x} not closed: HTTP 502" for x in ISSUES]
+    assert capsys.readouterr().out.splitlines()[1:] == (warned if failing else [])
+
+
+def test_a_failed_merge_closes_nothing(run_merge: Callable[[Gh], int]) -> None:
+    gh = Gh([CLOSING])
+    gh.failing = "merge"
+    assert run_merge(gh) == 1
+    assert not any(call[1:3] == ["issue", "close"] for call in gh.calls)
 
 
 def test_template_is_safe() -> None:

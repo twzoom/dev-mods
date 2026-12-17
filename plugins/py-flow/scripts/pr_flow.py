@@ -24,7 +24,8 @@ the command fails with one line saying why; it is not retried. An issue without 
 Sweep reports open failures, green `merge:auto` PRs that are still open and recently merged runs.
 
 `start` sets the issue's GitHub status to In progress and opening a `merge:manual` PR sets In review; GitHub sets
-Done itself when the merged PR closes the issue. A status that can't be set is a warning, never a failed step. Where
+Done itself when the issue closes. `cleanup` and `sweep` close an issue still open after its PR merged into main
+(GitHub leaves it open after a merge by the workflow's token). A status that can't be set is a warning, never a failed step. Where
 the repository's host has no issue statuses (`github_repo.py`), nothing is set and nothing warned: issues are only
 open or closed, and `status` says so.
 
@@ -1286,8 +1287,40 @@ def verify_pane_head(wt: Path, branch: str, local: str) -> None:
         fail("cleanup", "local head changed or detached")
 
 
-def merged_head(root: Path, branch: str, merged: list[str] | None) -> str:
-    """Verify that the local branch matches the merged PR."""
+def close_issues(root: Path, number: int, pr: dict[str, Any]) -> None:
+    """Close the still open issues that a PR merged into main names, and say so.
+
+    GitHub leaves them open after the merge workflow's merge. A failure only warns.
+    """
+    if pr["baseRefName"] != "main":
+        return
+
+    def warn(what: str, error: Exception) -> None:
+        emit(sys.stderr, f"#{number}: warning: {what} not closed: {error}")
+
+    merged = f"PR #{pr['number']}"
+    try:
+        view = ["gh", "pr", "view", str(pr["number"])]
+        out = run("gh pr view", [*view, "--json", "closingIssuesReferences"], cwd=root)
+        urls = [x["url"] for x in json.loads(out)["closingIssuesReferences"]]
+    except (FlowError, ValueError, KeyError, TypeError) as error:
+        warn(f"issues of {merged}", error)
+        return
+    for url in urls:
+        try:
+            view = ["gh", "issue", "view", url, "--json", "state"]
+            if json.loads(run("gh issue view", view, cwd=root))["state"] != "OPEN":
+                continue
+            close = ["gh", "issue", "close", url, "--reason", "completed"]
+            run("gh issue close", close, cwd=root)
+        except (FlowError, ValueError, KeyError, TypeError) as error:
+            warn(url, error)
+            continue
+        emit(sys.stdout, f"#{number}: closed {url}, still open after {merged} merged")
+
+
+def merged_head(root: Path, branch: str, merged: list[str] | None) -> dict[str, Any]:
+    """Return the merged PR, once the local branch matches it."""
     pr = find_pr(root, branch)
     if pr["state"] != "MERGED":
         fail("cleanup", f"PR #{pr['number']} is {pr['state']}, not MERGED")
@@ -1300,13 +1333,15 @@ def merged_head(root: Path, branch: str, merged: list[str] | None) -> str:
     local = run("git rev-parse", ["git", "-C", str(root), "rev-parse", branch]).strip()
     if local != pr["headRefOid"]:
         fail("cleanup", f"{branch} has commits that were not pushed: skipped")
-    return local
+    return pr
 
 
 def clean_branch(root: Path, number: int, merged: list[str] | None = None) -> str:
     """Remove a merged issue's worktree, branches and plans."""
     branch = find_branch(root, number)
-    local = merged_head(root, branch, merged)
+    pr = merged_head(root, branch, merged)
+    close_issues(root, number, pr)
+    local = pr["headRefOid"]
     ref = f"refs/heads/{branch}"
     remote = run(
         "git ls-remote", ["git", "-C", str(root), "ls-remote", "--heads", "origin", ref]

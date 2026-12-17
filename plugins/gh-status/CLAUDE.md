@@ -22,8 +22,8 @@ There is no local `tsc`/npm setup; `claude plugin validate` is the type and mani
 
 ## Gotchas
 
-- `session.start` fires once per process, never on `/clear`. Anything that must survive a conversation swap (`/clear`, `/resume`, `/branch`) belongs in the `classic.SessionStart` hook, which reopens the pane and refreshes.
-- Don't use the `session.load` event: Claude Code older than 2.1.333 rejects the whole module over it. Going back to it is tracked in #7.
+- `session.start` fires once per process, never on `/clear`. Anything that must survive a conversation swap (`/clear`, `/resume`, `/branch`) belongs in the `session.load` hook, which reopens the pane and refreshes.
+- `session.load` needs Claude Code 2.1.333: an older one rejects the whole module over it, so `engines` in `plugin.json` declares that minimum.
 - `/clear` leaves `<local-command-caveat>` and `<command-name>/clear` rows in `$.session.messages()`. Filter them before treating the session as having history (see `startWork`).
 - Pane buttons need unique `key`s; the pane runs `gh` through `$.process.run` with a 30 s timeout.
 - `register`'s `options` are the user-level ones only; a project's `pluginConfigs` never reaches them. The prompts are read again from `.claude/settings.local.json` at each press (`localOptions`); never from the committed `.claude/settings.json`.

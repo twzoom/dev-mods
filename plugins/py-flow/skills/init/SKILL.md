@@ -59,3 +59,10 @@ without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`.
 7. **Report** what was added, what was left alone and why (CI skipped: the option is off, and
    `/py-flow:init with CI` sets it up), and what remains for the owner: fill in `<rules>`, set `default_merge` and
    other keys in `<config>`, `uv run prek install` and commit.
+
+Offer two independent choices even on a current installation. Ask before each change. Only on an explicit yes,
+run the corresponding command from the main checkout and report its result. Approval of a preview covers neither.
+
+- Restore Claude's working directory after each command by setting CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1
+  in .claude/settings.local.json with **pr-flow preferences --restore-directory**.
+- Enable GitHub's Automatically delete head branches for origin with **pr-flow preferences --delete-heads**.

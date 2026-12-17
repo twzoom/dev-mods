@@ -179,3 +179,15 @@ def test_stock_templates_refresh(tmp_path: Path) -> None:
     for name, source in files.items():
         expected = (upgrade.PLUGIN / source).read_text(encoding="utf-8")
         assert (tmp_path / name).read_text(encoding="utf-8").endswith(expected)
+
+
+def test_settings_consent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    config = tmp_path / ".agents/workflow.toml"
+    config.parent.mkdir()
+    config.touch()
+    assert pr_flow.main(["upgrade"]) == 0
+    assert pr_flow.repo_init.OFFERS in capsys.readouterr().out
+    assert not (tmp_path / ".claude/settings.local.json").exists()

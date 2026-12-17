@@ -1535,7 +1535,7 @@ def cmd_model(root: Path, role: str, host: str | None = None) -> str:
 def cmd_init(root: Path) -> str:
     """Prepare the repository for the workflow; adds only what is missing."""
     try:
-        return repo_init.init(root)
+        return repo_init.init(root) + "\n" + repo_init.OFFERS
     except repo_init.InitError as error:
         fail("init", str(error))
 
@@ -1612,6 +1612,9 @@ def build_parser() -> argparse.ArgumentParser:
     model.add_argument(
         "--host", choices=tuple(models.HOSTS), help="default: claude inside Claude Code"
     )
+    prefs = sub.add_parser("preferences", help="apply approved project preferences")
+    prefs.add_argument("--restore-directory", action="store_true")
+    prefs.add_argument("--delete-heads", action="store_true")
     updates = sub.add_parser("upgrade", help="preview project template updates")
     updates.add_argument(
         "--skip-ci", action="store_true", help="leave CI out of the preview and upgrade"
@@ -1641,6 +1644,7 @@ def main(argv: list[str] | None = None) -> int:
         "stop": cmd_stop,
         "sweep": cmd_sweep,
         "init": cmd_init,
+        "preferences": repo_init.preferences,
         "upgrade": upgrade.run,
         "profiles": cmd_profiles,
         "paths": cmd_paths,
@@ -1654,6 +1658,8 @@ def main(argv: list[str] | None = None) -> int:
         if command not in {cmd_issue, cmd_status, cmd_relabel, cmd_paths}:
             workflow_paths.paths(root, options.get("number"))
         line = command(root, **options)
+        if command is upgrade.run:
+            line = repo_init.OFFERS + "\n" + line
     except (workflow_paths.ConflictError, OSError) as error:
         emit(sys.stderr, f"layout failed: {error}")
         return 1

@@ -221,3 +221,12 @@ def test_the_shared_settings_hold_nothing_personal_to_a_machine() -> None:
     assert set(base) == {"extraKnownMarketplaces", "enabledPlugins", "pluginConfigs"}
     marketplaces = {name.partition("@")[2] for name in base["enabledPlugins"]}
     assert marketplaces == set(base["extraKnownMarketplaces"])
+
+
+def test_checkout_consent(tmp_path: Path) -> None:
+    key = "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"
+    bootstrap.bootstrap("personal", tmp_path, dry_run=False)
+    bootstrap.bootstrap("personal", tmp_path, dry_run=True, restore_directory=True)
+    assert key not in settings(tmp_path).get("env", {})
+    bootstrap.bootstrap("personal", tmp_path, dry_run=False, restore_directory=True)
+    assert settings(tmp_path)["env"][key] == "1"

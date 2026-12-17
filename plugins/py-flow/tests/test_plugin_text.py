@@ -387,7 +387,18 @@ def test_mockup_approval_on_issue() -> None:
         < work.index("**Code review**")
     )
     guide = _flat(_read("skills/issue-work/mockups.md"))
+    assert (
+        guide.index("commit only the preview code locally")
+        < guide.index("clean worktree")
+        < guide.index("pr-flow check <n>")
+    )
+    assert guide.index("git merge-base") < guide.index("POST each inspected PNG")
     for term in (
+        "Zero screenshots is a failed capture",
+        "exit 1 (no common ancestor)",
+        "only numbered issue folders and PNG files",
+        "Stop on conflict or unverifiable history",
+        "On a concurrent update, repeat step 1",
         "HTML local at `<mockup>`",
         "each board",
         "PNG",

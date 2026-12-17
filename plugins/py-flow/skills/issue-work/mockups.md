@@ -7,8 +7,11 @@ go straight to the approval step. Never treat plan approval as design approval.
 
 - Keep the HTML local at `<mockup>`. Render it in a browser and capture each board separately
   as a full, unclipped PNG, numbered in reading order.
-- For a small view you may instead build just that view in the issue worktree and capture it with
-  `pr-flow check <n> --steps <file> --out <scratchpad dir>` as in `../pr-creation/agent-check.md`.
+- For a small view you may instead build just that view in the issue worktree. For each revision,
+  follow step 4's checks and attribution rules to commit only the preview code locally.
+  From the clean worktree run `pr-flow check <n> --steps <file> --out <scratchpad dir>`
+  as in `../pr-creation/agent-check.md`. Use a fresh output directory outside the worktree.
+  Verify every expected screenshot exists. Zero screenshots is a failed capture.
   Stop coding there. This preview does not count as the final agent check.
 
 Follow `workflow.md` "Privacy". Use only test data. Inspect every PNG and its metadata before
@@ -21,6 +24,10 @@ Use `gh api` against the issue repository under `repos/{owner}/{repo}/git`. Keep
 the issue branch. Never merge the orphan `mockups` branch or force an update.
 
 1. GET `ref/heads/mockups`. For an existing tip, GET `commits/<tip>` for its tree SHA.
+   Before any write, fetch both tips and verify complete history. Run
+   `git merge-base <tip> <main-sha>` and require exit 1 (no common ancestor).
+   Inspect the tree and history to confirm this is the issue PNG archive, with only numbered
+   issue folders and PNG files. Stop on conflict or unverifiable history.
    Only bootstrap after confirming the branch is absent in the accessible repository.
 2. POST each inspected PNG to `blobs` with base64 content and encoding. POST `trees` with
    the previous tree as `base_tree` to preserve other issues, and one entry per blob
@@ -29,7 +36,7 @@ the issue branch. Never merge the orphan `mockups` branch or force an update.
 3. POST `commits` with a message naming the issue, the new tree SHA and `parents` containing
    only the previous tip, or an empty array for the first commit. PATCH `refs/heads/mockups`
    with the new SHA and force false, or POST `refs` with ref `refs/heads/mockups` and the SHA
-   on first creation. On a concurrent update, re-read the tip and rebuild on it. If this
+   on first creation. On a concurrent update, repeat step 1 and rebuild on the verified tip. If this
    issue's folder changed, check the issue for a newer preview before proceeding.
 4. Post one issue comment headed **Mockups** with `gh issue comment <n> --body-file <file>`.
    Include every image with a descriptive label and a tappable link. Substitute the repository,

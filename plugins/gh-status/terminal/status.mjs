@@ -23,6 +23,7 @@ import {
 } from 'node:readline'
 import {
   DEFAULTS,
+  cleanupMerged,
   failedIssue,
   fetchSnapshot,
   workState,
@@ -122,6 +123,7 @@ async function refresh(q = query) {
     if (next.error || !next.repo) throw Error()
     if (query !== q) scroll = 0
     query = q;
+    if (watch && !sample) next.cleanup = await cleanupMerged(run, next, snap?.cleanup)
     snap = next;
     snap.fetchedAt = Date.now();
     stale = false
@@ -344,6 +346,7 @@ function build() {
       pending: '93',
       none: dim
     }
+  for (const result of snap.cleanup ?? []) line(result)
   section('CI', snap.runs, 'no runs', r => line([mark[r.state] + ' ' + r.workflow, color[r.state], () => link('actions/runs/' + r.id)], [' ' + r.branch + ' ' + ago(r.createdAt, Date.now()), dim]))
   section('Pull requests', snap.prs, 'none open', p => {
     const state = mergeStatus(p)

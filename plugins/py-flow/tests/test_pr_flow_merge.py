@@ -980,3 +980,31 @@ def test_cleanup_conflict(
 def test_shared_discovery(root: Path, fake: Fake) -> None:
     (root / ".agents/worktrees/8").mkdir(parents=True)
     assert pr_flow.issue_numbers(root) == [7, 8]
+
+
+def test_pane_cleanup_once(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    (root / "common").mkdir()
+    fake.on("--git-common-dir", out=str(root / ".git"))
+    (root / ".git").mkdir(exist_ok=True)
+    pr = json.loads(pr_json("MERGED"))[0]
+    pr.update(headRefName=BRANCH, isCrossRepository=False)
+    fake.on("gh pr list", out=json.dumps([pr]))
+    fake.on("ls-remote", out=f"newer\trefs/heads/{BRANCH}")
+    args = ("cleanup", "7", "--merged", pr["url"], HEAD)
+    first = run_cmd(*args)
+    assert "remote head changed" in first[1]
+    assert run_cmd(*args) == first
+    assert sum("ls-remote" in call for call in fake.calls) == 1
+    assert not fake.ran("branch -D")
+
+
+def test_cleanup_racing_push(
+    fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    fake.on("gh pr list", out=pr_json("MERGED"))
+    fake.on("ls-remote", out=f"{HEAD}\trefs/heads/{BRANCH}")
+    fake.on("--force-with-lease", rc=1, err="stale info")
+    assert run_cmd("cleanup", "7")[0] != 0
+    assert fake.ran(f"--force-with-lease=refs/heads/{BRANCH}:{HEAD}")

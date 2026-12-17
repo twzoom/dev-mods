@@ -1,7 +1,27 @@
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
-import { fetchSnapshot, workState } from './hooks/gh.ts'
+import { cleanupArgv, fetchSnapshot, workState } from './hooks/gh.ts'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+
+test('launch installed py-flow with spaces', { skip: !process.env.GH_STATUS_TEST_UV }, () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'test cleanup '))
+  const plugin = resolve(dir, 'plugins/cache/claude-mods/py-flow/0.20.0')
+  const cwd = resolve(dir, 'repo')
+  mkdirSync(cwd)
+  execFileSync('git', ['init', '-q'], { cwd })
+  const [cmd, ...args] = cleanupArgv(7, 'https://github.com/example/repo/pull/8', 'a'.repeat(40))
+  const env = { ...process.env, CLAUDE_CONFIG_DIR:dir, CODEX_HOME:dir }
+  const invoke = () => execFileSync(cmd, args, { cwd, env, encoding:'utf8' }).trim()
+  assert.match(invoke(), /Install py-flow/)
+  for (const name of ['bin/pr-flow','.claude-plugin/plugin.json','scripts/pr_flow.py']) {
+    mkdirSync(resolve(plugin, name, '..'), {recursive:true})
+    writeFileSync(resolve(plugin,name), name.endsWith('.py') ? 'import sys; print(*sys.argv[1:])' : '{"name":"py-flow","version":"0.20.0"}')
+  }
+  assert.match(invoke(), /^cleanup 7 --merged /)
+})
 import { repositoryStatus } from './status.mjs'
 
 const repo = 'example/orchard'

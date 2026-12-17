@@ -193,3 +193,12 @@ From the repo root:
     claude --plugin-dir plugins/gh-status
 
 On a failed PR, Work resumes the matching open issue. Ambiguous matches show the failing checks without a button.
+
+### Merged issues
+
+The Claude pane, Codex panel and watched terminal use uv and an installed py-flow 0.20+ to run
+pr-flow cleanup from the main checkout for a matching merged issue branch. Put the installed bin
+directory on PATH or use the standard claude-mods plugin cache. Cleanup removes the worktree,
+branch and plans and can fast-forward a clean main. Each PR head is claimed once in the Git common
+directory. Fix a reported skip and run pr-flow cleanup N manually to retry. Samples, one-shot
+terminal output and the JSON report do not run cleanup.

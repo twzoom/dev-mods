@@ -59,6 +59,7 @@ export type Snapshot = {
   /** Local and remote branch names. */
   branches: string[]
   fetchedAt: number
+  cleanup?: string[]
   error: string
 }
 

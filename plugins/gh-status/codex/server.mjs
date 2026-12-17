@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { isAbsolute } from 'node:path'
-import { failedIssue, fetchSnapshot, workState } from '../hooks/gh.ts'
+import { cleanupMerged, failedIssue, fetchSnapshot, workState } from '../hooks/gh.ts'
 
 const execute = promisify(execFile)
 const [checkout, expected] = process.argv.slice(2)
@@ -26,15 +26,16 @@ const uri = 'ui://gh-status/panel.html'
 const resource = { uri, name: 'GitHub', mimeType: 'text/html;profile=mcp-app' }
 const html = readFileSync(new URL('./panel.html', import.meta.url), 'utf8')
 const tool = {
-  name: 'github_panel', title: 'GitHub', description: 'Show GitHub status for the configured project.',
+  name: 'github_panel', title: 'GitHub', description: 'Show GitHub status and clean merged py-flow issue branches and worktrees.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-  annotations: { readOnlyHint: true, openWorldHint: true },
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   _meta: {
     ui: { resourceUri: uri, visibility: ['app'] },
     'openai/ui': { entrypoints: [{ type: 'thread' }] },
   },
 }
 
+let cleanup = []
 async function snapshot() {
   if (checkout !== '--sample') {
     if (!checkout || !isAbsolute(checkout) || !/^[\w.-]+\/[\w.-]+$/.test(expected ?? ''))
@@ -42,8 +43,9 @@ async function snapshot() {
     const snap = await fetchSnapshot(run, Date.now())
     if (snap.error || snap.repo !== expected) throw new Error('Refresh failed')
     const { repo, branch, ahead, behind, dirty } = snap
+    cleanup = await cleanupMerged(run, snap, cleanup)
     return {
-      repo, branch, ahead, behind, dirty,
+      repo, branch, ahead, behind, dirty, cleanup,
       runs: snap.runs.map(({ workflow, branch, state }) => ({ workflow, branch, state })),
       prs: snap.prs.map(pr => ({
         number: pr.number, title: pr.title, checks: pr.checks, failures: pr.failures,

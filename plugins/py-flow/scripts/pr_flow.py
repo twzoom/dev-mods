@@ -35,6 +35,7 @@ open or closed, and `status` says so.
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -661,7 +662,7 @@ def lookup_pr(root: Path, branch: str) -> dict[str, Any] | None:
             "--state",
             "all",
             "--json",
-            "number,state,headRefOid,baseRefName,labels,url",
+            "number,state,headRefOid,baseRefName,labels,url,isCrossRepository,headRefName",
         ],
         cwd=root,
     )
@@ -1220,29 +1221,77 @@ def require_unchanged_leftover(root: Path, wt: Path, branch: str) -> None:
         )
 
 
-def cmd_cleanup(root: Path, number: int) -> str:
+def cmd_cleanup(root: Path, number: int, merged: list[str] | None = None) -> str:
+    """Claim a pane's merged PR once across hosts. Manual retries remain possible."""
+    if merged is None:
+        return clean_branch(root, number)
+    url, sha = merged
+    try:
+        remote = github_repo.origin(root)
+        common = github_repo.cache_path(root).parent
+    except github_repo.RepoError as error:
+        fail("cleanup", str(error))
+    if common.resolve() != (root / ".git").resolve() or not re.fullmatch(
+        rf"https://{re.escape(remote.slug)}/pull/[1-9][0-9]*", url, re.IGNORECASE
+    ):
+        fail("cleanup", "main checkout or origin mismatch")
+    key = hashlib.sha256(f"{url}@{sha}".encode()).hexdigest()
+    claim = common / f"pr-flow-cleanup-{key}"
+    try:
+        stream = claim.open("x", encoding="utf-8")
+    except FileExistsError:
+        return (
+            claim.read_text(encoding="utf-8") or f"#{number}: cleanup already claimed"
+        )
+    with stream:
+        try:
+            result = clean_branch(root, number, merged)
+        except (FlowError, OSError, workflow_paths.ConflictError) as error:
+            result = f"#{number}: skipped, {error}"
+        stream.write(result)
+    return result
+
+
+def clean_branch(root: Path, number: int, merged: list[str] | None = None) -> str:
     """Remove a merged issue's worktree, branches and plans; never drop unpushed work."""
     branch = find_branch(root, number)
     pr = find_pr(root, branch)
     if pr["state"] != "MERGED":
         fail("cleanup", f"PR #{pr['number']} is {pr['state']}, not MERGED")
+    if merged and (
+        [pr["url"], pr["headRefOid"]] != merged
+        or pr.get("isCrossRepository") is not False
+        or pr.get("headRefName") != branch
+    ):
+        fail("cleanup", "merged PR changed or belongs to a fork")
     local = run("git rev-parse", ["git", "-C", str(root), "rev-parse", branch]).strip()
     if local != pr["headRefOid"]:
         fail("cleanup", f"{branch} has commits that were not pushed: skipped")
+    ref = f"refs/heads/{branch}"
+    remote = run(
+        "git ls-remote", ["git", "-C", str(root), "ls-remote", "--heads", "origin", ref]
+    ).strip()
+    if remote and remote.split() != [local, ref]:
+        fail("cleanup", "remote head changed since merge")
     stop_app(root, number)
     try:
         remove_worktree(root, worktree_path(root, number), branch)
     except removal.RemovalError as error:
         fail("remove worktree", str(error))
     run("git branch -D", ["git", "-C", str(root), "branch", "-D", branch])
-    remote = run(
-        "git ls-remote",
-        ["git", "-C", str(root), "ls-remote", "--heads", "origin", branch],
-    )
-    if remote.strip():
+    if remote:
         run(
             "git push --delete",
-            ["git", "-C", str(root), "push", "origin", "--delete", branch],
+            [
+                "git",
+                "-C",
+                str(root),
+                "push",
+                "origin",
+                "--delete",
+                branch,
+                f"--force-with-lease={ref}:{local}",
+            ],
         )
     for plan in workflow_paths.plans(root, number):
         plan.unlink(missing_ok=True)
@@ -1568,6 +1617,13 @@ def build_parser() -> argparse.ArgumentParser:
     for name, text in helps.items():
         command = sub.add_parser(name, help=text)
         command.add_argument("number", type=int)
+        if name == "cleanup":
+            command.add_argument(
+                "--merged",
+                nargs=2,
+                metavar=("URL", "SHA"),
+                help="claim a pane cleanup once",
+            )
         if name == "start":
             command.add_argument("slug", help="a few words of the title, like-this")
         if name in {"start", "open"}:

@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { DEFAULTS, EMPTY, ago, canRun, commandPlugin, drawnRows, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
+import { DEFAULTS, EMPTY, cleanupMerged, ago, canRun, commandPlugin, drawnRows, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -47,6 +47,7 @@ async function refresh($: Api) {
   const next = await fetchSnapshot(run($), await $.clock.now(), { ciRuns: cfg.ciRuns, query: await read($, query) })
   // Keep the last good data when a refresh fails outright.
   const prev = await read($, snapshot)
+  next.cleanup = await cleanupMerged(run($), next, prev.repo === next.repo ? prev.cleanup : [])
   await update($, snapshot, () => (next.repo || !prev.repo ? next : { ...prev, error: next.error }))
 }
 
@@ -310,6 +311,7 @@ export const register: Register = (on, options) => {
           {snap.dirty ? ` ~${snap.dirty}` : ''}
           {snap.fetchedAt ? ` · ${ago(new Date(snap.fetchedAt).toISOString(), now) || '0s'} ago` : ''}
         </Text>
+        {snap.cleanup?.map(line => <Text key={line}>{line}</Text>)}
         {snap.error && <Text color="yellow" wrap="truncate-end">{snap.error}</Text>}
         {message && <Text dimColor wrap="truncate-end">{message}</Text>}
         <Button key="refresh" plain label="↻ Refresh" onPress={() => refresh($)} />

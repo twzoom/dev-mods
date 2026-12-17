@@ -329,3 +329,67 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
       (open.isStdoutTruncated ? 'Too many open issues: the oldest are missing' : ''),
   }
 }
+
+// Use the installed script on both platforms. execFile cannot launch a Windows .cmd.
+// Isolate Python from the checkout and ignore an inherited worktree project directory.
+const LAUNCH = [
+  'import json,os,runpy,sys,subprocess',
+  'from pathlib import Path',
+  'os.environ.pop("CLAUDE_PROJECT_DIR",None)',
+  'os.environ.pop("GH_REPO",None)',
+  'root=Path(subprocess.check_output(["git","rev-parse","--path-format=absolute","--git-common-dir"],encoding="utf-8").strip()).parent',
+  'os.chdir(root)',
+  'homes=[Path(os.getenv(k,Path.home()/d)) for k,d in [("CODEX_HOME",".codex"),("CLAUDE_CONFIG_DIR",".claude")]]',
+  'dirs=[Path(p).parent for p in os.get_exec_path() if Path(p).is_absolute() and Path(p).name=="bin"]',
+  'for home in homes:',
+  '    cache=home/"plugins/cache/claude-mods/py-flow"',
+  '    dirs.extend(sorted((d for d in cache.glob("*") if all(x.isdigit() for x in d.name.split("."))),key=lambda d:tuple(map(int,d.name.split("."))),reverse=True))',
+  'for d in dirs:',
+  '    script=(d/"scripts/pr_flow.py").resolve()',
+  '    if script.is_relative_to(root.resolve()) or not script.is_file() or not (d/"bin/pr-flow").is_file(): continue',
+  '    manifest=d/".claude-plugin/plugin.json"',
+  '    if not manifest.is_file(): continue',
+  '    info=json.loads(manifest.read_bytes())',
+  '    if info.get("name")!="py-flow" or tuple(map(int,info["version"].split(".")))<(0,20,0): continue',
+  '    sys.argv[0]=str(script)',
+  '    runpy.run_path(str(script),run_name="__main__")',
+  '    break',
+  'else: print("Install py-flow 0.20+ to clean merged issues")',
+].join('\n')
+
+export function cleanupArgv(number: number, url: string, sha: string): string[] {
+  return ['uv', 'run', '--no-project', '--python', '>=3.14', 'python', '-I', '-c', LAUNCH,
+    'cleanup', String(number), '--merged', url, sha]
+}
+
+/** Live panes only. The installed command owns the durable, cross-process claim. */
+export async function cleanupMerged(run: Runner, snap: Snapshot, previous: string[] = []): Promise<string[]> {
+  if (snap.error || !snap.repo) return previous
+  const results = [...previous]
+  const heads = snap.branches.filter(b => /^issue\/[1-9]\d*-/.test(b))
+  for (const branch of heads) {
+    const number = Number(branch.split('/')[1]!.split('-')[0])
+    if (heads.filter(b => b.startsWith('issue/' + number + '-')).length !== 1 ||
+        snap.prs.some(p => p.branch === branch)) continue
+    try {
+      const response = await run(['gh','pr','list','--head',branch,'--state','all','--json',
+        'number,url,state,isCrossRepository,headRefName,headRefOid'])
+      if (response.exitCode || response.isStdoutTruncated) continue
+      const rows = list(response.stdout).filter(r => r.isCrossRepository === false && r.headRefName === branch)
+      const [pr, other] = rows.filter(r => r.state === 'MERGED')
+      if (!pr || other || rows.some(r => r.state === 'OPEN') || !/^[a-f0-9]{40}$/.test(pr.headRefOid) ||
+          !Number.isSafeInteger(pr.number) || !String(pr.url).endsWith('/' + snap.repo + '/pull/' + pr.number)) continue
+      const prefix = 'PR #' + pr.number + ': '
+      if (results.some(line => line.startsWith(prefix) && !line.endsWith('already claimed'))) continue
+      const result = await run(cleanupArgv(number, pr.url, pr.headRefOid))
+      const message = result.exitCode ? 'Cleanup unavailable. Check py-flow and origin.' : result.stdout.trim()
+      const line = prefix + message.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300)
+      const index = results.findIndex(s => s.startsWith(prefix))
+      if (index < 0) results.push(line)
+      else results[index] = line
+    } catch {
+      return [...new Set([...results, '#' + number + ': cleanup unavailable. Check gh, uv and py-flow.'])]
+    }
+  }
+  return results
+}

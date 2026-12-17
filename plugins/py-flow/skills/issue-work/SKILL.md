@@ -31,14 +31,16 @@ cleanup fails, read `../pr-creation/manual.md`, relative to this file; ask the o
    merge label (none: `default_merge` of `<config>`).
    **Split** it only when it is likely to pass about 1,000 changed lines outside tests, prose docs and data files and
    its parts can each ship on their own: the issue keeps the first part, the others become new issues with the same
-   labels, a comment on the original lists them, and you work the first. Read no other open issues.
+   labels, and you work the first. A comment on the original says which requirements stay and which moved to which
+   issue: from then it narrows the scope. Read no other open issues.
 2. **Plan.** A one-commit issue: plan in this session. More than one commit, or a change to stored data or a public
-   API: a fresh `py-flow:planner` with the issue number writes `<plan>`. Where none can run, write `<plan>` yourself
+   API, a migration or anything that deletes data: a fresh `py-flow:planner` with the issue number writes `<plan>`. Where none can run, write `<plan>` yourself
    from `plan.md` beside this file and say so.
    **Decide.** Ask the owner only about public APIs, stored data, product direction and anything hard to undo, the
    planner's questions included, all in one round (recommended option first, each question self-contained). Post the
    answers as one issue comment headed "Owner decisions", and send them to the planner as a follow-up. Settle every
-   other choice yourself with your recommended option, and list those in one comment headed "Decisions made".
+   other choice yourself with your recommended option, and list them, the planner's choices included, in one comment
+   headed "Decisions made".
    **Plan review** only when `workflow.md` "Plan review" calls for it (without that section: a migration or anything
    that deletes data): a fresh `py-flow:reviewer` checks `<plan>` and writes `<plan_review>`. Fix BLOCKING and MINOR
    findings in the plan, with no verify pass.

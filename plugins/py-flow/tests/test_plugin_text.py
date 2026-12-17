@@ -329,6 +329,7 @@ def test_planning_rules() -> None:
         assert "a migration or anything that deletes data" in text.lower()
         assert "stored data or a public API" in text
         assert "more than one commit" in text.lower()
+        assert "migration or" in text and "deletes data" in text
     assert "a fresh `py-flow:planner`" in skill
     assert "A one-commit issue: plan in this session." in skill
     assert "at most 100 changed lines" in template

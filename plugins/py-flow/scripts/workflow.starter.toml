@@ -46,7 +46,8 @@
 # [models]    the model tier of each role: "strongest", "balanced" or "fast". A value is a tier or
 #            { tier = "...", effort = "..." }. `pr-flow model <role>` prints the host's model and effort for it;
 #            `~/.py-flow/models.toml` changes a tier's model on your machine, with a [claude] or [codex] table of
-#            tier = "model" or { model = "...", effort = "..." } (Claude: the aliases opus, sonnet, haiku).
+#            tier = "model" or { model = "...", effort = "..." } (Claude: the aliases opus, sonnet, haiku). An effort
+#            applies only where the host's subagent tool takes one.
 #   plan     the planner subagent (default "strongest")
 #   review   the reviewer subagent (default "strongest")
 #   code     the session that writes the code (default "balanced")

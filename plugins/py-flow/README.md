@@ -169,6 +169,7 @@ strongest = "sonnet"
 fast = { model = "gpt-6-luna", effort = "low" }
 ```
 
+An effort applies only where the host's subagent tool takes one (Claude Code 2.1.292 or later, and Codex).
 Claude values are the aliases its subagent tool takes, not full `claude-...` model IDs. `pr-flow model <role>` prints
 what a role gets; `--host codex` asks for Codex. The skills pass it when they start a subagent. `code` names the model
 to start the coding session with; no skill switches it.

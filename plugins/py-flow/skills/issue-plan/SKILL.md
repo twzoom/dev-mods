@@ -18,7 +18,7 @@ When a cleanup fails, read `${CLAUDE_SKILL_DIR}/../pr-creation/manual.md`; ask t
 ## Steps
 
 1. **Plan.** Read `${CLAUDE_SKILL_DIR}/../issue-work/SKILL.md` and follow its steps 1 (Issue) and 2 (Plan), with one
-   change: there is always a `<plan>`. A one-commit issue: write it yourself from
+   change: there is always a `<plan>`. Where step 2 plans in the session: write it yourself from
    `${CLAUDE_SKILL_DIR}/../issue-work/plan.md`; otherwise the planner does. Its first line stays `Status: draft`.
 2. **Approval.** Show the plan's path and a short summary, and ask the owner to approve it or say what to change.
    Changes: edit the plan and ask again.
@@ -33,5 +33,6 @@ When a cleanup fails, read `${CLAUDE_SKILL_DIR}/../pr-creation/manual.md`; ask t
   statuses, issues are only open or closed, and `pr-flow status` says so and succeeds. Never set a status any other
   way. Planning dropped: `pr-flow status <n> backlog`.
 - Start each subagent with the model and effort `pr-flow model <role>` prints; a model named for that role in
-  `CLAUDE.md`, or in `workflow.md` "Reviewer", wins. Omit a null value.
+  `CLAUDE.md`, or in `workflow.md` "Reviewer", wins. Omit a null value, and the effort when the subagent tool takes
+  none.
 - The plan is the owner's once approved: a later change needs their approval again.

@@ -106,17 +106,16 @@ def test_hooks_run_existing_scripts() -> None:
     assert all('--python ">=3.14"' in command for command in commands)
 
 
-def test_template_hooks_run_unref() -> None:
-    text = (PLUGIN / "templates" / "prek.toml").read_text(encoding="utf-8")
-    hooks = {
-        hook["id"]: hook
-        for repo in tomllib.loads(text)["repos"]
-        for hook in repo["hooks"]
-    }
+def test_template_hooks_check_changed_files() -> None:
+    templates = PLUGIN / "templates"
+    text = (templates / "prek.toml").read_text(encoding="utf-8")
+    hooks = [x for repo in tomllib.loads(text)["repos"] for x in repo["hooks"]]
+    ci = (templates / "ci.yml").read_text(encoding="utf-8")
 
-    assert hooks["unref"]["entry"] == "uv run unref"
-    assert hooks["unref"]["types"] == ["python"]
-    assert hooks["unref"]["pass_filenames"] is False
+    assert {x["id"] for x in hooks} == {"ruff-check", "ruff-format", "typos"}
+    assert all(x.get("pass_filenames", True) for x in hooks)
+    assert "run: uv run pyrefly check" in ci
+    assert "run: uv run unref" in ci
 
 
 def test_marketplace_lists_the_plugins() -> None:

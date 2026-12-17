@@ -78,6 +78,15 @@ def test_the_starter_file_gives_a_manual_default() -> None:
     assert config.parse(text) == config.Config(default_merge="manual")
 
 
+def test_local_only() -> None:
+    parse = config.parse
+    assert parse("").local_only == ()
+    assert parse('[test]\nlocal_only = ["-m", "x"]\n').local_only == ("-m", "x")
+    for bad in ('"tests"', '[""]', "[1]"):
+        with pytest.raises(config.ConfigError, match=r"test\.local_only"):
+            parse(f"[test]\nlocal_only = {bad}\n")
+
+
 def test_check_commands_keep_their_order_and_paths_are_optional() -> None:
     loaded = config.parse(
         '[[check.commands]]\nname = "lint"\ncommand = ["npm", "run", "lint"]\n'

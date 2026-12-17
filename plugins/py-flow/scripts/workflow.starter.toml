@@ -5,9 +5,9 @@
 # branch's.
 # The workflow needs pytest-xdist: the full suite and larger test selections run with `-n auto`.
 #
-# no_ci      Set true only when the repository has no CI. Defaults to false.
-# default_merge  "auto" or "manual": the merge label of an issue that has none (`merge:auto`: the PR merges once the
-#            local full suite and CI pass; `merge:manual`: a person merges). Without it, such an issue fails.
+# no_ci      Set true only when the repository has no CI: `ship` then runs the full suite and merges itself. Defaults to false.
+# default_merge  "auto" or "manual": the merge label of an issue that has none (`merge:auto`: the merge workflow merges
+#            the PR once CI passes; `merge:manual`: a person merges). Without it, such an issue fails.
 # [worktree]  how `pr-flow start` sets up a new worktree, in this order:
 #   copy     files or folders copied from the main checkout (default: none)
 #   setup    commands run in the new worktree, before `uv sync`, so without the project environment
@@ -15,14 +15,18 @@
 #            command prints joins `start`'s result. A failed copy or setup removes the new worktree and branch.
 #   sync     arguments after `uv sync` (default: ["--all-extras"])
 # [test]
-#   env      environment of the full suite: `pr-flow test` and `py-check --full` (default: none)
+#   env      environment of the full suite and `local_only`: `pr-flow test`, `py-check --full`, `ship` (default: none)
+#   local_only  pytest arguments naming the tests CI can't run, which `ship` runs locally (default: none), e.g.
+#            ["-m", "local_only"] or ["tests/test_data.py"]; CI then deselects them with `-m "not local_only"`
+#            (a command-line `-m` replaces one in `addopts`)
 # [check]
 #   tests    extra tests `py-check` runs for changed paths: { "<path>" = ["tests/..."] }, beside the ones named
 #            after the file or importing it (also through test helpers,
 #            not `conftest.py`); a listed test that does not exist is skipped
 #   commands  extra checks, such as a web front end's: `[[check.commands]]` tables of `name`, `command` (words,
 #            no placeholders) and `paths` (optional). `py-check` runs one when a changed file is under its paths;
-#            `py-check --full` and `pr-flow test` run all, in this order, after the tests. They run as written (not
+#            `py-check --full` and `pr-flow test` run all, in this order, after the tests;
+#            `ship` leaves them to CI and runs them only with `no_ci`. They run as written (not
 #            through `uv run`) at the checkout's root, also with `--no-fix`; a failure fails the run. A program
 #            without a folder comes from `PATH`, shims such as `npm.cmd` included; one with a folder is a path from
 #            the root. `pr-flow test` reads the main checkout's file, so a branch's new command counts once merged.
@@ -47,6 +51,7 @@ default_merge = "manual"
 
 # [test]
 # env = { NAME = "value" }
+# local_only = ["-m", "local_only"]
 
 # [check.tests]
 # "path/to/data/" = ["tests/test_data.py"]

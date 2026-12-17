@@ -99,14 +99,20 @@ class Stub:
             if out is None:
                 out = "FEATURE: A thing\n" + self.labels
         elif args[:3] == ["gh", "pr", "list"]:
-            out = (
-                json.dumps([{"state": "OPEN", "headRefOid": HEAD}])
-                if "all" in args
-                else self.existing_pr
-            )
+            out = self.pr_list()
         elif args[:3] == ["gh", "pr", "create"]:
             out = PR_URL + "\n"
         return subprocess.CompletedProcess(args, rc, out, err)
+
+    def pr_list(self) -> str:
+        """List the branch's PR: the existing one, or the one created before."""
+        created = any(c[:3] == ["gh", "pr", "create"] for c in self.calls)
+        if not self.existing_pr and not created:
+            return "[]"
+        url = self.existing_pr.strip() or PR_URL
+        return json.dumps(
+            [{"state": "OPEN", "headRefOid": HEAD, "url": url, "number": 7}]
+        )
 
     def tool_answer(self, args: list[str]) -> subprocess.CompletedProcess[str] | None:
         """Answer the full suite and the check commands."""
@@ -299,7 +305,7 @@ def test_open_pushes_and_labels(
         for cwd, c in zip(stub.cwds, stub.calls, strict=True)
         if c[0] == "gh"
     )
-    assert ["gh", "pr", "edit", PR_URL, "--add-label", "merge:auto"] in stub.calls
+    assert create[create.index("--label") + 1] == "merge:auto"
 
 
 @pytest.mark.parametrize(
@@ -342,8 +348,8 @@ def test_open_uses_default_merge_without_a_label(
     )
     stub = install(labels="")
     assert pr_flow.main(["open", "7", "--body", "body.md"]) == 0
-    label = f"merge:{default}"
-    assert ["gh", "pr", "edit", PR_URL, "--add-label", label] in stub.calls
+    create = next(c for c in stub.calls if c[:3] == ["gh", "pr", "create"])
+    assert create[create.index("--label") + 1] == f"merge:{default}"
     assert not any(c[:3] == ["gh", "issue", "edit"] for c in stub.calls)
 
 
@@ -353,7 +359,7 @@ def test_open_stacked_is_manual_against_its_base(install: Callable[..., Stub]) -
     assert pr_flow.main(args) == 0
     create = next(c for c in stub.calls if c[:3] == ["gh", "pr", "create"])
     assert create[create.index("--base") + 1] == "issue/6-parent"
-    assert ["gh", "pr", "edit", PR_URL, "--add-label", "merge:manual"] in stub.calls
+    assert create[create.index("--label") + 1] == "merge:manual"
 
 
 def test_open_refuses_dirty_worktree(install: Callable[..., Stub]) -> None:
@@ -370,6 +376,22 @@ def test_open_reuses_existing_pr(
     assert capsys.readouterr().out.strip() == PR_URL
     assert not any(c[:3] == ["gh", "pr", "create"] for c in stub.calls)
     assert ["gh", "pr", "edit", PR_URL, "--add-label", "merge:auto"] in stub.calls
+
+
+@pytest.mark.parametrize("existing", ["", PR_URL])
+def test_open_labels_before_ci_can_finish(
+    install: Callable[..., Stub], existing: str
+) -> None:
+    stub = install(existing_pr=existing)
+    assert pr_flow.main(["open", "7", "--body", "body.md"]) == 0
+    push = next(i for i, c in enumerate(stub.calls) if "push" in c)
+    if existing:
+        edit = ["gh", "pr", "edit", PR_URL, "--add-label", "merge:auto"]
+        assert stub.calls.index(edit) < push
+    else:
+        create = next(c for c in stub.calls if c[:3] == ["gh", "pr", "create"])
+        assert "--label" in create
+    assert not any(pr_flow.CI_FIELDS in c for c in stub.calls)
 
 
 def test_issue_leaves_out_comments_of_outsiders(

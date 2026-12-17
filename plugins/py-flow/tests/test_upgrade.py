@@ -1,13 +1,10 @@
 """In-place project upgrades."""
 
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
 from tests.test_pr_flow import pr_flow
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 upgrade = pr_flow.upgrade
 Conflict = pr_flow.workflow_paths.ConflictError
@@ -36,15 +33,14 @@ def test_upgrade(tmp_path: Path, base: str, marker: str) -> None:
     claude.write_bytes(b"custom\r\nnotes")
     hooks = tmp_path / "prek.toml"
     current = (upgrade.PLUGIN / "templates/prek.toml").read_text(encoding="utf-8")
-    old = (
-        current[: current.index('id = "unref"')]
-        + current[current.index('id = "typos"') :]
-    )
+    released = Path(__file__).parent / "fixtures" / "released" / "prek.toml"
+    old = released.read_text(encoding="utf-8")
     hooks.write_bytes(old.encode())
     preview = upgrade.run(tmp_path)
     assert ("0.9.0" if marker else "unversioned") in preview
     assert "Manual comparison only: .github/workflows/ci.yml" in preview
-    assert '+id = "unref"' in preview
+    assert '-id = "unref"' in preview
+    assert "Not proposed: .github/workflows/merge.yml" in preview
     assert "+@AGENTS.md" in preview
     assert "py-check --full" in preview
     assert hooks.read_bytes() == old.encode()
@@ -108,3 +104,60 @@ def test_link(tmp_path: Path) -> None:
     (tmp_path / "CLAUDE.md").hardlink_to(config)
     with pytest.raises(Conflict, match="unlinked"):
         upgrade.run(tmp_path)
+
+
+STOCK_CI = "name: CI\non:\n  pull_request:\n"
+
+
+@pytest.mark.parametrize(
+    ("ci", "config", "skip", "proposed"),
+    [
+        (STOCK_CI, "", False, True),
+        ("name: CI\non: [push, pull_request]\n", "", False, True),
+        (STOCK_CI, "", True, False),
+        (STOCK_CI, "no_ci = true\n", False, False),
+        (None, "", False, False),
+        ("name: Tests\non:\n  pull_request:\n", "", False, False),
+        ("name: CI\non:\n  push:\n", "", False, False),
+        ("name: CI\non:\n  pull_request_target:\n", "", False, False),
+    ],
+)
+def test_merge_workflow(
+    tmp_path: Path, ci: str | None, config: str, *, skip: bool, proposed: bool
+) -> None:
+    settings = tmp_path / ".agents/workflow.toml"
+    settings.parent.mkdir()
+    settings.write_text(config, encoding="utf-8")
+    if ci is not None:
+        path = tmp_path / ".github/workflows/ci.yml"
+        path.parent.mkdir(parents=True)
+        path.write_text(ci, encoding="utf-8")
+    preview = upgrade.run(tmp_path, skip_ci=skip)
+    assert ("Proposed: .github/workflows/merge.yml" in preview) is proposed
+    if not skip:
+        assert ("Not proposed: .github/workflows/merge.yml" in preview) is not proposed
+    upgrade.run(tmp_path, preview.split()[-1], skip_ci=skip)
+    assert (tmp_path / ".github/workflows/merge.yml").exists() is proposed
+
+
+def test_stock_templates_refresh(tmp_path: Path) -> None:
+    config = tmp_path / ".agents/workflow.toml"
+    config.parent.mkdir()
+    # The templates as 0.16.0 released them.
+    released = Path(__file__).parent / "fixtures" / "released"
+    files = {
+        ".github/workflows/ci.yml": "templates/ci.yml",
+        "prek.toml": "templates/prek.toml",
+        ".agents/workflow.toml": "scripts/workflow.starter.toml",
+    }
+    for name, source in files.items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((released / Path(source).name).read_bytes())
+    preview = upgrade.run(tmp_path)
+    assert "Manual comparison only: .github" not in preview
+    assert "Manual comparison only: prek.toml" not in preview
+    upgrade.run(tmp_path, preview.split()[-1])
+    for name, source in files.items():
+        expected = (upgrade.PLUGIN / source).read_text(encoding="utf-8")
+        assert (tmp_path / name).read_text(encoding="utf-8").endswith(expected)

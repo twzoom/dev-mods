@@ -32,6 +32,9 @@ REVIEW = "#7: review app at http://localhost:1234"
 UI_DIFF = "src/sample_app/ui/app.py\n"
 # Not the bare tool name: pytest's own tmp folder, part of the git calls, contains it.
 SUITE = "pytest -m"
+NONE = (0, "[]", "")
+NO_WORKFLOW = "cat-file -e"
+LOCAL = '[test]\nlocal_only = ["-m", "local_only"]\nenv = { NEEDS = "1" }\n'
 
 
 @pytest.fixture
@@ -47,7 +50,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def fake(root: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
-    """Return a stub where every step of shipping a `merge:auto` issue succeeds."""
+    """Return a stub where shipping a `merge:auto` issue's first push succeeds."""
     stub = Fake(root)
     stub.on("--absolute-git-dir", out=f"{root / 'gitdir'}\n")
     stub.on("branch --list issue/7-", out=f"{BRANCH}\n")
@@ -55,8 +58,11 @@ def fake(root: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
     stub.on("rev-parse HEAD", out=f"{HEAD}\n")
     stub.on("gh issue view", out="FEATURE: A thing\nmerge:auto\n")
     stub.on("gh pr create", out=f"{PR_URL}\n")
+    # No PR when `ship` and `open` look, then the new one; merged for `cleanup`.
     stub.then(
         "--state all",
+        NONE,
+        NONE,
         (0, pr_json(), ""),
         (0, pr_json(), ""),
         (0, pr_json("MERGED"), ""),
@@ -79,6 +85,10 @@ def run_cmd(
         return code, (captured.err if code == 1 else captured.out).splitlines()
 
     return _run
+
+
+def write_config(root: Path, text: str) -> None:
+    (root / ".claude" / "workflow.toml").write_text(text, encoding="utf-8")
 
 
 def record_suite(root: Path, head: str = HEAD) -> None:
@@ -128,21 +138,89 @@ def test_diff_uses_no_renames_and_pr_head(root: Path, fake: Fake) -> None:
     assert diff.endswith(f"origin/main...{NEW_HEAD}")
 
 
-def test_ship_auto_runs_suite_opens_and_merges(
+@pytest.mark.parametrize("mode", ["auto", "manual"])
+def test_ship_returns_without_waiting_for_ci(
+    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]], mode: str
+) -> None:
+    fake.on("gh issue view", out=f"FEATURE: A thing\nmerge:{mode}\n")
+    code, lines = run_cmd(*SHIP)
+    assert code == 0
+    end = "merges once CI passes" if mode == "auto" else REVIEW
+    assert lines[-1].endswith(end)
+    assert lines[-1].startswith(PR_URL)
+    assert not fake.ran(pr_flow.CI_FIELDS)
+    assert not fake.ran("gh pr merge")
+    assert fake.ran("status=In review") is (mode == "manual")
+
+
+def test_ship_runs_only_local_tests(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    write_config(root, LOCAL)
+    code, lines = run_cmd(*SHIP)
+    assert code == 0
+    assert lines[0] == f"#7: local tests passed at {HEAD[:8]}"
+    suite = fake.calls[call_index(fake, SUITE)]
+    assert suite.endswith("-n auto -q -m local_only")
+    assert call_index(fake, SUITE) < call_index(fake, "push -u origin")
+    record = root / "gitdir" / "pr-flow-local-tests-ok"
+    assert record.read_text(encoding="utf-8") == HEAD
+    assert not (root / "gitdir" / "pr-flow-full-suite-ok").exists()
+
+
+def test_ship_does_not_repeat_recorded_local_tests(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    write_config(root, LOCAL)
+    (root / "gitdir" / "pr-flow-local-tests-ok").write_text(HEAD, encoding="utf-8")
+    code, lines = run_cmd(*SHIP)
+    assert code == 0
+    assert lines[0] == f"#7: local tests already passed at {HEAD[:8]}"
+    assert not fake.ran(SUITE)
+
+
+def test_ship_without_local_tests_runs_none(
     fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
 ) -> None:
     code, lines = run_cmd(*SHIP)
     assert code == 0
-    assert lines[0] == f"#7: full suite, web passed at {HEAD[:8]}"
-    assert lines[1].startswith(f"{PR_URL} #7: merged PR #12; #7: cleaned up")
+    assert lines[0] == "#7: no local tests configured, CI runs the suite"
+    assert not fake.ran(SUITE)
+
+
+def test_ship_leaves_check_commands_to_ci(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    code, lines = run_cmd(*SHIP)
+    assert code == 0
+    assert lines[1] == "#7: not run here, CI must cover: web"
+    assert not fake.ran("npm")
+    write_config(
+        root,
+        'no_ci = true\n[[check.commands]]\nname = "web"\ncommand = ["npm", "x"]\n',
+    )
+    fake.then("--state all", NONE, NONE, (0, pr_json(), ""), (0, pr_json(), ""))
+    run_cmd(*SHIP)
+    assert fake.ran("npm x")
+
+
+def test_ship_no_ci_runs_full_suite_and_merges(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    write_config(root, 'no_ci = true\ndefault_merge = "auto"\n')
+    code, lines = run_cmd(*SHIP)
+    assert code == 0, lines
+    assert lines[0] == f"#7: full suite passed at {HEAD[:8]}"
+    assert lines[-1].startswith(f"{PR_URL} #7: merged PR #12; #7: cleaned up")
     steps = (SUITE, "push -u origin", "gh pr create", "gh pr merge")
     order = [call_index(fake, step) for step in steps]
     assert order == sorted(order)
 
 
-def test_ship_skips_suite_when_recorded_for_head(
+def test_ship_no_ci_skips_suite_when_recorded_for_head(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
 ) -> None:
+    write_config(root, "no_ci = true\n" + 'default_merge = "auto"\n')
     record_suite(root)
     code, lines = run_cmd(*SHIP)
     assert code == 0
@@ -151,16 +229,118 @@ def test_ship_skips_suite_when_recorded_for_head(
     assert fake.ran("gh pr merge")
 
 
-def test_ship_failing_suite_stops_before_push(
-    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+@pytest.mark.parametrize(
+    ("config", "step"), [(LOCAL, "local tests"), ("no_ci = true\n", "full suite")]
+)
+def test_ship_failing_local_tests_stop_before_push(
+    root: Path,
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, list[str]]],
+    config: str,
+    step: str,
 ) -> None:
+    write_config(
+        root, config + 'default_merge = "auto"\n' if step == "full suite" else config
+    )
     fake.on(SUITE, out="1 failed in 3s\n", rc=1)
     code, lines = run_cmd(*SHIP)
     assert code == 1
     assert len(lines) == 1
-    assert lines[0].startswith("full suite failed: 1 failed in 3s; whole output in ")
-    assert not fake.ran("push")
-    assert not fake.ran("gh pr")
+    assert lines[0].startswith(f"{step} failed: 1 failed in 3s; whole output in ")
+    assert not fake.ran("push -u")
+    assert not fake.ran("gh pr create")
+
+
+@pytest.mark.parametrize("command", [SHIP, ("open", "7", "--body", "body.md")])
+def test_auto_push_needs_ui_check(
+    root: Path,
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, list[str]]],
+    command: tuple[str, ...],
+) -> None:
+    fake.on("diff --name-only", out=UI_DIFF)
+    code, lines = run_cmd(*command)
+    assert code == (3 if command == SHIP else 1)
+    assert f"needs the agent UI check at {HEAD[:8]}" in lines[-1]
+    assert not fake.ran("push -u")
+    assert not fake.ran("gh pr create")
+    write_check_record(root, HEAD)
+    fake.then("--state all", NONE, NONE, (0, pr_json(), ""))
+    if command != SHIP:
+        fake.then("--state all", NONE, (0, pr_json(), ""))
+    assert run_cmd(*command)[0] == 0
+    assert fake.ran("push -u origin")
+
+
+def test_auto_push_needs_local_tests(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    write_config(root, LOCAL + "")
+    code, lines = run_cmd("open", "7", "--body", "body.md")
+    assert code == 1
+    assert "no local-tests record" in lines[0]
+    assert not fake.ran("push -u")
+    record_suite(root)
+    fake.then("--state all", NONE, (0, pr_json(), ""))
+    write_config(root, LOCAL)
+    assert run_cmd("open", "7", "--body", "body.md")[0] == 0
+
+
+@pytest.mark.parametrize("command", [SHIP, ("open", "7", "--body", "body.md")])
+def test_auto_push_refuses_manual_label(
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, list[str]]],
+    command: tuple[str, ...],
+) -> None:
+    fake.on("--state all", out=pr_json(labels=("merge:manual",)))
+    code, lines = run_cmd(*command)
+    assert code == 1
+    assert "labeled merge:manual: remove that label" in lines[0]
+    assert not fake.ran("push -u")
+    assert not fake.ran("gh pr edit")
+
+
+def test_auto_push_needs_origin_main(
+    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    fake.on("merge-base --is-ancestor", rc=1)
+    code, lines = run_cmd(*SHIP)
+    assert code == 1
+    assert "does not contain origin/main" in lines[0]
+    assert not fake.ran("push -u")
+
+
+def test_manual_push_needs_no_ui_check(
+    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    fake.on("gh issue view", out="FEATURE: A thing\nmerge:manual\n")
+    fake.on("diff --name-only", out=UI_DIFF)
+    fake.on("merge-base --is-ancestor", rc=1)
+    assert run_cmd(*SHIP)[0] == 0
+    assert fake.ran("push -u origin")
+
+
+def test_ship_names_a_missing_merge_workflow(
+    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    fake.on(NO_WORKFLOW, rc=1)
+    code, lines = run_cmd(*SHIP)
+    assert code == 0
+    assert "won't merge by itself" in lines[-1]
+    assert "pr-flow upgrade" in lines[-1]
+    assert "pr-flow merge 7" in lines[-1]
+    assert fake.ran("cat-file -e origin/main:.github/workflows/merge.yml")
+
+
+def test_ship_unchanged_head_names_merge(
+    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    fake.on("--state all", out=pr_json())
+    code, lines = run_cmd(*SHIP)
+    assert code == 0
+    assert "merges once" not in lines[-1]
+    assert "nothing new to push" in lines[-1]
+    assert "pr-flow merge 7" in lines[-1]
 
 
 def test_ship_manual_opens_and_starts_review_app(
@@ -197,28 +377,14 @@ def test_ship_manual_starts_the_review_app_when_review_app_is_set(
     assert lines[-1] == f"{PR_URL} {REVIEW}"
 
 
-def test_ship_auto_stops_after_open_without_ui_check(
-    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
-) -> None:
-    fake.on("diff --name-only", out=UI_DIFF)
-    code, lines = run_cmd(*SHIP)
-    assert code == 3
-    assert lines[-1] == (
-        f"#7: PR {PR_URL} open, not merged: needs the agent UI check at "
-        f"{HEAD[:8]} (pr-flow check/checked, then ship again)"
-    )
-    assert fake.ran("gh pr create")
-    assert not fake.ran("gh pr merge")
-
-
-def test_ship_auto_merges_with_ui_check_record(
+def test_ship_auto_pushes_with_ui_check_record(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
 ) -> None:
     fake.on("diff --name-only", out=UI_DIFF)
     write_check_record(root, HEAD)
     code, _lines = run_cmd(*SHIP)
     assert code == 0
-    assert fake.ran("gh pr merge 12 --squash")
+    assert fake.ran("push -u origin")
 
 
 def test_ship_visible_flag_requires_check(
@@ -226,7 +392,7 @@ def test_ship_visible_flag_requires_check(
 ) -> None:
     code, _lines = run_cmd(*SHIP, "--visible")
     assert code == 3
-    assert not fake.ran("gh pr merge")
+    assert not fake.ran("push -u")
 
 
 def test_visible_requirement_persists_without_flag(
@@ -235,11 +401,12 @@ def test_visible_requirement_persists_without_flag(
     assert run_cmd(*SHIP, "--visible")[0] == 3
     write_check_record(root, HEAD)
     fake.on("rev-parse HEAD", out=f"{NEW_HEAD}\n")
-    fake.on(pr_flow.CI_FIELDS, out=ci_view(head=NEW_HEAD))
-    fake.on("--state all", out=pr_json(head=NEW_HEAD))
+    fake.on("--state all", out="[]")
     code, lines = run_cmd(*SHIP)
     assert code == 3
     assert NEW_HEAD[:8] in lines[-1]
+    fake.on("--state all", out=pr_json(head=NEW_HEAD))
+    fake.on(pr_flow.CI_FIELDS, out=ci_view(head=NEW_HEAD))
     code, lines = run_cmd("merge", "7")
     assert code == 1
     assert "needs the agent UI check" in lines[0]
@@ -250,6 +417,7 @@ def test_merge_visible_flag_writes_marker(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
 ) -> None:
     record_suite(root)
+    fake.on("--state all", out=pr_json())
     assert run_cmd("merge", "7", "--visible")[0] == 1
     assert (root / "gitdir" / "pr-flow-ui-check-visible").is_file()
     assert not fake.ran("gh pr merge")
@@ -258,7 +426,7 @@ def test_merge_visible_flag_writes_marker(
 def test_visible_marker_written_when_ship_fails_early(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
 ) -> None:
-    fake.on(SUITE, rc=1)
+    fake.on("rev-parse HEAD", rc=1)
     assert run_cmd(*SHIP, "--visible")[0] == 1
     assert (root / "gitdir" / "pr-flow-ui-check-visible").is_file()
 
@@ -268,10 +436,11 @@ def test_ship_waits_for_pr_head(
 ) -> None:
     old = (0, pr_json(head=NEW_HEAD), "")
     current = (0, pr_json(), "")
-    fake.then("--state all", old, current, current, (0, pr_json("MERGED"), ""))
-    code, _lines = run_cmd(*SHIP)
+    fake.then("--state all", old, old, old, current)
+    code, lines = run_cmd(*SHIP)
     assert code == 0
-    assert fake.ran(f"--match-head-commit {HEAD}")
+    assert lines[-1].endswith("merges once CI passes")
+    assert sum("--state all" in call for call in fake.calls) == 4
 
 
 def test_ship_fails_when_pr_head_never_updates(
@@ -296,7 +465,7 @@ def test_ship_refuses_dirty_worktree(
     assert code == 1
     assert "dirty" in lines[0]
     assert not fake.ran(SUITE)
-    assert not fake.ran("push")
+    assert not fake.ran("push -u")
 
 
 def no_visible(root: Path) -> None:
@@ -313,14 +482,15 @@ def test_no_visible_section_never_needs_the_check(root: Path, fake: Fake) -> Non
     assert not fake.ran("diff")
 
 
-def test_ship_auto_without_visible_merges_ui_paths(
+def test_ship_auto_without_visible_pushes_ui_paths(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
 ) -> None:
     no_visible(root)
+    write_config(root, 'default_merge = "auto"\n')
     fake.on("diff --name-only", out=UI_DIFF)
     code, _lines = run_cmd(*SHIP)
     assert code == 0
-    assert fake.ran("gh pr merge")
+    assert fake.ran("push -u origin")
 
 
 def test_ship_manual_without_visible_starts_no_app(
@@ -365,7 +535,7 @@ def test_visible_flag_without_visible_section_fails(
         "config failed: --visible needs a [visible] section in .claude/workflow.toml"
     ]
     assert not (root / "gitdir" / "pr-flow-ui-check-visible").exists()
-    assert not fake.ran("push")
+    assert not fake.ran("push -u")
 
 
 @pytest.mark.parametrize("default", ["auto", "manual"])
@@ -380,60 +550,5 @@ def test_ship_default_merge_decides_for_an_unlabeled_issue(
     )
     fake.on("gh issue view", out="FEATURE: A thing\n")
     assert pr_flow.main(list(SHIP)) == 0, capsys.readouterr().err
-    assert fake.ran(f"--add-label merge:{default}")
-    assert fake.ran("gh pr merge") is (default == "auto")
-
-
-@pytest.mark.parametrize("mode", ["manual", "auto"])
-def test_ci_fix(
-    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]], mode: str
-) -> None:
-    fake.on("gh issue view", out=f"FEATURE: A thing\nmerge:{mode}\n")
-    fake.on("--state open", out=PR_URL)
-    fake.on(pr_flow.CI_FIELDS, out=ci_view("FAILURE"))
-    assert run_cmd(*SHIP)[0] == 1
+    assert fake.ran(f"--label merge:{default}")
     assert not fake.ran("gh pr merge")
-    assert not fake.ran("status=In review")
-    if mode == "manual":
-        assert fake.ran("status=In progress")
-    fake.on("rev-parse HEAD", out=NEW_HEAD)
-    fake.on("--state all", out=pr_json(head=NEW_HEAD))
-    green = (0, ci_view(head=NEW_HEAD), "")
-    fake.then(pr_flow.CI_FIELDS, (0, ci_view("", NEW_HEAD), ""), green, green)
-    assert run_cmd(*SHIP)[0] == 0
-    assert fake.ran("gh pr merge") == (mode == "auto")
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [
-        (0, ci_view(head=NEW_HEAD), ""),
-        (1, "", "unavailable"),
-        (0, "{}", ""),
-        (0, ci_view("UNKNOWN"), ""),
-    ],
-)
-def test_unverified_ci(
-    fake: Fake,
-    run_cmd: Callable[..., tuple[int, list[str]]],
-    answer: tuple[int, str, str],
-) -> None:
-    fake.then(pr_flow.CI_FIELDS, (0, ci_view(), ""), answer)
-    assert run_cmd(*SHIP)[0] == 1
-    assert not fake.ran("gh pr merge")
-
-
-def test_no_ci_requires_opt_out(
-    root: Path,
-    fake: Fake,
-    run_cmd: Callable[..., tuple[int, list[str]]],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    fake.on("gh issue view", out="FEATURE: A thing\nmerge:manual\n")
-    fake.on(pr_flow.CI_FIELDS, out=ci_view(""))
-    monkeypatch.setattr(pr_flow, "CI_WAIT", 0)
-    code, lines = run_cmd(*SHIP)
-    assert code == 1
-    assert "no checks registered" in lines[0]
-    (root / ".claude" / "workflow.toml").write_text("no_ci = true", encoding="utf-8")
-    assert run_cmd(*SHIP)[0] == 0

@@ -6,13 +6,50 @@ on:
 permissions:
   contents: read
 
+# A new push cancels the PR's older run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2 # the PR's merge commit and its base, for the changed files
+
+      - name: Pick the systems
+        id: pick
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+
+
+          def is_docs(path):
+              return path.endswith(".md") or path.rsplit("/", 1)[-1] == "LICENSE"
+
+
+          command = ["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"]
+          result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+          files = [x for x in result.stdout.split("\0") if x]
+          docs_only = result.returncode == 0 and bool(files) and all(map(is_docs, files))
+          systems = ["ubuntu-latest"] if docs_only else ["windows-latest", "macos-latest"]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"os={json.dumps(systems)}\n")
+
   check:
-    # The workflow runs on a Windows PC and a Mac: everything is checked on both.
+    needs: changes
+    # The workflow runs on a Windows PC and a Mac: code is checked on both. Docs and skill text are
+    # checked on one system, since the tests read the skill texts.
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

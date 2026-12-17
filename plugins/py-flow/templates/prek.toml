@@ -1,5 +1,6 @@
 # Git hooks, run by prek. Every hook calls `uv run` so hook, CI and shell
-# all use the tool versions locked in uv.lock.
+# all use the tool versions locked in uv.lock. Hooks see only the changed files; the whole-project checks
+# (pyrefly, unref) run in `py-check` and CI.
 
 [[repos]]
 repo = "local"
@@ -17,22 +18,6 @@ name = "ruff format"
 entry = "uv run ruff format"
 language = "system"
 types = ["python"]
-
-[[repos.hooks]]
-id = "pyrefly"
-name = "pyrefly check"
-entry = "uv run pyrefly check"
-language = "system"
-types = ["python"]
-pass_filenames = false
-
-[[repos.hooks]]
-id = "unref"
-name = "unref"
-entry = "uv run unref"
-language = "system"
-types = ["python"]
-pass_filenames = false
 
 [[repos.hooks]]
 id = "typos"

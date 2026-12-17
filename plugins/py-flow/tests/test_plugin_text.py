@@ -61,7 +61,8 @@ REFERENCES = {
 }
 # Generic uses of listed words: uv's `--all-extras` and the src layout.
 ALLOWED = {
-    "templates/ci.yml": {"all-extras"},
+    # `docs/` is where the docs-only step looks for pictures, a common layout.
+    "templates/ci.yml": {"all-extras", "docs/"},
     "scripts/workflow.starter.toml": {"all-extras", "src/"},
 }
 REFERENCE = re.compile(r'(?:workflow\.md|<rules>)`\s+"([^"]+)"')

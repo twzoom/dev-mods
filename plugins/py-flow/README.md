@@ -115,7 +115,13 @@ passed, failed or skipped with a reason.
 | Skills | `/py-flow:init`, `/py-flow:issue-creation`, `/py-flow:issue-plan`, `/py-flow:issue-work`, `/py-flow:pr-creation` |
 | Agents | `py-flow:planner`, `py-flow:reviewer`, `py-flow:researcher` |
 | Commands (on the Bash tool's `PATH`) | `pr-flow`, `py-check`, `py-usage` |
-| Hooks | block bare `pytest`, `python`, `pip`, `ruff` and the like; keep the planner and reviewer from committing, pushing or merging; ruff-fix each edited Python file of a project with a `pyproject.toml` |
+| Hooks | Run simple Python commands through uv, keep the planner and reviewer from committing, pushing or merging, and run Ruff on edited project Python files. |
+
+Claude Code and current Codex can prefix a single bare `python` (including version suffixes),
+`pytest`, `ruff`, `pyrefly`, `mutmut` or `prek` command with `uv run`. For example,
+`pytest -q` becomes `uv run pytest -q`. Use uv explicitly in chains, wrappers and nested
+shells. The hook blocks bare tools on unrecognized hosts and rejects pip even through uv.
+It skips quoted prose and heredoc bodies. Shell parsing is best effort.
 
 Check hook availability and trust for the current host before relying on these safeguards.
 

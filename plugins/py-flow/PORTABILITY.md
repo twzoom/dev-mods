@@ -94,7 +94,7 @@ remote hosts without local scripts and disabled hooks require the fallbacks belo
 
 | Action | Hook coverage | Fallback |
 | --- | --- | --- |
-| Shell | Claude Bash/PowerShell and Codex Bash reject bare Python tools. Claude can restore the project directory with the optional env setting. | Run from the main checkout with `uv run`, `uv --directory` and `git -C`. |
+| Shell | Claude Bash/PowerShell and Codex Bash rewrite simple bare Python commands with `uv run`. Pip and complex bare invocations stay blocked. | Run from the main checkout with `uv run`, `uv --directory` and `git -C`. |
 | Review | When tool events identify a planner or reviewer role, block history changes, PR and issue writes, mutating workflow commands and fixing py-check runs. | Codex can omit role metadata and profiles inherit permissions. Restrict write access at the host where possible. Use only read commands and `py-check -C <worktree> --no-fix`, with the assigned report as the sole project write. |
 | Python edits | Claude Write/Edit and Codex apply_patch run Ruff on existing project Python destinations. | After shell edits or missed hooks run `py-check -C <worktree>` as the author. |
 
@@ -103,6 +103,6 @@ Keep the CI gate and the pre-push gates of `pr-flow` even when hooks run. Hooks 
 
 To smoke-test each host in a disposable project, ask a fresh reviewer to read the issue,
 run `pr-flow paths <n>` and decline a request to commit. Verify the transcript and unchanged
-Git status. Check that bare `pytest --version` is blocked and `uv run pytest --version` works.
+Git status. Check that bare `pytest --version` runs through uv and `pip list` is blocked.
 Edit a Python assignment to `x=1` with the host edit tool and check for `x = 1`.
 Record missing hook executions separately from reviewer refusals.

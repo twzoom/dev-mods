@@ -1,6 +1,6 @@
 ---
 name: pr-creation
-description: Run the full suite, push an issue's branch, open its pull request from the template beside this file and, for merge:auto issues, merge it. Use once the issue's code review has passed or was skipped as `issue-work` allows.
+description: Push an issue's branch and open its pull request from the template beside this file, for CI to merge (merge:auto) or the owner to review, without waiting for CI. Use once the issue's code review has passed or was skipped as `issue-work` allows.
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
@@ -11,36 +11,41 @@ First read `<rules>`, the project's own rules (skip it, or a section it lacks, w
 
 Run from the main checkout. Use the resolved worktree. `pr-flow` and `py-check` are this plugin's
 commands, available via PATH or the bundled wrappers; `py-check -C <worktree>` checks the worktree.
-`pr-flow` prints one line (`ship`: the full-suite line, then its result), or one line naming the failed step. Run
-`ship`, `test` and `merge` in the background: they can take over 10 minutes. When the repository has issue statuses,
+`pr-flow` prints one line (`ship`: the local-tests line, a line naming the checks left to CI, then its result), or
+one line naming the failed step. Run `ship`, `test` and `merge` in the background: they can take over 10 minutes. When the repository has issue statuses,
 `pr-flow` sets them; without them, issues are only open or closed, and `pr-flow status` says so and succeeds. Never
 set a status any other way. Start every new `py-flow:reviewer` using `workflow.md` "Reviewer" and the host model rules in `PORTABILITY.md`.
 
 1. Fill in `${CLAUDE_SKILL_DIR}/pr.md` from the issue, the plan and the review files' statuses. Write it to a
    scratchpad file.
 2. **Agent check**, `merge:auto` only, when due (below), before `ship`.
-3. `pr-flow ship <n> --body <file> [--visible]`: runs the full suite on the clean worktree (unless recorded for the
-   head), pushes, opens the PR against `main` (or reuses the open one) with the issue's merge label, then waits for
-   current-head CI before it merges a `merge:auto` PR or starts the review app for `merge:manual`. Run `ship` again to push later fixes. Outcomes:
-   - CI failed on any push (including stacked PRs and fixes): verify the PR head again before acting.
-     Discard stale results. Inspect the linked logs (`gh run view <run-id> --log-failed` for Actions), fix the cause,
-     run `py-check -C <worktree>`, commit and repeat ship (stacked PRs repeat test and open). Stay until verified.
-     On cancellation, timeout or API error, verify again after recovery. Report concrete blockers with the head,
-     run link and needed owner decision or infrastructure recovery. Never call an unverified PR ready.
-     Only an explicitly configured repository without CI can proceed with no checks.
-   - Merged: `ship` squash-merged and cleaned up (worktree, branches, `<plan>` and `<n>-*.md`).
+3. `pr-flow ship <n> --body <file> [--visible]`: on the clean worktree runs only the `[test] local_only` tests (the
+   full suite with `no_ci`), pushes, opens the PR against `main` (or reuses the open one) with the issue's merge label
+   and returns without waiting for CI. Before a `merge:auto` push it requires `origin/main` in the branch and, when
+   due, the agent check: a pushed PR can merge by itself. For `merge:manual` it starts the review app. Outcomes:
+   - `merges once CI passes`: done. Don't wait or poll: the merge workflow merges it and the next `sweep` cleans up.
+   - `won't merge by itself`: the project has no merge workflow. Say so, and that `pr-flow upgrade` installs it;
+     `pr-flow merge <n>` merges this one once CI passes.
+   - `nothing new to push`: no new CI run starts. `pr-flow merge <n>` when CI has passed.
+   - Merged (`no_ci` only): `ship` squash-merged and cleaned up (worktree, branches, `<plan>` and `<n>-*.md`).
    - `merge:manual`: the PR is open; with a review app it prints the review link `http://localhost:<port>`. The app
      keeps running until `cleanup` or `pr-flow stop <n>`.
-   - `open, not merged: <why>` (exit 1): GitHub's rules refused the merge (reviews, branch protection, merge queue);
-     the issue is in review. Don't retry; report it. Run `ship` again once the reason is gone.
-   - Exit code 3: the PR is open but not merged, because the check is missing or stale at its head. Check, `checked`,
-     `ship` again.
+   - Exit code 3: nothing was pushed, because the check is missing or stale at the head. Check, `checked`, `ship` again.
+   - `remove that label`: the open PR is `merge:manual` and the issue is `merge:auto`. Ask the owner; never remove it
+     yourself.
    - Behind `main` (`does not contain origin/main`): `git -C <worktree> merge origin/main` (never rebase), resolve
      conflicts, run `py-check -C <worktree>`, commit. Then `ship` again.
-   - Full suite failed: read the file the line names, fix it, then `ship` again. A non-trivial fix gets a
+   - Local tests failed: read the file the line names, fix it, then `ship` again. A non-trivial fix gets a
      reviewer verify pass first.
+   - `open, not merged: <why>` (`merge`, or `ship` with `no_ci`): GitHub's rules refused the merge (reviews, branch
+     protection, merge queue); the issue is in review. Don't retry; report it.
    - A new head after any of these needs a new check, when one is due.
-4. Report the PR link, whether it merged and, for a manual PR, the review link as plain `http://localhost:<port>`. If
+
+   **Resuming** an open PR (`sweep` reported it, or the owner asks): for a red run, inspect the linked logs
+   (`gh run view <run-id> --log-failed` for Actions), fix the cause, run `py-check -C <worktree>`, commit and `ship`
+   (stacked PRs repeat `test` and `open`). Behind `main`: merge it as above and `ship`. Green and unchanged:
+   `pr-flow merge <n>`. Never call a PR with unverified CI ready.
+4. Report the PR link, whether it merged or waits for CI and, for a manual PR, the review link as plain `http://localhost:<port>`. If
    the agent check was due: the screenshots or output files compared, the mockup boards (or the issue's described
    behavior), the head and result, or "no visible effect". If it was relabeled: why.
 

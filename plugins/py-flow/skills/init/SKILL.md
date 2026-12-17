@@ -19,7 +19,7 @@ Prepare the repository of the current folder. Add only what is missing; never ov
 without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`. `pr-flow` is this plugin's command, available via PATH or the bundled wrappers.
 
 **CI** is skipped when the plugin option `ci`, here `${user_config.ci}`, is `false` and the owner's request does not
-ask for CI. Skipping covers any CI system: don't add `.github/workflows/ci.yml`, don't propose or ask about changes to
+ask for CI. Skipping covers any CI system: don't add `.github/workflows/ci.yml` or `merge.yml`, don't propose or ask about changes to
 CI, and leave the existing CI files untouched. With any other value of the option, or when the request asks for CI,
 handle CI as the steps say.
 
@@ -32,8 +32,8 @@ handle CI as the steps say.
    List the differences with what you propose for each, and ask the owner (AskUserQuestion, "keep theirs" first). When
    CI is skipped, leave it out of that list. The workflow needs a uv project with ruff, pyrefly, unref, typos, pytest
    and pytest-xdist; say plainly what would not work without them.
-3. **Copy what is missing** (`cp -n <source> <target>` in Bash, without reading the source; not the CI row when CI is
-   skipped):
+3. **Copy what is missing** (`cp -n <source> <target>` in Bash, without reading the source; not the two CI rows when CI
+   is skipped):
 
    | Target | Source |
    | --- | --- |
@@ -42,9 +42,14 @@ handle CI as the steps say.
    | `prek.toml` | `<templates>/prek.toml` |
    | `_typos.toml` | `<templates>/_typos.toml` |
    | `.github/workflows/ci.yml` | `<templates>/ci.yml` |
+   | `.github/workflows/merge.yml` | `<templates>/merge.yml` |
    | `AGENTS.md` | `<templates>/AGENTS.template.md` |
    | `CLAUDE.md` | `<templates>/CLAUDE.template.md` |
 
+
+   `merge.yml` merges `merge:auto` PRs after the workflow named `CI` succeeds on a pull request. Where the project's
+   CI has another name, list that in `workflows:`. When `<config>` has `[[check.commands]]` the project's CI doesn't
+   run, propose a CI job for them: `ship` no longer runs them.
 
    Fill only new template placeholders from the repository. Compare existing instructions before
    copying a template. For existing projects, propose a diff and get approval before editing user files.

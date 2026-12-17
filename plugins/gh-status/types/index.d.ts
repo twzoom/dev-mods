@@ -20,6 +20,8 @@ export type Pr = {
   url: string
   review: string
   checks: Check
+  fork?: boolean
+  failures?: string[]
   conflicts: boolean
   behind: boolean
   /** GitHub's mergeStateStatus, e.g. CLEAN, BLOCKED, UNKNOWN. */
@@ -58,6 +60,7 @@ export type Snapshot = {
   /** Local and remote branch names. */
   branches: string[]
   fetchedAt: number
+  cleanup?: string[]
   error: string
 }
 

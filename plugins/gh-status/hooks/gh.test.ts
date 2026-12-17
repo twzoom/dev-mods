@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, rollup, searchArgv, workState } from './gh'
+import { cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -181,4 +181,35 @@ test('canRun: listed or enabled plugin commands, any plain command', () => {
   expect(canRun('py-flow:issue-plan', [], { 'py-flow@claude-mods': true })).toBe(true)
   expect(canRun('py-flow:issue-plan', [], { 'py-flow@claude-mods': false, 'py-flowx@m': true })).toBe(false)
   expect(canRun('py-flow:issue-plan', [], undefined)).toBe(false)
+})
+
+test('failed auto PR resumes only an unambiguous open issue', () => {
+  const open = parseIssues('[{"number":7,"url":"a"},{"number":8,"url":"b"}]')
+  const [pr] = parsePrs(JSON.stringify([{ headRefName:'issue/7-fix', labels:[{name:'merge:auto'}],
+    statusCheckRollup:[{ name:'lint', conclusion:'FAILURE' }, { context:'test', state:'ERROR' }] }]))
+  expect(pr!.failures).toEqual(['lint','test'])
+  expect(failedIssue(pr!, { ...EMPTY, open })?.number).toBe(7)
+  expect(failedIssue({ ...pr!, closes:['b'] }, { ...EMPTY, open })).toBe(undefined)
+  expect(failedIssue({ ...pr!, fork:true }, { ...EMPTY, open })).toBe(undefined)
+  expect(failedIssue({ ...pr!, branch:'feature/7-fix' }, { ...EMPTY, open })).toBe(undefined)
+  expect(failedIssue({ ...pr!, checks:'pass' }, { ...EMPTY, open })).toBe(undefined)
+})
+
+test('clean once and keep the skip visible', async () => {
+  const branch = 'issue/4-fix'
+  const snap = { ...EMPTY, repo:'a/b', branches:[branch] }
+  const row = { headRefName:branch, number:8, headRefOid:'a'.repeat(40), url:'https://github.com/a/b/pull/8', isCrossRepository:false, state:'MERGED' }
+  const calls: string[][] = []
+  const run = async (argv: string[]) => {
+    if (argv[0] === 'uv') calls.push(argv.slice(-5))
+    return { exitCode:0, stderr:'', stdout:argv[0] === 'gh' ? JSON.stringify([row]) : '#4: skipped, dirty worktree' }
+  }
+  const lines = await cleanupMerged(run, snap)
+  expect(await cleanupMerged(run, snap, lines)).toEqual(['PR #8: #4: skipped, dirty worktree'])
+  row.state = 'CLOSED'
+  expect(await cleanupMerged(run, snap)).toEqual([])
+  row.state = 'MERGED'
+  row.isCrossRepository = true
+  expect(await cleanupMerged(run, snap)).toEqual([])
+  expect(calls).toEqual([['cleanup','4','--merged',row.url,row.headRefOid]])
 })

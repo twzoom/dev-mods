@@ -42,8 +42,6 @@ def run_hook(
     [
         ("enforce_uv", "pytest", 2),
         ("enforce_uv", "uv run pytest", 0),
-        ("guard_worktree_cd", "cd .agents/worktrees/7", 2),
-        ("guard_worktree_cd", "git -C .agents/worktrees/7 status", 0),
         ("guard_reviewer", "git push", 2),
         ("guard_reviewer", "pr-flow paths 7", 0),
     ],
@@ -124,27 +122,6 @@ def test_enforce_uv_blocks_with_non_cp1252_command() -> None:
 def test_enforce_uv_allows_non_cp1252_command() -> None:
     result = run_hook(
         HOOKS / "enforce_uv.py", {"tool_input": {"command": f"echo {NAME}"}}
-    )
-    assert (result.returncode, result.stderr) == (0, b"")
-
-
-def test_guard_worktree_cd_blocks_with_non_cp1252_command() -> None:
-    result = run_hook(
-        HOOKS / "guard_worktree_cd.py",
-        {
-            "tool_input": {"command": f"echo {NAME}; cd .claude/worktrees/48"},
-            "cwd": "C:/dev/x",
-        },
-    )
-    assert result.returncode == 2
-    assert b"Traceback" not in result.stderr
-    assert b"git -C" in result.stderr
-
-
-def test_guard_worktree_cd_allows_non_cp1252_command() -> None:
-    result = run_hook(
-        HOOKS / "guard_worktree_cd.py",
-        {"tool_input": {"command": f"echo {NAME}"}, "cwd": "C:/dev/x"},
     )
     assert (result.returncode, result.stderr) == (0, b"")
 

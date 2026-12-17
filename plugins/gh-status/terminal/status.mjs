@@ -23,6 +23,7 @@ import {
 } from 'node:readline'
 import {
   DEFAULTS,
+  failedIssue,
   fetchSnapshot,
   workState,
   mergeArgv,
@@ -116,6 +117,7 @@ async function refresh(q = query) {
   try {
     const next = sample ? sampleData() : await fetchSnapshot(run, Date.now(), {
       ciRuns: 4,
+      pane: watch ? { previous: snap?.cleanup ?? [] } : undefined,
       query: q
     })
     if (next.error || !next.repo) throw Error()
@@ -343,12 +345,15 @@ function build() {
       pending: '93',
       none: dim
     }
+  for (const result of snap.cleanup ?? []) line(result)
   section('CI', snap.runs, 'no runs', r => line([mark[r.state] + ' ' + r.workflow, color[r.state], () => link('actions/runs/' + r.id)], [' ' + r.branch + ' ' + ago(r.createdAt, Date.now()), dim]))
   section('Pull requests', snap.prs, 'none open', p => {
     const state = mergeStatus(p)
     const canMerge = !busy && !stale && state.state !== 'blocked' && (sample || /^[a-f0-9]{40}$/.test(p.head))
     line(canMerge ? ['Merge', cyan, () => { confirming = p; draw() }] : '', canMerge ? ' ' : '',
       ['Link', blue, () => link('pull/' + p.number)], [' ' + mark[p.checks], color[p.checks]], ' #' + p.number + ' ' + (snap.branch === p.branch ? '◀ ' : '') + p.title)
+    const failed = failedIssue(p, snap)
+    if (p.failures?.length) line(failed ? ['Work ', cyan, () => submit('Resume', failed)] : '', [p.failures.join(', '), '91'])
     if (confirming === p && canMerge) {
       line(['  Squash #' + p.number + ' and delete branch?', '93'])
       if (state.reasons.length) line([state.reasons.join(' · '), '93'])
@@ -511,6 +516,12 @@ if (!watch) {
     assert.match(note, /Plan GitHub issue #42: .*Do not edit files or change issue status\.$/)
     assert.match(plain(build()[row]), /✓ Plan copied/)
     event(['click', 3, visible.findIndex(r => plain(r).startsWith('Resume '))]);
+    assert.match(note, /Resume GitHub issue #39: /)
+    snap.cleanup = ['#39: skipped, unpushed commits']
+    assert(build().some(r => plain(r).includes('unpushed commits')))
+    Object.assign(snap.prs[0], { checks:'fail', failures:['lint'], branch:'issue/39-fix' })
+    visible = build()
+    event(['click', 1, visible.findIndex(r => plain(r).startsWith('Work lint'))])
     assert.match(note, /Resume GitHub issue #39: /)
     event(['key', 87, 'w'])
     switchChat('abcdef')

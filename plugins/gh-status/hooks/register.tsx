@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { DEFAULTS, EMPTY, ago, canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
+import { DEFAULTS, EMPTY, ago, canRun, commandPlugin, drawnRows, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -44,9 +44,11 @@ const run = ($: Api) => async (argv: string[]) => {
 }
 
 async function refresh($: Api) {
-  const next = await fetchSnapshot(run($), await $.clock.now(), { ciRuns: cfg.ciRuns, query: await read($, query) })
-  // Keep the last good data when a refresh fails outright.
   const prev = await read($, snapshot)
+  const next = await fetchSnapshot(run($), await $.clock.now(), {
+    ciRuns: cfg.ciRuns, query: await read($, query), pane: { previous: prev.cleanup ?? [], repo: prev.repo },
+  })
+  // Keep the last good data when a refresh fails outright.
   await update($, snapshot, () => (next.repo || !prev.repo ? next : { ...prev, error: next.error }))
 }
 
@@ -310,6 +312,7 @@ export const register: Register = (on, options) => {
           {snap.dirty ? ` ~${snap.dirty}` : ''}
           {snap.fetchedAt ? ` · ${ago(new Date(snap.fetchedAt).toISOString(), now) || '0s'} ago` : ''}
         </Text>
+        {snap.cleanup?.map(line => <Text key={line}>{line}</Text>)}
         {snap.error && <Text color="yellow" wrap="truncate-end">{snap.error}</Text>}
         {message && <Text dimColor wrap="truncate-end">{message}</Text>}
         <Button key="refresh" plain label="↻ Refresh" onPress={() => refresh($)} />
@@ -329,6 +332,7 @@ export const register: Register = (on, options) => {
         {!closed.includes('prs') && snap.prs.length === 0 && <Text dimColor>  none open</Text>}
         {!closed.includes('prs') &&
           snap.prs.map(pr => {
+            const failed = failedIssue(pr, snap)
             const merging = mergeStatus(pr)
             const labels = mergeFirst(pr.labels)
 
@@ -350,6 +354,10 @@ export const register: Register = (on, options) => {
                     </Box>
                   )}
                 </Box>
+                {!!pr.failures?.length && <Box gap={1}>
+                  {failed && chip(`fix-${pr.number}`, 'Work', () => startWork($, snap, failed, 'resume'))}
+                  <Text color="red">{pr.failures.join(', ')}</Text>
+                </Box>}
                 <Text wrap="truncate-end">
                   {'  '}
                   <Text color={MERGE[merging.state].color}>

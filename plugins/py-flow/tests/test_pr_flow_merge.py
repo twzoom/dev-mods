@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
@@ -980,3 +981,101 @@ def test_cleanup_conflict(
 def test_shared_discovery(root: Path, fake: Fake) -> None:
     (root / ".agents/worktrees/8").mkdir(parents=True)
     assert pr_flow.issue_numbers(root) == [7, 8]
+
+
+def test_pane_cleanup_once(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    fake.on("--git-common-dir", out=str(root / ".git"))
+    (root / ".git").mkdir(exist_ok=True)
+    fake.on("branch --show-current", out=BRANCH)
+    fake.on("rev-parse HEAD", out=HEAD)
+    pr = json.loads(pr_json("MERGED"))[0]
+    pr.update(headRefName=BRANCH, isCrossRepository=False)
+    fake.on("gh pr list", out=json.dumps([pr]))
+    fake.on("ls-remote", out=f"newer\trefs/heads/{BRANCH}")
+    args = ("cleanup", "7", "--merged", pr["url"], HEAD)
+    first = run_cmd(*args)
+    assert "remote head changed" in first[1]
+    assert run_cmd(*args) == first
+    assert not fake.ran("update-ref")
+    assert sum("ls-remote" in call for call in fake.calls) == 1
+    assert not fake.ran("branch -D")
+
+
+def test_cleanup_racing_push(
+    fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    fake.on("gh pr list", out=pr_json("MERGED"))
+    fake.on("ls-remote", out=f"{HEAD}\trefs/heads/{BRANCH}")
+    fake.on("--force-with-lease", rc=1, err="stale info")
+    assert run_cmd("cleanup", "7")[0] != 0
+    assert fake.ran(f"--force-with-lease=refs/heads/{BRANCH}:{HEAD}")
+
+
+@pytest.mark.parametrize(
+    ("detail", "reason"),
+    [
+        ("worktree private is dirty", "dirty worktree"),
+        ("folder is in use by private", "folder in use"),
+        ("private commits were not pushed", "unpushed commits"),
+        ("private", "manually"),
+    ],
+)
+def test_pane_reason(detail: str, reason: str) -> None:
+    text = pr_flow.pane_reason(pr_flow.FlowError(detail))
+    assert reason in text
+    assert "private" not in text
+
+
+def test_cleanup_local_race(root: Path, fake: Fake) -> None:
+    fake.on("branch --show-current", out=BRANCH)
+    fake.on("rev-parse HEAD", out=HEAD)
+    pr = json.loads(pr_json("MERGED"))[0]
+    pr.update(headRefName=BRANCH, isCrossRepository=False)
+    fake.on("gh pr list", out=json.dumps([pr]))
+    fake.on("update-ref", rc=1, err="unexpected value")
+    with pytest.raises(pr_flow.FlowError, match="local head changed"):
+        pr_flow.clean_branch(root, 7, [pr["url"], HEAD])
+    assert fake.ran(f"update-ref -d refs/heads/{BRANCH} {HEAD}")
+    assert not fake.ran("push origin")
+
+
+def test_concurrent_cleanup(root: Path, fake: Fake) -> None:
+    fake.on("--git-common-dir", out=str(root / ".git"))
+    (root / ".git").mkdir(exist_ok=True)
+    fake.on("branch --show-current", out=BRANCH)
+    fake.on("rev-parse HEAD", out=HEAD)
+    pr = json.loads(pr_json("MERGED"))[0]
+    pr.update(headRefName=BRANCH, isCrossRepository=False)
+    fake.on("gh pr list", out=json.dumps([pr]))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [
+            pool.submit(pr_flow.cmd_cleanup, root, 7, [pr["url"], HEAD])
+            for _ in range(2)
+        ]
+    assert any("cleaned up" in result.result() for result in results)
+    assert sum("update-ref" in call for call in fake.calls) == 1
+
+
+def test_detached_cleanup(root: Path, fake: Fake) -> None:
+    pr = json.loads(pr_json("MERGED"))[0]
+    pr.update(headRefName=BRANCH, isCrossRepository=False)
+    fake.on("gh pr list", out=json.dumps([pr]))
+    fake.on("branch --show-current", out="")
+    fake.on("rev-parse HEAD", out="new")
+    with pytest.raises(pr_flow.FlowError, match="detached"):
+        pr_flow.clean_branch(root, 7, [pr["url"], HEAD])
+    assert not fake.ran("worktree remove")
+
+
+def test_interrupted_cleanup(root: Path, fake: Fake) -> None:
+    fake.on("--git-common-dir", out=str(root / ".git"))
+    common = root / ".git"
+    common.mkdir(exist_ok=True)
+    url = "https://github.com/example/repo/pull/12"
+    pr_flow.cmd_cleanup(root, 7, [url, HEAD])
+    (claim,) = common.glob("pr-flow-cleanup-*")
+    claim.write_bytes(b"")
+    assert "interrupted" in pr_flow.cmd_cleanup(root, 7, [url, HEAD])
+    assert sum("gh pr list" in call for call in fake.calls) == 1

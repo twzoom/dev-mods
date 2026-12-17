@@ -145,7 +145,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 test('resume: a row in work says Resume and submits the resume prompt, others Work', async ($, on) => {
   mock.clock(on)
   mock.store(on)
-  repository(on, () => [{ number: 3, title: 'Idle', status: { name: 'Backlog' } }, { number: 4, title: 'Busy', status: { name: 'In progress' } }])
+  repository(on, () => [{ number: 3, title: 'Idle', status: { name: 'Backlog' } }, { number: 4, title: 'Busy', status: { name: 'In progress' } }], [{ number:9, headRefName:'issue/4-fix', statusCheckRollup:[{name:'lint', conclusion:'FAILURE'}] }])
   const sent: string[] = []
   on('session.messages', () => ({ value: [] }))
   on('command.run', (_, e, next) => (e.command === 'gh-status' ? next(e) : { text: '' }))
@@ -161,7 +161,9 @@ test('resume: a row in work says Resume and submits the resume prompt, others Wo
   expect((await ui.find({ key: 'issues-go-3' }))?.text).toBe('Work')
   await ui.press({ key: 'work-go-4' })
   await ui.press({ key: 'issues-go-3' })
-  expect(sent).toEqual(['Resume GitHub issue #4: ', 'Work GitHub issue #3: '])
+  expect((await ui.find({ key: 'fix-9' }))?.text).toBe('Work')
+  await ui.press({ key: 'fix-9' })
+  expect(sent).toEqual(['Resume GitHub issue #4: ', 'Work GitHub issue #3: ', 'Resume GitHub issue #4: '])
   await ui.unmount()
 })
 
@@ -499,5 +501,28 @@ test('unreadable settings fall back to the user options and send', { options: { 
 
   await ui.press({ key: 'issues-go-3' })
   expect(commands).toEqual(['py-flow:issue-work #3'])
+  await ui.unmount()
+})
+
+test('a merged branch reports cleanup without a click', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const branch = 'issue/4-fix'
+  let calls = 0
+  on('process.run', (_, e) => {
+    let stdout = ''
+    if (e.argv[1] === 'repo') stdout = '{"nameWithOwner":"a/b"}'
+    if (e.argv[1] === 'branch') stdout = branch
+    if (e.argv.includes('--head')) stdout = JSON.stringify([{number:8, url:'https://github.com/a/b/pull/8',
+      headRefName:branch, isCrossRepository:false, state:'MERGED', headRefOid:'a'.repeat(40)}])
+    if (e.argv[0] === 'uv') { calls++; stdout = '#4: skipped, folder in use' }
+    return { value:{stdout, exitCode:0, stderr:'', isStdoutTruncated:false, isStderrTruncated:false} }
+  })
+  await $.command.run(REFRESH)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({type:'Text',text:/folder in use/})).toBeDefined()
+  expect(calls).toBe(1)
   await ui.unmount()
 })

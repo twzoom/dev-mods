@@ -35,6 +35,7 @@ open or closed, and `status` says so.
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -661,7 +662,7 @@ def lookup_pr(root: Path, branch: str) -> dict[str, Any] | None:
             "--state",
             "all",
             "--json",
-            "number,state,headRefOid,baseRefName,labels,url",
+            "number,state,headRefOid,baseRefName,labels,url,isCrossRepository,headRefName",
         ],
         cwd=root,
     )
@@ -1220,29 +1221,127 @@ def require_unchanged_leftover(root: Path, wt: Path, branch: str) -> None:
         )
 
 
-def cmd_cleanup(root: Path, number: int) -> str:
-    """Remove a merged issue's worktree, branches and plans; never drop unpushed work."""
-    branch = find_branch(root, number)
+def pane_reason(error: Exception) -> str:
+    """Keep command output, filenames and process details out of pane data."""
+    for fragment, reason in (
+        ("is dirty", "dirty worktree"),
+        ("not pushed", "unpushed commits"),
+        ("in use", "folder in use"),
+        ("could not stop", "folder in use"),
+        ("remote head changed", "remote head changed"),
+        ("local head changed", "local head changed"),
+        ("still checked out", "branch still checked out"),
+        ("git push --delete", "remote deletion refused"),
+    ):
+        if fragment in str(error):
+            return reason
+    return "check the checkout and run pr-flow cleanup manually"
+
+
+def cmd_cleanup(root: Path, number: int, merged: list[str] | None = None) -> str:
+    """Claim a pane's merged PR once across hosts. Manual retries remain possible."""
+    if merged is None:
+        return clean_branch(root, number)
+    url, sha = merged
+    try:
+        remote = github_repo.origin(root)
+        common = github_repo.cache_path(root).parent
+    except github_repo.RepoError as error:
+        fail("cleanup", str(error))
+    if common.resolve() != (root / ".git").resolve() or not re.fullmatch(
+        rf"https://{re.escape(remote.slug)}/pull/[1-9][0-9]*", url, re.IGNORECASE
+    ):
+        fail("cleanup", "main checkout or origin mismatch")
+    key = hashlib.sha256(f"{url}@{sha}".encode()).hexdigest()
+    claim = common / f"pr-flow-cleanup-{key}"
+    try:
+        stream = claim.open("x", encoding="utf-8")
+    except FileExistsError:
+        # The other pane may already have removed the branch. Wait on the
+        # claim itself and never take ownership after an interruption.
+        for _ in range(80):
+            if completed := claim.read_text(encoding="utf-8"):
+                return completed
+            time.sleep(0.1)
+        return f"#{number}: cleanup pending or interrupted. Check before running pr-flow cleanup {number}"
+    with stream:
+        try:
+            result = clean_branch(root, number, merged)
+        except (FlowError, OSError, workflow_paths.ConflictError) as error:
+            result = f"#{number}: skipped, {pane_reason(error)}. Retry with pr-flow cleanup {number}"
+        stream.write(result)
+    return result
+
+
+def verify_pane_head(wt: Path, branch: str, local: str) -> None:
+    """Require the issue worktree to be at the merged commit."""
+    if not wt.exists(follow_symlinks=False):
+        return
+    if not removal.is_worktree(wt):
+        fail("cleanup", "missing issue worktree")
+    git = ["git", "-C", str(wt)]
+    current = run("worktree branch", [*git, "branch", "--show-current"]).strip()
+    tip = run("worktree head", [*git, "rev-parse", "HEAD"]).strip()
+    if current != branch or tip != local:
+        fail("cleanup", "local head changed or detached")
+
+
+def merged_head(root: Path, branch: str, merged: list[str] | None) -> str:
+    """Verify that the local branch matches the merged PR."""
     pr = find_pr(root, branch)
     if pr["state"] != "MERGED":
         fail("cleanup", f"PR #{pr['number']} is {pr['state']}, not MERGED")
+    if merged and (
+        [pr["url"], pr["headRefOid"]] != merged
+        or pr.get("isCrossRepository") is not False
+        or pr.get("headRefName") != branch
+    ):
+        fail("cleanup", "merged PR changed or belongs to a fork")
     local = run("git rev-parse", ["git", "-C", str(root), "rev-parse", branch]).strip()
     if local != pr["headRefOid"]:
         fail("cleanup", f"{branch} has commits that were not pushed: skipped")
+    return local
+
+
+def clean_branch(root: Path, number: int, merged: list[str] | None = None) -> str:
+    """Remove a merged issue's worktree, branches and plans."""
+    branch = find_branch(root, number)
+    local = merged_head(root, branch, merged)
+    ref = f"refs/heads/{branch}"
+    remote = run(
+        "git ls-remote", ["git", "-C", str(root), "ls-remote", "--heads", "origin", ref]
+    ).strip()
+    if remote and remote.split() != [local, ref]:
+        fail("cleanup", "remote head changed since merge")
+    wt = worktree_path(root, number)
+    if merged:
+        verify_pane_head(wt, branch, local)
     stop_app(root, number)
     try:
-        remove_worktree(root, worktree_path(root, number), branch)
+        remove_worktree(root, wt, branch)
     except removal.RemovalError as error:
         fail("remove worktree", str(error))
-    run("git branch -D", ["git", "-C", str(root), "branch", "-D", branch])
-    remote = run(
-        "git ls-remote",
-        ["git", "-C", str(root), "ls-remote", "--heads", "origin", branch],
-    )
-    if remote.strip():
+    if merged:
+        git = ["git", "-C", str(root)]
+        trees = run("git worktree list", [*git, "worktree", "list", "--porcelain"])
+        if f"branch {ref}" in trees.splitlines():
+            fail("cleanup", "branch still checked out")
+        run("local head changed", [*git, "update-ref", "-d", ref, local])
+    else:
+        run("git branch -D", ["git", "-C", str(root), "branch", "-D", branch])
+    if remote:
         run(
             "git push --delete",
-            ["git", "-C", str(root), "push", "origin", "--delete", branch],
+            [
+                "git",
+                "-C",
+                str(root),
+                "push",
+                "origin",
+                "--delete",
+                branch,
+                f"--force-with-lease={ref}:{local}",
+            ],
         )
     for plan in workflow_paths.plans(root, number):
         plan.unlink(missing_ok=True)
@@ -1535,7 +1634,7 @@ def cmd_model(root: Path, role: str, host: str | None = None) -> str:
 def cmd_init(root: Path) -> str:
     """Prepare the repository for the workflow; adds only what is missing."""
     try:
-        return repo_init.init(root)
+        return repo_init.init(root) + "\n" + repo_init.OFFERS
     except repo_init.InitError as error:
         fail("init", str(error))
 
@@ -1568,6 +1667,13 @@ def build_parser() -> argparse.ArgumentParser:
     for name, text in helps.items():
         command = sub.add_parser(name, help=text)
         command.add_argument("number", type=int)
+        if name == "cleanup":
+            command.add_argument(
+                "--merged",
+                nargs=2,
+                metavar=("URL", "SHA"),
+                help="claim a pane cleanup once",
+            )
         if name == "start":
             command.add_argument("slug", help="a few words of the title, like-this")
         if name in {"start", "open"}:
@@ -1612,6 +1718,9 @@ def build_parser() -> argparse.ArgumentParser:
     model.add_argument(
         "--host", choices=tuple(models.HOSTS), help="default: claude inside Claude Code"
     )
+    prefs = sub.add_parser("preferences", help="apply approved project preferences")
+    prefs.add_argument("--restore-directory", action="store_true")
+    prefs.add_argument("--delete-heads", action="store_true")
     updates = sub.add_parser("upgrade", help="preview project template updates")
     updates.add_argument(
         "--skip-ci", action="store_true", help="leave CI out of the preview and upgrade"
@@ -1641,6 +1750,7 @@ def main(argv: list[str] | None = None) -> int:
         "stop": cmd_stop,
         "sweep": cmd_sweep,
         "init": cmd_init,
+        "preferences": repo_init.preferences,
         "upgrade": upgrade.run,
         "profiles": cmd_profiles,
         "paths": cmd_paths,
@@ -1654,6 +1764,8 @@ def main(argv: list[str] | None = None) -> int:
         if command not in {cmd_issue, cmd_status, cmd_relabel, cmd_paths}:
             workflow_paths.paths(root, options.get("number"))
         line = command(root, **options)
+        if command is upgrade.run:
+            line = repo_init.OFFERS + "\n" + line
     except (workflow_paths.ConflictError, OSError) as error:
         emit(sys.stderr, f"layout failed: {error}")
         return 1

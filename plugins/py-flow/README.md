@@ -115,7 +115,7 @@ passed, failed or skipped with a reason.
 | Skills | `/py-flow:init`, `/py-flow:issue-creation`, `/py-flow:issue-plan`, `/py-flow:issue-work`, `/py-flow:pr-creation` |
 | Agents | `py-flow:planner`, `py-flow:reviewer`, `py-flow:researcher` |
 | Commands (on the Bash tool's `PATH`) | `pr-flow`, `py-check`, `py-usage` |
-| Hooks | block bare `pytest`, `python`, `pip`, `ruff` and the like; keep the main session's shell out of worktrees; keep the planner and reviewer from committing, pushing or merging; ruff-fix each edited Python file of a project with a `pyproject.toml` |
+| Hooks | block bare `pytest`, `python`, `pip`, `ruff` and the like; keep the planner and reviewer from committing, pushing or merging; ruff-fix each edited Python file of a project with a `pyproject.toml` |
 
 Check hook availability and trust for the current host before relying on these safeguards.
 
@@ -246,3 +246,5 @@ never `cd` the main session into an issue worktree: Windows cannot delete a fold
 
 Updates arrive when the version in `.claude-plugin/plugin.json` changes. Auto-update is off for third-party
 marketplaces until you turn it on in `/plugin` -> Marketplaces.
+
+Run `pr-flow preferences` for separate opt-ins to restore the Claude project directory and automatically delete merged heads. Both setup profiles accept `--restore-directory` for the user-level setting.

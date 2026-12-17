@@ -42,7 +42,9 @@ def fake(root: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
 def init(capsys: pytest.CaptureFixture[str]) -> Callable[[], list[str]]:
     def _init() -> list[str]:
         assert pr_flow.main(["init"]) == 0, capsys.readouterr().err
-        return capsys.readouterr().out.splitlines()
+        lines = capsys.readouterr().out.splitlines()
+        assert lines[-3:] == repo_init.OFFERS.splitlines()
+        return lines[:-3]
 
     return _init
 
@@ -219,3 +221,28 @@ def test_init_refuses_dangling_instruction_link(root: Path, fake: Fake) -> None:
         repo_init.init(root)
     assert not target.exists()
     assert not fake.calls
+
+
+def test_settings_consent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / ".claude/settings.local.json"
+    path.parent.mkdir()
+    path.write_bytes(b'{"env":{"keep":"yes"}}')
+    calls = []
+    monkeypatch.setattr(repo_init, "_gh", lambda *args: calls.append(args))
+    remote = repo_init.github_repo.Remote("github.com", "example", "orchard")
+    monkeypatch.setattr(repo_init.github_repo, "origin", lambda _root: remote)
+    assert (
+        repo_init.preferences(tmp_path, restore_directory=False, delete_heads=False)
+        == repo_init.OFFERS
+    )
+    repo_init.preferences(tmp_path, restore_directory=False, delete_heads=True)
+    assert calls == [
+        (tmp_path, "repo", "edit", remote.slug, "--delete-branch-on-merge")
+    ]
+    assert path.read_bytes() == b'{"env":{"keep":"yes"}}'
+    repo_init.preferences(tmp_path, restore_directory=True, delete_heads=False)
+    assert len(calls) == 1
+    assert json.loads(path.read_bytes())["env"] == {
+        "keep": "yes",
+        "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1",
+    }

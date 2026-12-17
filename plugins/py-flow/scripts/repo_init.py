@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import github_repo
+import upgrade
 import workflow_paths
 
 STARTER = Path(__file__).resolve().with_name("workflow.starter.toml")
@@ -189,3 +190,43 @@ def init(root: Path) -> str:
     if not has_xdist(root):
         lines.append(f"init: {XDIST_HINT}")
     return "\n".join(lines)
+
+
+OFFERS = (
+    "Optional, only with separate owner approval for each:\n"
+    "Restore Claude's project directory after commands: pr-flow preferences --restore-directory\n"
+    "Automatically delete head branches after merge on origin: pr-flow preferences --delete-heads"
+)
+
+
+def preferences(root: Path, *, restore_directory: bool, delete_heads: bool) -> str:
+    """Apply only the options explicitly requested by the owner."""
+    changes = []
+    if restore_directory:
+        path = root / ".claude/settings.local.json"
+        data = upgrade.read(root, path)
+        try:
+            settings = json.loads(data if data is not None else b"{}")
+        except ValueError as error:
+            raise workflow_paths.ConflictError(str(error)) from error
+        if not isinstance(settings, dict) or not isinstance(
+            settings.setdefault("env", {}), dict
+        ):
+            message = f"expected settings and env objects in {path}"
+            raise workflow_paths.ConflictError(message)
+        key = "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"
+        if settings["env"].get(key) != "1":
+            settings["env"][key] = "1"
+            content = (
+                json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+            ).encode()
+            upgrade.write(root, {path: content}, {path: data})
+        changes.append(f"{key}=1 in {path}")
+    if delete_heads:
+        try:
+            remote = github_repo.origin(root)
+            _gh(root, "repo", "edit", remote.slug, "--delete-branch-on-merge")
+        except (github_repo.RepoError, InitError) as error:
+            raise workflow_paths.ConflictError(str(error)) from error
+        changes.append(f"Automatically delete head branches enabled for {remote.slug}")
+    return "\n".join(changes) or OFFERS

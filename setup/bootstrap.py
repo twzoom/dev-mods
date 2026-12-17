@@ -165,12 +165,23 @@ def owner_steps(profile: str, claude_dir: Path, base: Settings) -> list[str]:
     return steps
 
 
-def bootstrap(profile_name: str, claude_dir: Path, *, dry_run: bool) -> list[str]:
+def bootstrap(
+    profile_name: str,
+    claude_dir: Path,
+    *,
+    dry_run: bool,
+    restore_directory: bool = False,
+) -> list[str]:
     """Apply the shared settings and a profile; return the report."""
     base = read_settings(SETUP / "settings.base.json")
     profile = load_profile(profile_name, claude_dir)
     path = claude_dir / "settings.json"
     current = read_settings(path)
+    if restore_directory:
+        if not isinstance(current.get("env", {}), dict):
+            message = "expected an env object"
+            raise SetupError(message)
+        profile.setdefault("env", {})["CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"] = "1"
     merged = merge(current, base, profile)
     report = changes(current, merged) + kept(merged, base)
     try:
@@ -201,6 +212,11 @@ def main(argv: list[str] | None = None) -> int:
         "--shared", action="store_true", help="only check shared tools on PATH"
     )
     mode.add_argument("--profile", choices=PROFILES, help="apply Claude Code settings")
+    parser.add_argument(
+        "--restore-directory",
+        action="store_true",
+        help="restore Claude's project directory after commands",
+    )
     parser.add_argument("--dry-run", action="store_true", help="only report")
     parser.add_argument(
         "--claude-dir", type=Path, help="settings folder (default: ~/.claude)"
@@ -220,7 +236,12 @@ def main(argv: list[str] | None = None) -> int:
 
     claude_dir = (args.claude_dir or default_claude_dir()).expanduser().resolve()
     try:
-        report = bootstrap(args.profile, claude_dir, dry_run=args.dry_run)
+        report = bootstrap(
+            args.profile,
+            claude_dir,
+            dry_run=args.dry_run,
+            restore_directory=args.restore_directory,
+        )
     except SetupError as error:
         sys.stderr.buffer.write(f"bootstrap: {error}\n".encode())
         return 1

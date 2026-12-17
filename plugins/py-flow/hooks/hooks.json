@@ -10,10 +10,6 @@
           },
           {
             "type": "command",
-            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/guard_worktree_cd.py\""
-          },
-          {
-            "type": "command",
             "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/guard_reviewer.py\""
           }
         ]

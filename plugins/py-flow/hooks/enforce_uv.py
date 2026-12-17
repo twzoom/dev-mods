@@ -25,8 +25,18 @@ WRAPPERS = {
 # Shells whose command-string argument is checked recursively.
 SHELLS = {"bash", "sh", "zsh", "powershell", "pwsh", "cmd"}
 SHELL_COMMAND_FLAGS = {"-c", "-command", "/c", "/k"}
+WRAPPER_VALUES = {
+    "xargs": {"-n", "-P", "-I", "-L", "-s", "-d", "--max-args", "--max-procs"},
+    "sudo": {"-u", "-g", "-h", "--user", "--group", "--host"},
+    "env": {"-u", "-C", "--unset", "--chdir"},
+    "time": {"-f", "-o", "--format", "--output"},
+}
 # `uv run` / `uvx` options that take a separate value (so the value is not the program).
 UV_VALUE_OPTIONS = {
+    "--cache-dir",
+    "--config-file",
+    "--color",
+    "--allow-insecure-host",
     "--directory",
     "--env-file",
     "--extra",
@@ -50,7 +60,7 @@ PYTHON = re.compile(r"python(?:\d+(?:\.\d+)*)?", re.IGNORECASE)
 LEX = re.compile(
     r"""(?P<doc><<(-?)[ \t]*(['"]?)([\w.-]+)\3)"""
     r"""|(?P<quote>'[^']*'|"(?:\\.|[^"\\])*")"""
-    r"""|(?P<sep>[;&|\n()`{}])|(?P<space>[ \t\r]+)|\\[ "';|&]|.""",
+    r"""|(?P<sep><<<|[<>;&|\n()`{}])|(?P<space>[ \t\r]+)|\\[ "';|&]|.""",
     re.DOTALL,
 )
 
@@ -85,7 +95,7 @@ def _segments(command: str) -> tuple[list[list[str]], bool]:
             word += token[1:-1]
         else:
             word += token
-            simple = simple and token not in {"'", '"', "<", ">"}
+            simple = simple and token not in {"'", '"'}
     if word:
         parts[-1].append(word)
     return parts, simple
@@ -123,12 +133,14 @@ def _program(token: str) -> str:
 def _strip_prefixes(tokens: list[str]) -> list[str]:
     """Drop leading VAR=value assignments, wrappers and wrapper flags."""
     i = 0
-    wrapped = False
+    wrapper = ""
     while i < len(tokens):
         token = tokens[i]
         if _program(token) in WRAPPERS:
-            wrapped = True
-        elif not (token.startswith("-") and wrapped) and "=" not in token:
+            wrapper = _program(token)
+        elif token in WRAPPER_VALUES.get(wrapper, ()):
+            i += 1
+        elif not (token.startswith("-") and wrapper) and "=" not in token:
             break
         i += 1
     return tokens[i:]
@@ -148,7 +160,9 @@ def _uv_runs_pip(args: list[str]) -> bool:
         return True
     rest = args[i + 1 :]
     return bool(VERSIONED.fullmatch(program)) and any(
-        arg == "-mpip" or rest[j : j + 2] == ["-m", "pip"] for j, arg in enumerate(rest)
+        re.fullmatch(r"-[a-zA-Z]*mpip", arg)
+        or (re.fullmatch(r"-[a-zA-Z]*m", arg) and rest[j + 1 : j + 2] == ["pip"])
+        for j, arg in enumerate(rest)
     )
 
 
@@ -166,11 +180,20 @@ def _uv_pip_args(tokens: list[str]) -> list[str] | None:
     return None
 
 
+def _uv_subcommand(tokens: list[str]) -> list[str]:
+    i = 1
+    while i < len(tokens) and tokens[i].startswith("-"):
+        i += 2 if tokens[i] in UV_VALUE_OPTIONS else 1
+    return [tokens[0], *tokens[i:]]
+
+
 def _check_segment(tokens: list[str]) -> str | None:
     tokens = _strip_prefixes(tokens)
     if not tokens:
         return None
     program = _program(tokens[0])
+    if program == "uv":
+        tokens = _uv_subcommand(tokens)
     if program == "uv" and tokens[1:2] == ["pip"]:
         return "Blocked: 'uv pip'. Use 'uv add' / 'uv remove' instead."
     uv_args = _uv_pip_args(tokens)

@@ -62,6 +62,7 @@ BLOCKED = [
 ]
 
 ALLOWED = [
+    "uv --directory . run pytest",
     "uv run pytest",
     "uv run python -V",
     "uv run --with requests python x.py",
@@ -159,6 +160,17 @@ def test_rewrite(
     "command",
     [
         "python -m pip install x",
+        "python -Im pip list",
+        "python -Impip list",
+        "uv run python -Im pip list",
+        "uv run python -Impip list",
+        "cat <<<foo\npytest -q",
+        "pip>log list",
+        "pytest>log",
+        "uv --directory . pip list",
+        "uv --directory . run pip list",
+        "xargs -n 1 python",
+        "sudo -u user pytest",
         "python -I -m 'pip' list",
         "pip list",
         "uv pip list",

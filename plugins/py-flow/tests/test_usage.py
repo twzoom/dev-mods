@@ -273,3 +273,51 @@ def test_claude_missing_and_zero(
         "0.0M",
         "0.0M",
     ]
+
+
+def test_codex_issues(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = usage.repo_root()
+    tokens = _tokens(input_tokens=20, cached_input_tokens=15, output_tokens=4)
+    prompt = {
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": "user",
+            "content": [
+                {
+                    "type": "input_text",
+                    "text": "Work https://github.com/example/project/issues/42",
+                }
+            ],
+        },
+    }
+    command = {
+        "type": "response_item",
+        "payload": {"type": "custom_tool_call", "input": "pr-flow paths 17"},
+    }
+    _rollout(tmp_path, "main", root, prompt, command, tokens, tokens)
+    _rollout(tmp_path, "other", root, command, tokens)
+    _rollout(tmp_path, "missing", root, prompt)
+    for name, parent in [
+        ("review", "main"),
+        ("nested", "review"),
+        ("orphan", "absent"),
+        ("cycle", "cycle"),
+    ]:
+        path = _rollout(tmp_path, name, root, command, tokens)
+        rows = list(usage.records(path))
+        rows[0]["payload"]["source"] = {
+            "subagent": {
+                "thread_spawn": {
+                    "parent_thread_id": parent,
+                    "agent_path": f"/root/{name}",
+                }
+            }
+        }
+        path.write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    assert usage.main(["--host", "codex", "--project", str(tmp_path), "--issues"]) == 0
+    assert capsys.readouterr().out.splitlines()[-3:] == [
+        "#?  40 in  8 out  cycle 1x 20  orphan 1x 20",
+        "#17  20 in  4 out  main 1x 20",
+        "#42  60 in  12 out  main 1x 20  nested 1x 20  review 1x 20",
+    ]

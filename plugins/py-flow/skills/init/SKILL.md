@@ -19,10 +19,8 @@ recovery steps. Repeat the preview with the same options to confirm no changes r
 Prepare the repository of the current folder. Add only what is missing; never overwrite or rewrite an existing file
 without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`.
 
-**CI** is skipped when the plugin option `ci`, here `${user_config.ci}`, is `false` and the owner's request does not
-ask for CI. Skipping covers any CI system: don't add `.github/workflows/ci.yml` or `merge.yml`, don't propose or ask about changes to
-CI, and leave the existing CI files untouched. With any other value of the option, or when the request asks for CI,
-handle CI as the steps say.
+**CI** is skipped when the plugin option `ci`, here `${user_config.ci}`, is `false` and the request doesn't ask for
+CI: don't add `ci.yml` or `merge.yml`, don't propose or ask about changes to any CI system, leave CI files untouched.
 
 1. **Look.** It must be a git repository (else stop and say so). Read what exists of `pyproject.toml`,
    `prek.toml` (or `.pre-commit-config.yaml`), `_typos.toml`, `.github/workflows/`, `AGENTS.md`, `CLAUDE.md`,
@@ -101,7 +99,6 @@ handle CI as the steps say.
 6. **GitHub.** Run `pr-flow init`: it creates the merge labels, adds the `.gitignore` entries and writes the starter
    `workflow.toml` if still missing. If it fails (no GitHub remote, `gh` not logged in), report its line and the fix
    (`gh auth login`, for an enterprise host `gh auth login --hostname <host>`); the files above stay.
-7. **Report** what was added, what was left alone and why (when CI was skipped, say so, that the plugin option `ci` is
-   off, and that `/py-flow:init with CI` sets it up here), and what remains for the owner: fill in
-   `<rules>`, set `default_merge` and other keys in `<config>`, `uv run prek install`,
-   and commit.
+7. **Report** what was added, what was left alone and why (CI skipped: the option is off, and
+   `/py-flow:init with CI` sets it up), and what remains for the owner: fill in `<rules>`, set `default_merge` and
+   other keys in `<config>`, `uv run prek install` and commit.

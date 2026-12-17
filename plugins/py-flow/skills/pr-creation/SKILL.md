@@ -46,9 +46,8 @@ manual PR, cleanup after the owner merges, or a folder that can't be removed: re
    (`gh run view <run-id> --log-failed` for Actions), fix the cause, run `py-check -C <worktree>`, commit and `ship`.
    Behind `main`: merge it as above and `ship`. Green and unchanged: `pr-flow merge <n>`. Never call a PR with
    unverified CI ready.
-4. Report the PR link, whether it merged or waits for CI and, for a manual PR, the review link as plain
-   `http://localhost:<port>`. If the agent check was due: the screenshots or output files compared, the mockup boards
-   (or the issue's described behavior), the head and result, or "no visible effect". If it was relabeled: why.
+4. Report the PR link, whether it merged or waits for CI, the review link of a manual PR, what a due agent check
+   compared (head and result, or "no visible effect") and why it was relabeled, if it was.
 
 ## Agent check
 

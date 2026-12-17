@@ -9,10 +9,9 @@ Read `AGENTS.md`, then run `pr-flow paths <n>`: angle-bracket paths are the valu
 reports and never create a second plan or worktree. Then read `<rules>`, the project's own rules (skip it, or a
 section it lacks, when missing).
 
-One session per issue: plan (unless `/py-flow:issue-plan` approved a plan ahead), code, fix review findings and ship
-it here; start a new conversation after it is merged or open for review. Run every command from the main checkout and
-never `cd` into the worktree (Windows then can't delete it): use `git -C <wt>`, `uv --directory <wt>`, and absolute
-paths under `<wt>` for reading and editing. `<wt>` is `<worktree>`. `py-check -C <wt>` checks it.
+One session per issue; start a new conversation once it is merged or open for review. Run every command from the main
+checkout and never `cd` into `<wt>` (`<worktree>`; Windows then can't delete it): use `git -C <wt>`,
+`uv --directory <wt>`, `py-check -C <wt>` and absolute paths.
 At session start, run `pr-flow sweep` and report the results: merged issues cleaned up and CI results of PRs. When a
 cleanup fails, read `../pr-creation/manual.md`, relative to this file; ask the owner before deleting any file.
 
@@ -32,8 +31,7 @@ cleanup fails, read `../pr-creation/manual.md`, relative to this file; ask the o
    merge label (none: `default_merge` of `<config>`).
    **Split** it only when it is likely to pass about 1,000 changed lines outside tests, prose docs and data files and
    its parts can each ship on their own: the issue keeps the first part, the others become new issues with the same
-   labels, a comment on the original lists them, and you work the first. Read no other open issues. An approved plan
-   is never split.
+   labels, a comment on the original lists them, and you work the first. Read no other open issues.
 2. **Plan.** A one-commit issue: plan in this session. More than one commit, or a change to stored data or a public
    API: a fresh `py-flow:planner` with the issue number writes `<plan>`. Where none can run, write `<plan>` yourself
    from `plan.md` beside this file and say so.
@@ -63,22 +61,20 @@ cleanup fails, read `../pr-creation/manual.md`, relative to this file; ask the o
    The review: a fresh `py-flow:reviewer` with the issue number, `<wt>`, the plan path (if any) and the base
    `origin/main`; it writes `<review>`. One pass: fix BLOCKING and MINOR findings (NITs optional) in one commit, with
    no verify pass. A finding you disagree with: ask the owner with both sides.
-6. **Ship.** Follow `/py-flow:pr-creation`. Don't wait for CI: the session ends after `ship`. A red run is reported
-   by the next `sweep`, and work resumes on that issue.
+6. **Ship.** Follow `/py-flow:pr-creation`. Don't wait for CI: a red run is reported by the next `sweep`.
 
 ## Rules
 
-- The issue's state follows the work. When the repository has issue statuses, `pr-flow` sets them: `start` sets In
-  progress, opening a `merge:manual` PR sets In review, closing it through the merge sets Done. Without statuses,
-  issues are only open or closed, and `pr-flow status` says so and succeeds. Never set a status any other way.
-  Work dropped or paused: `pr-flow status <n> backlog`.
+- When the repository has issue statuses, `pr-flow` sets them as the work moves; without them, issues are only open
+  or closed, and `pr-flow status` says so and succeeds. Never set a status any other way. Work dropped or paused:
+  `pr-flow status <n> backlog`.
 - Start each subagent with the model and effort `pr-flow model <role>` prints (`plan`, `review`, `research`); a model
   named for that role in `CLAUDE.md`, or in `workflow.md` "Reviewer", wins. Omit a null value, and the effort when the
   subagent tool takes none.
 - Give a subagent paths and the issue number, never pasted content. A new review starts a fresh reviewer.
-- Keep the context small: batch independent reads, read files and the spec (`workflow.md` "Spec") by section, run
-  tests with `-q --tb=short`, save long output to a scratchpad file. Keep working in this session.
-- Manual steps (captures, the owner's UI checks): exact step-by-step instructions.
+- Keep the context small: batch reads, read files and the spec (`workflow.md` "Spec") by section, run tests with
+  `-q --tb=short`, save long output to a scratchpad file.
+- Manual steps for the owner: exact step-by-step instructions.
 - Issues and PRs: follow `workflow.md` "Privacy"; never secrets or personal data. Never push to `main`,
   never force-push, merge only through `pr-flow ship` or `merge`, only for `merge:auto`.
 - `gh --jq` filters with inner double quotes break in PowerShell: use Bash or parse JSON with ConvertFrom-Json.

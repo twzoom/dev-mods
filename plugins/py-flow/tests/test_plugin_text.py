@@ -21,6 +21,7 @@ ISSUE_CREATION = "skills/issue-creation/SKILL.md"
 PR_CREATION = "skills/pr-creation/SKILL.md"
 INIT = "skills/init/SKILL.md"
 REVIEWER = "agents/reviewer.md"
+PLANNER = "agents/planner.md"
 WORKFLOW_SKILLS = (ISSUE_WORK, ISSUE_PLAN, ISSUE_CREATION, PR_CREATION)
 # What only one project would say: the sample project's names, its layout and an account.
 PROJECT_WORDS = (
@@ -58,6 +59,7 @@ REFERENCES = {
     "skills/issue-creation/feature.md": {"Spec"},
     PR_CREATION: {"Agent check", "Stacked PR", "Privacy", "Reviewer"},
     REVIEWER: {"Spec", "Review checks", "Privacy"},
+    PLANNER: {"Spec"},
 }
 # Generic uses of listed words: uv's `--all-extras` and the src layout.
 ALLOWED = {
@@ -104,7 +106,7 @@ def test_the_starter_config_names_no_project() -> None:
     test_no_project_words("scripts/workflow.starter.toml")
 
 
-@pytest.mark.parametrize("name", [*WORKFLOW_SKILLS, REVIEWER])
+@pytest.mark.parametrize("name", [*WORKFLOW_SKILLS, PLANNER, REVIEWER])
 def test_reads_workflow_md(name: str) -> None:
     assert "pr-flow paths" in _read(name)
     assert "AGENTS.md" in _read(name)
@@ -276,11 +278,13 @@ def test_instruction_migration() -> None:
     assert _read("templates/CLAUDE.template.md").strip() == "@AGENTS.md"
 
 
-@pytest.mark.parametrize("role", ["reviewer", "researcher"])
+@pytest.mark.parametrize("role", ["planner", "reviewer", "researcher"])
 def test_portable_roles(role: str) -> None:
     _, metadata, body = _read(f"agents/{role}.md").split("---", 2)
-    assert "model:" not in metadata
     assert "effort:" not in metadata
+    # Sessions also start the researcher outside the skills, so it names its own.
+    assert ("model: haiku" in metadata) == (role == "researcher")
+    assert ("model:" in metadata) == (role == "researcher")
     if role == "researcher":
         assert "tools: Read, Grep, Glob, WebSearch, WebFetch" in metadata
         assert "Decline edits" in body

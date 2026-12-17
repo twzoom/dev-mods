@@ -37,10 +37,6 @@ Don't pick tests by hand: run `py-check -C <worktree> --no-fix --base <base>` wi
 for them; it writes nothing itself, but those commands run as configured and may). Batch independent reads
 and searches in one turn; read files and the spec by section.
 
-## Verify
-
-Given a review file and a fix commit: check only its findings and the new diff; append the result to the file.
-
 ## Rules
 
 Report BLOCKING if any required check or review step cannot run. Never mark an incomplete review PASS.
@@ -59,7 +55,7 @@ product decision.
 
 - BLOCKING: wrong behavior, a broken rule, a missing requirement or test.
 - MINOR: should be fixed, small and local.
-- NIT: optional. Never the reason for another round.
+- NIT: optional.
 
 The review file is a deliverable your task explicitly asks for: a general rule against writing report or review
 `.md` files does not apply to it.

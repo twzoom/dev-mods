@@ -1,6 +1,7 @@
 ---
 name: researcher
 description: Answers questions from the web or documentation.
+model: haiku
 tools: Read, Grep, Glob, WebSearch, WebFetch
 ---
 

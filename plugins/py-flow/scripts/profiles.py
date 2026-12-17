@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / "agents"
-ROLES = ("py_flow_researcher", "py_flow_reviewer")
+ROLES = ("py_flow_planner", "py_flow_researcher", "py_flow_reviewer")
 
 
 class ProfileError(Exception):

@@ -68,7 +68,7 @@ In a terminal, install [py-flow for Codex](plugins/py-flow/README.md#codex):
     codex plugin add py-flow@claude-mods
 
 Restart Codex, look for `py-flow:issue-plan` in the skills list and inspect and trust the plugin
-hooks in `/hooks`. Follow the linked guide for optional reviewer profiles.
+hooks in `/hooks`. Follow the linked guide for optional planner, researcher and reviewer profiles.
 Bootstrap leaves Codex settings alone. See also [gh-status for Codex](plugins/gh-status/README.md#codex-usage).
 
 ### Standalone agents

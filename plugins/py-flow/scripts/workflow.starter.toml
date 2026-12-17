@@ -43,6 +43,15 @@
 #            `uv run python <script> run --issue N --steps FILE --out DIR` in the worktree (in the main checkout
 #            when the branch does not have it yet); it finds the app's port in the `app` path from `pr-flow paths <N>` and saves
 #            numbered `NN-name.png` files. Without it, `check` fails.
+# [models]    the model tier of each role: "strongest", "balanced" or "fast". A value is a tier or
+#            { tier = "...", effort = "..." }. `pr-flow model <role>` prints the host's model and effort for it;
+#            `~/.py-flow/models.toml` changes a tier's model on your machine, with a [claude] or [codex] table of
+#            tier = "model" or { model = "...", effort = "..." } (Claude: the aliases opus, sonnet, haiku). An effort
+#            applies only where the host's subagent tool takes one.
+#   plan     the planner subagent (default "strongest")
+#   review   the reviewer subagent (default "strongest")
+#   code     the session that writes the code (default "balanced")
+#   research the researcher subagent (default "fast")
 
 default_merge = "manual"
 
@@ -63,3 +72,6 @@ default_merge = "manual"
 
 # [visible]
 # paths = ["src/<package>/ui/"]
+
+# [models]
+# review = { tier = "strongest", effort = "high" }

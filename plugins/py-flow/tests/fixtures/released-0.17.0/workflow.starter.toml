@@ -1,0 +1,65 @@
+# Per-project settings of the issue workflow (`pr-flow`, `py-check`).
+# Every key and section is optional. Paths are relative, with forward slashes; a path ending in "/" is a folder and
+# covers everything below it. Commands are lists of words; a word may hold only the placeholders named for its key
+# (no other braces). A wrong key fails with one line naming it. `pr-flow` reads the main checkout's file, never a
+# branch's.
+# The workflow needs pytest-xdist: the full suite and larger test selections run with `-n auto`.
+#
+# no_ci      Set true only when the repository has no CI: `ship` then runs the full suite and merges itself. Defaults to false.
+# default_merge  "auto" or "manual": the merge label of an issue that has none (`merge:auto`: the merge workflow merges
+#            the PR once CI passes; `merge:manual`: a person merges). Without it, such an issue fails.
+# [worktree]  how `pr-flow start` sets up a new worktree, in this order:
+#   copy     files or folders copied from the main checkout (default: none)
+#   setup    commands run in the new worktree, before `uv sync`, so without the project environment
+#            (`uv run --no-project`); placeholders {root} (main checkout) and {worktree}. The last line each
+#            command prints joins `start`'s result. A failed copy or setup removes the new worktree and branch.
+#   sync     arguments after `uv sync` (default: ["--all-extras"])
+# [test]
+#   env      environment of the full suite and `local_only`: `pr-flow test`, `py-check --full`, `ship` (default: none)
+#   local_only  pytest arguments naming the tests CI can't run, which `ship` runs locally (default: none), e.g.
+#            ["-m", "local_only"] or ["tests/test_data.py"]; CI then deselects them with `-m "not local_only"`
+#            (a command-line `-m` replaces one in `addopts`)
+# [check]
+#   tests    extra tests `py-check` runs for changed paths: { "<path>" = ["tests/..."] }, beside the ones named
+#            after the file or importing it (also through test helpers,
+#            not `conftest.py`); a listed test that does not exist is skipped
+#   commands  extra checks, such as a web front end's: `[[check.commands]]` tables of `name`, `command` (words,
+#            no placeholders) and `paths` (optional). `py-check` runs one when a changed file is under its paths;
+#            `py-check --full` and `pr-flow test` run all, in this order, after the tests;
+#            `ship` leaves them to CI and runs them only with `no_ci`. They run as written (not
+#            through `uv run`) at the checkout's root, also with `--no-fix`; a failure fails the run. A program
+#            without a folder comes from `PATH`, shims such as `npm.cmd` included; one with a folder is a path from
+#            the root. `pr-flow test` reads the main checkout's file, so a branch's new command counts once merged.
+# [visible]   the agent UI check; without this section no check is ever due
+#   paths    changes under these paths need the check before merging
+#   app      the review app, run from the main checkout as `uv run --directory {worktree} <app>`;
+#            placeholders {worktree} and {port}. Its words before the first placeholder, followed by a path in
+#            the worktree, also find the app's leftover processes when a worktree is removed (Windows). Without it,
+#            `check` fails, and so does `review` without `review_app`.
+#   review_app  the app `review` and the review link of a `merge:manual` PR start, with the words and
+#            placeholders of `app` (e.g. other arguments, like a copy of the owner's data); `check` keeps
+#            using `app`. Without it they use `app`. Its leftover processes are found like `app`'s.
+#   screenshots  the screenshot script for `pr-flow check`, run as
+#            `uv run python <script> run --issue N --steps FILE --out DIR` in the worktree (in the main checkout
+#            when the branch does not have it yet); it finds the app's port in the `app` path from `pr-flow paths <N>` and saves
+#            numbered `NN-name.png` files. Without it, `check` fails.
+
+default_merge = "manual"
+
+# [worktree]
+# sync = ["--all-extras"]
+
+# [test]
+# env = { NAME = "value" }
+# local_only = ["-m", "local_only"]
+
+# [check.tests]
+# "path/to/data/" = ["tests/test_data.py"]
+
+# [[check.commands]]
+# name = "web"
+# paths = ["web/"]
+# command = ["npm", "--prefix", "web", "run", "check"]
+
+# [visible]
+# paths = ["src/<package>/ui/"]

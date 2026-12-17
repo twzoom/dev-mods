@@ -72,6 +72,24 @@ class Visible:
 
 
 @dataclass(frozen=True)
+class RoleModel:
+    """A role's entry in `[models]`."""
+
+    tier: str
+    effort: str = ""
+
+
+# The default tier of each role.
+ROLES = {
+    "plan": "strongest",
+    "review": "strongest",
+    "code": "balanced",
+    "research": "fast",
+}
+TIERS = ("strongest", "balanced", "fast")
+
+
+@dataclass(frozen=True)
 class Config:
     """The whole file; `visible` is None without a `[visible]` section."""
 
@@ -83,6 +101,7 @@ class Config:
     visible: Visible | None = None
     default_merge: str = ""
     no_ci: bool = False
+    models: dict[str, RoleModel] = field(default_factory=dict)
 
 
 MERGE_MODES = ("auto", "manual")
@@ -91,6 +110,7 @@ SECTIONS = {
     "test": {"env", "local_only"},
     "check": {"tests", "commands"},
     "visible": {"paths", "app", "review_app", "screenshots"},
+    "models": set(ROLES),
 }
 
 
@@ -269,6 +289,23 @@ def _visible(section: dict[str, Any] | None) -> Visible | None:
     return Visible(paths, command, screenshots, review_command)
 
 
+def _models(section: dict[str, Any] | None) -> dict[str, RoleModel]:
+    models = {}
+    for role, value in (section or {}).items():
+        key = f"models.{role}"
+        table = value if isinstance(value, dict) else {"tier": value}
+        if unknown := sorted(set(table) - {"tier", "effort"}):
+            _fail(f"{key}.{unknown[0]}", "unknown key")
+        tier = table.get("tier")
+        if tier not in TIERS:
+            _fail(key, f"tier must be one of {', '.join(TIERS)}")
+        effort = table.get("effort", "")
+        if not isinstance(effort, str):
+            _fail(f"{key}.effort", "must be a string")
+        models[role] = RoleModel(str(tier), effort)
+    return models
+
+
 def _default_merge(value: object) -> str:
     if value is None:
         return ""
@@ -300,6 +337,7 @@ def parse(text: str) -> Config:
         visible=_visible(_section(data, "visible")),
         no_ci=no_ci,
         default_merge=_default_merge(data.get("default_merge")),
+        models=_models(_section(data, "models")),
     )
 
 

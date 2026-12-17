@@ -5,8 +5,11 @@ Run from the project's main checkout: `py-usage [--since 2026-11-27] [--issues]`
 Reads the session transcripts under `~/.claude/projects/<project>/` (main sessions `*.jsonl`, subagents
 `<session>/subagents/agent-*.jsonl` with a `.meta.json` naming the agent type). Uncached input, cache
 writes, cache reads and output are listed apart: each has its own price. A message logged more than once counts once.
-`--issues` groups subagent runs by the issue number found first in their prompt (a plan path, worktree,
-`#<n>` or "issue <n>"); runs without one go under `?`.
+`--issues` groups whole issues: main sessions (`main`) and their subagents. A main session has one issue: the
+number in its first `issue-work` or `issue-plan` invocation, else the one its `pr-flow` commands name most often.
+A session that touched several counts fully under that one. Subagents of a session with such an invocation count
+under its issue; others under the number their prompt names first (a plan path, worktree, `#<n>` or "issue <n>"),
+else their session's. Anything without a number goes under `?`.
 """
 
 import argparse
@@ -15,8 +18,8 @@ import os
 import re
 import subprocess
 import sys
-from collections import defaultdict
-from dataclasses import dataclass
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeGuard
 
@@ -24,8 +27,13 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 ISSUE = re.compile(
-    r"plans[\\/](\d+)-|worktrees[\\/](\d+)|#(\d+)|issue[ /-]*(\d+)", re.IGNORECASE
+    r"plans[\\/](\d+)(?=[-.])|worktrees[\\/](\d+)|#(\d+)|issue[ /-]*(\d+)",
+    re.IGNORECASE,
 )
+SKILL = re.compile(r"/?(?:py-flow:)?issue-(?:work|plan)")
+COMMAND_NAME = re.compile(r"<command-name>(.*?)</command-name>", re.DOTALL)
+COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.DOTALL)
+PR_FLOW = re.compile(r"""pr-flow(?:\.cmd)?["']?[ \t]+[a-z]+[ \t]+(\d+)\b""")
 
 
 @dataclass
@@ -56,12 +64,14 @@ class Usage:
 
 @dataclass
 class Transcript:
-    """One transcript's usage, model, start time and first prompt."""
+    """One transcript's usage, model, start time, first prompt and issue."""
 
     usage: Usage
     model: str
     start: str
     prompt: str
+    issue: str
+    invoked: bool
 
 
 def records(path: Path) -> Iterator[dict]:
@@ -99,11 +109,68 @@ def claude_counts(message: dict) -> Usage | None:
     return Usage(0, 1, *values)
 
 
+def command_args(content: object) -> str | None:
+    """Return the arguments of a typed `issue-work` or `issue-plan` command, else None."""
+    if not isinstance(content, str) or not content.lstrip().startswith("<command-"):
+        return None
+    name = COMMAND_NAME.search(content)
+    if not name or not SKILL.fullmatch(name.group(1).strip()):
+        return None
+    args = COMMAND_ARGS.search(content)
+    return args.group(1) if args else ""
+
+
+def tool_calls(content: object) -> Iterator[tuple[str, dict]]:
+    """Yield the name and input of each tool call in a message."""
+    for block in content if isinstance(content, list) else ():
+        if (
+            isinstance(block, dict)
+            and block.get("type") == "tool_use"
+            and isinstance(name := block.get("name"), str)
+            and isinstance(values := block.get("input"), dict)
+        ):
+            yield name, values
+
+
+@dataclass
+class Mentions:
+    """The issue numbers a session's skill invocations and `pr-flow` commands name."""
+
+    invoked: bool = False
+    number: str = ""
+    named: Counter[str] = field(default_factory=Counter)
+
+    def invoke(self, args: str) -> None:
+        """Note an invocation; the first one with a number decides."""
+        self.invoked = True
+        if not self.number and (match := re.search(r"\d+", args)):
+            self.number = match.group()
+
+    def read(self, kind: object, content: object) -> None:
+        """Read one user or assistant message."""
+        if kind == "user" and (args := command_args(content)) is not None:
+            self.invoke(args)
+        if kind != "assistant":
+            return
+        for name, values in tool_calls(content):
+            if name == "Skill" and SKILL.fullmatch(str(values.get("skill"))):
+                self.invoke(str(values.get("args", "")))
+            elif isinstance(command := values.get("command"), str):
+                self.named.update(PR_FLOW.findall(command))
+
+    @property
+    def issue(self) -> str:
+        """Return the session's issue, or `?`. The first seen wins a tie."""
+        common = self.named.most_common(1)
+        return self.number or (common[0][0] if common else "?")
+
+
 def read_transcript(path: Path) -> Transcript:
     """Sum the usage of every distinct assistant message in a transcript."""
     usage = Usage(runs=1)
     seen: set[str] = set()
     model, start, prompt = "", "", ""
+    mentions = Mentions()
     for entry in records(path):
         if isinstance(timestamp := entry.get("timestamp"), str):
             start = start or timestamp
@@ -113,6 +180,7 @@ def read_transcript(path: Path) -> Transcript:
         if entry.get("type") == "user" and not prompt:
             content = message.get("content")
             prompt = content if isinstance(content, str) else json.dumps(content)
+        mentions.read(entry.get("type"), message.get("content"))
         identifier = message.get("id")
         if (
             entry.get("type") != "assistant"
@@ -125,13 +193,28 @@ def read_transcript(path: Path) -> Transcript:
             if isinstance(name := message.get("model"), str):
                 model = name or model
             usage.add(counts)
-    return Transcript(usage, model.removeprefix("claude-"), start, prompt)
+    return Transcript(
+        usage,
+        model.removeprefix("claude-"),
+        start,
+        prompt,
+        mentions.issue,
+        mentions.invoked,
+    )
 
 
 def issue_of(prompt: str) -> str:
     """Return the first issue number a subagent prompt names, or `?`."""
     match = ISSUE.search(prompt)
     return next((group for group in match.groups() if group), "?") if match else "?"
+
+
+def subagent_issue(session: Transcript, prompt: str) -> str:
+    """Return the issue a subagent run counts under."""
+    if session.invoked and session.issue != "?":
+        return session.issue
+    named = issue_of(prompt)
+    return session.issue if named == "?" else named
 
 
 def claude_agent(path: Path) -> str:
@@ -157,6 +240,7 @@ def collect(
             continue
         if main.usage.turns:
             agents[f"main ({main.model})"].add(main.usage)
+            issues[main.issue]["main"].add(main.usage)
         for meta_path in sorted(
             (project / session.stem / "subagents").glob("*.meta.json")
         ):
@@ -170,7 +254,7 @@ def collect(
             if not run.usage.turns:
                 continue
             agents[f"{agent_type} ({run.model})"].add(run.usage)
-            issues[issue_of(run.prompt)][agent_type].add(run.usage)
+            issues[subagent_issue(main, run.prompt)][agent_type].add(run.usage)
     return agents, issues
 
 
@@ -320,13 +404,16 @@ def report(
             issues.items(), key=lambda item: (len(item[0]), item[0])
         ):
             total = sum(usage.input for usage in per_agent.values())
+            output = sum(usage.output for usage in per_agent.values())
             parts = "  ".join(
                 f"{name} {usage.runs}x {millions(usage.input)}"
                 for name, usage in sorted(
                     per_agent.items(), key=lambda item: -item[1].input
                 )
             )
-            lines.append(f"#{issue:5} {millions(total):>7}  {parts}")
+            lines.append(
+                f"#{issue:5} {millions(total):>7} in {millions(output):>6} out  {parts}"
+            )
     return lines
 
 
@@ -339,7 +426,9 @@ def main(argv: list[str] | None = None) -> int:
         "--since", default="", help="first session start to count (ISO date)"
     )
     parser.add_argument(
-        "--issues", action="store_true", help="also group subagent runs by issue"
+        "--issues",
+        action="store_true",
+        help="also group main sessions and subagents by issue",
     )
     parser.add_argument("--host", choices=("claude", "codex"), default="claude")
     parser.add_argument("--project", type=Path, help="transcript folder")

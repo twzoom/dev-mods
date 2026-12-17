@@ -14,7 +14,8 @@ Read root and applicable subsystem `AGENTS.md` files on every host. Claude also 
 `CLAUDE.md` at each level. If shared rules still live only in a legacy `CLAUDE.md`, follow
 those rules on every host. Keep Claude-only settings local to Claude.
 
-From the main checkout run `pr-flow paths` (or `pr-flow paths <n>` for an issue).
+`pr-flow` and `py-check` are the plugin's commands. From the main checkout run `pr-flow paths` (or
+`pr-flow paths <n>` for an issue).
 Use its JSON values for angle-bracket paths in the skills, including `<config>`, `<rules>`,
 `<worktree>`, `<plan>`, `<plan_review>`, `<review>` and `<mockup>`. Each is relative to
 the checkout. Create missing parent folders when writing. Recheck after a sweep or migration.
@@ -24,10 +25,10 @@ the settings directory, then the rules directory, then `.agents`.
 
 ## Model selection
 
-Both roles inherit host defaults for model and effort. Honor explicit project overrides
-supported by the host. Claude uses overrides in `CLAUDE.md` first, then any legacy reviewer model
-in workflow.md. Other hosts use their own model settings. Ignore Claude-specific model names on other hosts. Report unavailable
-required settings before delegating.
+Start each subagent with the model and effort `pr-flow model <role>` prints (`plan`, `review`, `research`; `code`
+names the coding session's). On Codex add `--host codex`; on other hosts use the host's default. Only explicit project
+overrides win: a model named for the role in `CLAUDE.md` (Claude Code), else in workflow.md "Reviewer". Ignore
+Claude-specific model names on other hosts. Report unavailable required settings before delegating.
 
 ## Host tools
 
@@ -36,25 +37,29 @@ required settings before delegating.
 - Use native shell, file and search tools with the host's permissions. For exclusive copies use
   `[IO.File]::Copy($source, $target, $false)` with absolute paths in PowerShell.
   Use a temporary directory for scratch files and wait for long commands if background jobs are unavailable.
-- For AskUserQuestion, ask directly and wait for the answer. For /clear, start a new conversation.
+- To ask the owner, ask directly and wait for the answer.
   For /py-flow:<name>, invoke the named skill or read and follow skills/<name>/SKILL.md.
   Use the actual agent for attribution.
-- For py-flow:reviewer, give a fresh independent agent agents/reviewer.md and the requested paths.
-  Apply Model selection above. SendMessage means follow up with the same reviewer.
+- For py-flow:planner or py-flow:reviewer, give a fresh independent agent agents/planner.md or
+  agents/reviewer.md and the requested paths.
+  Apply Model selection above. A follow-up goes to the same agent.
   If required delegation or model selection is unavailable, pause for the owner's review arrangement.
   Never count a self-review as independent review.
 
 ## Agent invocation
 
 Resolve the installed plugin root and replace /absolute/plugin below with its full path.
-Claude Code registers both Markdown files directly. In Codex select the corresponding
+Claude Code registers the Markdown files directly. In Codex select the corresponding
 custom agent after registration and restart. Give the agent the absolute Markdown path.
 The body after the Claude frontmatter is the shared role instruction on every host.
 
 | Task | Claude Code | Codex | Standalone or missing registration |
 | --- | --- | --- | --- |
+| Plan | Ask a fresh py-flow:planner to plan issue 34. | Ask a fresh py_flow_planner to follow /absolute/plugin/agents/planner.md for issue 34. | Give a fresh independent agent /absolute/plugin/agents/planner.md and issue 34. |
 | Research | Ask py-flow:researcher to identify the plugin version and cite the manifest. | Ask py_flow_researcher to follow /absolute/plugin/agents/researcher.md for the same question. | Give a fresh read-only agent /absolute/plugin/agents/researcher.md and the question. |
 | Review | Ask a fresh py-flow:reviewer to review issue 34. | Ask a fresh py_flow_reviewer to follow /absolute/plugin/agents/reviewer.md for issue 34. | Give a fresh independent agent /absolute/plugin/agents/reviewer.md and issue 34. |
+
+Where no planner can run, plan in the session itself and say so.
 
 For review supply the plan or worktree, base and assigned report paths. Only that report
 may change in the project. If no independent reviewer can run, stop and report the
@@ -71,7 +76,7 @@ report status and changed files. Mark unavailable paths skipped with a reason.
 
 Run `pr-flow profiles check` in the main checkout. It reads both scopes without writing
 and exits nonzero on missing, stale, edited or conflicting profiles. To install or refresh
-both roles, choose one command and restart Codex afterwards.
+all three roles, choose one command and restart Codex afterwards.
 
 - `pr-flow profiles install --scope project` uses `.codex/agents/` in this checkout.
 - `pr-flow profiles install --scope user` uses `$CODEX_HOME/agents/` (default `~/.codex/agents/`).
@@ -90,7 +95,7 @@ remote hosts without local scripts and disabled hooks require the fallbacks belo
 | Action | Hook coverage | Fallback |
 | --- | --- | --- |
 | Shell | Claude Bash/PowerShell and Codex Bash reject bare Python tools and entering issue worktrees. A supplied subagent ID exempts the worktree guard. | Run from the main checkout with `uv run`, `uv --directory` and `git -C`. |
-| Review | When tool events identify either reviewer role, block history changes, PR and issue writes, mutating workflow commands and fixing py-check runs. | Codex can omit role metadata and profiles inherit permissions. Restrict write access at the host where possible. Use only read commands and `py-check -C <worktree> --no-fix`, with the assigned report as the sole project write. |
+| Review | When tool events identify a planner or reviewer role, block history changes, PR and issue writes, mutating workflow commands and fixing py-check runs. | Codex can omit role metadata and profiles inherit permissions. Restrict write access at the host where possible. Use only read commands and `py-check -C <worktree> --no-fix`, with the assigned report as the sole project write. |
 | Python edits | Claude Write/Edit and Codex apply_patch run Ruff on existing project Python destinations. | After shell edits or missed hooks run `py-check -C <worktree>` as the author. |
 
 Command matching is best effort. Scripts, variables and other tools can bypass it.

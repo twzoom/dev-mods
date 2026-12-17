@@ -1,9 +1,9 @@
-"""PreToolUse hook: keep the reviewer agent from committing, pushing or merging.
+"""PreToolUse hook: keep the reviewer and planner agents from committing, pushing or merging.
 
-Its instructions say it is read-only, but it has the Bash tool to run the checks. This hook
+Their instructions say they are read-only, but they have the Bash tool. This hook
 blocks (exit 2) what would change history or the pull request: git's history commands, the
 `gh` commands that change an issue or a PR, and mutating workflow commands.
-Best-effort when the host supplies reviewer identity: scripts and variables evade it.
+Best-effort when the host supplies the agent's identity: scripts and variables evade it.
 """
 
 import json
@@ -15,7 +15,12 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-REVIEWERS = {"py-flow:reviewer", "py_flow_reviewer"}
+READ_ONLY = {
+    "py-flow:planner",
+    "py_flow_planner",
+    "py-flow:reviewer",
+    "py_flow_reviewer",
+}
 GIT_WRITES = {
     "am",
     "cherry-pick",
@@ -34,8 +39,8 @@ SHELLS = {"bash", "sh", "zsh", "powershell", "pwsh", "cmd"}
 SHELL_COMMAND_FLAGS = {"-c", "-lc", "-command", "/c", "/k"}
 SEPARATORS = ";&|()\n"
 MESSAGE = (
-    "Blocked: '{what}'. The reviewer is read-only: it never commits, pushes, merges or "
-    "changes an issue or PR. Write what should change in the review file."
+    "Blocked: '{what}'. Planners and reviewers are read-only: they never commit, push, "
+    "merge or change an issue or PR. Write what should change in your plan or review file."
 )
 
 
@@ -113,7 +118,7 @@ def main() -> int:
     """Read the PreToolUse payload from stdin; exit 2 (block) with a message."""
     # Explicit UTF-8: sys.stdin/stderr use the locale (cp1252 on Windows).
     data = json.loads(sys.stdin.buffer.read().decode("utf-8", errors="replace"))
-    if data.get("agent_type") not in REVIEWERS:
+    if data.get("agent_type") not in READ_ONLY:
         return 0
     message = blocked((data.get("tool_input") or {}).get("command", ""))
     if message:

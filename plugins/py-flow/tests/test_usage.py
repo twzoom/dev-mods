@@ -3,10 +3,8 @@
 import importlib.util
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    import pytest
+import pytest
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "usage.py"
 _spec = importlib.util.spec_from_file_location("usage", SCRIPT)
@@ -65,6 +63,96 @@ def test_counts_each_message_once_and_groups_by_agent_and_issue(tmp_path: Path) 
     assert (coder.runs, coder.turns, coder.input, coder.output) == (1, 2, 3020, 70)
     assert (coder.uncached, coder.cache_write, coder.cache_read) == (20, 0, 3000)
     assert issues["96"]["coder"].input == 3020
+
+
+def _call(name: str, **values: str) -> dict[str, object]:
+    entry = _assistant("t", 0, 0)
+    entry["message"] = {
+        "id": "t",
+        "content": [{"type": "tool_use", "name": name, "input": values}],
+    }
+    return entry
+
+
+def _command(name: str, args: str) -> str:
+    return (
+        f"<command-message>{name}</command-message>\n"
+        f"<command-name>/{name}</command-name>\n<command-args>{args}</command-args>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("prompt", "entries", "issue"),
+    [
+        (_command("py-flow:issue-work", "#69"), (), "69"),
+        (_command("py-flow:issue-plan", "7"), (), "7"),
+        ("go", (_call("Skill", skill="py-flow:issue-work", args="#8"),), "8"),
+        (
+            "go",
+            (
+                _call("Bash", command="pr-flow issue 3"),
+                _call("PowerShell", command=r"& 'C:\x\bin\pr-flow.cmd' start 4 a"),
+                _call("Bash", command="pr-flow sweep && pr-flow check 4"),
+            ),
+            "4",
+        ),
+        (
+            "go",
+            (
+                _call("Bash", command="pr-flow issue 5"),
+                _call("Bash", command="pr-flow issue 6"),
+            ),
+            "5",
+        ),
+        (_command("clear", "9"), (), "?"),
+    ],
+)
+def test_main_session_issue(
+    tmp_path: Path, prompt: str, entries: tuple[dict[str, object], ...], issue: str
+) -> None:
+    _write(tmp_path / "s1.jsonl", prompt, *entries, _assistant("m1", 100, 5))
+
+    _, issues = usage.collect(tmp_path, "")
+
+    assert list(issues) == [issue]
+    assert issues[issue]["main"].input == 110
+
+
+@pytest.mark.parametrize(
+    ("session", "prompt", "issue"),
+    [
+        (_command("py-flow:issue-work", "69"), "compare with #75", "69"),
+        ("go", r"Review C:\x\.claude\plans\70.md", "70"),
+        ("go", "no number", "?"),
+    ],
+)
+def test_subagent_issue(tmp_path: Path, session: str, prompt: str, issue: str) -> None:
+    _write(tmp_path / "s1.jsonl", session, _assistant("m1", 100, 5))
+    subagents = tmp_path / "s1" / "subagents"
+    subagents.mkdir(parents=True)
+    _write(subagents / "agent-a.jsonl", prompt, _assistant("c1", 1000, 50))
+    (subagents / "agent-a.meta.json").write_text("{}", encoding="utf-8")
+
+    _, issues = usage.collect(tmp_path, "")
+
+    assert issues[issue]["?"].input == 1010
+
+
+def test_issue_table_shows_output_beside_input() -> None:
+    row = usage.Usage(1, 1, 2_000_000, 0, 0, 500_000)
+
+    lines = usage.report({"main (x)": row}, {"69": {"main": row}}, by_issue=True)
+
+    assert lines[-1].split() == [
+        "#69",
+        "2.0M",
+        "in",
+        "0.5M",
+        "out",
+        "main",
+        "1x",
+        "2.0M",
+    ]
 
 
 def test_malformed_agent_metadata(tmp_path: Path) -> None:

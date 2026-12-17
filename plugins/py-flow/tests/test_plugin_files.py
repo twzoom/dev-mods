@@ -84,7 +84,12 @@ def test_codex_registration() -> None:
     assert research["name"] == "py_flow_researcher"
     assert research["sandbox_mode"] == "read-only"
     assert "agents/researcher.md" in research["developer_instructions"]
-    for profile in (role, research):
+    planner = tomllib.loads(
+        (PLUGIN / "agents/py_flow_planner.toml").read_text(encoding="utf-8")
+    )
+    assert planner["name"] == "py_flow_planner"
+    assert "agents/planner.md" in planner["developer_instructions"]
+    for profile in (planner, role, research):
         assert {"model", "model_reasoning_effort"}.isdisjoint(profile)
 
 
@@ -203,5 +208,6 @@ def test_standalone_install(tmp_path: Path) -> None:
     for skill in skills:
         assert "../../PORTABILITY.md" in skill.read_text(encoding="utf-8")
         assert (skill.parent / "../../PORTABILITY.md").is_file()
+    assert (root / "agents/planner.md").is_file()
     assert (root / "agents/reviewer.md").is_file()
     assert (root / "skills/issue-work/plan.md").is_file()

@@ -19,8 +19,13 @@ ISSUE_PLAN = "skills/issue-plan/SKILL.md"
 PLAN = "skills/issue-work/plan.md"
 ISSUE_CREATION = "skills/issue-creation/SKILL.md"
 PR_CREATION = "skills/pr-creation/SKILL.md"
+STACKED = "skills/pr-creation/stacked.md"
+MANUAL = "skills/pr-creation/manual.md"
+AGENT_CHECK = "skills/pr-creation/agent-check.md"
+TEMPLATE = "templates/workflow.md"
 INIT = "skills/init/SKILL.md"
 REVIEWER = "agents/reviewer.md"
+PLANNER = "agents/planner.md"
 WORKFLOW_SKILLS = (ISSUE_WORK, ISSUE_PLAN, ISSUE_CREATION, PR_CREATION)
 # What only one project would say: the sample project's names, its layout and an account.
 PROJECT_WORDS = (
@@ -56,8 +61,11 @@ REFERENCES = {
     ISSUE_CREATION: {"Issues", "Privacy"},
     "skills/issue-creation/bug.md": {"Issues"},
     "skills/issue-creation/feature.md": {"Spec"},
-    PR_CREATION: {"Agent check", "Stacked PR", "Privacy", "Reviewer"},
+    PR_CREATION: {"Privacy"},
+    AGENT_CHECK: {"Agent check"},
+    STACKED: {"Stacked PR"},
     REVIEWER: {"Spec", "Review checks", "Privacy"},
+    PLANNER: {"Spec"},
 }
 # Generic uses of listed words: uv's `--all-extras` and the src layout.
 ALLOWED = {
@@ -104,7 +112,7 @@ def test_the_starter_config_names_no_project() -> None:
     test_no_project_words("scripts/workflow.starter.toml")
 
 
-@pytest.mark.parametrize("name", [*WORKFLOW_SKILLS, REVIEWER])
+@pytest.mark.parametrize("name", [*WORKFLOW_SKILLS, PLANNER, REVIEWER])
 def test_reads_workflow_md(name: str) -> None:
     assert "pr-flow paths" in _read(name)
     assert "AGENTS.md" in _read(name)
@@ -181,7 +189,7 @@ def test_only_small_changes_skip_the_code_review() -> None:
     step = text[text.index("5. **Code review**") : text.index("6. **Ship.**")]
 
     assert "skip it only when all of these hold" in step
-    assert "at most 30 changed lines" in step
+    assert "at most 100 changed lines" in step
     assert "the instructions agents follow" in step
     assert "Skipped: say so and why in the PR." in step
 
@@ -248,22 +256,33 @@ def test_approved_plan_skips_planning() -> None:
     assert "`<plan>`" in resume
 
 
+def test_resuming_keeps_the_worktree_and_scope() -> None:
+    text = _flat(_read(ISSUE_WORK))
+    assert "A worktree that exists: continue from its commits." in text
+    assert "narrows the scope" in text
+    assert "read the issue and go to step 3" in text
+    assert "Behind `main`: merge it" in _flat(_read(PR_CREATION))
+
+
 def test_stale_plan_goes_to_the_owner() -> None:
     text = _flat(_read(ISSUE_WORK))
 
     assert "`git fetch origin`" in text
     assert "`git diff --stat <sha> origin/main -- <the files the plan names>`" in text
-    assert "ask the owner (AskUserQuestion: update the plan" in text
+    assert "ask the owner (update the plan" in text
     assert "Never change an approved plan silently." in text
     assert "A step of an approved plan that doesn't fit the code: ask the owner" in text
 
 
-@pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_PLAN, PR_CREATION])
+@pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_PLAN])
 def test_reviewer_model_is_the_projects(name: str) -> None:
-    assert "host model rules in `PORTABILITY.md`" in _flat(_read(name))
+    text = _flat(_read(name))
+    assert "the model and effort `pr-flow model <role>` prints" in text
+    assert 'in `CLAUDE.md`, or in `workflow.md` "Reviewer", wins' in text
     guide = _flat(_read("PORTABILITY.md"))
-    assert "overrides in `CLAUDE.md` first, then any legacy reviewer model" in guide
-    assert "Other hosts use their own model settings" in guide
+    assert 'in `CLAUDE.md` (Claude Code), else in workflow.md "Reviewer"' in guide
+    assert "on other hosts use the host's default" in guide
+    assert "Only a model named here" in _flat(_read(TEMPLATE))
 
 
 def test_instruction_migration() -> None:
@@ -276,18 +295,20 @@ def test_instruction_migration() -> None:
     assert _read("templates/CLAUDE.template.md").strip() == "@AGENTS.md"
 
 
-@pytest.mark.parametrize("role", ["reviewer", "researcher"])
+@pytest.mark.parametrize("role", ["planner", "reviewer", "researcher"])
 def test_portable_roles(role: str) -> None:
     _, metadata, body = _read(f"agents/{role}.md").split("---", 2)
-    assert "model:" not in metadata
     assert "effort:" not in metadata
+    # Sessions also start the researcher outside the skills, so it names its own.
+    assert ("model: haiku" in metadata) == (role == "researcher")
+    assert ("model:" in metadata) == (role == "researcher")
     if role == "researcher":
         assert "tools: Read, Grep, Glob, WebSearch, WebFetch" in metadata
         assert "Decline edits" in body
         assert "URL or" in body
         assert "file path" in body
     guide = _flat(_read("PORTABILITY.md"))
-    assert "inherit host defaults" in guide
+    assert "`pr-flow model <role>` prints" in guide
     assert "explicit project overrides" in guide
     assert "If no independent reviewer can run, stop" in guide
     assert "Standalone or missing registration" in guide
@@ -299,3 +320,76 @@ def test_portable_roles(role: str) -> None:
     assert f"py_flow_{role}" in row
     assert "fresh" in row.split("|")[-2]
     assert f"/absolute/plugin/agents/{role}.md" in row.split("|")[-2]
+
+
+def test_one_review_pass() -> None:
+    for name in (ISSUE_WORK, PR_CREATION, MANUAL, REVIEWER):
+        text = _flat(_read(name)).lower()
+        assert "verify fix" not in text
+        assert "reviewer verif" not in text
+        assert "verifies" not in text
+        assert "## verify" not in text
+    step = _flat(_read(ISSUE_WORK))
+    assert "with no verify pass. A finding you disagree with: ask the owner" in step
+
+
+def test_planning_rules() -> None:
+    skill, template = _flat(_read(ISSUE_WORK)), _flat(_read(TEMPLATE))
+    for text in (skill, template):
+        assert "a migration or anything that deletes data" in text.lower()
+        assert "stored data or a public API" in text
+        assert "more than one commit" in text.lower()
+        assert "migration or" in text
+        assert "deletes data" in text
+    assert "a fresh `py-flow:planner`" in skill
+    assert "A one-commit issue: plan in this session." in skill
+    assert "at most 100 changed lines" in template
+
+
+@pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_CREATION])
+def test_split_rule(name: str) -> None:
+    text = _flat(_read(name))
+    assert "about 1,000 changed lines outside tests, prose docs and data files" in text
+    assert "can each ship on their own" in text
+
+
+@pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_CREATION])
+def test_decisions_are_reported(name: str) -> None:
+    text = _flat(_read(name))
+    assert (
+        "public APIs, stored data, product direction and anything hard to undo" in text
+    )
+    assert 'headed "Decisions made"' in text
+
+
+@pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_CREATION, AGENT_CHECK])
+def test_mockups_only_for_new_screens(name: str) -> None:
+    text = _flat(_read(name)).lower()
+    assert "new screen or a redesign" in text
+
+
+@pytest.mark.parametrize("name", [x for x in TEXTS if not x.startswith("templates/")])
+def test_host_neutral(name: str) -> None:
+    text = _read(name)
+    for word in ("AskUserQuestion", "SendMessage", "`/clear`"):
+        assert word not in text
+    for line in text.splitlines():
+        if "PORTABILITY.md`" in line:
+            assert "only when the host isn't Claude Code" in line
+
+
+def test_rare_paths_are_linked() -> None:
+    skill = _read(PR_CREATION)
+    assert "`${CLAUDE_SKILL_DIR}/stacked.md`" in skill
+    assert "`${CLAUDE_SKILL_DIR}/manual.md`" in skill
+    assert "`${CLAUDE_SKILL_DIR}/agent-check.md`" in skill
+    init = _read(INIT)
+    assert "`${CLAUDE_SKILL_DIR}/upgrade.md`" in init
+    assert "`${CLAUDE_SKILL_DIR}/starter.md`" in init
+    work = _read(ISSUE_WORK)
+    # Read by issue-plan too, where placeholders stay literal.
+    assert "${CLAUDE_" not in work
+    assert "`../pr-creation/stacked.md`" in work
+    assert "`../pr-creation/manual.md`" in work
+    assert "ask the owner before deleting any file" in work
+    assert "`${CLAUDE_SKILL_DIR}/../pr-creation/manual.md`" in _read(ISSUE_PLAN)

@@ -140,6 +140,24 @@ def test_merge_workflow(
     assert (tmp_path / ".github/workflows/merge.yml").exists() is proposed
 
 
+def test_previous_stock_rules_and_settings_refresh(tmp_path: Path) -> None:
+    # As 0.17.0 released them.
+    released = Path(__file__).parent / "fixtures" / "released-0.17.0"
+    files = {
+        ".agents/workflow.md": "templates/workflow.md",
+        ".agents/workflow.toml": "scripts/workflow.starter.toml",
+    }
+    (tmp_path / ".agents").mkdir()
+    for name, source in files.items():
+        (tmp_path / name).write_bytes((released / Path(source).name).read_bytes())
+    preview = upgrade.run(tmp_path)
+    assert "Manual comparison only: workflow" not in preview
+    upgrade.run(tmp_path, preview.split()[-1])
+    for name, source in files.items():
+        expected = (upgrade.PLUGIN / source).read_text(encoding="utf-8")
+        assert (tmp_path / name).read_text(encoding="utf-8").endswith(expected)
+
+
 def test_stock_templates_refresh(tmp_path: Path) -> None:
     config = tmp_path / ".agents/workflow.toml"
     config.parent.mkdir()

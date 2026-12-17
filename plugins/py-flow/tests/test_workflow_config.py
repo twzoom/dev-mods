@@ -251,6 +251,32 @@ def test_invalid_config_fails_with_one_line_naming_the_key(
     assert "\n" not in message
 
 
+def test_models() -> None:
+    loaded = config.parse(
+        '[models]\nplan = "balanced"\nreview = { tier = "strongest", effort = "high" }\n'
+    )
+    assert loaded.models == {
+        "plan": config.RoleModel("balanced"),
+        "review": config.RoleModel("strongest", "high"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        ('coder = "fast"', "models.coder: unknown key"),
+        ('plan = "opus"', "models.plan: tier must be one of"),
+        ("plan = 1", "models.plan: tier must be one of"),
+        ('plan = { effort = "low" }', "models.plan: tier must be one of"),
+        ('plan = { tier = "fast", model = "x" }', "models.plan.model: unknown key"),
+        ('plan = { tier = "fast", effort = 1 }', "models.plan.effort: must be"),
+    ],
+)
+def test_invalid_models(text: str, error: str) -> None:
+    with pytest.raises(config.ConfigError, match=error):
+        config.parse(f"[models]\n{text}\n")
+
+
 def test_unreadable_config_fails_with_one_line(tmp_path: Path) -> None:
     (tmp_path / ".claude" / "workflow.toml").mkdir(parents=True)
     with pytest.raises(config.ConfigError) as raised:

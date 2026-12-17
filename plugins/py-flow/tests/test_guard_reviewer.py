@@ -77,6 +77,17 @@ def test_shell_paths(
     assert guard.main() == code
 
 
+@pytest.mark.parametrize("agent", ["py-flow:planner", "py_flow_planner"])
+@pytest.mark.parametrize(
+    "command", ["git commit -m x", "git push", "gh issue comment 7 --body x"]
+)
+def test_planner_is_guarded(
+    set_stdin: Callable[[str], None], agent: str, command: str
+) -> None:
+    set_stdin(json.dumps({"tool_input": {"command": command}, "agent_type": agent}))
+    assert guard.main() == 2
+
+
 @pytest.mark.parametrize(
     ("agent", "exit_code"),
     [

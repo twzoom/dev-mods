@@ -1,7 +1,7 @@
 """Scripted PR flow for issue branches.
 
 Commands: `issue`, `start`, `test`, `check`, `checked`, `status`, `relabel`, `open`, `ship`, `review`, `stop`, `merge`,
-`cleanup`, `sweep` and `init`.
+`cleanup`, `sweep`, `model` and `init`.
 
 Run from the main checkout: `pr-flow <cmd> <issue number> ...`; the script
 lives in the plugin, the project is the git repository of the current folder. What differs between projects (worktree
@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TextIO
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import github_repo
+import models
 import profiles
 import repo_init
 import upgrade
@@ -1518,6 +1519,19 @@ def cmd_paths(root: Path, number: int | None = None) -> str:
     )
 
 
+def cmd_model(root: Path, role: str, host: str | None = None) -> str:
+    """Print a role's tier, model and effort as JSON; null means the host's default."""
+    # Claude Code sets CLAUDECODE; no variable of another host was verified.
+    host = host or ("claude" if os.environ.get("CLAUDECODE") else None)
+    try:
+        chosen = models.resolve(
+            load_config(root), role, host, Path.home() / models.USER
+        )
+    except models.ModelError as error:
+        fail("model", str(error))
+    return json.dumps(chosen)
+
+
 def cmd_init(root: Path) -> str:
     """Prepare the repository for the workflow; adds only what is missing."""
     try:
@@ -1593,6 +1607,11 @@ def build_parser() -> argparse.ArgumentParser:
         "number", nargs="?", type=int
     )
     sub.add_parser("migrate", help="move legacy workflow state to .agents")
+    model = sub.add_parser("model", help="print the model and effort of a role")
+    model.add_argument("role", choices=tuple(workflow_config.ROLES))
+    model.add_argument(
+        "--host", choices=tuple(models.HOSTS), help="default: claude inside Claude Code"
+    )
     updates = sub.add_parser("upgrade", help="preview project template updates")
     updates.add_argument(
         "--skip-ci", action="store_true", help="leave CI out of the preview and upgrade"
@@ -1626,6 +1645,7 @@ def main(argv: list[str] | None = None) -> int:
         "profiles": cmd_profiles,
         "paths": cmd_paths,
         "migrate": cmd_migrate,
+        "model": cmd_model,
     }
     command = commands[options.pop("cmd")]
     try:

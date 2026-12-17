@@ -71,6 +71,7 @@ def update(tool: str, path: str, *, dry_run: bool) -> None:
 
     before = inventory(listing, codex=codex)
     output = run(refresh)
+    failures = []
     if codex:
         # Marketplace upgrade also refreshes installed caches, even when disabled.
         result = json.loads(output)
@@ -79,9 +80,17 @@ def update(tool: str, path: str, *, dry_run: bool) -> None:
             raise RuntimeError(message)
     else:
         for plugin, scope in before:
-            run([*base, "update", plugin, "--scope", scope])
+            try:
+                run([*base, "update", plugin, "--scope", scope])
+            except (OSError, RuntimeError, UnicodeError) as exc:
+                failures.append(f"{plugin} ({scope}): {exc}")
 
     after = inventory(listing, codex=codex)
+    report(tool, before, after, failures)
+
+
+def report(tool: str, before: Inventory, after: Inventory, failures: list[str]) -> None:
+    """Show partial successes before surfacing failures."""
     for (plugin, scope), old in before.items():
         new = after.get((plugin, scope), "missing")
         label = f"{plugin} ({scope})" if scope else plugin
@@ -89,7 +98,9 @@ def update(tool: str, path: str, *, dry_run: bool) -> None:
     if before == after:
         say(f"{tool}: nothing changed")
     elif before.keys() != after.keys():
-        message = "The set of installed plugins changed during the update"
+        failures.append("The set of installed plugins changed during the update")
+    if failures:
+        message = "\n".join(failures)
         raise RuntimeError(message)
 
 

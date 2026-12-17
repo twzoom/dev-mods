@@ -1,5 +1,6 @@
 """Exercise the updater against fake CLI executables on PATH."""
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -20,12 +21,15 @@ state = Path(tool + ".updated")
 if args[1] == "list":
     row = {"version": "2" if state.exists() else "1", "enabled": False}
     if tool == "claude":
-        print(json.dumps([dict(row, id="a@claude-mods", scope="user"),
-                          dict(row, id="b@other", scope="local")]))
+        rows = [dict(row, id="a@claude-mods", scope="user"),
+                dict(row, id="b@other", scope="local")]
+        if os.getenv("PARTIAL"):
+            rows.insert(0, dict(id="first@claude-mods", scope="local", version="1"))
+        print(json.dumps(rows))
     else:
         print(json.dumps({"installed": [dict(row, pluginId="a@claude-mods")],
                           "available": [{"pluginId": "c@claude-mods"}]}))
-elif os.getenv("FAIL_TOOL") == tool:
+elif os.getenv("FAIL_TOOL") == tool or "first@claude-mods" in args:
     sys.exit("offline")
 elif args[1] == "update" or tool == "codex":
     state.touch()
@@ -87,6 +91,16 @@ def test_failure(commands: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> 
     assert "Restart" in result.stdout.splitlines()[-1]
 
 
+def test_partial_failure(commands: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PARTIAL", "1")
+    result = invoke(commands)
+    assert result.returncode == 1
+    assert "first@claude-mods" in result.stderr
+    assert "first@claude-mods (local): 1 -> 1" in result.stdout
+    assert "a@claude-mods (user): 1 -> 2" in result.stdout
+    assert "codex a@claude-mods: 1 -> 2" in result.stdout
+
+
 def test_preview(commands: Path) -> None:
     result = invoke(commands, "--dry-run")
     assert result.returncode == 0
@@ -100,3 +114,33 @@ def test_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = invoke(tmp_path)
     assert result.returncode == 0
     assert result.stdout.count("skipped") == 2
+
+
+@pytest.mark.parametrize(
+    ("recipe", "args"),
+    [
+        ("update", ["--dry-run"]),
+        (
+            "bootstrap",
+            ["--profile", "personal", "--claude-dir", "test path", "--dry-run"],
+        ),
+    ],
+)
+def test_recipe(tmp_path: Path, recipe: str, args: list[str]) -> None:
+    if not (just := shutil.which("just")):
+        pytest.skip("just is optional")
+    shutil.copyfile(SCRIPT.parents[1] / "justfile", tmp_path / "justfile")
+    setup = tmp_path / "setup"
+    setup.mkdir()
+    (setup / f"{recipe}.py").write_text(
+        "import sys\nsys.stdout.write(repr(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [just, recipe, *args],
+        cwd=tmp_path,
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    )
+    assert result.stdout.strip() == repr(args)

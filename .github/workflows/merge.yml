@@ -1,6 +1,7 @@
 name: Merge
 
-# Squash-merges a `merge:auto` pull request once its CI run has passed, so no agent waits for CI.
+# Squash-merges a `merge:auto` pull request once its CI run has passed, so no agent waits for CI, and closes
+# the issues it names: GitHub leaves them open after a merge by `GITHUB_TOKEN`.
 # GitHub runs this file as it is on the default branch, never as a pull request changed it, and no pull
 # request code runs here.
 # - Further pull request workflows belong in `workflows:` below: this job waits 10 minutes for their checks.
@@ -16,7 +17,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  issues: write # so `Closes #n` can close the issue
+  issues: write # to close the issues `Closes #n` names
   checks: read
   statuses: read
   actions: read # the workflow names in the checks `gh pr list` reads
@@ -52,7 +53,7 @@ jobs:
 
           os.environ["GH_HOST"] = os.environ["GITHUB_SERVER_URL"].split("://")[-1]
           REPO, BRANCH, SHA = (os.environ[x] for x in ("GH_REPO", "BRANCH", "SHA"))
-          FIELDS = "number,headRefOid,baseRefName,isCrossRepository,labels,statusCheckRollup"
+          FIELDS = "number,headRefOid,baseRefName,isCrossRepository,labels,statusCheckRollup,closingIssuesReferences"
           PENDING = {"PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "EXPECTED"}
           PASSED = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 
@@ -70,11 +71,19 @@ jobs:
               stop("notice", why, 0)
 
 
+          def run_gh(*args):
+              return subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
+
+
+          def error_line(result):
+              lines = (result.stderr or result.stdout).strip().splitlines()
+              return lines[-1] if lines else result.returncode
+
+
           def gh(*args):
-              result = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8")
+              result = run_gh(*args)
               if result.returncode != 0:
-                  lines = (result.stderr or result.stdout).strip().splitlines()
-                  refuse(f"gh {args[0]}: {lines[-1] if lines else result.returncode}")
+                  refuse(f"gh {args[0]}: {error_line(result)}")
               return result.stdout
 
 
@@ -127,7 +136,12 @@ jobs:
               behind = json.loads(gh("api", f"repos/{REPO}/compare/main...{SHA}"))["behind_by"]
               if behind != 0:
                   refuse(f"#{pr['number']} does not contain main: merge main into the branch")
+              issues = [x["url"] for x in pr["closingIssuesReferences"]]
               gh("pr", "merge", str(pr["number"]), "--squash", "--match-head-commit", SHA)
               print(f"merged #{pr['number']} at {SHA[:8]}")
+              for url in issues:
+                  result = run_gh("issue", "close", url, "--reason", "completed")
+                  if result.returncode != 0:
+                      print(f"::warning::{url} not closed: {error_line(result)}")
           except (ValueError, KeyError, TypeError, AttributeError) as error:
               refuse(f"unreadable answer from gh: {type(error).__name__}")

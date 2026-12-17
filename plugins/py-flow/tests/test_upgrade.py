@@ -181,6 +181,20 @@ def test_stock_templates_refresh(tmp_path: Path) -> None:
         assert (tmp_path / name).read_text(encoding="utf-8").endswith(expected)
 
 
+def test_released_merge_workflow_refreshes(tmp_path: Path) -> None:
+    (tmp_path / ".agents").mkdir()
+    (tmp_path / ".agents/workflow.toml").touch()
+    target = tmp_path / ".github/workflows/merge.yml"
+    target.parent.mkdir(parents=True)
+    released = Path(__file__).parent / "fixtures" / "released-0.23.0" / "merge.yml"
+    target.write_bytes(released.read_bytes())
+    preview = upgrade.run(tmp_path)
+    assert "Manual comparison only: .github" not in preview
+    upgrade.run(tmp_path, preview.split()[-1])
+    current = (upgrade.PLUGIN / "templates/merge.yml").read_text(encoding="utf-8")
+    assert target.read_text(encoding="utf-8") == current
+
+
 def test_settings_consent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

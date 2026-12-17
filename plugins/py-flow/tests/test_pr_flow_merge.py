@@ -115,6 +115,7 @@ def fake(root: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
     stub.on("gh pr list", out=pr_json())
     stub.on(PR_VIEW, out=view_json("MERGED"))
     stub.on("branch --show-current", out="main\n")
+    stub.on("closingIssuesReferences", out='{"closingIssuesReferences": []}')
     monkeypatch.setattr(pr_flow.subprocess, "run", stub)
     return stub
 
@@ -376,6 +377,68 @@ def test_cleanup_pulls_clean_main(
     assert code == 0
     assert message == "#7: cleaned up, main updated"
     assert fake.ran("pull --ff-only")
+
+
+ISSUE_URL = "https://github.com/example/repo/issues/7"
+REFS = json.dumps({"closingIssuesReferences": [{"url": ISSUE_URL}]})
+CLOSE = f"gh issue close {ISSUE_URL} --reason completed"
+
+
+@pytest.mark.parametrize("command", [("cleanup", "7"), ("sweep",)])
+@pytest.mark.parametrize("state", ["OPEN", "CLOSED"])
+def test_cleanup_closes_an_issue_left_open(
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, str]],
+    command: tuple[str, ...],
+    state: str,
+) -> None:
+    fake.on("gh pr list", out=pr_json("MERGED"))
+    fake.on("closingIssuesReferences", out=REFS)
+    fake.on("gh issue view", out=json.dumps({"state": state}))
+    code, message = run_cmd(*command)
+    assert code == 0
+    assert fake.ran(CLOSE) is (state == "OPEN")
+    said = f"; closed {ISSUE_URL}, still open after PR #12 merged"
+    done = "#7: cleaned up, main updated" + (said if state == "OPEN" else "")
+    assert message.splitlines()[0] == done
+
+
+def test_cleanup_says_it_closed_the_issue_when_removal_fails(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    fake.on("gh pr list", out=pr_json("MERGED"))
+    fake.on("closingIssuesReferences", out=REFS)
+    fake.on("gh issue view", out=json.dumps({"state": "OPEN"}))
+    fake.on(f"-C {root / '.claude' / 'worktrees' / '7'} status", out=" M file.py\n")
+    code, message = run_cmd("cleanup", "7")
+    assert code == 1
+    assert "dirty" in message
+    assert f"; closed {ISSUE_URL}" in message
+
+
+@pytest.mark.parametrize("failing", ["closingIssuesReferences", "gh issue close"])
+def test_cleanup_goes_on_when_the_issue_cannot_be_closed(
+    fake: Fake, capsys: pytest.CaptureFixture[str], failing: str
+) -> None:
+    fake.on("gh pr list", out=pr_json("MERGED"))
+    fake.on("closingIssuesReferences", out=REFS)
+    fake.on("gh issue view", out=json.dumps({"state": "OPEN"}))
+    fake.on(failing, rc=1, err="HTTP 502")
+    assert pr_flow.main(["cleanup", "7"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out.strip() == "#7: cleaned up, main updated"
+    assert "#7: warning: " in captured.err
+    assert "HTTP 502" in captured.err
+    assert fake.ran("branch -D " + BRANCH)
+
+
+def test_cleanup_closes_nothing_for_a_stacked_pr(
+    fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    fake.on("gh pr list", out=pr_json("MERGED", base="issue/6-base"))
+    assert run_cmd("cleanup", "7")[0] == 0
+    assert not fake.ran("closingIssuesReferences")
+    assert not fake.ran("gh issue close")
 
 
 def orphan(root: Path) -> Path:

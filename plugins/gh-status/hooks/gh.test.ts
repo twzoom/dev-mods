@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, rollup, searchArgv, workState } from './gh'
+import { EMPTY, failedIssue, canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -181,4 +181,14 @@ test('canRun: listed or enabled plugin commands, any plain command', () => {
   expect(canRun('py-flow:issue-plan', [], { 'py-flow@claude-mods': true })).toBe(true)
   expect(canRun('py-flow:issue-plan', [], { 'py-flow@claude-mods': false, 'py-flowx@m': true })).toBe(false)
   expect(canRun('py-flow:issue-plan', [], undefined)).toBe(false)
+})
+
+test('failed auto PR resumes only an unambiguous open issue', () => {
+  const open = parseIssues('[{"number":7,"url":"a"},{"number":8,"url":"b"}]')
+  const [pr] = parsePrs(JSON.stringify([{ headRefName:'issue/7-fix', labels:[{name:'merge:auto'}],
+    statusCheckRollup:[{ name:'lint', conclusion:'FAILURE' }, { context:'test', state:'ERROR' }] }]))
+  expect(pr!.failures).toEqual(['lint','test'])
+  expect(failedIssue(pr!, { ...EMPTY, open })?.number).toBe(7)
+  expect(failedIssue({ ...pr!, closes:['b'] }, { ...EMPTY, open })).toBe(undefined)
+  expect(failedIssue({ ...pr!, checks:'pass' }, { ...EMPTY, open })).toBe(undefined)
 })

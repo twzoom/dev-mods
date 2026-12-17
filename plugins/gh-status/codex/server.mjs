@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { isAbsolute } from 'node:path'
-import { fetchSnapshot, workState } from '../hooks/gh.ts'
+import { failedIssue, fetchSnapshot, workState } from '../hooks/gh.ts'
 
 const execute = promisify(execFile)
 const [checkout, expected] = process.argv.slice(2)
@@ -45,7 +45,10 @@ async function snapshot() {
     return {
       repo, branch, ahead, behind, dirty,
       runs: snap.runs.map(({ workflow, branch, state }) => ({ workflow, branch, state })),
-      prs: snap.prs.map(({ number, title, checks }) => ({ number, title, checks })),
+      prs: snap.prs.map(pr => ({
+        number: pr.number, title: pr.title, checks: pr.checks, failures: pr.failures,
+        issue: failedIssue(pr, snap)?.number,
+      })),
       issues: snap.issues.map(issue => ({
         number: issue.number, title: issue.title, inWork: workState(issue, snap).inWork,
       })),

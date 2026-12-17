@@ -89,12 +89,20 @@ export function parsePrs(text: string): Pr[] {
     url: r.url ?? '',
     review: r.reviewDecision ?? '',
     checks: rollup(r.statusCheckRollup),
+    failures: (r.statusCheckRollup ?? []).filter((c: Raw) => rollup([c]) === 'fail')
+      .map((c: Raw) => c.name || c.context || 'CI'),
     conflicts: r.mergeable === 'CONFLICTING' || r.mergeStateStatus === 'DIRTY',
     behind: r.mergeStateStatus === 'BEHIND',
     mergeState: r.mergeStateStatus ?? '',
     closes: (r.closingIssuesReferences ?? []).map((i: Raw) => i.url),
     labels: (r.labels ?? []).map((l: Raw) => l.name),
   }))
+}
+
+export function failedIssue(pr: Pr, snap: Snapshot): Issue | undefined {
+  if (snap.error || pr.checks !== 'fail') return undefined
+  const matches = snap.open.filter(i => pr.closes.includes(i.url) || isIssueBranch(pr.branch, i.number))
+  return matches.length === 1 ? matches[0] : undefined
 }
 
 export function parseIssues(text: string): Issue[] {

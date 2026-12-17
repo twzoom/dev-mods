@@ -109,6 +109,8 @@ function render(data) {
   })
   group('Open PRs', data.prs, (row, pr) => {
     row.textContent = '#' + pr.number + ' ' + pr.title + ' · ' + pr.checks
+    if (pr.failures?.length) add(row, 'div', pr.failures.join(', '))
+    if (pr.issue) add(row, 'button', 'Work').onclick = () => act('Resume', { number: pr.issue })
   })
   group('Open issues', data.issues, (row, issue) => {
     add(row, 'div', '#' + issue.number + ' ' + issue.title)

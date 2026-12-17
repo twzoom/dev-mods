@@ -145,7 +145,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 test('resume: a row in work says Resume and submits the resume prompt, others Work', async ($, on) => {
   mock.clock(on)
   mock.store(on)
-  repository(on, () => [{ number: 3, title: 'Idle', status: { name: 'Backlog' } }, { number: 4, title: 'Busy', status: { name: 'In progress' } }])
+  repository(on, () => [{ number: 3, title: 'Idle', status: { name: 'Backlog' } }, { number: 4, title: 'Busy', status: { name: 'In progress' } }], [{ number:9, headRefName:'issue/4-fix', statusCheckRollup:[{name:'lint', conclusion:'FAILURE'}] }])
   const sent: string[] = []
   on('session.messages', () => ({ value: [] }))
   on('command.run', (_, e, next) => (e.command === 'gh-status' ? next(e) : { text: '' }))
@@ -161,7 +161,9 @@ test('resume: a row in work says Resume and submits the resume prompt, others Wo
   expect((await ui.find({ key: 'issues-go-3' }))?.text).toBe('Work')
   await ui.press({ key: 'work-go-4' })
   await ui.press({ key: 'issues-go-3' })
-  expect(sent).toEqual(['Resume GitHub issue #4: ', 'Work GitHub issue #3: '])
+  expect((await ui.find({ key: 'fix-9' }))?.text).toBe('Work')
+  await ui.press({ key: 'fix-9' })
+  expect(sent).toEqual(['Resume GitHub issue #4: ', 'Work GitHub issue #3: ', 'Resume GitHub issue #4: '])
   await ui.unmount()
 })
 

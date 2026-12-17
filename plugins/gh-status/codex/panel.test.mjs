@@ -154,3 +154,13 @@ test('poll every 30s without overlap and reconfirm after a branch change', async
   assert.equal(nodes.fallback.hidden, false)
   assert.equal(sent.filter(m => m.method === 'ui/message').length, 0)
 })
+
+test('Work on a failing PR resumes the issue', async () => {
+  const { nodes, update } = await panel()
+  update({ ...snapshot, prs:[{ number:11, failures:['lint'], issue:42 }] })
+  const [name, work] = nodes.feed.children[1].children[1].children
+  assert.equal(name.textContent, 'lint')
+  assert.equal(work.textContent, 'Work')
+  await work.onclick()
+  assert.match(nodes.prompt.value, /Resume example\/orchard#42/)
+})

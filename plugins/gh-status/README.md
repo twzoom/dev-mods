@@ -191,3 +191,5 @@ From the repo root:
     claude plugin validate plugins/gh-status
     claude plugin test plugins/gh-status
     claude --plugin-dir plugins/gh-status
+
+On a failed PR, Work resumes the matching open issue. Ambiguous matches show the failing checks without a button.

@@ -20,6 +20,7 @@ export type Pr = {
   url: string
   review: string
   checks: Check
+  failures?: string[]
   conflicts: boolean
   behind: boolean
   /** GitHub's mergeStateStatus, e.g. CLEAN, BLOCKED, UNKNOWN. */

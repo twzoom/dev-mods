@@ -23,6 +23,7 @@ import {
 } from 'node:readline'
 import {
   DEFAULTS,
+  failedIssue,
   fetchSnapshot,
   workState,
   mergeArgv,
@@ -349,6 +350,8 @@ function build() {
     const canMerge = !busy && !stale && state.state !== 'blocked' && (sample || /^[a-f0-9]{40}$/.test(p.head))
     line(canMerge ? ['Merge', cyan, () => { confirming = p; draw() }] : '', canMerge ? ' ' : '',
       ['Link', blue, () => link('pull/' + p.number)], [' ' + mark[p.checks], color[p.checks]], ' #' + p.number + ' ' + (snap.branch === p.branch ? '◀ ' : '') + p.title)
+    const failed = failedIssue(p, snap)
+    if (p.failures?.length) line(failed ? ['Work ', cyan, () => submit('Resume', failed)] : '', [p.failures.join(', '), '91'])
     if (confirming === p && canMerge) {
       line(['  Squash #' + p.number + ' and delete branch?', '93'])
       if (state.reasons.length) line([state.reasons.join(' · '), '93'])
@@ -511,6 +514,10 @@ if (!watch) {
     assert.match(note, /Plan GitHub issue #42: .*Do not edit files or change issue status\.$/)
     assert.match(plain(build()[row]), /✓ Plan copied/)
     event(['click', 3, visible.findIndex(r => plain(r).startsWith('Resume '))]);
+    assert.match(note, /Resume GitHub issue #39: /)
+    Object.assign(snap.prs[0], { checks:'fail', failures:['lint'], branch:'issue/39-fix' })
+    visible = build()
+    event(['click', 1, visible.findIndex(r => plain(r).startsWith('Work lint'))])
     assert.match(note, /Resume GitHub issue #39: /)
     event(['key', 87, 'w'])
     switchChat('abcdef')

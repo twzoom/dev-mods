@@ -279,6 +279,27 @@ the skills too (such as for the reviewer agent), add to the project's `.claude/s
 }
 ```
 
+## Pull requests from forks
+
+In this repository, CI runs on `pull_request` with read-only access to the code. We avoid
+`pull_request_target` because it runs in the trusted base repository and bypasses fork approval.
+The Merge workflow has write access, but its job runs only when the CI run's head repository
+matches this repository. **Fork pull requests never auto-merge**, even with passing CI and
+the `merge:auto` label.
+
+The owner must configure [GitHub Actions settings](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository)
+under **Settings → Actions → General**. Tests cannot enforce these settings.
+
+1. For a public repository, under **Approval for running fork pull request workflows from contributors**,
+   select **Require approval for all external contributors** and save. For a private repository
+   with fork runs enabled, require approval for fork pull request workflows and keep write
+   tokens and secrets disabled for forks.
+2. Under **Workflow permissions**, select **Read repository contents and packages permissions**.
+   Leave **Allow GitHub Actions to create and approve pull requests** unchecked and save.
+
+Review the proposed changes, including workflow edits, before approving an external contributor's
+run. Approval allows CI to use a runner and leaves the merge decision to a maintainer.
+
 ## Develop
 
     uv sync

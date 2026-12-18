@@ -1,6 +1,6 @@
 ---
 name: init
-description: Set up py-flow in a project or guide an existing project through an upgrade to the installed version.
+description: Set up py-flow, upgrade a project or migrate py-flow model labels for all open issues.
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
@@ -11,7 +11,8 @@ conflict.
 **CI** is skipped when the plugin option `ci`, here `${user_config.ci}`, is `false` and the request doesn't ask for
 CI: don't add `ci.yml` or `merge.yml`, don't propose or ask about changes to any CI system, leave CI files untouched.
 
-For an upgrade, follow `${CLAUDE_SKILL_DIR}/upgrade.md` instead of the steps below.
+For "migrate model labels", follow only "Migrate all model labels" in `../issue-creation/tiers.md`
+relative to this file and stop. For an upgrade, follow `${CLAUDE_SKILL_DIR}/upgrade.md` instead of the steps below.
 
 Prepare the repository of the current folder. Add only what is missing; never overwrite or rewrite an existing file
 without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`.
@@ -54,7 +55,7 @@ without the owner's yes. `<templates>` is `${CLAUDE_PLUGIN_ROOT}/templates`.
    them after the owner's yes. `py-check` expects `[project].name` and the package in the `src` folder.
 5. **Starter code.** Only for a fresh `uv init --package` (a generated `main`) or a project without tests: follow
    `${CLAUDE_SKILL_DIR}/starter.md`.
-6. **GitHub.** Run `pr-flow init`: merge labels, `.gitignore` entries and a starter `workflow.toml` if missing. If it
+6. **GitHub.** Run `pr-flow init` for merge and model labels, `.gitignore` entries and a starter `workflow.toml` if missing. If it
    fails, report its line and the fix (`gh auth login`, with `--hostname <host>` for an enterprise host).
 7. **Report** what was added, what was left alone and why (CI skipped: the option is off, and
    `/py-flow:init with CI` sets it up), and what remains for the owner: fill in `<rules>`, set `default_merge` and

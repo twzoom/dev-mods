@@ -77,14 +77,19 @@ def user_tiers(path: Path) -> dict[str, dict[str, tuple[str | None, str | None]]
 
 
 def resolve(
-    config: workflow_config.Config, role: str, host: str | None, user: Path
+    config: workflow_config.Config,
+    role: str,
+    host: str | None,
+    user: Path,
+    *,
+    recommendation: str | None = None,
 ) -> dict[str, str | None]:
     """Return a role's tier, model and effort; None means the host's default.
 
     The effort is the project's for the role, else the tier's. A host without a table gets neither model nor effort.
     """
     chosen = config.models.get(role)
-    tier = chosen.tier if chosen else workflow_config.ROLES[role]
+    tier = chosen.tier if chosen else recommendation or workflow_config.ROLES[role]
     model, effort = None, None
     if host in HOSTS:
         model, effort = HOSTS[host][tier]
@@ -92,4 +97,6 @@ def resolve(
         model, effort = override[0] or model, override[1] or effort
         if chosen and chosen.effort:
             effort = chosen.effort
+        if host == "claude" and role == "code" and not effort:
+            effort = {"balanced": "medium", "strongest": "high"}.get(tier)
     return {"role": role, "tier": tier, "model": model, "effort": effort}

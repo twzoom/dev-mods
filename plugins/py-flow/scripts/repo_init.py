@@ -18,9 +18,18 @@ import upgrade
 import workflow_paths
 
 STARTER = Path(__file__).resolve().with_name("workflow.starter.toml")
+MODEL_LABELS = {
+    "model:balanced": ("1d76db", "Routine implementation with in-session planning"),
+    "model:balanced+plan": ("006b75", "Routine implementation after separate planning"),
+    "model:strongest": (
+        "8250df",
+        "Implementation requires sustained reasoning or difficult debugging",
+    ),
+}
 LABELS = {
     "merge:auto": ("0e8a16", "Squash-merged once CI passes"),
     "merge:manual": ("d93f0b", "The owner reviews and merges"),
+    **MODEL_LABELS,
 }
 IGNORED = tuple(
     f"{base}/{folder}/"
@@ -59,18 +68,17 @@ def _gh(root: Path, *args: str) -> str:
     return result.stdout
 
 
-def add_labels(root: Path) -> list[str]:
-    """Create the merge labels the repository lacks."""
-    out = _gh(
-        root, "label", "list", "--search", "merge:", "--json", "name", "--limit", "100"
-    )
+def add_labels(root: Path, *, models_only: bool = False) -> list[str]:
+    """Create missing workflow labels without changing existing definitions."""
+    labels = MODEL_LABELS if models_only else LABELS
+    out = _gh(root, "label", "list", "--json", "name", "--limit", "10000")
     try:
         found = {item["name"].lower() for item in json.loads(out or "[]")}
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         message = "gh label list: unreadable answer"
         raise InitError(message) from error
     changes = []
-    for name, (color, description) in LABELS.items():
+    for name, (color, description) in labels.items():
         if name in found:
             continue
         _gh(

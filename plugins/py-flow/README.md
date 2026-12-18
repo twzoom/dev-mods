@@ -189,8 +189,58 @@ fast = { model = "gpt-6-luna", effort = "low" }
 
 An effort applies only where the host's subagent tool takes one (Claude Code 2.1.292 or later, and Codex).
 Claude values are the aliases its subagent tool takes, not full `claude-...` model IDs. `pr-flow model <role>` prints
-what a role gets; `--host codex` asks for Codex. The skills pass it when they start a subagent. `code` names the model
-to start the coding session with; no skill switches it.
+what a role gets; `--host codex` asks for Codex. The skills pass it when they start a subagent. The coding session uses the issue recommendation described below.
+
+### Coding labels and migration
+
+Choose one label when creating a feature or bug. Evaluate implementation after agreeing on the design.
+
+| Label | Coding tier | Planning expectation |
+| --- | --- | --- |
+| `model:balanced` | balanced | Plan in session |
+| `model:balanced+plan` | balanced | Separate planner |
+| `model:strongest` | strongest | Depends on the normal planning rules |
+
+Explicit project `[models].code` tier and effort win. Otherwise the label selects a tier, with
+user mapping overrides and host defaults. Claude coding effort defaults to medium for balanced
+and high for strongest. Set an explicit supported effort when configuring another tier.
+A launch override selects a configured pair for one session. Planner, reviewer and researcher
+settings stay independent. An approved plan or an existing worktree takes priority on resume.
+
+To migrate, run `/py-flow:init migrate model labels` in Claude Code or ask Codex to
+**migrate py-flow model labels for all open issues** in the main checkout. Use the same request
+to rerun. The skill provisions missing labels, enumerates all open issues and assesses unlabeled
+issues using the creation rubric. It converts workhorse to balanced with or without separate
+planning and frontier to strongest. It preserves unmarked choices as manual. To change a tier
+manually, leave exactly one current model label on the issue in GitHub.
+
+A managed issue comment records the choice, whether automatic, planner expectation, a digest of
+the title, body and trusted Owner decisions, and the last tier event ID. It also tracks interrupted
+edits. Labels are added before an old label is removed. Rerun after an interruption. If history
+conflicts, first inspect the latest edits, choose one current tier on GitHub and resolve the
+pending comment as instructed. The next planning or work request checks for changed requirements.
+Routine comments, status, progress ticks and unrelated labels do not trigger reclassification.
+No background service runs. Deleted or conflicting choices stay visible for resolution.
+
+### Starting and verifying work
+
+Use gh-status Work or Resume, or start a matching session yourself. Preview issue 42 with
+`pr-flow coding 42 --host codex` (use `--host claude` for Claude). When ready, the first choice is
+the recommendation. Ask the session to work the issue. The issue-work skill runs
+`pr-flow coding 42 --host codex --verify` before starting. Run from the main checkout. The
+command needs read access to the current thread's local transcript. Allow that specific read
+if the sandbox asks. With Claude use Bash, enable the plugin hooks and start a new turn after
+any effort change. The active hook and assistant tool call must match. With Codex the active
+turn context must agree with response usage. Missing evidence, disabled recording, reroutes,
+unsupported effort and mismatches stop work. Check the expected and observed settings in the
+terminal and relaunch after correcting the problem.
+
+The panes open a separate interactive CLI on Windows or macOS. The installed executable must
+be on PATH. macOS may request permission to control Terminal. The launch passes a random ticket
+valid for 15 minutes, scoped to the preview, under the Git common directory. A successful check
+consumes it. Direct invocations use no ticket. Reopen Work or Resume after changing settings
+or labels. A new session recovers issue context from GitHub, the worktree and the plan, without
+copying chat history.
 
 ## Set up a project
 
@@ -212,7 +262,7 @@ If interrupted, restore affected files from the checkpoint and remove only newly
 Run `/py-flow:init` in the repository. It copies only what is missing (`.agents/workflow.toml`,
 `.agents/workflow.md`, `prek.toml`, `_typos.toml`, the `pyproject.toml` tool sections, a CI workflow and a
 shared `AGENTS.md` with a `CLAUDE.md` import; CI means `ci.yml` and `merge.yml`), proposes the differences where the repository has its own tooling, and runs `pr-flow init`
-(merge labels and `.gitignore` entries). In a fresh `uv init --package` project it also offers to replace the generated
+(merge labels, coding labels and `.gitignore` entries). In a fresh `uv init --package` project it also offers to replace the generated
 `main`, which fails the ruff rules, and adds a smoke test when there are no tests.
 
 The plugin option `ci` (on by default; change it in `/plugin`) decides whether init handles CI. When it is off, init

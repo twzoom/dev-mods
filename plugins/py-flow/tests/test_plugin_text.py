@@ -214,6 +214,27 @@ def test_issue_assignee_is_the_current_user() -> None:
     assert '--assignee "@me"' in _read(ISSUE_CREATION)
 
 
+def test_issue_model_at_creation() -> None:
+    text = _read(ISSUE_CREATION)
+    assert "--label <model:balanced|model:balanced+plan|model:strongest>" in text
+    assert "pr-flow tiers --provision" in text
+    assert "--created" in text
+    assert "pr-flow tiers --open" in _read("skills/issue-creation/tiers.md")
+
+
+def test_split_reclassifies_children() -> None:
+    text = _flat(_read(ISSUE_WORK))
+    assert "classify each child independently" in text
+    assert "Reassess the narrowed parent" in text
+    assert text.index("--verify") < text.index("pr-flow sweep")
+
+
+def test_plan_handoff_uses_issue_model() -> None:
+    text = _flat(_read(ISSUE_PLAN))
+    assert "model and effort from a fresh `pr-flow coding" in text
+    assert text.index("read-only smoke test") < text.index("pr-flow coding")
+
+
 @pytest.mark.parametrize("name", WORKFLOW_SKILLS)
 def test_both_status_modes_described(name: str) -> None:
     text = _flat(_read(name))

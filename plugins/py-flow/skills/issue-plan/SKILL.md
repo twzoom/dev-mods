@@ -17,14 +17,17 @@ When a cleanup fails, read `${CLAUDE_SKILL_DIR}/../pr-creation/manual.md`; ask t
 
 ## Steps
 
-1. **Plan.** Read `${CLAUDE_SKILL_DIR}/../issue-work/SKILL.md` and follow its steps 1 (Issue) and 2 (Plan), with one
+1. **Plan.** Read `pr-flow coding <n> --host <host>` with the active host (`claude` or `codex`).
+   Reassess changed requirements per `../issue-creation/tiers.md` relative to this file.
+   Read `${CLAUDE_SKILL_DIR}/../issue-work/SKILL.md` and follow its steps 1 (Issue) and 2 (Plan), with one
    change: there is always a `<plan>`. Where step 2 plans in the session: write it yourself from
    `${CLAUDE_SKILL_DIR}/../issue-work/plan.md`; otherwise the planner does. Its first line stays `Status: draft`.
 2. **Approval.** Show the plan's path and a short summary, and ask the owner to approve it or say what to change.
    Changes: edit the plan and ask again.
 3. **Mark it approved.** `git fetch origin`, then `git rev-parse --short origin/main`, and replace the first line with
    `Status: approved at <sha>`. Tell the owner to start a new conversation and run `/py-flow:issue-work <n>`, naming
-   the model `pr-flow model code` prints (null: any).
+   the first model and effort from a fresh `pr-flow coding <n> --host <host>` when ready.
+   Otherwise ask them to choose once through Work or Resume or resolve the tier on GitHub.
 
 ## Rules
 

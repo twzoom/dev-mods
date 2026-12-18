@@ -72,6 +72,9 @@ export function parseRuns(text: string): Run[] {
       branch: r.headBranch ?? '',
       state,
       createdAt: r.createdAt ?? '',
+      status: r.status ?? '',
+      startedAt: r.startedAt ?? '',
+      updatedAt: r.updatedAt ?? '',
       url: r.url ?? '',
     }
   })
@@ -187,6 +190,22 @@ export function ago(iso: string, now: number): string {
   if (s < 3600) return `${Math.floor(s / 60)}m`
   if (s < 86400) return `${Math.floor(s / 3600)}h`
   return `${Math.floor(s / 86400)}d`
+}
+
+/** Timing uses the workflow start, excluding time spent waiting in the queue. */
+export function runTiming(run: Run, now: number): string {
+  if (['queued', 'requested', 'waiting', 'pending'].includes(run.status ?? '')) return 'queued'
+  if (run.status !== 'in_progress' && run.status !== 'completed') return 'timing unknown'
+  const start = Date.parse(run.startedAt ?? '')
+  if (!Number.isFinite(start) || start <= 0 || start > now) return 'timing unknown'
+  const age = 'started ' + ago(run.startedAt!, now) + ' ago'
+  const end = run.status === 'completed' ? Date.parse(run.updatedAt ?? '') : now
+  if (!Number.isFinite(end) || end < start || end > now) return age + ' · duration unknown'
+  const seconds = Math.floor((end - start) / 1000)
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds / 60) % 60
+  const duration = [hours ? hours + 'h' : '', minutes ? minutes + 'm' : '', seconds % 60 + 's'].filter(Boolean).join(' ')
+  return age + ' · ' + (run.status === 'completed' ? 'ran ' : 'running ') + duration
 }
 
 export type MergeStatus = { state: 'ready' | 'waiting' | 'blocked'; reasons: string[] }
@@ -305,7 +324,7 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
   const [git, branches, runs, prs, open, found] = await Promise.all([
     run(['git', 'status', '-sb', '--porcelain=v1']),
     run(['git', 'branch', '-a', '--format=%(refname:short)']),
-    run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? DEFAULTS.ciRuns), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,url']),
+    run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? DEFAULTS.ciRuns), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,startedAt,updatedAt,url']),
     run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,isCrossRepository,statusCheckRollup,labels,headRefName,headRefOid,url,closingIssuesReferences']),
     run(openIssuesArgv(host, name)),
     query ? run(searchArgv(query)) : undefined,

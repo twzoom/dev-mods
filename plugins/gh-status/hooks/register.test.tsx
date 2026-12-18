@@ -526,3 +526,28 @@ test('a merged branch reports cleanup without a click', async ($, on) => {
   expect(calls).toBe(1)
   await ui.unmount()
 })
+
+test('narrow CI pane displays timing for mixed run states', async ($, on) => {
+  mock.store(on)
+  const now = Date.parse('2026-01-01T00:30:00Z')
+  on('clock.now', () => ({ value: now }))
+  const startedAt = new Date(now - 1200000).toISOString()
+  const updatedAt = new Date(now - 948000).toISOString()
+  const runs = [
+    { databaseId: 1, workflowName: 'Build', status: 'completed', conclusion: 'success', startedAt, updatedAt },
+    { databaseId: 2, workflowName: 'Tests', status: 'in_progress', startedAt },
+    { databaseId: 3, workflowName: 'Lint', status: 'queued' },
+    { databaseId: 4, workflowName: 'Unknown', status: 'completed' },
+  ]
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('process.run', (_, e) => {
+    const stdout = e.argv[1] === 'repo' ? '{"nameWithOwner":"a/b"}' : e.argv[1] === 'run' ? JSON.stringify(runs) : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 24 } })
+  for (const timing of ['started 20m ago · ran 4m 12s', 'started 20m ago · running 20m 0s', 'queued', 'timing unknown']) {
+    expect(await ui.find({ type: 'Text', text: timing })).toBeDefined()
+  }
+  await ui.unmount()
+})

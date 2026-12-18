@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { DEFAULTS, EMPTY, ago, canRun, commandPlugin, drawnRows, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
+import { DEFAULTS, EMPTY, ago, runTiming, canRun, commandPlugin, drawnRows, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -320,11 +320,14 @@ export const register: Register = (on, options) => {
         {head('ci', 'CI', snap.runs.length)}
         {!closed.includes('ci') &&
           snap.runs.map(r => (
-            <Box key={`run-${r.id}`}>
-              <Button key={`run-${r.id}`} plain label={MARK[r.state]} onPress={() => openWeb($, 'run', r.id)} />
-              <Text color={COLOR[r.state]} wrap="truncate-end">
-                {' '}{r.workflow} <Text dimColor>{r.branch} {ago(r.createdAt, now)}</Text>
-              </Text>
+            <Box key={`run-${r.id}`} flexDirection="column">
+              <Box>
+                <Button key={`run-${r.id}`} plain label={MARK[r.state]} onPress={() => openWeb($, 'run', r.id)} />
+                <Text color={COLOR[r.state]} wrap="truncate-end">
+                  {' '}{r.workflow} <Text dimColor>{r.branch}</Text>
+                </Text>
+              </Box>
+              <Text dimColor>{runTiming(r, now)}</Text>
             </Box>
           ))}
 

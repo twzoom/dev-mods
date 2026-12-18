@@ -30,6 +30,7 @@ import {
   mergeStatus,
   mergeFirst,
   ago,
+  runTiming,
   EMPTY,
   fillTemplate
 } from '../hooks/gh.ts'
@@ -116,7 +117,6 @@ async function refresh(q = query) {
   draw()
   try {
     const next = sample ? sampleData() : await fetchSnapshot(run, Date.now(), {
-      ciRuns: 4,
       pane: watch ? { previous: snap?.cleanup ?? [] } : undefined,
       query: q
     })
@@ -346,7 +346,11 @@ function build() {
       none: dim
     }
   for (const result of snap.cleanup ?? []) line(result)
-  section('CI', snap.runs, 'no runs', r => line([mark[r.state] + ' ' + r.workflow, color[r.state], () => link('actions/runs/' + r.id)], [' ' + r.branch + ' ' + ago(r.createdAt, Date.now()), dim]))
+  section('CI', snap.runs, 'no runs', r => {
+    line([mark[r.state] + ' ' + r.workflow, color[r.state], () => link('actions/runs/' + r.id)], [' ' + r.branch, dim])
+    const timing = runTiming(r, Date.now())
+    for (const part of timing.length > paneColumns ? timing.split(' · ') : [timing]) line([part, dim])
+  })
   section('Pull requests', snap.prs, 'none open', p => {
     const state = mergeStatus(p)
     const canMerge = !busy && !stale && state.state !== 'blocked' && (sample || /^[a-f0-9]{40}$/.test(p.head))
@@ -378,7 +382,7 @@ function build() {
   section('Issues', snap.issues.filter(i => query || !workState(i, snap).inWork), 'none open', issue, true)
   return rows
 }
-let paneRows = out.rows || 40
+let paneRows = out.rows || 40, paneColumns = out.columns || 80
 
 function draw() {
   if (!ready) return
@@ -401,6 +405,7 @@ function draw() {
 function event([kind, x, y]) {
   if ((kind === 'ready' || kind === 'resize') && Number.isInteger(y) && y > 0) {
     paneRows = y
+    paneColumns = x
     prev = []
     if (ready) out.write(esc + '2J' + esc + 'H')
   }
@@ -475,6 +480,7 @@ if (watch) {
     input: child.stdout
   }).on('line', line => event(JSON.parse(line)))
   out.on('resize', () => {
+    paneColumns = out.columns || paneColumns
     prev = [];
     draw()
   })
@@ -498,6 +504,22 @@ if (!watch) {
     assert.equal(paneRows, 12)
     event(['resize', 95, 64]);
     assert.equal(paneRows, 64)
+    const at = new Date(Date.now() - 1200000).toISOString()
+    snap.runs = [
+      { id: 1, workflow: 'Long workflow name', branch: 'main', state: 'pass', status: 'completed', startedAt: at, updatedAt: new Date(Date.parse(at) + 252000).toISOString() },
+      { id: 2, workflow: 'Tests', branch: 'main', state: 'pending', status: 'in_progress', startedAt: at },
+      { id: 3, workflow: 'Lint', branch: 'main', state: 'pending', status: 'queued' },
+      { id: 4, workflow: 'Unknown', branch: 'main', state: 'pending' },
+    ]
+    event(['resize', 24, 64])
+    const narrow = build().map(plain)
+    assert(narrow.includes('started 20m ago'))
+    assert(narrow.includes('ran 4m 12s'))
+    assert(narrow.some(row => row.startsWith('running 20m')))
+    assert(narrow.includes('queued'))
+    assert(narrow.includes('timing unknown'))
+    snap.runs = []
+    event(['resize', 95, 64])
     const prRow = visible.findIndex(r => plain(r).startsWith('Merge Link '))
     assert(prRow >= 0)
     event(['click', 1, prRow])

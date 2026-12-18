@@ -7,6 +7,9 @@ export type Run = {
   branch: string
   state: 'pass' | 'fail' | 'pending'
   createdAt: string
+  status?: string
+  startedAt?: string
+  updatedAt?: string
   url: string
 }
 

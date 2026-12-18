@@ -106,6 +106,7 @@ function render(data) {
   }
   group('Recent runs', data.runs, (row, run) => {
     row.textContent = run.state + ' · ' + run.workflow + ' · ' + run.branch
+    add(row, 'div', run.timing ?? 'timing unknown')
   })
   group('Open PRs', data.prs, (row, pr) => {
     row.textContent = '#' + pr.number + ' ' + pr.title + ' · ' + pr.checks

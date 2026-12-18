@@ -172,3 +172,15 @@ test('show the cleanup outcome', async () => {
   assert.equal(nodes.feed.children[1].open, false)
   assert.match(nodes.feed.children.at(-1).textContent, /dirty worktree/)
 })
+
+test('show timing on a separate row for mixed workflow states', async () => {
+  const runs = [
+    { state: 'pass', workflow: 'Build', branch: 'main', timing: 'started 20m ago · ran 4m 12s' },
+    { state: 'pending', workflow: 'Test', branch: 'main', timing: 'started 1m ago · running 1m 2s' },
+    { state: 'pending', workflow: 'Lint', branch: 'main', timing: 'queued' },
+    { state: 'fail', workflow: 'Unknown', branch: 'main' },
+  ]
+  const { nodes } = await panel(null, { ...snapshot, runs })
+  assert.deepEqual(nodes.feed.children[0].children.slice(1).map(row => row.children[0].textContent),
+    [...runs.slice(0, 3).map(run => run.timing), 'timing unknown'])
+})

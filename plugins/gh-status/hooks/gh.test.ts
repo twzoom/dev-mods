@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, rollup, searchArgv, workState } from './gh'
+import { cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -212,4 +212,21 @@ test('clean once and keep the skip visible', async () => {
   row.isCrossRepository = true
   expect(await cleanupMerged(run, snap)).toEqual([])
   expect(calls).toEqual([['cleanup','4','--merged',row.url,row.headRefOid]])
+})
+
+test('run timing uses start and completion, with queued and unknown states', () => {
+  const startedAt = '2026-01-01T00:10:00Z'
+  const now = Date.parse('2026-01-01T00:30:00Z')
+  const runs = parseRuns(JSON.stringify([
+    { status: 'completed', createdAt: '2026-01-01T00:00:00Z', startedAt, updatedAt: '2026-01-01T00:14:12Z' },
+    { status: 'in_progress', startedAt },
+    { status: 'queued', startedAt },
+    { status: 'completed', startedAt },
+  ]))
+  expect(runs.map(run => runTiming(run, now))).toEqual([
+    'started 20m ago · ran 4m 12s',
+    'started 20m ago · running 20m 0s',
+    'queued',
+    'started 20m ago · duration unknown',
+  ])
 })

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
-import { cleanupArgv, fetchSnapshot, workState } from './hooks/gh.ts'
+import { cleanupArgv, fetchSnapshot, parseRuns, runTiming, workState } from './hooks/gh.ts'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -116,4 +116,38 @@ test('live Node panes clean once while stale and read-only snapshots do nothing'
   pane.previous = (await fetchSnapshot(run, 3, {pane})).cleanup
   assert.deepEqual((await fetchSnapshot(run, 4, {pane})).cleanup, ['PR #8: #7: skipped, unpushed commits'])
   assert.equal(count, 1)
+})
+
+test('CI timing excludes queue time, advances only active durations and handles unknowns', () => {
+  const createdAt = '2026-01-01T00:00:00Z'
+  const startedAt = '2026-01-01T00:10:00Z'
+  const updatedAt = '2026-01-01T00:14:12Z'
+  const now = Date.parse('2026-01-01T00:30:00Z')
+  const rows = [
+    { status: 'completed', conclusion: 'success', createdAt, startedAt, updatedAt },
+    { status: 'in_progress', createdAt, startedAt },
+    { status: 'queued', createdAt, startedAt: createdAt },
+    { status: 'completed', createdAt, startedAt, updatedAt: '' },
+    { status: 'in_progress', createdAt },
+  ]
+  const runs = parseRuns(JSON.stringify(rows))
+  assert.deepEqual(runs.map(run => runTiming(run, now)), [
+    'started 20m ago · ran 4m 12s',
+    'started 20m ago · running 20m 0s',
+    'queued',
+    'started 20m ago · duration unknown',
+    'timing unknown',
+  ])
+  assert.equal(runTiming(runs[0], now + 60000), 'started 21m ago · ran 4m 12s')
+  assert.equal(runTiming(runs[1], now + 60000), 'started 21m ago · running 21m 0s')
+})
+
+test('default fetch requests eight latest runs with timing fields', async () => {
+  const calls = []
+  const run = JSON.stringify(Array.from({ length: 8 }, (_, databaseId) => ({ databaseId })))
+  const snapshot = await repositoryStatus('.', fixture({ ...empty, run }, calls))
+  assert.equal(snapshot.runs.length, 8)
+  const args = calls.find(call => call.args[0] === 'run').args
+  assert.equal(args[args.indexOf('--limit') + 1], '8')
+  assert.match(args[args.indexOf('--json') + 1], /startedAt,updatedAt/)
 })

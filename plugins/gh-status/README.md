@@ -24,7 +24,7 @@ Version 1 includes these fields (see [record types](types/index.d.ts) for all ne
 
 - `version` (1), `repo` (owner/name), `fetchedAt` (Unix milliseconds at refresh start).
 - `branch`, upstream commit counts `ahead` and `behind`, and changed path count `dirty`.
-- `runs` (latest 8) with workflow, branch and state, and `prs` (up to 30 open) with checks and merge details.
+- `runs` (latest 8) with workflow, branch, state, and workflow timing timestamps, and `prs` (up to 30 open) with checks and merge details.
 - `issues` (all open) adds `inWork` and `notes` to each Issue. Filter on `inWork` for the pane's In work
   list. In progress and In review statuses take precedence over PR and branch signals. Session-only
   starts are unavailable outside Claude.
@@ -129,6 +129,9 @@ Open it with `/gh-status`; it also opens at session start.
 - **Search** box under Issues: type a query and press Enter to search all open issues with GitHub's search syntax (`milestone:v1 label:bug`), up to GitHub's 1000 matches; Clear returns to the whole list.
 
 ## Rows
+
+CI shows the latest eight runs by default, with start age and execution duration on a separate line.
+Active durations advance during refreshes, completed durations use the completion time, and queued or missing timing is labeled explicitly.
 
 Issues and pull requests take two lines. The first has the **Work**, **Resume** or **Merge** button (blocked PRs have none), then **Plan** on issues,
 **Link** (on PRs followed by the checks mark), then the number and title; `◀` marks the PR of the current branch. The second has the merge status (PRs),

@@ -197,7 +197,7 @@ export function runTiming(run: Run, now: number): string {
   if (['queued', 'requested', 'waiting', 'pending'].includes(run.status ?? '')) return 'queued'
   if (run.status !== 'in_progress' && run.status !== 'completed') return 'timing unknown'
   const start = Date.parse(run.startedAt ?? '')
-  if (!Number.isFinite(start) || start > now) return 'timing unknown'
+  if (!Number.isFinite(start) || start <= 0 || start > now) return 'timing unknown'
   const age = 'started ' + ago(run.startedAt!, now) + ' ago'
   const end = run.status === 'completed' ? Date.parse(run.updatedAt ?? '') : now
   if (!Number.isFinite(end) || end < start || end > now) return age + ' · duration unknown'

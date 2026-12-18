@@ -129,6 +129,7 @@ test('CI timing excludes queue time, advances only active durations and handles 
     { status: 'queued', createdAt, startedAt: createdAt },
     { status: 'completed', createdAt, startedAt, updatedAt: '' },
     { status: 'in_progress', createdAt },
+    { status: 'in_progress', createdAt, startedAt: '0001-01-01T00:00:00Z' },
   ]
   const runs = parseRuns(JSON.stringify(rows))
   assert.deepEqual(runs.map(run => runTiming(run, now)), [
@@ -136,6 +137,7 @@ test('CI timing excludes queue time, advances only active durations and handles 
     'started 20m ago · running 20m 0s',
     'queued',
     'started 20m ago · duration unknown',
+    'timing unknown',
     'timing unknown',
   ])
   assert.equal(runTiming(runs[0], now + 60000), 'started 21m ago · ran 4m 12s')

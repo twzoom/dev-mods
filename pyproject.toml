@@ -15,6 +15,7 @@ dev = [
     "pyrefly>=1.5.2",
     "pytest>=9.2.0",
     "pytest-xdist>=3.8.0",
+    "pyyaml>=6.0.5",
     "ruff>=0.17.6",
     "typos>=1.53.0",
     "unref>=0.6.5",

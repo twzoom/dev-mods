@@ -7,6 +7,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
 PLUGIN = Path(__file__).parents[1]
 REPO = PLUGIN.parents[1]
@@ -131,6 +132,29 @@ def test_repository_os(
 ) -> None:
     line = output(WORKFLOWS / "ci.yml", tmp_path / "repo", monkeypatch, changes)
     assert json.loads(line.removeprefix("os=")) == systems
+
+
+@pytest.mark.parametrize(
+    "path",
+    sorted(p for p in WORKFLOWS.iterdir() if p.suffix.lower() in {".yml", ".yaml"}),
+    ids=lambda path: path.name,
+)
+def test_no_pull_request_target(path: Path) -> None:
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    # PyYAML reads an unquoted "on" as True under YAML 1.1.
+    events = workflow["on" if "on" in workflow else True]
+    assert "pull_request_target" not in events
+
+
+def test_merge_requires_same_repository() -> None:
+    text = (WORKFLOWS / "merge.yml").read_text(encoding="utf-8")
+    condition = yaml.safe_load(text)["jobs"]["merge"]["if"]
+    # Pin the conjunction so an OR cannot make the repository check optional.
+    assert " ".join(condition.split()) == (
+        "github.event.workflow_run.conclusion == 'success' && "
+        "github.event.workflow_run.event == 'pull_request' && "
+        "github.event.workflow_run.head_repository.full_name == github.repository"
+    )
 
 
 def test_repository_merge_workflow() -> None:

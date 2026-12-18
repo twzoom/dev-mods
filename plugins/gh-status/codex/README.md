@@ -44,7 +44,12 @@ Install git and GitHub CLI and sign in with `gh auth login`. In the **target pro
 args = ["C:/path/to/plugins/gh-status/codex/server.mjs", "C:/path/to/orchard", "example/orchard"]
 ```
 
-Keep local paths out of version control. Start a fresh chat. The server checks the repository reported by `gh repo view` against the configured name. It reads the configured checkout even if another chat is active. Verify the displayed repository and branch against the chat before checking the send box. The host targets the active thread and does not verify the destination project for chat messages. Leave the box unchecked for copy only.
+Keep local paths out of version control. Start a fresh chat. The server checks the repository reported by `gh repo view` against the configured name. It reads the configured checkout even if another chat is active. Verify the displayed repository and branch against the chat before checking the send box. The host targets the active thread and does not verify the destination project for chat messages. The box controls Plan in live mode.
+
+Work and Resume use the [coding preview](../README.md#launching-work). They open an interactive
+Codex CLI in a separate terminal with the verified checkout. Install py-flow 0.24+ and Codex CLI
+on the server's PATH. Both settings are verified in that terminal before implementation. If you see
+a changed recommendation, run the assessment first and then reopen the preview.
 
 The panel checks every 30 seconds while open. A failed refresh keeps the last successful data and clears send confirmation. It lists eight recent runs, up to 30 open PRs and open issues. Resume uses the Claude mod's issue status, branch and PR detection. Prompts use fixed instructions and issue numbers. Plan requests no implementation, file edits or status changes. On a disposable live issue verify that Plan produces only a plan and leaves the checkout and issue unchanged. Check chat history before pasting after a failed send. The panel never retries a message.
 

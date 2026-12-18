@@ -26,6 +26,7 @@
 <label id="confirm" hidden><input type="checkbox" id="target"> This chat matches the project above. Send here.</label>
 <div id="note" role="status"></div>
 <div id="fallback" hidden><textarea readonly id="prompt"></textarea><button id="copy">Copy prompt</button></div>
+<div id="launch"></div>
 <main id="feed"></main>
 <script>
 const el = id => document.getElementById(id)
@@ -58,7 +59,32 @@ el('copy').onclick = async () => {
     el('note').textContent = 'Copied'
   } catch { el('note').textContent = 'Copy the selected prompt manually.' }
 }
+async function choose(action, number, selected) {
+  const box = el('launch')
+  box.replaceChildren()
+  if (sending || el('warning').textContent) return
+  sending = true
+  el('note').textContent = 'Checking #' + number + '…'
+  try {
+    const result = await rpc('tools/call', { name:'github_coding', arguments:{ action:action.toLowerCase(), number, ...selected } })
+    const p = result.structuredContent
+    if (selected) {
+      if (!p.pending) throw Error()
+      el('note').textContent = p.assessment ? 'Check the assessment, then preview again.' : 'Check the new Codex terminal for verification of #' + number
+      return
+    }
+    el('note').textContent = action + ' #' + number + ' in a new Codex terminal. ' +
+      (p.status === 'changed' ? 'Reassess requirements, then preview again.' : p.status === 'ready' ? 'Once overrides only this launch.' : 'Tier ' + p.status + '. Choose once or fix the label on GitHub.')
+    p.options.forEach((label, choice) => {
+      add(box, 'button', label).onclick = () => choose(action, number, { key:p.key, choice })
+    })
+    add(box, 'button', 'Cancel').onclick = () => { box.replaceChildren(); el('note').textContent = '' }
+  } catch {
+    el('note').textContent = 'No confirmation. Check the terminal, refresh and verify py-flow 0.24+ and Codex CLI before retrying.'
+  } finally { sending = false }
+}
 async function act(action, issue) {
+  if (!current.sample && action !== 'Plan') return choose(action, issue.number)
   if (sending) return
   const ref = current.repo + '#' + issue.number
   const task = action === 'Plan' ? 'Plan only. Do not implement, edit files or change issue status.' : action === 'Work' ? 'Start work on this issue.' : 'Resume work on this issue.'
@@ -131,7 +157,7 @@ function renderSections(data) {
     if (pr.issue) add(row, 'button', 'Work').onclick = () => act('Resume', { number: pr.issue })
   })
   function issueRow(row, issue) {
-    add(row, 'div', '#' + issue.number + ' ' + issue.title)
+    add(row, 'div', (issue.tier ? issue.tier + ' · ' : '') + '#' + issue.number + ' ' + issue.title)
     for (const action of [issue.inWork ? 'Resume' : 'Work', 'Plan']) {
       add(row, 'button', action).onclick = () => act(action, issue)
     }
@@ -157,7 +183,7 @@ el('refresh').onclick = refresh
 window.addEventListener('message', ({ source, data }) => {
   if (source !== parent || data?.jsonrpc !== '2.0') return
   if (!data.method) pending.get(data.id)?.(data)
-  if (data.method === 'ui/notifications/tool-result') render(data.params?.structuredContent)
+  if (data.method === 'ui/notifications/tool-result' && !data.params?.structuredContent?.pending && !data.params?.structuredContent?.options) render(data.params?.structuredContent)
   if (data.method === 'ui/resource-teardown') {
     clearInterval(timer)
     parent.postMessage({ jsonrpc:'2.0', id:data.id, result:{} }, '*')

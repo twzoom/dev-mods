@@ -36,6 +36,7 @@ export type Pr = {
 }
 
 export type Issue = {
+  coding?: { tier?: string; label?: string; planner?: boolean | null; plan?: string }
   updatedAt?: string
   number: number
   title: string
@@ -77,7 +78,6 @@ declare module 'claude-code' {
       recent: Shaped<string[]>
       note: Shaped<string>
       query: Shaped<string>
-      started: Shaped<number[]>
     }
   }
 }

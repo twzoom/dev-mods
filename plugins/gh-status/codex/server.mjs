@@ -4,7 +4,7 @@ import { createInterface } from 'node:readline'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { isAbsolute } from 'node:path'
-import { failedIssue, fetchSnapshot, runTiming, workState } from '../hooks/gh.ts'
+import { coding, tierText, optionsFor, failedIssue, fetchSnapshot, runTiming, workState } from '../hooks/gh.ts'
 
 const execute = promisify(execFile)
 const [checkout, expected] = process.argv.slice(2)
@@ -35,6 +35,29 @@ const tool = {
   },
 }
 
+const launchTool = {
+  name: 'github_coding', description: 'Preview or confirm an interactive coding launch for an issue.',
+  inputSchema: { type:'object', required:['number','action'], additionalProperties:false, properties:{
+    number:{ type:'integer', minimum:1 }, action:{ enum:['work','resume'] },
+    key:{ type:'string' }, choice:{ type:'integer', minimum:0 }
+  } },
+  annotations: { readOnlyHint:false, destructiveHint:true, openWorldHint:true },
+  _meta: { ui: { visibility:['app'] } },
+}
+let confirmation
+async function launch({ number, action, key, choice }) {
+  if (!checkout || !isAbsolute(checkout) || !['work','resume'].includes(action)) throw Error()
+  await run(['gh','repo','view','--json','nameWithOwner,url'])
+  if (key === undefined) {
+    const p = await coding(run, expected, number, 'codex')
+    confirmation = { number, action, key:p.key }
+    return { key:p.key, options:optionsFor(p), status:p.status }
+  }
+  if (confirmation?.number !== number || confirmation.action !== action || confirmation.key !== key) throw Error()
+  confirmation = undefined
+  return coding(run, expected, number, 'codex', { key, action, choice })
+}
+
 let cleanup = []
 async function snapshot() {
   if (checkout !== '--sample') {
@@ -52,7 +75,7 @@ async function snapshot() {
         issue: failedIssue(pr, snap)?.number,
       })),
       issues: snap.issues.map(issue => ({
-        number: issue.number, updatedAt: issue.updatedAt, title: issue.title, inWork: workState(issue, snap).inWork,
+        number: issue.number, updatedAt: issue.updatedAt, title: issue.title, tier: tierText(issue), inWork: workState(issue, snap).inWork,
       })),
     }
   }
@@ -64,17 +87,18 @@ async function snapshot() {
 async function request(method, params) {
   switch (method) {
     case 'initialize': return { protocolVersion: '2025-11-25', capabilities: { tools: {}, resources: {} },
-      serverInfo: { name: 'gh-status', version: '0.20.1' } }
+      serverInfo: { name: 'gh-status', version: '0.24.0' } }
     case 'ping': return {}
-    case 'tools/list': return { tools: [tool] }
+    case 'tools/list': return { tools: [tool, launchTool] }
     case 'resources/list': return { resources: [resource] }
     case 'resources/templates/list': return { resourceTemplates: [] }
     case 'resources/read':
       if (params?.uri === uri) return { contents: [{ ...resource, text: html }] }
       break
     case 'tools/call':
-      if (params?.name !== tool.name) break
+      if (![tool.name,launchTool.name].includes(params?.name)) break
       try {
+        if (params.name === launchTool.name) return { content:[], structuredContent:await launch(params.arguments) }
         return { content: [], structuredContent: await snapshot() }
       } catch {
         return { isError: true, content: [{ type: 'text', text: 'Check project, git and gh auth status.' }] }

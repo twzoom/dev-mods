@@ -22,6 +22,7 @@ import {
   createInterface
 } from 'node:readline'
 import {
+  coding, optionsFor, tierText,
   DEFAULTS,
   failedIssue,
   fetchSnapshot,
@@ -145,6 +146,7 @@ let lastSend = 0
 function switchChat(id) {
   target = id
   direct = Boolean(id && watch && !sample && !test)
+  choiceMenu = undefined
   pendingSend = undefined
   lastSend = 0
   clearTimeout(clearFeedback)
@@ -165,7 +167,30 @@ async function deliver(action, i, threadId, stillBound) {
   await connect(cli || executable('codex'), rpc => route(rpc, threadId, root, text, stillBound))
 }
 
+let choiceMenu
+async function selectLaunch(action, i, selection) {
+  if (busy || stale || pendingSend || !snap || repo !== snap.repo) return notify('Refresh before launching')
+  const destination = { threadId: target }
+  pendingSend = destination
+  choiceMenu = fallback = undefined
+  clearTimeout(clearFeedback)
+  notify('Checking #' + i.number + '…')
+  try {
+    const p = await coding(run, repo, i.number, 'codex', selection)
+    if (pendingSend !== destination) return
+    if (selection) return notify(p.assessment ? 'Check the assessment, then preview again.' : 'Check the new Codex terminal for verification of #' + i.number)
+    choiceMenu = { action, i, p }
+    scroll = 0
+    notify(action + ' #' + i.number + ' in new terminal · ' + (p.status === 'changed' ? 'Reassess, then preview again' : p.ready ? 'Once overrides this launch' : p.status + ' · choose once or edit labels'))
+  } catch {
+    if (pendingSend === destination) notify('Unconfirmed · check terminal, refresh and verify py-flow 0.24+ and Codex CLI')
+  } finally {
+    if (pendingSend === destination) pendingSend = undefined
+  }
+}
+
 function submit(action, i) {
+  if (action !== 'Plan' && !sample && !test) return selectLaunch(action, i)
   if (!direct) return copy(action, i)
   return send(action, i, deliver)
 }
@@ -344,8 +369,14 @@ function build() {
   }
   line([busy ? '↻ Refreshing…' : '↻ Refresh', '37', () => refresh()], stale ? ['  Refresh failed · ' + (snap ? 'stale data' : 'check gh auth status'), '93'] : '')
   if (!snap) return rows
-  const hint = direct ? 'Send to Codex · ' + target.slice(-6) + ' · idle chat only' : 'Copy prompt · Paste in chat with Ctrl+V'
+  const hint = !sample ? 'Work / Resume · new terminal · Plan ' + (direct ? 'to chat' : 'copies') : direct ? 'Send to Codex · ' + target.slice(-6) + ' · idle chat only' : 'Copy prompt · Paste in chat with Ctrl+V'
   line(fallback ? ['Copy prompt  ', blue, () => copy(fallback.action, fallback.i)] : '', note ? [note, copied ? '1;92' : '93'] : [hint, dim])
+  if (choiceMenu) {
+    const { action, i, p } = choiceMenu
+    optionsFor(p).forEach((label, choice) => line([label, cyan, () => selectLaunch(action, i,
+      { action: action.toLowerCase(), key:p.key, choice })]))
+    line(['Cancel', blue, () => { choiceMenu = undefined; notify('') }])
+  }
   const mark = {
       pass: '✓',
       fail: '✕',
@@ -388,7 +419,7 @@ function build() {
     const go = inWork ? 'Resume' : 'Work'
     const badge = copied?.number === i.number ? [' ✓ ' + copied.action + ' ' + copied.verb, '1;92'] : ''
     line([go, cyan, () => submit(go, i)], ' ', ['Plan', pink, () => submit('Plan', i)], ' ', ['Link', blue, () => link('issues/' + i.number)], badge, ' #' + i.number + ' ' + i.title)
-    const tags = [...mergeFirst(i.labels), i.milestone && '⚑ ' + i.milestone].filter(Boolean)
+    const tags = [tierText(i), ...mergeFirst(i.labels), i.milestone && '⚑ ' + i.milestone].filter(Boolean)
     if (tags.length || notes.length) line(['  ' + tags.join(' · '), dim], [(tags.length && notes.length ? ' · ' : '') + notes.join(' · '), '96'])
   }
   section('In work', snap.open.filter(i => workState(i, snap).inWork), 'nothing in work', issue)
@@ -406,7 +437,7 @@ function draw() {
   const lines = Array.from({
     length: height
   }, (_, i) => visible[i]?.text || '')
-  lines.push(esc + '96m' + (entry && !search ? '> ' + clean(entry) : note) + reset, esc + dim + 'm' + (rows.length > height ? '↕ ' + (scroll + 1) + '/' + rows.length + '  ' : '') + (direct ? 'Click to send' : 'Click to copy') + ' · / search · Enter refresh · q quit' + reset)
+  lines.push(esc + '96m' + (entry && !search ? '> ' + clean(entry) : note) + reset, esc + dim + 'm' + (rows.length > height ? '↕ ' + (scroll + 1) + '/' + rows.length + '  ' : '') + (sample ? 'Click to copy' : 'Click to preview') + ' · / search · Enter refresh · q quit' + reset)
   let patch = ''
   lines.forEach((line, i) => {
     if (line !== prev[i]) patch += esc + (i + 1) + ';1H' + line + reset + esc + 'K'
@@ -434,6 +465,7 @@ function event([kind, x, y]) {
   if (kind === 'key') {
     if (y === '\x03' || (!search && !entry && y === 'q')) process.exit()
     if (x === 27) {
+      choiceMenu = undefined
       confirming = undefined
       search = false;
       entry = '';

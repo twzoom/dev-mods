@@ -197,6 +197,33 @@ def test_manual_strongest_and_approved_plan(tmp_path: Path, tracker: Tracker) ->
     assert im.rows(tmp_path, remote, "1")["issues"]["1"]["plan"] == "approved"
 
 
+def test_rows_read_only_shown_issues(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = {"label": PLAN, "auto": True, "planner": True, "event": 1, "digest": "d"}
+    managed = {
+        "id": 9,
+        "author_association": "OWNER",
+        "body": f"{im.MARKER}{json.dumps(record)} -->",
+    }
+    calls = []
+
+    def api(args: list[str]) -> str:
+        calls.append(args[-1].split("?")[0])
+        if args[-1].startswith(f"repos/{remote.owner}/{remote.name}/issues/1/"):
+            return json.dumps([[{"body": "Thanks"}] * 100, [managed]])
+        return json.dumps([[managed, managed]])
+
+    monkeypatch.setattr(pr_flow.github_repo, "output", api)
+    for _ in range(2):
+        issues = im.rows(tmp_path, remote, "1,3")["issues"]
+        assert issues["1"]["label"] == PLAN
+        assert issues["1"]["planner"] is True
+        assert "label" not in issues["3"]
+    base = f"repos/{remote.owner}/{remote.name}/issues"
+    assert calls == [f"{base}/1/comments", f"{base}/3/comments"] * 2
+
+
 @pytest.mark.parametrize("stop", [1, 2, 3])
 def test_interrupted_change(
     tracker: Tracker, stop: int, monkeypatch: pytest.MonkeyPatch

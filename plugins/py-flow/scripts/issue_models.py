@@ -366,11 +366,12 @@ def rows(root: Path, remote: github_repo.Remote, numbers: str) -> Row:
         }
         for n in wanted
     }
-    if wanted:
-        for comment in pages(remote, "issues/comments"):
-            if not (comment.get("body") or "").startswith(MARKER):
-                continue
-            key = comment["issue_url"].rsplit("/", 1)[-1]
-            if key in result and (record := history([comment])):
-                result[key].update(label=record["label"], planner=record["planner"])
+    for n in sorted(wanted):
+        # Only the shown issues' comments: a repository-wide listing grows without bound.
+        try:
+            record = history(pages(remote, f"issues/{n}/comments"))
+        except models.ModelError:
+            continue
+        if record:
+            result[str(n)].update(label=record["label"], planner=record["planner"])
     return {"repo": f"{remote.owner}/{remote.name}", "issues": result}

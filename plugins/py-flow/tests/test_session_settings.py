@@ -45,7 +45,9 @@ def test_current_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.actual("codex", tmp_path) == settings.UNKNOWN
     emit("token_usage_record", thread_id=SESSION, turn_id="now", model="m")
     assert settings.actual("codex", tmp_path) == ("m", "high")
-    assert settings.actual("codex", tmp_path, "example") == ("m", "high")
+    assert settings.actual(
+        "codex", tmp_path, settings.prompt_hash("Work --ticket example")
+    ) == ("m", "high")
     assert settings.actual("codex", tmp_path, "wrong") == settings.UNKNOWN
     assert settings.actual("codex", tmp_path.parent) != ("m", "high")
     emit("token_usage_record", thread_id=SESSION, turn_id="now", model="other")
@@ -77,18 +79,24 @@ def test_claude_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         "sessionId": SESSION,
         "cwd": str(tmp_path),
         "type": "assistant",
+        "effort": "medium",
         "message": {"model": "claude-sonnet-4-6", "content": [call]},
     }
-    path.write_text(json.dumps(row), encoding="utf-8")
+    prompt = (
+        json.dumps({"type": "user", "promptId": "p", "message": {"content": "Work"}})
+        + "\n"
+    )
+    path.write_text(prompt + json.dumps(row), encoding="utf-8")
 
-    def capture() -> None:
+    def capture(prompt_id: str = "p", level: str = "medium") -> None:
         hook.write_text(
             json.dumps(
                 {
                     "session_id": SESSION,
                     "transcript_path": str(path),
                     "tool_use_id": "call",
-                    "effort": {"level": "medium"},
+                    "prompt_id": prompt_id,
+                    "effort": {"level": level},
                     "time": time.time(),
                 }
             ),
@@ -106,5 +114,23 @@ def test_claude_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.actual("claude", tmp_path)[1] is None
     for other in ({"isSidechain": True}, {"type": "user"}, {"sessionId": "other"}):
         capture()
-        path.write_text(json.dumps(row | other), encoding="utf-8")
+        path.write_text(prompt + json.dumps(row | other), encoding="utf-8")
         assert settings.actual("claude", tmp_path) == settings.UNKNOWN
+    # A switch to high during the medium request: the hook and Bash already say high.
+    monkeypatch.setenv("CLAUDE_EFFORT", "high")
+    path.write_text(prompt + json.dumps(row), encoding="utf-8")
+    capture(level="high")
+    assert settings.actual("claude", tmp_path)[1] is None
+    # The next prompt runs at high and verifies, also against its launch's prompt.
+    fresh = prompt.replace('"p"', '"q"')
+    path.write_text(fresh + json.dumps(row | {"effort": "high"}), encoding="utf-8")
+    capture("q", "high")
+    assert (
+        settings.actual("claude", tmp_path, settings.prompt_hash("Work"))[1] == "high"
+    )
+    # Evidence from an earlier prompt, or a launch whose initial prompt differs, fails.
+    capture("p", "high")
+    assert settings.actual("claude", tmp_path) == settings.UNKNOWN
+    capture("q", "high")
+    other = settings.prompt_hash("Resume --ticket other")
+    assert settings.actual("claude", tmp_path, other) == settings.UNKNOWN

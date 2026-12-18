@@ -22,11 +22,12 @@ reports. Then read `<rules>`, the project's own rules (skip it, or a section it 
    only for larger UI additions (e.g. a new screen), art, live sites, real exported files, workflow changes, other
    things tests and an agent can't verify, or when the owner asks for it; say why in the issue. A new screen or a
    redesign still needs owner approval on the issue. See `../issue-work/mockups.md` for the small view exception.
-4. Run `pr-flow tiers --provision` and follow `tiers.md` beside this file. Pick exactly one coding label
+4. Run `pr-flow tiers --provision` and use its `repo` for `<repo>` in all GitHub writes, including comments.
+   Follow `tiers.md` beside this file. Pick exactly one coding label
    independently of the merge label for each feature or bug. Write the body to a scratchpad file and create the issue
    (keep the quotes for PowerShell).
    ```
-   gh issue create --title "<FEATURE|BUG>: <title>" --label <enhancement|bug> --label <merge:auto|merge:manual> --label <model:balanced|model:balanced+plan|model:strongest> --assignee "@me" --body-file <file>
+   gh issue create --repo <repo> --title "<FEATURE|BUG>: <title>" --label <enhancement|bug> --label <merge:auto|merge:manual> --label <model:balanced|model:balanced+plan|model:strongest> --assignee "@me" --body-file <file>
    ```
    Post the choices you settled as one comment on it headed "Decisions made".
    Record the classification with `--created` as described in `tiers.md`.

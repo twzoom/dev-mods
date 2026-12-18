@@ -1,5 +1,6 @@
 """Observe the current coding turn independently of the requested launch settings."""
 
+import hashlib
 import json
 import os
 import re
@@ -9,6 +10,11 @@ from typing import Any
 
 type Settings = tuple[str | None, str | None]
 UNKNOWN: Settings = (None, None)
+
+
+def prompt_hash(prompt: str) -> str:
+    """Bind an entire initial instruction, including the action, to a single launch."""
+    return hashlib.sha256(prompt.strip().encode()).hexdigest()
 
 
 def initial_prompt(item: dict[str, Any]) -> str | None:
@@ -76,22 +82,33 @@ def codex(path: Path, session: str, root: Path, ticket: str | None = None) -> Se
                 observed = payload.get("model")
                 settings = (observed, context[1] if observed == context[0] else None)
     return (
-        settings
-        if not ticket or f"--ticket {ticket}" in (first_prompt or "")
-        else UNKNOWN
+        settings if not ticket or prompt_hash(first_prompt or "") == ticket else UNKNOWN
     )
 
 
 def claude(path: Path, session: str, root: Path, evidence: dict[str, Any]) -> Settings:
     """Match the assistant message requesting this check and the Bash tool's effective effort."""
     last: dict[str, Any] = {}
+    first_prompt = None
+    prompt_id = None
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             item = json.loads(line)
+            if item.get("type") == "user" and item.get("promptId"):
+                prompt_id = item["promptId"]
+                content = item["message"]["content"]
+                if isinstance(content, str) and first_prompt is None:
+                    first_prompt = content
             if item.get("type") in {"assistant", "user"}:
                 last = item
     if (
-        last.get("sessionId") != session
+        not prompt_id
+        or prompt_id != evidence.get("prompt_id")
+        or (
+            evidence.get("expected")
+            and prompt_hash(first_prompt or "") != evidence["expected"]
+        )
+        or last.get("sessionId") != session
         or last.get("type") != "assistant"
         or last.get("isSidechain")
         or Path(last["cwd"]).resolve() != root.resolve()
@@ -106,7 +123,11 @@ def claude(path: Path, session: str, root: Path, evidence: dict[str, Any]) -> Se
             and "--verify" in block["input"]["command"]
         ):
             effort = os.environ.get("CLAUDE_EFFORT")
-            if (evidence.get("effort") or {}).get("level") != effort:
+            if (
+                (evidence.get("effort") or {}).get("level") != effort
+                or last.get("effort") != effort
+                or last.get("perTurnEffort", effort) != effort
+            ):
                 effort = None
             return message.get("model"), effort
     return UNKNOWN
@@ -124,7 +145,7 @@ def actual(host: str, root: Path, ticket: str | None = None) -> Settings:
             folder = Path(os.getenv("CODEX_HOME", Path.home() / ".codex")) / "sessions"
             (path,) = folder.glob(f"*/*/*/*-{session}.jsonl")
             return codex(path, session, root, ticket)
-        return claude_evidence(session, root)
+        return claude_evidence(session, root, ticket)
     except ValueError, OSError, TypeError, KeyError, AttributeError:
         return UNKNOWN
 
@@ -132,11 +153,12 @@ def actual(host: str, root: Path, ticket: str | None = None) -> Settings:
 EVIDENCE_TTL = 120
 
 
-def claude_evidence(session: str, root: Path) -> Settings:
+def claude_evidence(session: str, root: Path, expected: str | None) -> Settings:
     """Wait briefly for the matching tool invocation to reach the transcript."""
     receipt = Path.home() / ".py-flow" / "verification" / session
     evidence = json.loads(receipt.read_text(encoding="utf-8"))
     receipt.unlink()
+    evidence["expected"] = expected
     if (
         evidence["session_id"] != session
         or not 0 <= time.time() - evidence["time"] <= EVIDENCE_TTL

@@ -82,6 +82,7 @@ def test_controlled_launch(
     preview: dict[str, Any],
     action: str,
 ) -> None:
+    monkeypatch.setenv("CODEX_THREAD_ID", "thread")
     calls = []
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
     monkeypatch.setattr(
@@ -116,6 +117,40 @@ def test_controlled_launch(
     assert json.loads(launch.verify(tmp_path, preview, None))["verified"]
 
 
+def test_ticket_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
+) -> None:
+    calls = []
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
+    monkeypatch.setattr(launch, "interactive", lambda _root, args: calls.append(args))
+    for action in ("work", "work"):
+        launch.dispatch(tmp_path, preview, action, 0, "")
+    first, second = (args[-1].split("--ticket ")[1].split(".")[0] for args in calls)
+    assert first != second
+    seen = []
+
+    def observe(_host: str, _root: Path, expected: str | None) -> tuple[str, str]:
+        seen.append(expected)
+        return ("other", "medium")
+
+    monkeypatch.setattr(launch.session_settings, "actual", observe)
+    monkeypatch.setenv("CODEX_THREAD_ID", "launched")
+    with pytest.raises(error, match="Expected"):
+        launch.verify(tmp_path, preview, first)
+    assert seen == [launch.session_settings.prompt_hash(calls[0][-1])]
+    monkeypatch.setenv("CODEX_THREAD_ID", "fork")
+    with pytest.raises(error, match="another session"):
+        launch.verify(tmp_path, preview, first)
+    monkeypatch.setattr(
+        launch.session_settings, "actual", lambda *_: ("gpt-6.2-sol", "medium")
+    )
+    assert json.loads(launch.verify(tmp_path, preview, second))["verified"]
+    monkeypatch.setenv("CODEX_THREAD_ID", "launched")
+    assert json.loads(launch.verify(tmp_path, preview, first))["verified"]
+    with pytest.raises(error, match="used"):
+        launch.verify(tmp_path, preview, first)
+
+
 def test_unavailable(tmp_path: Path, preview: dict[str, Any]) -> None:
     with pytest.raises(error, match="Install"):
         launch.dispatch(tmp_path, preview, "resume", 0, "")
@@ -134,3 +169,61 @@ def test_claude_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
         "uuid",
         "Work",
     ]
+
+
+@pytest.mark.parametrize("action", ["work", "resume"])
+def test_changed_requirement_never_submits_work(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    preview: dict[str, Any],
+    action: str,
+) -> None:
+    commands = []
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
+    monkeypatch.setattr(
+        launch, "interactive", lambda _root, args: commands.append(args)
+    )
+    stale = preview | {"status": "changed", "ready": False}
+    assert json.loads(launch.dispatch(tmp_path, stale, action, 0, ""))["assessment"]
+    assert "Assessment only" in commands[0][-1]
+    assert "--ticket" not in commands[0][-1]
+    with pytest.raises(error, match="Resolve"):
+        launch.verify(tmp_path, stale, None)
+
+
+def test_ticket_expiry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
+) -> None:
+    token = "b" * 48
+    path = launch.receipt(tmp_path, token)
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps({"key": preview["key"], "index": 0, "session": "", "expires": 0}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        launch.session_settings, "actual", lambda *_: ("gpt-6.2-sol", "medium")
+    )
+    with pytest.raises(error, match="Expired"):
+        launch.verify(tmp_path, preview, token)
+
+
+def test_stale_confirmation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
+    monkeypatch.setattr(
+        im, "read", lambda *_: im.Issue(7, ["model:strongest"], [], "digest", {})
+    )
+    with pytest.raises(pr_flow.FlowError, match="changed"):
+        pr_flow.cmd_coding(
+            tmp_path,
+            7,
+            "codex",
+            repo=preview["repo"],
+            assess=None,
+            launch="work",
+            verify=False,
+            expect=preview["key"],
+        )
+    assert not (tmp_path / ".git").exists()

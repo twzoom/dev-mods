@@ -1,6 +1,6 @@
 {
   "name": "gh-status",
-  "version": "0.24.0",
+  "version": "0.24.1",
   "engines": { "claude-code": ">=2.1.333" },
   "description": "A right-hand pane showing the GitHub state of the current repo: CI runs, open PRs and issues, with click actions to start or plan work on an issue or squash-merge a PR.",
   "types": "./types/index.d.ts",

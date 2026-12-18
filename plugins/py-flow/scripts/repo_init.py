@@ -71,7 +71,10 @@ def _gh(root: Path, *args: str) -> str:
 def add_labels(root: Path, *, models_only: bool = False) -> list[str]:
     """Create missing workflow labels without changing existing definitions."""
     labels = MODEL_LABELS if models_only else LABELS
-    out = _gh(root, "label", "list", "--json", "name", "--limit", "10000")
+    repo = github_repo.origin(root).slug
+    out = _gh(
+        root, "label", "list", "--json", "name", "--limit", "10000", "--repo", repo
+    )
     try:
         found = {item["name"].lower() for item in json.loads(out or "[]")}
     except (ValueError, KeyError, TypeError, AttributeError) as error:
@@ -90,6 +93,8 @@ def add_labels(root: Path, *, models_only: bool = False) -> list[str]:
             color,
             "--description",
             description,
+            "--repo",
+            repo,
         )
         changes.append(f"created the label {name}")
     return changes

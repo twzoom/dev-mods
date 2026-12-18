@@ -49,6 +49,11 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    **Plan review** only when `workflow.md` "Plan review" calls for it (without it: a migration or anything that
    deletes data): a fresh `py-flow:reviewer` checks `<plan>` and writes `<plan_review>`. Fix BLOCKING and MINOR findings in the plan;
    a `needs-owner` finding goes to the owner.
+   **Recheck before implementation.** After posting decisions and before creating a worktree or coding,
+   read `pr-flow coding <n> --host <host>` again. Reassess changed requirements using
+   `../issue-creation/tiers.md` and read the new preview. Preserve manual choices. Compare both new
+   settings to the verified pair, retaining an explicit one-launch override for this invocation.
+   If unresolved or different, stop and relaunch from a fresh preview before implementation.
 3. **Worktree.** `pr-flow start <n> <slug>` (a few words of the title, joined by `-`) creates `<wt>` from
    `origin/main` and sets it up (`workflow.md` "Worktree"). Building on an unmerged PR: ask the owner first and read
    `../pr-creation/stacked.md`, relative to this file. A worktree that exists: continue from its commits.

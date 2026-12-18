@@ -466,6 +466,8 @@ def cmd_issue(root: Path, number: int) -> str:
         [
             *("gh", "issue", "view", str(number)),
             *("--json", "title,body,author,labels,state,comments"),
+            "--repo",
+            github_repo.origin(root).slug,
         ],
         cwd=root,
     )
@@ -1742,7 +1744,12 @@ def cmd_tiers(root: Path, *, provision: bool, opened: bool, numbers: str) -> str
     """Provision missing labels or list open issue numbers for skill-led migration."""
     remote = github_repo.origin(root)
     if provision:
-        return json.dumps(repo_init.add_labels(root, models_only=True))
+        return json.dumps(
+            {
+                "repo": remote.slug,
+                "changes": repo_init.add_labels(root, models_only=True),
+            }
+        )
     if opened:
         return json.dumps(issue_models.open_numbers(remote))
     return json.dumps(issue_models.rows(root, remote, numbers))

@@ -142,7 +142,7 @@ def dispatch(
         "key": preview["key"],
         "index": index,
         "session": session,
-        "action": action,
+        "prompt": session_settings.prompt_hash(prompt),
         "expires": time.time() + LIFETIME,
     }
     with path.open("x", encoding="utf-8") as stream:
@@ -169,7 +169,7 @@ def receipt(root: Path, token: str) -> Path:
     return root / ".git" / "py-flow-launches" / token
 
 
-def claim(root: Path, token: str, key: str) -> int:
+def claim(root: Path, token: str, key: str) -> tuple[int, str]:
     """Read the confirmed selection. Verification consumes the receipt on success."""
     path = receipt(root, token)
     try:
@@ -182,7 +182,21 @@ def claim(root: Path, token: str, key: str) -> int:
                 or data["session"] == os.getenv("CLAUDE_CODE_SESSION_ID")
             )
         ):
-            return data["index"]
+            session = os.getenv(
+                "CLAUDE_CODE_SESSION_ID" if data["session"] else "CODEX_THREAD_ID"
+            )
+            if session:
+                binding = path.with_suffix(".session")
+                try:
+                    with binding.open("x", encoding="utf-8") as stream:
+                        stream.write(session)
+                except FileExistsError:
+                    if binding.read_text(encoding="utf-8") != session:
+                        msg = (
+                            "Launch already claimed by another session. Preview again."
+                        )
+                        raise models.ModelError(msg) from None
+                return data["index"], data["prompt"]
     except OSError, ValueError, KeyError, TypeError:
         pass
     msg = "Expired, used or changed launch. Check the latest settings and launch again."
@@ -195,8 +209,8 @@ def verify(root: Path, preview: Mapping[str, Any], ticket: str | None) -> str:
     if not ticket and not preview["ready"]:
         msg = "Resolve the issue tier first or choose a one-time override from Work or Resume."
         raise models.ModelError(msg)
-    model, effort = session_settings.actual(host, root, ticket)
-    index = claim(root, ticket, preview["key"]) if ticket else 0
+    index, expected = claim(root, ticket, preview["key"]) if ticket else (0, None)
+    model, effort = session_settings.actual(host, root, expected)
     chosen = preview["choices"][index]
     if not (
         effort
@@ -211,6 +225,7 @@ def verify(root: Path, preview: Mapping[str, Any], ticket: str | None) -> str:
     if ticket:
         try:
             receipt(root, ticket).unlink()
+            receipt(root, ticket).with_suffix(".session").unlink(missing_ok=True)
         except OSError as error:
             msg = "Launch already used or unavailable. Preview again."
             raise models.ModelError(msg) from error

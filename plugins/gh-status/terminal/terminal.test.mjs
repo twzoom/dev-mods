@@ -275,6 +275,15 @@ test('terminal and desktop use an origin-pinned preview and no prompt fallback o
   assert.ok(calls[1].includes('--expect'))
   assert.equal(calls.length,2)
   await assert.rejects(coding(run,'example/other',42,'codex'))
+  const confirm = {key:p.key,choice:0,action:'work'}
+  const answer = stdout => async () => ({exitCode:0, stdout})
+  assert.deepEqual(await coding(answer('{"pending":true,"message":"Check"}'),preview.repo,42,'codex',confirm),
+    {pending:true,assessment:false,message:'Check'})
+  assert.deepEqual(await coding(answer('{"pending":true,"assessment":true}'),preview.repo,42,'codex',confirm),
+    {pending:true,assessment:true})
+  for (const bad of [JSON.stringify(preview), '{"pending":true,"assessment":1}', '{"pending":true,"message":5}'])
+    await assert.rejects(coding(answer(bad),preview.repo,42,'codex',confirm))
+  await assert.rejects(coding(answer('{"pending":true}'),preview.repo,42,'codex'))
   assert.match(tierText({labels:[]}), /choose tier/)
   assert.match(tierText({labels:['model:balanced+plan']}), /balanced · planner/)
 })

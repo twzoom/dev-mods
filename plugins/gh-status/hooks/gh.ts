@@ -478,10 +478,15 @@ export function optionsFor(p: Preview) {
   return p.choices.map((c, i) => (p.status === 'changed' ? 'Reassess' : i || !p.ready ? 'Once' : 'Launch') + ' · ' + c.model + ' / ' + c.effort)
 }
 
+/** A confirmed launch is only pending: the new session verifies its settings before any work starts. */
+export type Receipt = { pending: true; assessment: boolean; message?: string }
+
+export type Confirmation = { action: 'work' | 'resume'; key: string; choice: number; context?: string }
+
 /** A confirmation carries only an index and snapshot key. py-flow resolves both settings again. */
-export async function coding(run: Runner, repo: string, number: number, host: Preview['host'], confirm?: {
-  action: 'work' | 'resume'; key: string; choice: number; context?: string
-}): Promise<Preview> {
+export async function coding(run: Runner, repo: string, number: number, host: Preview['host']): Promise<Preview>
+export async function coding(run: Runner, repo: string, number: number, host: Preview['host'], confirm: Confirmation): Promise<Receipt>
+export async function coding(run: Runner, repo: string, number: number, host: Preview['host'], confirm?: Confirmation): Promise<Preview | Receipt> {
   if (!Number.isSafeInteger(number) || number <= 0 || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error('Invalid issue')
   const args = ['coding', String(number), '--host', host, '--repo', repo]
   if (confirm) {
@@ -492,7 +497,9 @@ export async function coding(run: Runner, repo: string, number: number, host: Pr
   const result = await run(flow(...args))
   const data = json(result.stdout)
   if (!result.exitCode && !result.isStdoutTruncated) {
-    if (confirm && data?.pending === true) return data
+    if (confirm && data?.pending === true && (data.assessment === undefined || data.assessment === true) &&
+      (data.message === undefined || typeof data.message === 'string'))
+      return { pending: true, assessment: data.assessment === true, ...(typeof data.message === 'string' ? { message: data.message } : {}) }
     if (!confirm && data?.repo === repo && data.number === number && data.host === host &&
       /^[a-f0-9]{64}$/.test(data.key) && Array.isArray(data.choices) && data.choices.length &&
       data.choices.every((c: Raw) => typeof c.model === 'string' && typeof c.effort === 'string' && c.model && c.effort)) return data

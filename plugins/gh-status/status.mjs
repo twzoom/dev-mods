@@ -40,10 +40,10 @@ export async function repositoryStatus(directory = '.', invoke = execute) {
       return { stdout: '', stderr: section, exitCode: 1 }
     }
   }
-  const snap = await fetchSnapshot(run, Date.now())
+  const snap = await fetchSnapshot(run, Date.now(), { prLimit: PR_ROWS_DRAWN })
   const { fetchedAt, branch, ahead, behind, dirty, runs, prs, open } = snap
   return {
-    version: 1, repo: snap.repo, fetchedAt, branch, ahead, behind, dirty, runs, prs: prs.slice(0, PR_ROWS_DRAWN),
+    version: 1, repo: snap.repo, fetchedAt, branch, ahead, behind, dirty, runs, prs,
     issues: open.map(issue => ({ ...issue, ...workState(issue, snap) })),
     errors: errors.sort(),
   }

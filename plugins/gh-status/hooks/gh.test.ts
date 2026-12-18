@@ -231,6 +231,27 @@ test('run timing uses start and completion, with queued and unknown states', () 
   ])
 })
 
+test('PR fetch keeps older candidates past the first thousand for both sort choices', async () => {
+  const rows = Array.from({ length: 1001 }, (_, i) => ({
+    number: 1001 - i, updatedAt: i === 1000 ? '2026-12-17T00:00:00Z' : '2026-12-16T00:00:00Z',
+  }))
+  const snap = await fetchSnapshot(async argv => {
+    if (argv[1] === 'pr') return ok(JSON.stringify(rows.slice(0, Number(argv[4]))))
+    return ok(REPO)
+  }, 1)
+  expect(snap.prs.length).toBe(1001)
+  expect(sortedRows(snap.prs)[0]?.number).toBe(1)
+  expect(sortedRows(snap.prs, true)[0]?.number).toBe(1)
+})
+
+test('truncated PR output fails the refresh before replacing a snapshot', async () => {
+  const snap = await fetchSnapshot(async argv => argv[1] === 'pr'
+    ? { ...ok('[{"number":'), isStdoutTruncated: true }
+    : ok(REPO), 1)
+  expect(snap.repo).toBe('')
+  expect(snap.error).toContain('refresh output was truncated')
+})
+
 test('sort rows before drawing, with stable number ties and no mutation', () => {
   const rows = [
     { number: 8, updatedAt: '2026-12-17T00:00:00Z' },

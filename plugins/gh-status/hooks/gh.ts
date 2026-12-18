@@ -280,11 +280,15 @@ export function mergeArgv(number: number, method: string, deleteBranch: boolean)
   return argv
 }
 
-export type FetchOptions = { ciRuns?: number; query?: string; pane?: { previous: string[]; repo?: string } }
+export type FetchOptions = { ciRuns?: number; prLimit?: number; query?: string; pane?: { previous: string[]; repo?: string } }
 
 // GitHub search returns no more than this.
 const SEARCH_LIMIT = 1000
 export const PR_ROWS_DRAWN = 30
+// gh paginates until the requested limit or the last open PR. Avoid cutting candidates before sorting.
+const ALL_PRS = 2_147_483_647
+// Check rollups carry URLs and timestamps that the pane never uses. Reduce output before it reaches the runner.
+const PRS_JQ = 'map(.statusCheckRollup |= ((. // []) | map({name,context,status,state,conclusion})) | .labels |= map({name}) | .closingIssuesReferences |= map({url}) | .author |= {login})'
 
 export function searchArgv(query: string): string[] {
   const fields = 'number,title,labels,assignees,milestone,url,createdAt,updatedAt'
@@ -336,10 +340,13 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
     run(['git', 'status', '-sb', '--porcelain=v1']),
     run(['git', 'branch', '-a', '--format=%(refname:short)']),
     run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? DEFAULTS.ciRuns), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,startedAt,updatedAt,url']),
-    run(['gh', 'pr', 'list', '--limit', String(SEARCH_LIMIT), '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,isCrossRepository,statusCheckRollup,labels,headRefName,headRefOid,url,updatedAt,closingIssuesReferences']),
+    run(['gh', 'pr', 'list', '--limit', String(opts.prLimit ?? ALL_PRS), '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,isCrossRepository,statusCheckRollup,labels,headRefName,headRefOid,url,updatedAt,closingIssuesReferences', '--jq', PRS_JQ]),
     run(openIssuesArgv(host, name)),
     query ? run(searchArgv(query)) : undefined,
   ])
+  if (prs.isStdoutTruncated) {
+    return { ...EMPTY, fetchedAt: now, error: 'Too many open pull requests: refresh output was truncated' }
+  }
   const status = parseGitStatus(git.stdout)
   const all = parseOpenIssues(open.stdout)
   // Search results carry no status: take the open list's entry.

@@ -407,7 +407,7 @@ function event([kind, x, y]) {
   if (kind === 'ready') {
     ready = true
     out.write(esc + '?1049h' + esc + '?25l' + esc + '?7l')
-    draw()
+    refresh()
     return
   }
   if (kind === 'click') return visible[y]?.hits.find(h => x >= h.start && x < h.end)?.fn()
@@ -455,7 +455,8 @@ if (watch) {
   if (direct || (session && !sample && !test)) {
     await bindPane(session, root, target, switchChat)
   }
-  const child = spawn(executable('uv'), ['run', '--no-project', '--python', '>=3.14', 'python', '-u', fileURLToPath(new URL('./input.py', import.meta.url)), String(process.pid)], {
+  const owner = process.argv.find(a => a.startsWith('--owner='))?.slice(8)
+  const child = spawn(executable('uv'), ['run', '--no-project', '--python', '>=3.14', 'python', '-u', fileURLToPath(new URL('./input.py', import.meta.url)), String(process.pid), ...owner ? [owner] : []], {
     stdio: ['inherit', 'pipe', 'inherit'],
     windowsHide: false
   })
@@ -466,7 +467,7 @@ if (watch) {
     console.error('Install uv to enable terminal input.');
     process.exit(1)
   })
-  child.on('exit', () => process.exit(1))
+  child.on('exit', code => process.exit(code ?? 1))
   createInterface({
     input: child.stdout
   }).on('line', line => event(JSON.parse(line)))
@@ -475,12 +476,13 @@ if (watch) {
     draw()
   })
   setInterval(() => {
+    if (!ready) return
     if (Date.now() >= due && !busy) refresh();
     else draw()
   }, 1000)
 }
-await refresh()
 if (!watch) {
+  await refresh()
   visible = build()
   const plain = r => r.text.replace(/\x1b\[[0-9;]*m/g, '')
   console.log(visible.map(plain).join('\n'))

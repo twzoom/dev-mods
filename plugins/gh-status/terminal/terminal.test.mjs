@@ -29,7 +29,8 @@ const event = {
   hook_event_name: 'SessionStart'
 }
 const env = {
-  WT_SESSION: 'test'
+  WT_SESSION: 'test',
+  GH_STATUS_OWNER: randomUUID().replaceAll('-', '')
 }
 test('launch the right pane for this thread and return focus to the left', async () => {
   const calls = []
@@ -41,6 +42,7 @@ test('launch the right pane for this thread and return focus to the left', async
   const [cmd, args] = calls[1]
   assert.match(cmd, /wt(?:\.exe)?$/)
   assert.ok(args.includes('--thread=' + id))
+  assert.ok(args.includes('--owner=' + env.GH_STATUS_OWNER))
   assert.equal(args[args.indexOf('-d') + 1], cwd)
   assert.deepEqual(args.slice(-3), [';', 'move-focus', 'left'])
 })
@@ -60,25 +62,46 @@ test('skip other terminals, compact, disabled sessions and non-GitHub origins', 
   }
   assert.equal(await openPane(event, env, () => '/local/repo'), false)
 })
-test('suppress another pane for the same resumed thread', async t => {
-  if (process.platform !== 'win32') return t.skip('Windows named pipe')
-  const server = await claim(id)
-  try {
-    assert.equal(await openPane({
-      ...event,
-      source: 'resume'
-    }, env, () => assert.fail()), false)
-  } finally {
-    server.close()
+test('hook-only panes require a CLI process identity, including creation time', async t => {
+  if (process.platform !== 'win32') return t.skip('Windows process discovery')
+  const terminal = { WT_SESSION: randomUUID() }
+  for (const owner of ['', '345', '345-123456789012345678']) {
+    let launch
+    const run = (cmd, args) => {
+      if (cmd.endsWith('powershell.exe')) return owner
+      if (args.includes('split-pane')) launch = args
+      return 'https://github.com/example/orchard'
+    }
+    const opened = await openPane(event, terminal, run)
+    assert.equal(opened, owner.includes('-'))
+    if (opened) assert.ok(launch.includes('--owner=' + owner))
+    else assert.equal(launch, undefined)
   }
+})
+test('deduplicate a resumed thread only within its owning invocation', async t => {
+  if (process.platform !== 'win32') return t.skip('Windows named pipe')
+  const resume = { ...event, source: 'resume' }
+  const sessions = []
+  const run = (_, args) => {
+    if (args.includes('split-pane')) sessions.push(args.find(a => a.startsWith('--session=')).slice(10))
+    return 'https://github.com/example/orchard'
+  }
+  assert.equal(await openPane(resume, env, run), true)
+  t.after(await bindPane(sessions[0], cwd, id, () => assert.fail()))
+  assert.equal(await openPane(resume, env, () => assert.fail()), false)
+  const second = { ...env, GH_STATUS_OWNER: randomUUID().replaceAll('-', '') }
+  assert.equal(await openPane(resume, second, run), true)
+  assert.notEqual(sessions[0], sessions[1])
+  t.after(await bindPane(sessions[1], cwd, id, () => assert.fail()))
 })
 test('preview before SessionStart, bind in place and detach on the next launch', async t => {
   if (process.platform !== 'win32') return t.skip('Windows named pipe')
-  const terminal = { WT_SESSION: randomUUID() }
+  const terminal = { ...env, WT_SESSION: randomUUID() }
   let session, target
   await previewPane(cwd, terminal, (_, args) => {
     if (args.includes('split-pane')) {
       assert.ok(!args.some(a => a.startsWith('--thread=')))
+      assert.ok(args.includes('--owner=' + terminal.GH_STATUS_OWNER))
       session = args.find(a => a.startsWith('--session=')).slice(10)
     }
     return 'https://github.com/example/orchard'
@@ -95,7 +118,7 @@ test('preview before SessionStart, bind in place and detach on the next launch',
 })
 test('clear twice and send Work to the new chat without opening another pane', async t => {
   if (process.platform !== 'win32') return t.skip('Windows named pipe')
-  const terminal = { WT_SESSION: randomUUID() }
+  const terminal = { ...env, WT_SESSION: randomUUID() }
   const git = () => 'git@github.com:example/orchard.git'
   let session, target = id
   await openPane(event, terminal, (_, args) => {
@@ -110,7 +133,7 @@ test('clear twice and send Work to the new chat without opening another pane', a
     await openPane({ ...event, cwd: hookDir, source: 'clear', session_id }, terminal,
       () => assert.fail('Rebinding should not depend on git or launch another pane'))
     assert.equal(target, session_id)
-    const released = await claim(previous)
+    const released = await claim(previous, session)
     released.close()
     assert.equal(await openPane({ ...event, session_id }, terminal, () => assert.fail()), false)
     assert.equal(await route(async (method, params) => {

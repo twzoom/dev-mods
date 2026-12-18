@@ -11,6 +11,7 @@ import time
 from ctypes import wintypes as w
 
 WAIT_TIMEOUT, CTRL_C, MOUSE_EVENT, WINDOW_SIZE, WHEEL = 258, 3, 2, 4, 4
+SYNCHRONIZE, QUERY_LIMITED_INFORMATION = 0x100000, 0x1000
 
 
 class Record(c.Structure):
@@ -20,6 +21,33 @@ class Record(c.Structure):
 
 
 kernel = c.WinDLL("kernel32", use_last_error=True)
+kernel.OpenProcess.restype = kernel.OpenMutexW.restype = w.HANDLE
+
+
+def pane_owner(token: str) -> w.HANDLE:
+    """Watch a wrapper mutex or the exact CLI process, even across PID reuse."""
+    pid, separator, started = token.partition("-")
+    if not separator:
+        return w.HANDLE(kernel.OpenMutexW(SYNCHRONIZE, 0, "gh-status-" + token))
+    process = w.HANDLE(
+        kernel.OpenProcess(SYNCHRONIZE | QUERY_LIMITED_INFORMATION, 0, int(pid)),
+    )
+    created, exited, system, user = (c.c_ulonglong() for _ in range(4))
+    if (
+        process
+        and kernel.GetProcessTimes(
+            process,
+            c.byref(created),
+            c.byref(exited),
+            c.byref(system),
+            c.byref(user),
+        )
+        and created.value == int(started)
+    ):
+        return process
+    return w.HANDLE()
+
+
 handle = w.HANDLE(msvcrt.get_osfhandle(sys.stdin.fileno()))
 mode = w.DWORD()
 if not kernel.GetConsoleMode(handle, c.byref(mode)):
@@ -38,8 +66,7 @@ def send(*args: object) -> None:
 
 
 try:
-    kernel.OpenProcess.restype = w.HANDLE
-    parent = w.HANDLE(kernel.OpenProcess(0x100000, 0, int(sys.argv[1])))
+    parent = w.HANDLE(kernel.OpenProcess(SYNCHRONIZE, 0, int(sys.argv[1])))
     if not parent:
         raise c.WinError(c.get_last_error())
     console = w.HANDLE(msvcrt.get_osfhandle(os.open("CONOUT$", os.O_RDWR)))
@@ -51,10 +78,15 @@ try:
             raise c.WinError(c.get_last_error())
         return info[7] - info[5] + 1, info[8] - info[6] + 1
 
+    owner = pane_owner(sys.argv[2]) if sys.argv[2:] else parent
+    if not owner or kernel.WaitForSingleObject(owner, 0) != WAIT_TIMEOUT:
+        sys.exit(0)
     size = dimensions()
     send("ready", *size)
     check_at = 0
     while kernel.WaitForSingleObject(parent, 0) == WAIT_TIMEOUT:
+        if kernel.WaitForSingleObject(owner, 0) != WAIT_TIMEOUT:
+            sys.exit(0)
         if time.monotonic() >= check_at:
             current = dimensions()
             if current != size:

@@ -85,12 +85,23 @@ Open a new PowerShell tab and run `codex`, `codex resume` or `codex fork`. The w
 the pane in copy mode and the hook connects it to the chat once Codex supplies a thread ID.
 Calling `codex.exe` directly bypasses the wrapper.
 
+Automatic panes close when their Codex invocation exits, including during resume or fork selection.
+Idle prompts and completed turns keep the pane running. Press `q` to close just the pane.
+Separate sessions in the same checkout and standalone `--watch` panes run independently.
+Update the wrapper and terminal scripts together and open a new PowerShell tab.
+
+For hook-only startup the hook must be able to trace its parent processes to the Codex CLI.
+If a shared server runs the hook without a CLI ancestor, automatic startup is skipped.
+Use `codex.exe --no-daemon` for a local hook or use the wrapper for an immediate preview.
+
 **In a bound pane, clicking Work, Resume or Plan submits directly** to the named Codex thread through
 `codex app-server proxy`. This requires a local shared Codex server. The dashboard checks the project
 directory and idle status first. If sending fails, check chat history before using Copy prompt.
 The keyboard equivalents are `w 42`, `r 42` and `p 42` followed by Enter.
 
 Run `node --test plugins/gh-status/terminal/terminal.test.mjs` to check startup and routing offline.
+On Windows, run `powershell.exe -NoProfile -File plugins/gh-status/terminal/lifetime.test.ps1`
+to check shutdown with hidden sample panes and simulated CLI launches.
 
 ## Codex desktop prototype
 

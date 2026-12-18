@@ -59,6 +59,9 @@ def test_init_adds_everything_once(
     assert init() == [
         "init: created the label merge:auto",
         "init: created the label merge:manual",
+        "init: created the label model:balanced",
+        "init: created the label model:balanced+plan",
+        "init: created the label model:strongest",
         f"init: added to .gitignore: {ENTRIES}",
         "init: wrote a starter .agents/workflow.toml",
         "init: created AGENTS.md",
@@ -68,7 +71,10 @@ def test_init_adds_everything_once(
     ignored = (root / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert ignored == ["# Issue workflow (local only)", *ENTRIES.split(", ")]
     before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
-    fake.on("gh label list", out=labels("merge:auto", "Merge:Manual"))
+    fake.on(
+        "gh label list",
+        out=labels("merge:auto", "Merge:Manual", *repo_init.MODEL_LABELS),
+    )
     fake.calls.clear()
     assert init() == ["init: nothing to change"]
     assert not fake.ran("gh label create")
@@ -79,7 +85,7 @@ def test_init_adds_everything_once(
 def test_init_keeps_existing_lines_and_files(
     root: Path, fake: Fake, init: Callable[[], list[str]], newline: bytes
 ) -> None:
-    fake.on("gh label list", out=labels("merge:auto", "merge:manual"))
+    fake.on("gh label list", out=labels(*repo_init.LABELS))
     old = newline.join(
         [
             b"build/",

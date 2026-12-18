@@ -69,7 +69,8 @@ def _run(args: list[str], cwd: Path | None = None) -> subprocess.CompletedProces
         raise RepoError(message) from error
 
 
-def _output(args: list[str], cwd: Path | None = None) -> str:
+def output(args: list[str], cwd: Path | None = None) -> str:
+    """Return standard output or a concise error from a failed GitHub or Git call."""
     result = _run(args, cwd)
     if result.returncode != 0:
         lines = (result.stderr or result.stdout).strip().splitlines()
@@ -118,14 +119,14 @@ def parse_remote(url: str) -> Remote:
 
 def origin(root: Path) -> Remote:
     """Return the repository of the project's `origin` remote."""
-    url = _output(["git", "-C", str(root), "remote", "get-url", "origin"])
+    url = output(["git", "-C", str(root), "remote", "get-url", "origin"])
     return parse_remote(url.strip())
 
 
 def cache_path(root: Path) -> Path:
     """Return the cache file, in the git common dir shared by all worktrees."""
     options = ("--path-format=absolute", "--git-common-dir")
-    out = _output(["git", "-C", str(root), "rev-parse", *options])
+    out = output(["git", "-C", str(root), "rev-parse", *options])
     return Path(out.strip()) / CACHE
 
 
@@ -158,7 +159,7 @@ def _write_cache(path: Path, remote: Remote, statuses: Statuses, checked: str) -
 
 def _probe(root: Path, remote: Remote, number: int) -> bool:
     """Ask GitHub for the issue: a repository with statuses has the `status` key, maybe null."""
-    out = _output(remote.api(f"issues/{number}"), root)
+    out = output(remote.api(f"issues/{number}"), root)
     try:
         issue = json.loads(out)
     except ValueError as error:

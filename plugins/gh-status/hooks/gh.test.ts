@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, drawnRows, sortedRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, rollup, searchArgv, workState } from './gh'
+import { optionsFor, tierText, cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, drawnRows, sortedRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -28,7 +28,7 @@ test('merge status and argv', () => {
       { number: 4, title: 't', isDraft: true, mergeable: 'CONFLICTING', statusCheckRollup: [{ conclusion: 'FAILURE' }] },
     ]),
   )
-  expect(mergeStatus(pr)).toEqual({ state: 'blocked', reasons: ['draft', 'conflicts', 'checks failing'] })
+  expect(mergeStatus(pr!)).toEqual({ state: 'blocked', reasons: ['draft', 'conflicts', 'checks failing'] })
   expect(mergeArgv(4, 'squash', true)).toEqual(['gh', 'pr', 'merge', '4', '--squash', '--delete-branch'])
 })
 
@@ -40,7 +40,7 @@ test('fetchSnapshot reports gh failing in one line', async () => {
 
 test('issues carry their milestone', () => {
   const [a, b] = parseIssues(JSON.stringify([{ number: 1, title: 'a', milestone: { title: 'v1' } }, { number: 2, title: 'b', milestone: null }]))
-  expect([a.milestone, b.milestone]).toEqual(['v1', ''])
+  expect([a!.milestone, b!.milestone]).toEqual(['v1', ''])
 })
 
 test('issue search passes the trimmed query', () => {
@@ -263,4 +263,16 @@ test('sort rows before drawing, with stable number ties and no mutation', () => 
   expect(sortedRows(rows, true).map(r => r.number)).toEqual([4, 8, 2, 1])
   expect(drawnRows([], sortedRows(rows, true), 1).issues[0]?.number).toBe(4)
   expect(rows.map(r => r.number)).toEqual([8, 2, 4, 1])
+})
+
+test('issue tier and planning indicators are independent of configured models', () => {
+  const issue = parseIssues('[{"number":5,"labels":[{"name":"model:strongest"}]}]')[0]!
+  expect(tierText(issue)).toBe('strongest · plan ?')
+  issue.coding = {label:'model:strongest',tier:'balanced',planner:true}
+  expect(tierText(issue)).toBe('balanced · planner')
+  issue.coding.plan = 'approved'
+  expect(tierText(issue)).toBe('balanced · plan approved')
+  const preview = {host:'claude' as const,repo:'a/b',number:5,key:'a'.repeat(64),status:'changed',ready:false,
+    choices:[{tier:'balanced',model:'user-alias',effort:'high'}]}
+  expect(optionsFor(preview)).toEqual(['Reassess · user-alias / high'])
 })

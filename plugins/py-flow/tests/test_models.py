@@ -30,7 +30,10 @@ def _user(tmp_path: Path, text: str) -> Path:
 def test_defaults(tmp_path: Path, role: str) -> None:
     user = tmp_path / "missing.toml"
     claude = models.resolve(Config(), role, "claude", user)
-    assert (claude["model"], claude["effort"]) == (CLAUDE[role], None)
+    assert (claude["model"], claude["effort"]) == (
+        CLAUDE[role],
+        "medium" if role == "code" else None,
+    )
     codex = models.resolve(Config(), role, "codex", user)
     assert (codex["model"], codex["effort"]) == CODEX[role]
 

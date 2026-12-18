@@ -9,7 +9,7 @@ import test from 'node:test'
 import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, toNamespacedPath } from 'node:path'
-import { DEFAULTS } from '../hooks/gh.ts'
+import { coding, optionsFor, tierText, DEFAULTS } from '../hooks/gh.ts'
 import {
   claim,
   bindPane,
@@ -258,4 +258,32 @@ test('exercise sample actions without a Claude installation or clipboard writes'
   assert.match(execFileSync(process.execPath, [script, '--sample', '--test'], {
     encoding: 'utf8', env: { ...process.env, CODEX_HOME: join(dir, 'empty') }
   }), /Mouse action tests passed/)
+})
+
+test('terminal and desktop use an origin-pinned preview and no prompt fallback on failed delivery', async () => {
+  const calls = []
+  const preview = {number:42,repo:'example/orchard',host:'codex',ready:false,status:'conflict',key:'e'.repeat(64),
+    choices:[{model:'configured',effort:'medium'}]}
+  const run = async argv => {
+    calls.push(argv.slice(argv.indexOf('coding')))
+    return {exitCode:argv.includes('--launch') ? 1 : 0, stdout:JSON.stringify(preview)}
+  }
+  const p = await coding(run,preview.repo,42,'codex')
+  assert.deepEqual(optionsFor(p), ['Once · configured / medium'])
+  await assert.rejects(coding(run,preview.repo,42,'codex',{key:p.key,choice:0,action:'resume'}))
+  assert.deepEqual(calls[0],['coding','42','--host','codex','--repo',preview.repo])
+  assert.ok(calls[1].includes('--expect'))
+  assert.equal(calls.length,2)
+  await assert.rejects(coding(run,'example/other',42,'codex'))
+  const confirm = {key:p.key,choice:0,action:'work'}
+  const answer = stdout => async () => ({exitCode:0, stdout})
+  assert.deepEqual(await coding(answer('{"pending":true,"message":"Check"}'),preview.repo,42,'codex',confirm),
+    {pending:true,assessment:false,message:'Check'})
+  assert.deepEqual(await coding(answer('{"pending":true,"assessment":true}'),preview.repo,42,'codex',confirm),
+    {pending:true,assessment:true})
+  for (const bad of [JSON.stringify(preview), '{"pending":true,"assessment":1}', '{"pending":true,"message":5}'])
+    await assert.rejects(coding(answer(bad),preview.repo,42,'codex',confirm))
+  await assert.rejects(coding(answer('{"pending":true}'),preview.repo,42,'codex'))
+  assert.match(tierText({labels:[]}), /choose tier/)
+  assert.match(tierText({labels:['model:balanced+plan']}), /balanced · planner/)
 })

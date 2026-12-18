@@ -39,7 +39,7 @@ Run the offline fixtures with `node --test plugins/gh-status/status.test.mjs`.
 ## Codex usage
 
 Run `/statusline` in Codex CLI to choose [native usage indicators](codex/README.md#native-codex-cli-status-line).
-The desktop GitHub tab and Windows Terminal pane work without local Codex session files.
+Status display needs no session files. Starting work requires evidence from the new coding session.
 
 
 ## Codex in Windows Terminal
@@ -48,7 +48,7 @@ From a GitHub.com checkout, run `node plugins/gh-status/terminal/status.mjs --wa
 Use an absolute script path for other repositories. This requires Node 24+, uv with Python 3.14+, Git and
 an authenticated GitHub CLI. Add `--sample` to try the controls offline. Omit `--watch` for a single snapshot.
 
-Click Work, Resume or Plan to copy a prompt. Click Link to open GitHub. Press `/` to search, Enter to
+Click Work or Resume for a coding preview. Plan copies a prompt in an unbound pane. Click Link to open GitHub. Press `/` to search, Enter to
 refresh, or `q` to quit. Scroll with the wheel or arrow keys. The view refreshes every minute and every
 15 seconds during CI. A failed refresh keeps the last successful rows.
 
@@ -94,7 +94,7 @@ For hook-only startup the hook must be able to trace its parent processes to the
 If a shared server runs the hook without a CLI ancestor, automatic startup is skipped.
 Use `codex.exe --no-daemon` for a local hook or use the wrapper for an immediate preview.
 
-**In a bound pane, clicking Work, Resume or Plan submits directly** to the named Codex thread through
+**In a bound pane, clicking Plan submits directly** to the named Codex thread through
 `codex app-server proxy`. This requires a local shared Codex server. The dashboard checks the project
 directory and idle status first. If sending fails, check chat history before using Copy prompt.
 The keyboard equivalents are `w 42`, `r 42` and `p 42` followed by Enter.
@@ -118,8 +118,7 @@ Open it with `/gh-status`; it also opens at session start.
 
 ## Actions
 
-- **Work** on an issue submits a prompt to the current session (template below). On an issue in work the button
-  reads **Resume** and submits the resume prompt.
+- **Work** and **Resume** preview the resolved coding settings and open a separate terminal when confirmed.
 - **Plan** (magenta, beside Work or Resume) submits the plan prompt: a plan of the issue, without starting the work.
   It leaves the issue where it is.
 - **Merge** on a PR asks for confirmation, then runs `gh pr merge --squash --delete-branch`.
@@ -129,6 +128,25 @@ Open it with `/gh-status`; it also opens at session start.
 - **Sort** in Issues, In work and Pull requests: click Lowest number to switch to Most recent (GitHub update time); click again to switch back. Each choice lasts for the panel session.
 - **Search** box under Issues: type a query and press Enter to search all open issues with GitHub's search syntax (`milestone:v1 label:bug`), up to GitHub's 1000 matches; Clear returns to the whole list.
 
+## Launching work
+
+Use py-flow 0.24+ and an installed Claude or Codex CLI on PATH. Open the pane in a trusted project.
+Issues and In work show the coding tier and planning expectation. A question mark means planning
+hasn't been assessed. An existing worktree or approved plan takes precedence on resume.
+
+1. Click Work or Resume. The pane reads the current issue. Review the proposed model and effort.
+2. Choose Launch, or choose Once for a different configured pair on just this invocation. If the label
+   is missing, old or conflicting, choose once or leave one current model label on GitHub and retry.
+   Changed requirements need Reassess first. Wait for the assessment, then click again.
+3. Check the new interactive terminal for verification. It opens in the main checkout with the issue,
+   action and existing plan or worktree context. The original chat stays unchanged. A pending window
+   does not confirm a start. If the model is unavailable, recording is disabled or settings cannot be
+   verified, correct the problem and preview again. No prompt is sent to the old session as a fallback.
+
+Windows opens a new console. macOS uses Terminal and may need Automation permission. The Codex
+desktop panel launches the local Codex CLI. The sample buttons still run harmless routing tests.
+See [py-flow](../py-flow/README.md#coding-labels-and-migration) for setup, migration and manual entry.
+
 ## Rows
 
 CI shows the latest eight runs by default, with start age and execution duration on a separate line.
@@ -137,7 +155,7 @@ Active durations advance during refreshes, completed durations use the completio
 Issues and pull requests take two lines. The first has the **Work**, **Resume** or **Merge** button (blocked PRs have none), then **Plan** on issues,
 **Link** (on PRs followed by the checks mark), then the number and title; `◀` marks the PR of the current branch. The second has the merge status (PRs),
 the `merge:*` label and the other labels, then for issues the milestone, the status and assignees (in work only), PR or
-branch and "started here".
+branch and planning details.
 An issue with none of these takes one line.
 
 ## Merge status
@@ -158,10 +176,8 @@ Where it has none, **In work** lists the open issues that have any of these:
 
 - an open PR that closes them, mentions `#n` in its title, or has a branch named for them
 - a local or remote branch named for them (`42-fix`, `feature/42_fix`, `issue-42`)
-- a **Work** press in the current session (a **Plan** press doesn't count)
 
-An assignee alone does not put an issue in work. All other open issues are listed under **Issues**; a PR, branch or
-Work press is noted on their row. Search results show every match.
+An assignee alone does not put an issue in work. All other open issues are listed under **Issues**; a PR or branch is noted on their row. Search results show every match.
 
 The pane draws at most 500 issue rows, In work first, and says how many are left out: Claude Code refuses a larger
 pane.
@@ -194,7 +210,7 @@ that project's `.claude/settings.local.json`; they win over the user-level ones,
 Only `workPrompt`, `resumePrompt` and `planPrompt` are read there. A committed `.claude/settings.json` is ignored:
 whoever wrote the repository would choose what a press sends as your own words.
 
-A prompt starting with `/` runs as that command. A `/plugin:skill` prompt whose plugin isn't enabled in the session
+Work and Resume prompts are additional context after verification. A Plan prompt starting with `/` runs as that command. A `/plugin:skill` prompt whose plugin isn't enabled in the session
 (the session doesn't list the command and `enabledPlugins` doesn't turn the plugin on) is not sent: the pane says why.
 
 The pane also refreshes after Bash calls that run `git push`, `gh` or `pr-flow`.

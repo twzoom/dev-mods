@@ -99,12 +99,20 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
   await ui.unmount()
 })
 
-type Row = { number: number; status: { name: string } } & Record<string, unknown>
+type Row = { number: number; status?: { name: string } } & Record<string, unknown>
 
 /** Stands for `gh` and `git` beneath the plugin: the open issues are whatever `issues` returns now. */
-function repository(on: Parameters<TestBody>[1], issues: () => Row[], prs: object[] = []) {
+function repository(on: Parameters<TestBody>[1], issues: () => Row[], prs: object[] = [], launches: string[][] = []) {
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('process.run', (_, e) => {
+    if (e.argv.includes('coding')) {
+      if (e.argv.includes('--launch')) launches.push([...e.argv])
+      const data = e.argv.includes('--launch') ? {pending:true} : {
+        repo:'a/b', host:'claude', number:Number(e.argv[e.argv.indexOf('coding') + 1]), key:'a'.repeat(64), ready:true,
+        choices:[{model:'standard',effort:'medium'},{model:'other',effort:'high'}]
+      }
+      return { value: { exitCode:0, stdout:JSON.stringify(data), stderr:'', isStdoutTruncated:false, isStderrTruncated:false } }
+    }
     const stdout =
       e.argv[1] === 'repo'
         ? '{"nameWithOwner":"a/b"}'
@@ -142,10 +150,23 @@ for (const surface of ['terminal', 'desktop'] as const) {
   })
 }
 
-test('resume: a row in work says Resume and submits the resume prompt, others Work', async ($, on) => {
+function confirmLaunch(on: Parameters<TestBody>[1], answer = 'Launch · standard / medium') {
+  const asked:string[] = []
+  on('tool.call', { tool:'AskUserQuestion' }, (_,e) => {
+    const { questions } = e as unknown as { questions: { question: string }[] }
+    asked.push(questions[0]!.question)
+    return { result:{ questions, answers:{ [questions[0]!.question]:answer } } } as never
+  })
+  return asked
+}
+
+test('resume and failing PR launch with the confirmed context, without steering this session', async ($, on) => {
   mock.clock(on)
   mock.store(on)
-  repository(on, () => [{ number: 3, title: 'Idle', status: { name: 'Backlog' } }, { number: 4, title: 'Busy', status: { name: 'In progress' } }], [{ number:9, headRefName:'issue/4-fix', statusCheckRollup:[{name:'lint', conclusion:'FAILURE'}] }])
+  const launches:string[][] = []
+  confirmLaunch(on)
+  on('ui.toast', () => ({value:undefined}) as never)
+  repository(on, () => [{ number: 3, title: 'Idle', status: { name: 'Backlog' } }, { number: 4, title: 'Busy', status: { name: 'In progress' } }], [{ number:9, headRefName:'issue/4-fix', statusCheckRollup:[{name:'lint', conclusion:'FAILURE'}] }],launches)
   const sent: string[] = []
   on('session.messages', () => ({ value: [] }))
   on('command.run', (_, e, next) => (e.command === 'gh-status' ? next(e) : { text: '' }))
@@ -163,7 +184,8 @@ test('resume: a row in work says Resume and submits the resume prompt, others Wo
   await ui.press({ key: 'issues-go-3' })
   expect((await ui.find({ key: 'fix-9' }))?.text).toBe('Work')
   await ui.press({ key: 'fix-9' })
-  expect(sent).toEqual(['Resume GitHub issue #4: ', 'Work GitHub issue #3: ', 'Resume GitHub issue #4: '])
+  expect(sent).toEqual([])
+  expect(launches.map(args => args.at(-1))).toEqual(['--context=Resume GitHub issue #4: ', '--context=Work GitHub issue #3: ', '--context=Resume GitHub issue #4: '])
   await ui.unmount()
 })
 
@@ -183,55 +205,24 @@ test('a huge backlog or search still draws the pane', { timeoutMs: 30_000 }, asy
   await ui.unmount()
 })
 
-for (const answer of ['Resume here', 'Cancel']) {
-  test(`resume in a session with history asks first: ${answer}`, async ($, on) => {
+for (const answer of ['Once · other / high', 'Cancel']) {
+  test('Work confirmation: ' + answer, async ($, on) => {
     mock.clock(on)
     mock.store(on)
-    repository(on, () => [{ number: 4, title: 'Busy', status: { name: 'In progress' } }])
-    const sent: string[] = []
-    const asked: string[] = []
-    on('session.messages', () => ({ value: [{ role: 'user', text: 'hello' }] }) as never)
-    on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
-      const { questions } = e as unknown as { questions: { question: string }[] }
-      asked.push(questions[0]!.question)
-
-      return { result: { questions, answers: { [questions[0]!.question]: answer } } } as never
-    })
-    on('prompt.submit', (_, e) => {
-      sent.push(e.text)
-
-      return { text: e.text }
-    })
+    const launches:string[][] = []
+    repository(on, () => [{number:3}], [], launches)
+    const asked = confirmLaunch(on, answer)
+    on("ui.toast", () => ({value:undefined}) as never)
     await $.command.run(REFRESH)
     const ui = await $.ui.mount(PANE)
-
-    await ui.press({ key: 'work-go-4' })
-    expect(asked).toEqual(['This session already has history. Resume work on #4 here anyway?'])
-    expect(sent).toEqual(answer === 'Cancel' ? [] : ['Resume GitHub issue #4: '])
+    await ui.press({ key:'issues-go-3' })
+    expect(asked[0]).toContain('new Claude terminal')
+    expect(launches.length).toBe(answer === 'Cancel' ? 0 : 1)
+    if (launches[0]) expect(launches[0].join(' ')).toContain('--choice 1')
+    expect(await ui.find({ key:'work-3' })).toBeUndefined()
     await ui.unmount()
   })
 }
-
-test('a dropped press takes back only its own started mark', async ($, on) => {
-  mock.clock(on)
-  mock.store(on)
-  // No status key: a Work press is what puts an issue in work.
-  repository(on, () => [{ number: 3 } as Row, { number: 5 } as Row])
-  let isDropped = false
-  on('session.messages', () => ({ value: [] }))
-  on('ui.toast', () => ({ value: undefined }) as never)
-  on('prompt.submit', (_, e) => (isDropped ? { drop: 'no' } : { text: e.text }) as never)
-  await $.command.run(REFRESH)
-  const ui = await $.ui.mount(PANE)
-
-  await ui.press({ key: 'issues-go-3' })
-  isDropped = true
-  await ui.press({ key: 'work-go-3' })
-  await ui.press({ key: 'issues-go-5' })
-  expect(await ui.find({ key: 'work-3' })).toBeDefined()
-  expect(await ui.find({ key: 'issues-5' })).toBeDefined()
-  await ui.unmount()
-})
 
 const REFRESH = { command: 'gh-status', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 120 } } as const
 
@@ -399,25 +390,6 @@ for (const answer of ['Plan here', 'Cancel']) {
   })
 }
 
-test('a dropped plan press keeps a Work mark', async ($, on) => {
-  mock.clock(on)
-  mock.store(on)
-  repository(on, () => IDLE)
-  let isDropped = false
-  on('session.messages', () => ({ value: [] }))
-  on('ui.toast', () => ({ value: undefined }) as never)
-  on('prompt.submit', (_, e) => (isDropped ? { drop: 'no' } : { text: e.text }) as never)
-  await $.command.run(REFRESH)
-  const ui = await $.ui.mount(PANE)
-
-  await ui.press({ key: 'issues-go-3' })
-  isDropped = true
-  await ui.press({ key: 'work-plan-3' })
-  expect(await ui.find({ key: 'work-3' })).toBeDefined()
-  expect((await ui.find({ key: 'work-go-3' }))?.text).toBe('Resume')
-  await ui.unmount()
-})
-
 /** Stands for the settings files: each source's settings, and the merge for a read of no source. */
 function settings(on: Parameters<TestBody>[1], sources: Record<string, object>) {
   on('settings.read', (_, e) => ({ value: (sources[e.source ?? 'merged'] ?? {}) as never }))
@@ -428,15 +400,18 @@ const OWN = (options: object) => ({ pluginConfigs: { 'gh-status@claude-mods': { 
 test('settings.local.json prompts win over the user options; a committed settings.json is ignored', async ($, on) => {
   mock.clock(on)
   mock.store(on)
-  repository(on, () => IDLE)
+  const launches:string[][] = []
+  repository(on, () => IDLE, [], launches)
+  confirmLaunch(on)
   settings(on, { local: OWN({ workPrompt: 'Local #{number}' }), project: OWN({ workPrompt: 'Project #{number}', planPrompt: 'Project plan' }) })
   const { sent } = recorder(on)
   await $.command.run(REFRESH)
   const ui = await $.ui.mount(PANE)
 
   await ui.press({ key: 'issues-go-3' })
-  await ui.press({ key: 'work-plan-3' })
-  expect(sent).toEqual(['Local #3', "Plan GitHub issue #3: u/3. Write the plan only; don't start the work."])
+  await ui.press({ key: 'issues-plan-3' })
+  expect(launches[0]?.at(-1)).toBe('--context=Local #3')
+  expect(sent).toEqual(["Plan GitHub issue #3: u/3. Write the plan only; don't start the work."])
   await ui.unmount()
 })
 
@@ -447,7 +422,9 @@ for (const [label, listed, enabled, isSent] of [
   test(`a /plugin:skill prompt ${label}`, { options: { workPrompt: '/py-flow:issue-work #{number}' } }, async ($, on) => {
     mock.clock(on)
     mock.store(on)
-    repository(on, () => IDLE)
+    const launches:string[][] = []
+    repository(on, () => IDLE, [], launches)
+    confirmLaunch(on)
     settings(on, { merged: { enabledPlugins: enabled } })
     on('command.list', () => ({ value: [...listed] }))
     const { sent, commands, toasts } = recorder(on)
@@ -455,7 +432,8 @@ for (const [label, listed, enabled, isSent] of [
     const ui = await $.ui.mount(PANE)
 
     await ui.press({ key: 'issues-go-3' })
-    expect(commands).toEqual(isSent ? ['py-flow:issue-work #3'] : [])
+    expect(commands).toEqual([])
+    expect(launches.length).toBe(isSent ? 1 : 0)
     expect(sent).toEqual([])
     if (!isSent) {
       expect(toasts.join(' ')).toContain('needs the py-flow plugin')
@@ -492,7 +470,9 @@ test('a held-back prompt in a session with history says why without asking', { o
 test('unreadable settings fall back to the user options and send', { options: { workPrompt: '/py-flow:issue-work #{number}' } }, async ($, on) => {
   mock.clock(on)
   mock.store(on)
-  repository(on, () => IDLE)
+  const launches:string[][] = []
+  repository(on, () => IDLE, [], launches)
+  confirmLaunch(on)
   on('settings.read', () => ({ deny: 'no' }) as never)
   on('command.list', () => ({ deny: 'no' }) as never)
   const { commands } = recorder(on)
@@ -500,7 +480,8 @@ test('unreadable settings fall back to the user options and send', { options: { 
   const ui = await $.ui.mount(PANE)
 
   await ui.press({ key: 'issues-go-3' })
-  expect(commands).toEqual(['py-flow:issue-work #3'])
+  expect(commands).toEqual([])
+  expect(launches[0]?.at(-1)).toBe('--context=/py-flow:issue-work #3')
   await ui.unmount()
 })
 

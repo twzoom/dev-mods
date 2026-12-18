@@ -205,3 +205,29 @@ test('sort each list independently, preserve selection on refresh and route the 
   await click(0, 0)
   assert.match(nodes.prompt.value, /example\/orchard#9/)
 })
+
+test('live Work and Resume preview both settings and confirm a one-time choice without sending to an open chat', async () => {
+  for (const row of [0,1]) {
+    const { nodes, sent, deliver, click } = await panel(null, { ...snapshot, sample:false })
+    const preview = click(row,0)
+    const query = sent.at(-1)
+    assert.equal(query.params.name,'github_coding')
+    assert.equal(query.params.arguments.action,row ? 'resume' : 'work')
+    deliver({ id:query.id, result:{structuredContent:{key:'a'.repeat(64), options:['Launch · a / medium','Once · b / high'],status:'ready'}} })
+    await preview
+    assert.match(nodes.launch.children[1].textContent,/b \/ high/)
+    const confirm = nodes.launch.children[1].onclick()
+    const dispatch = sent.at(-1)
+    assert.equal(dispatch.params.arguments.choice,1)
+    assert.equal(dispatch.params.arguments.key,'a'.repeat(64))
+    deliver({ id:dispatch.id, result:{isError:true} })
+    await confirm
+    assert.match(nodes.note.textContent,/No confirmation/)
+    assert.equal(sent.some(m => m.method === 'ui/message'),false)
+  }
+})
+
+test('sample server never launches a coding session', () => {
+  const [result] = request(['--sample'], [['tools/call',{name:'github_coding',arguments:{number:42,action:'work'}}]])
+  assert.equal(result.isError,true)
+})

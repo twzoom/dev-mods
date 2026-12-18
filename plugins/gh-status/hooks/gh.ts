@@ -143,7 +143,7 @@ export function parseOpenIssues(text: string): { issues: Issue[]; hasStatuses: b
 export function parseGitStatus(text: string): { branch: string; ahead: number; behind: number; dirty: number } {
   const lines = text.split('\n').filter(Boolean)
   const head = (lines[0] ?? '').replace(/^## /, '')
-  const branch = head.split('...')[0].replace(/^No commits yet on /, '')
+  const branch = head.split('...')[0]!.replace(/^No commits yet on /, '')
   const ahead = Number(/ahead (\d+)/.exec(head)?.[1] ?? 0)
   const behind = Number(/behind (\d+)/.exec(head)?.[1] ?? 0)
   return { branch, ahead, behind, dirty: Math.max(0, lines.length - 1) }
@@ -367,6 +367,7 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
       (open.isStdoutTruncated ? 'Too many open issues: the oldest are missing' : ''),
   }
   if (opts.pane && ![git, branches, runs, prs, open, found].some(r => r && (r.exitCode || r.isStdoutTruncated))) {
+    await loadTiers(run, snap)
     snap.cleanup = await cleanupMerged(run, snap, opts.pane.repo && opts.pane.repo !== name ? [] : opts.pane.previous)
   }
   return snap
@@ -383,6 +384,7 @@ const LAUNCH = [
   'os.chdir(root)',
   'homes=[Path(os.getenv(k,Path.home()/d)) for k,d in [("CODEX_HOME",".codex"),("CLAUDE_CONFIG_DIR",".claude")]]',
   'dirs=[Path(p).parent for p in os.get_exec_path() if Path(p).is_absolute() and Path(p).name=="bin"]',
+  'if sys.argv[1]=="coding" and "claude" in sys.argv: homes.reverse()',
   'for home in homes:',
   '    cache=home/"plugins/cache/claude-mods/py-flow"',
   '    dirs.extend(sorted((d for d in cache.glob("*") if all(x.isdigit() for x in d.name.split("."))),key=lambda d:tuple(map(int,d.name.split("."))),reverse=True))',
@@ -393,6 +395,7 @@ const LAUNCH = [
   '    if not manifest.is_file(): continue',
   '    info=json.loads(manifest.read_bytes())',
   '    if info.get("name")!="py-flow" or tuple(map(int,info["version"].split(".")))<(0,20,1): continue',
+  '    if sys.argv[1]!="cleanup" and tuple(map(int,info["version"].split(".")))<(0,24,0): continue',
   '    sys.argv[0]=str(script)',
   '    runpy.run_path(str(script),run_name="__main__")',
   '    break',
@@ -434,4 +437,72 @@ export async function cleanupMerged(run: Runner, snap: Snapshot, previous: strin
     }
   }
   return results
+}
+
+
+function flow(...args: string[]) {
+  return ['uv','run','--no-project','--python','>=3.14','python','-I','-c',LAUNCH,...args]
+}
+
+async function loadTiers(run: Runner, snap: Snapshot) {
+  if (!snap.open.length) return
+  try {
+    const result = await run(flow('tiers', '--numbers', snap.open.slice(0, 1000).map(i => i.number).join(',')))
+    if (result.exitCode || result.isStdoutTruncated) return
+    const rows = json(result.stdout)
+    if (rows?.repo !== snap.repo) return
+    for (const issue of snap.open) {
+      const row = rows.issues?.[issue.number]
+      if (row && typeof row === 'object') issue.coding = row
+    }
+  } catch { /* Keep issues visible even without py-flow. */ }
+}
+
+export function tierText(issue: Issue) {
+  const labels = issue.labels.map(l => l.toLowerCase()).filter(l => /^model:(balanced(\+plan)?|strongest|workhorse|frontier)$/.test(l))
+  const label = labels.length === 1 ? labels[0] : ''
+  const row = issue.coding
+  const plan = row?.plan === 'approved' ? 'plan approved' : row?.plan === 'resume' ? 'resume' :
+    row && row.label === label && typeof row.planner === 'boolean' ? row.planner ? 'planner' : 'in-session' :
+    label === 'model:balanced+plan' ? 'planner' : label === 'model:balanced' ? 'in-session' : 'plan ?'
+  const tier = row?.tier || (label === 'model:strongest' ? 'strongest' : label?.startsWith('model:balanced') ? 'balanced' : '')
+  return (tier || 'choose tier') + ' · ' + plan
+}
+
+export type Preview = {
+  number: number; repo: string; host: 'codex' | 'claude'; key: string
+  status: string; ready: boolean; choices: {model:string; effort:string; tier:string}[]
+}
+
+export function optionsFor(p: Preview) {
+  return p.choices.map((c, i) => (p.status === 'changed' ? 'Reassess' : i || !p.ready ? 'Once' : 'Launch') + ' · ' + c.model + ' / ' + c.effort)
+}
+
+/** A confirmed launch is only pending: the new session verifies its settings before any work starts. */
+export type Receipt = { pending: true; assessment: boolean; message?: string }
+
+export type Confirmation = { action: 'work' | 'resume'; key: string; choice: number; context?: string }
+
+/** A confirmation carries only an index and snapshot key. py-flow resolves both settings again. */
+export async function coding(run: Runner, repo: string, number: number, host: Preview['host']): Promise<Preview>
+export async function coding(run: Runner, repo: string, number: number, host: Preview['host'], confirm: Confirmation): Promise<Receipt>
+export async function coding(run: Runner, repo: string, number: number, host: Preview['host'], confirm?: Confirmation): Promise<Preview | Receipt> {
+  if (!Number.isSafeInteger(number) || number <= 0 || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error('Invalid issue')
+  const args = ['coding', String(number), '--host', host, '--repo', repo]
+  if (confirm) {
+    if (!['work','resume'].includes(confirm.action) || !/^[a-f0-9]{64}$/.test(confirm.key) ||
+      !Number.isSafeInteger(confirm.choice) || confirm.choice < 0) throw Error('Invalid selection')
+    args.push('--launch', confirm.action, '--choice', String(confirm.choice), '--expect', confirm.key, '--context=' + (confirm.context ?? ''))
+  }
+  const result = await run(flow(...args))
+  const data = json(result.stdout)
+  if (!result.exitCode && !result.isStdoutTruncated) {
+    if (confirm && data?.pending === true && (data.assessment === undefined || data.assessment === true) &&
+      (data.message === undefined || typeof data.message === 'string'))
+      return { pending: true, assessment: data.assessment === true, ...(typeof data.message === 'string' ? { message: data.message } : {}) }
+    if (!confirm && data?.repo === repo && data.number === number && data.host === host &&
+      /^[a-f0-9]{64}$/.test(data.key) && Array.isArray(data.choices) && data.choices.length &&
+      data.choices.every((c: Raw) => typeof c.model === 'string' && typeof c.effort === 'string' && c.model && c.effort)) return data
+  }
+  throw Error('Refresh the issue and retry. Check py-flow 0.24+, model settings and CLI installation.')
 }

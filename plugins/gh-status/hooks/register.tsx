@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { DEFAULTS, EMPTY, ago, runTiming, canRun, commandPlugin, drawnRows, sortedRows, PR_ROWS_DRAWN, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
+import { coding, optionsFor, tierText, DEFAULTS, EMPTY, ago, runTiming, canRun, commandPlugin, drawnRows, sortedRows, PR_ROWS_DRAWN, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -14,7 +14,6 @@ const collapsed = atom({ plugin: 'gh-status', key: 'collapsed' } as const, [] as
 const recent = atom({ plugin: 'gh-status', key: 'recent' } as const, [] as string[], { shape: 'recent-1' })
 const note = atom({ plugin: 'gh-status', key: 'note' } as const, '', { shape: 'note-1' })
 const query = atom({ plugin: 'gh-status', key: 'query' } as const, '', { shape: 'query-1' })
-const started = atom({ plugin: 'gh-status', key: 'started' } as const, [] as number[], { shape: 'started-1' })
 
 const MARK = { pass: '✓', fail: '✗', pending: '●', none: '·' } as const
 const COLOR = { pass: 'green', fail: 'red', pending: 'yellow', none: undefined } as const
@@ -27,12 +26,12 @@ const MERGE = {
 // Set by `register` from the plugin's options; read by the helpers below.
 const cfg = { ...DEFAULTS, refreshMs: DEFAULTS.refreshSeconds * 1000 }
 
-// What each issue button says and submits. Only work and resume mark an issue as started.
+// What each issue button says and submits.
 type Mode = 'work' | 'resume' | 'plan'
 const MODES = {
-  work: { ask: 'Start work on', answer: 'Start here', action: 'Work', option: 'workPrompt', marks: true },
-  resume: { ask: 'Resume work on', answer: 'Resume here', action: 'Resume', option: 'resumePrompt', marks: true },
-  plan: { ask: 'Plan', answer: 'Plan here', action: 'Plan', option: 'planPrompt', marks: false },
+  work: { ask: 'Start work on', answer: 'Start here', action: 'Work', option: 'workPrompt' },
+  resume: { ask: 'Resume work on', answer: 'Resume here', action: 'Resume', option: 'resumePrompt' },
+  plan: { ask: 'Plan', answer: 'Plan here', action: 'Plan', option: 'planPrompt' },
 } as const
 const PLAN_CHIP = '#8B008B'
 
@@ -107,15 +106,31 @@ async function isRunnable($: Api, command: string) {
 }
 
 async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][number], mode: Mode) {
-  const { ask, answer: go, action, option, marks } = MODES[mode]
+  const { ask, answer: go, action, option } = MODES[mode]
   // What can't be sent is said before any question.
   const own = await localOptions($)
   const text = fillTemplate(own[option] ?? cfg[option], { number: issue.number, title: issue.title, url: issue.url, repo: snap.repo })
   if (!text.trim()) return flash($, `${action} prompt is empty: set ${option} in the plugin options or .claude/settings.local.json`)
   // A prompt starting with "/" can't go through prompt.submit: it runs as the command.
   const slash = /^\/([^\s/]+)\s*([\s\S]*)$/.exec(text.trim())
-  if (slash && !(await isRunnable($, slash[1]))) {
-    return flash($, `${action} not sent: /${slash[1]} needs the ${commandPlugin(slash[1])} plugin, not enabled in this session`)
+  if (slash && !(await isRunnable($, slash[1]!))) {
+    return flash($, `${action} not sent: /${slash[1]!} needs the ${commandPlugin(slash[1]!)} plugin, not enabled in this session`)
+  }
+  if (mode !== 'plan') {
+    if (snap.error) return flash($, 'Refresh before launching.')
+    try {
+      const preview = await coding(run($), snap.repo, issue.number, 'claude')
+      const choices = optionsFor(preview)
+      const answer = await $.ui.ask(
+        action + ' #' + issue.number + ' in a new Claude terminal? ' +
+        (preview.status === 'changed' ? 'Reassess requirements, then preview again.' : preview.ready ? 'Once overrides only this launch.' : 'Tier ' + preview.status + '. Choose once or fix the label on GitHub.'),
+        [...choices, 'Cancel'],
+      )
+      const choice = choices.indexOf(String(answer))
+      if (choice < 0) return
+      await coding(run($), snap.repo, issue.number, 'claude', { action: mode, key: preview.key, choice, context: text })
+      return flash($, preview.status === 'changed' ? 'Check the assessment, then preview again.' : 'Check the new Claude terminal for verification of #' + issue.number)
+    } catch (error) { return flash($, String(error)) }
   }
   const history = await $.session.messages()
   // /clear leaves its own caveat and command rows behind: they aren't real history.
@@ -127,31 +142,23 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
     )
     if (answer !== go) return
   }
-  const isNew = marks && !(await read($, started)).includes(issue.number)
-  if (isNew) await update($, started, l => (l.includes(issue.number) ? l : [...l, issue.number]))
-  // A failed press takes back only its own mark.
-  const unmark = async () => {
-    if (isNew) await update($, started, l => l.filter(n => n !== issue.number))
-  }
   try {
     if (slash) {
       try {
-        await $.command.run({ command: slash[1], args: slash[2] })
+        await $.command.run({ command: slash[1]!, args: slash[2] })
         return
       } catch {
         // Unknown command: fall back to asking the model to use it as a skill.
-        await $.prompt.submit({ text: `Use the ${slash[1]} skill: ${slash[2]}`.trim(), asUser: true })
+        await $.prompt.submit({ text: `Use the ${slash[1]!} skill: ${slash[2]}`.trim(), asUser: true })
         return
       }
     }
     // asUser: read as the person's own words.
     const result = await $.prompt.submit({ text, asUser: true })
     if (result && 'drop' in result && result.drop) {
-      await unmark()
       await flash($, `${action} prompt was dropped: ${result.drop}`)
     }
   } catch (error) {
-    await unmark()
     await flash($, `${action} failed: ${String(error)}`)
   }
 }
@@ -162,7 +169,7 @@ async function merge($: Api, pr: Snapshot['prs'][number]) {
   const what = `${cfg.mergeMethod} merge #${pr.number} "${pr.title}"${cfg.deleteBranch ? ' and delete its branch' : ''}`
   const question = warnings.length
     ? `Warning: ${warnings.join(', ')}. Really ${what}?`
-    : `${what[0].toUpperCase()}${what.slice(1)}?`
+    : `${what[0]!.toUpperCase()}${what.slice(1)}?`
   const answer = await $.ui.ask(question, [warnings.length ? 'Merge anyway' : 'Merge', 'Cancel'])
   if (!answer.startsWith('Merge')) return
 
@@ -235,7 +242,6 @@ export const register: Register = (on, options) => {
     const closed = await read($, collapsed)
     const newest = await read($, recent)
     const message = await read($, note)
-    const mine = await read($, started)
     const now = await $.clock.now()
 
     if (snap.error && !snap.repo) {
@@ -255,9 +261,9 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    const inWork = sortedRows(snap.open.filter(i => workState(i, snap, mine).inWork), newest.includes('work'))
+    const inWork = sortedRows(snap.open.filter(i => workState(i, snap).inWork), newest.includes('work'))
     // Issues in work have their own section; search results show every match.
-    const listed = sortedRows(search ? snap.issues : snap.issues.filter(i => !workState(i, snap, mine).inWork), newest.includes('issues'))
+    const listed = sortedRows(search ? snap.issues : snap.issues.filter(i => !workState(i, snap).inWork), newest.includes('issues'))
 
     // A collapsed section takes no rows from the budget.
     const drawn = drawnRows(closed.includes('work') ? [] : inWork, closed.includes('issues') ? [] : listed)
@@ -294,7 +300,7 @@ export const register: Register = (on, options) => {
               {chip(`${section}-plan-${i.number}`, 'Plan', () => startWork($, snap, i, 'plan'), PLAN_CHIP, '#ffffff')}
               {link(`${section}-link-${i.number}`, 'issue', i.number)}
             </Box>
-            <Text wrap="truncate-end">#{i.number} {i.title}</Text>
+            <Text wrap="truncate-end">{tierText(i)} · #{i.number} {i.title}</Text>
           </Box>
           {(tags !== '' || notes.length > 0) && (
             <Text wrap="truncate-end">
@@ -382,7 +388,7 @@ export const register: Register = (on, options) => {
 
         {head('work', 'In work', inWork.length)}
         {!closed.includes('work') && inWork.length === 0 && <Text dimColor>  nothing in work</Text>}
-        {!closed.includes('work') && drawn.work.map(i => issueRow('work', i, workState(i, snap, mine)))}
+        {!closed.includes('work') && drawn.work.map(i => issueRow('work', i, workState(i, snap)))}
         {!closed.includes('work') && more(drawn.workLeft)}
 
         {head('issues', search ? `Issues matching "${search}"` : 'Issues', listed.length)}
@@ -413,7 +419,7 @@ export const register: Register = (on, options) => {
         )}
         {!closed.includes('issues') && listed.length === 0 && <Text dimColor>  {search ? 'no matches' : 'none waiting'}</Text>}
         {!closed.includes('issues') &&
-          drawn.issues.map(i => issueRow('issues', i, workState(i, snap, mine)))}
+          drawn.issues.map(i => issueRow('issues', i, workState(i, snap)))}
         {!closed.includes('issues') && more(drawn.issuesLeft)}
       </Box>
     )

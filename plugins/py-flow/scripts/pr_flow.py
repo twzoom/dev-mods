@@ -55,6 +55,8 @@ from typing import TYPE_CHECKING, Any, NoReturn, TextIO
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import github_repo
+import issue_models
+import launch
 import models
 import profiles
 import repo_init
@@ -464,6 +466,8 @@ def cmd_issue(root: Path, number: int) -> str:
         [
             *("gh", "issue", "view", str(number)),
             *("--json", "title,body,author,labels,state,comments"),
+            "--repo",
+            github_repo.origin(root).slug,
         ],
         cwd=root,
     )
@@ -1684,6 +1688,73 @@ def cmd_model(root: Path, role: str, host: str | None = None) -> str:
     return json.dumps(chosen)
 
 
+def coding_preview(
+    root: Path, remote: github_repo.Remote, issue: issue_models.Issue, host: str
+) -> dict[str, Any]:
+    """Bind the confirmation to the fresh recommendation, plan state and overrides."""
+    status = issue.status()
+    ready = status == "ready"
+    tier = issue.label.split(":")[1].split("+")[0] if ready else None
+    data = {
+        "repo": f"{remote.owner}/{remote.name}",
+        "host": host,
+        "number": issue.number,
+        "label": issue.label,
+        "status": status,
+        "ready": ready,
+        "planner": issue.planner(),
+        "plan": issue_models.plan_state(root, issue.number),
+        "choices": launch.choices(load_config(root), host, tier),
+        "snapshot": issue.token,
+        "manual": issue.manual,
+    }
+    data["key"] = issue_models.digest((remote.slug, str(root.resolve()), data))
+    return data
+
+
+def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
+    """Preview by default. Re-read the issue and compare the snapshot before each write."""
+    args: dict[str, Any] = dict(options)
+    remote = github_repo.origin(root)
+    if number <= 0 or (
+        args["repo"] and args["repo"] != f"{remote.owner}/{remote.name}"
+    ):
+        fail("coding", "Project or issue mismatch. Refresh the pane.")
+    issue = issue_models.read(remote, number)
+    if args["assess"]:
+        if not args["planner"] or args["expect"] != issue.token:
+            fail(
+                "coding",
+                "Read the latest issue and supply --planner and --expect with its snapshot.",
+            )
+        return issue_models.assess(remote, issue, args)
+    data = coding_preview(root, remote, issue, host)
+    if args["verify"]:
+        return launch.verify(root, data, args["ticket"])
+    if args["launch"]:
+        if args["expect"] != data["key"]:
+            fail("coding", "Issue or settings changed. Preview again.")
+        return launch.dispatch(
+            root, data, args["launch"], args["choice"], args["context"]
+        )
+    return json.dumps(data)
+
+
+def cmd_tiers(root: Path, *, provision: bool, opened: bool, numbers: str) -> str:
+    """Provision missing labels or list open issue numbers for skill-led migration."""
+    remote = github_repo.origin(root)
+    if provision:
+        return json.dumps(
+            {
+                "repo": remote.slug,
+                "changes": repo_init.add_labels(root, models_only=True),
+            }
+        )
+    if opened:
+        return json.dumps(issue_models.open_numbers(remote))
+    return json.dumps(issue_models.rows(root, remote, numbers))
+
+
 def cmd_init(root: Path) -> str:
     """Prepare the repository for the workflow; adds only what is missing."""
     try:
@@ -1696,6 +1767,33 @@ def emit(stream: TextIO, text: str) -> None:
     """Write `text` and a newline as UTF-8 bytes (the Windows locale is cp1252)."""
     stream.buffer.write((text + "\n").encode("utf-8"))
     stream.buffer.flush()
+
+
+def add_coding(sub: argparse._SubParsersAction) -> None:
+    """Register the issue model commands."""
+    coding = sub.add_parser(
+        "coding", help="preview or verify an issue's coding session"
+    )
+    coding.add_argument("number", type=int)
+    coding.add_argument("--host", choices=tuple(models.HOSTS), required=True)
+    coding.add_argument("--repo")
+    mode = coding.add_mutually_exclusive_group()
+    mode.add_argument("--verify", action="store_true")
+    mode.add_argument("--launch", choices=("work", "resume"))
+    mode.add_argument("--assess", choices=("balanced", "strongest"))
+    coding.add_argument("--planner", choices=("yes", "no"))
+    coding.add_argument("--created", action="store_true")
+    coding.add_argument("--ticket")
+    coding.add_argument("--context", default="")
+    coding.add_argument("--expect")
+    coding.add_argument("--choice", type=int, default=0)
+    tiers = sub.add_parser(
+        "tiers", help="show issue planning indicators or prepare migration"
+    )
+    tiers.add_argument("--numbers", default="")
+    operation = tiers.add_mutually_exclusive_group()
+    operation.add_argument("--provision", action="store_true")
+    operation.add_argument("--open", dest="opened", action="store_true")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1771,6 +1869,7 @@ def build_parser() -> argparse.ArgumentParser:
     model.add_argument(
         "--host", choices=tuple(models.HOSTS), help="default: claude inside Claude Code"
     )
+    add_coding(sub)
     prefs = sub.add_parser("preferences", help="apply approved project preferences")
     prefs.add_argument("--restore-directory", action="store_true")
     prefs.add_argument("--delete-heads", action="store_true")
@@ -1809,6 +1908,8 @@ def main(argv: list[str] | None = None) -> int:
         "paths": cmd_paths,
         "migrate": cmd_migrate,
         "model": cmd_model,
+        "coding": cmd_coding,
+        "tiers": cmd_tiers,
     }
     command = commands[options.pop("cmd")]
     try:
@@ -1821,6 +1922,17 @@ def main(argv: list[str] | None = None) -> int:
             line = repo_init.OFFERS + "\n" + line
     except (workflow_paths.ConflictError, OSError) as error:
         emit(sys.stderr, f"layout failed: {error}")
+        return 1
+    except (models.ModelError, repo_init.InitError, github_repo.RepoError) as error:
+        emit(sys.stderr, f"coding failed: {error}")
+        return 1
+    except ValueError, KeyError, TypeError, workflow_config.ConfigError:
+        if command not in {cmd_coding, cmd_tiers}:
+            raise
+        emit(
+            sys.stderr,
+            "coding failed: invalid settings or incomplete issue data. Check the configuration and refresh.",
+        )
         return 1
     except ShipStoppedError as stopped:
         emit(sys.stdout, str(stopped))

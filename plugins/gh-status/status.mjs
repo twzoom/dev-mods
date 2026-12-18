@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { fetchSnapshot, workState } from './hooks/gh.ts'
+import { fetchSnapshot, workState, PR_ROWS_DRAWN } from './hooks/gh.ts'
 import { executable } from './terminal/executable.mjs'
 
 const execute = promisify(execFile)
@@ -43,7 +43,7 @@ export async function repositoryStatus(directory = '.', invoke = execute) {
   const snap = await fetchSnapshot(run, Date.now())
   const { fetchedAt, branch, ahead, behind, dirty, runs, prs, open } = snap
   return {
-    version: 1, repo: snap.repo, fetchedAt, branch, ahead, behind, dirty, runs, prs,
+    version: 1, repo: snap.repo, fetchedAt, branch, ahead, behind, dirty, runs, prs: prs.slice(0, PR_ROWS_DRAWN),
     issues: open.map(issue => ({ ...issue, ...workState(issue, snap) })),
     errors: errors.sort(),
   }

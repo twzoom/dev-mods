@@ -126,6 +126,7 @@ Open it with `/gh-status`; it also opens at session start.
   Blocked PRs have no Merge button; waiting ones show a warning in the confirmation.
 - **Link** (blue, on issue and PR rows) opens the item in the browser; a CI run opens from its status mark.
   Section headers collapse.
+- **Sort** in Issues, In work and Pull requests: click Lowest number to switch to Most recent (GitHub update time); click again to switch back. Each choice lasts for the panel session.
 - **Search** box under Issues: type a query and press Enter to search all open issues with GitHub's search syntax (`milestone:v1 label:bug`), up to GitHub's 1000 matches; Clear returns to the whole list.
 
 ## Rows

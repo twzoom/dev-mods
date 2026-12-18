@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { DEFAULTS, EMPTY, ago, runTiming, canRun, commandPlugin, drawnRows, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
+import { DEFAULTS, EMPTY, ago, runTiming, canRun, commandPlugin, drawnRows, sortedRows, PR_ROWS_DRAWN, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -11,6 +11,7 @@ const CHIP = '#33c7d8'
 
 const snapshot = atom({ plugin: 'gh-status', key: 'snapshot' } as const, EMPTY, { shape: 'snapshot-3' })
 const collapsed = atom({ plugin: 'gh-status', key: 'collapsed' } as const, [] as string[], { shape: 'collapsed-1' })
+const recent = atom({ plugin: 'gh-status', key: 'recent' } as const, [] as string[], { shape: 'recent-1' })
 const note = atom({ plugin: 'gh-status', key: 'note' } as const, '', { shape: 'note-1' })
 const query = atom({ plugin: 'gh-status', key: 'query' } as const, '', { shape: 'query-1' })
 const started = atom({ plugin: 'gh-status', key: 'started' } as const, [] as number[], { shape: 'started-1' })
@@ -232,6 +233,7 @@ export const register: Register = (on, options) => {
     const search = await read($, query)
     const snap = await read($, snapshot)
     const closed = await read($, collapsed)
+    const newest = await read($, recent)
     const message = await read($, note)
     const mine = await read($, started)
     const now = await $.clock.now()
@@ -247,12 +249,15 @@ export const register: Register = (on, options) => {
     }
 
     const head = (id: string, label: string, count: number) => (
+      <Box gap={1}>
       <Button key={`sec-${id}`} plain label={`${closed.includes(id) ? '▸' : '▾'} ${label} (${count})`} onPress={() => toggle($, id)} />
+        {id !== 'ci' && !closed.includes(id) && <Button key={`sort-${id}`} plain label={newest.includes(id) ? 'Most recent' : 'Lowest number'} onPress={() => update($, recent, current => current.includes(id) ? current.filter(s => s !== id) : [...current, id])} />}
+      </Box>
     )
 
-    const inWork = snap.open.filter(i => workState(i, snap, mine).inWork)
+    const inWork = sortedRows(snap.open.filter(i => workState(i, snap, mine).inWork), newest.includes('work'))
     // Issues in work have their own section; search results show every match.
-    const listed = search ? snap.issues : snap.issues.filter(i => !workState(i, snap, mine).inWork)
+    const listed = sortedRows(search ? snap.issues : snap.issues.filter(i => !workState(i, snap, mine).inWork), newest.includes('issues'))
 
     // A collapsed section takes no rows from the budget.
     const drawn = drawnRows(closed.includes('work') ? [] : inWork, closed.includes('issues') ? [] : listed)
@@ -334,7 +339,7 @@ export const register: Register = (on, options) => {
         {head('prs', 'Pull requests', snap.prs.length)}
         {!closed.includes('prs') && snap.prs.length === 0 && <Text dimColor>  none open</Text>}
         {!closed.includes('prs') &&
-          snap.prs.map(pr => {
+          sortedRows(snap.prs, newest.includes('prs')).slice(0, PR_ROWS_DRAWN).map(pr => {
             const failed = failedIssue(pr, snap)
             const merging = mergeStatus(pr)
             const labels = mergeFirst(pr.labels)
@@ -372,6 +377,8 @@ export const register: Register = (on, options) => {
               </Box>
             )
           })}
+
+        {!closed.includes('prs') && snap.prs.length > PR_ROWS_DRAWN && <Text dimColor>  {snap.prs.length - PR_ROWS_DRAWN} more not drawn</Text>}
 
         {head('work', 'In work', inWork.length)}
         {!closed.includes('work') && inWork.length === 0 && <Text dimColor>  nothing in work</Text>}

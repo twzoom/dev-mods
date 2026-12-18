@@ -551,3 +551,24 @@ test('narrow CI pane displays timing for mixed run states', async ($, on) => {
   }
   await ui.unmount()
 })
+
+test('changing issue order sorts before the row budget and survives refresh', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  const rows = Array.from({ length: 501 }, (_, i) => ({
+    number: i + 1, updated_at: i === 500 ? '2026-12-17T00:00:00Z' : '2026-12-16T00:00:00Z',
+  }))
+  repository(on, () => rows)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ key: 'issues-501' })).toBeUndefined()
+  await ui.press({ key: 'sort-issues' })
+  expect(await ui.find({ key: 'issues-501' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-500' })).toBeUndefined()
+  expect((await ui.find({ key: 'sort-work' }))?.text).toBe('Lowest number')
+  await $.command.run(REFRESH)
+  expect(await ui.find({ key: 'issues-501' })).toBeDefined()
+  await ui.press({ key: 'sort-issues' })
+  expect(await ui.find({ key: 'issues-501' })).toBeUndefined()
+  await ui.unmount()
+})

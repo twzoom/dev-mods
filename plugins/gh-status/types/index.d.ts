@@ -14,6 +14,7 @@ export type Run = {
 }
 
 export type Pr = {
+  updatedAt?: string
   head?: string
   number: number
   title: string
@@ -35,6 +36,7 @@ export type Pr = {
 }
 
 export type Issue = {
+  updatedAt?: string
   number: number
   title: string
   url: string
@@ -72,6 +74,7 @@ declare module 'claude-code' {
     'gh-status': {
       snapshot: Shaped<Snapshot>
       collapsed: Shaped<string[]>
+      recent: Shaped<string[]>
       note: Shaped<string>
       query: Shaped<string>
       started: Shaped<number[]>

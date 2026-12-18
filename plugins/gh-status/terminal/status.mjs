@@ -456,7 +456,10 @@ if (watch) {
     await bindPane(session, root, target, switchChat)
   }
   const owner = process.argv.find(a => a.startsWith('--owner='))?.slice(8)
-  const child = spawn(executable('uv'), ['run', '--no-project', '--python', '>=3.14', 'python', '-u', fileURLToPath(new URL('./input.py', import.meta.url)), String(process.pid), ...owner ? [owner] : []], {
+  const input = fileURLToPath(new URL('./input.py', import.meta.url))
+  const args = ['run', '--no-project', '--python', '>=3.14', 'python', '-u', input, String(process.pid)]
+  if (owner) args.push(owner)
+  const child = spawn(executable('uv'), args, {
     stdio: ['inherit', 'pipe', 'inherit'],
     windowsHide: false
   })

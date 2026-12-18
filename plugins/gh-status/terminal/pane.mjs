@@ -107,16 +107,19 @@ export function eligible(event, env) {
 // SessionStart may run via a short-lived command shell. Only follow its own
 // ancestry, never another Codex in this directory or a shared app server.
 function cliOwner(run) {
-  const shell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-  const script = `
+  const shell = join(process.env.SystemRoot ?? '', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const script = String.raw`
     $id = ${process.ppid}
     $child = (Get-Process -Id ${process.pid}).StartTime
     for ($i = 0; $i -lt 8; $i++) {
       $p = Get-CimInstance Win32_Process -Filter "ProcessId=$id"
       if (!$p -or $p.CreationDate -gt $child) { break }
       if ($p.Name -eq 'codex.exe') {
-        if ($p.CommandLine -and $p.CommandLine -notmatch '\\s"?app-server"?(\\s|$)') {
-          "$id-$((Get-Process -Id $id).StartTime.ToFileTimeUtc())"
+        # Only inspect the subcommand, never words inside an interactive prompt.
+        $arg = '(?:"(?:[^"\\]|\\.)*"|[^"\s])+'
+        $options = "(?:\s+(?:-c|--config|--enable|--disable)\s+$arg|\s+-$arg)*"
+        if ($p.CommandLine -and $p.CommandLine -notmatch ("^\s*$arg$options" + '\s+"?app-server"?(\s|$)')) {
+          "$id-$((Get-Process -Id $id).StartTime.ToFileTimeUtc()):$($p.ParentProcessId)"
         }
         break
       }
@@ -127,20 +130,20 @@ function cliOwner(run) {
     { encoding: 'utf8', windowsHide: true, timeout: 4000 }).trim()
 }
 
-const wrapper = env => /^[a-f0-9]{32}$/.test(env.GH_STATUS_OWNER) ? env.GH_STATUS_OWNER : undefined
+const wrapper = env => /^(\d+)-([a-f0-9]{32})$/.exec(env.GH_STATUS_OWNER)
 
 export async function openPane(event, env = process.env, run = execFileSync) {
   if (!eligible(event, env)) return false
-  const token = wrapper(env)
-  if (token) return launch(event, env, run, token)
-  const owner = cliOwner(run)
-  if (!/^\d+-\d+$/.test(owner)) return false
-  return launch(event, env, run, owner)
+  const cli = /^(\d+-\d+):(\d+)$/.exec(cliOwner(run))
+  if (!cli) return false
+  // Nested invocations can inherit the token. Only the wrapper's direct child owns it.
+  const wrapped = wrapper(env)
+  return launch(event, env, run, wrapped?.[1] === cli[2] ? wrapped[2] : cli[1])
 }
 
 export async function previewPane(cwd = process.cwd(), env = process.env, run = execFileSync) {
   if (!env.WT_SESSION || env.GH_STATUS_DISABLE || !isAbsolute(cwd) || cwd.includes(';')) return false
-  const token = wrapper(env)
+  const token = wrapper(env)?.[2]
   return token ? launch({ cwd }, env, run, token) : false
 }
 

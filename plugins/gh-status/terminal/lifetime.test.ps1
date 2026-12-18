@@ -18,13 +18,13 @@ function Assert-Closed($pane) {
 
 # Stand in for the preview launcher and interactive CLI inside the real wrapper.
 function node.exe {
-    if (!$env:GH_STATUS_OWNER) { throw 'Missing preview owner' }
-    $script:preview = Start-SamplePane $env:GH_STATUS_OWNER
+    if ($env:GH_STATUS_OWNER -notmatch "^$PID-([a-f0-9]{32})$") { throw 'Missing preview owner' }
+    $script:preview = Start-SamplePane $Matches[1]
 }
 function codex.exe {
     if ("$args" -ne $expected) { throw 'Changed CLI arguments' }
     Start-Sleep -Milliseconds 1200
-    if ($preview.HasExited) { throw 'Preview exited while Codex was idle' }
+    if (!$preview -or $preview.HasExited) { throw 'No live preview while Codex was idle' }
     if ($early) { $preview.Kill(); $preview.WaitForExit() }
 }
 . "$PSScriptRoot/codex.ps1"

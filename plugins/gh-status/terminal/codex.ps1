@@ -16,7 +16,7 @@ function global:codex {
         try {
             $token = [guid]::NewGuid().ToString('N')
             $owner = [Threading.Mutex]::new($true, "gh-status-$token")
-            $env:GH_STATUS_OWNER = $token
+            $env:GH_STATUS_OWNER = "$PID-$token"
             & node.exe "$HOME/.codex/gh-status/terminal/preview.mjs"
         } catch { }
         & codex.exe @args

@@ -14,7 +14,7 @@ import {
   claim,
   bindPane,
   previewPane,
-  openPane
+  openPane as hook
 } from './pane.mjs'
 import {
   route
@@ -28,9 +28,13 @@ const event = {
   source: 'startup',
   hook_event_name: 'SessionStart'
 }
+const token = randomUUID().replaceAll('-', '')
 const env = {
   WT_SESSION: 'test',
-  GH_STATUS_OWNER: randomUUID().replaceAll('-', '')
+  GH_STATUS_OWNER: '42-' + token
+}
+function openPane(event, terminal, run, identity = '345-123456789012345678:42') {
+  return hook(event, terminal, (cmd, args) => cmd.endsWith('powershell.exe') ? identity : run(cmd, args))
 }
 test('launch the right pane for this thread and return focus to the left', async () => {
   const calls = []
@@ -42,7 +46,7 @@ test('launch the right pane for this thread and return focus to the left', async
   const [cmd, args] = calls[1]
   assert.match(cmd, /wt(?:\.exe)?$/)
   assert.ok(args.includes('--thread=' + id))
-  assert.ok(args.includes('--owner=' + env.GH_STATUS_OWNER))
+  assert.ok(args.includes('--owner=' + token))
   assert.equal(args[args.indexOf('-d') + 1], cwd)
   assert.deepEqual(args.slice(-3), [';', 'move-focus', 'left'])
 })
@@ -68,15 +72,50 @@ test('hook-only panes require a CLI process identity, including creation time', 
   for (const owner of ['', '345', '345-123456789012345678']) {
     let launch
     const run = (cmd, args) => {
-      if (cmd.endsWith('powershell.exe')) return owner
+      if (cmd.endsWith('powershell.exe')) return owner + ':42'
       if (args.includes('split-pane')) launch = args
       return 'https://github.com/example/orchard'
     }
-    const opened = await openPane(event, terminal, run)
+    const opened = await hook(event, terminal, run)
     assert.equal(opened, owner.includes('-'))
     if (opened) assert.ok(launch.includes('--owner=' + owner))
     else assert.equal(launch, undefined)
   }
+})
+test('distinguish the app-server command from words in a CLI prompt', async t => {
+  if (process.platform !== 'win32') return t.skip('Windows PowerShell')
+  for (const [args, expected] of [
+    ['--no-daemon "debug app-server startup"', true],
+    ['app-server daemon', false],
+    ['-c "key=value" app-server', false]
+  ]) {
+    const opened = await hook(event, env, (cmd, argv, options) => {
+      if (!cmd.endsWith('powershell.exe')) return 'https://github.com/example/orchard'
+      const fixture = `
+        function Get-CimInstance {
+          [pscustomobject]@{ Name = 'codex.exe'; CreationDate = [datetime]::MinValue
+            ParentProcessId = 42; CommandLine = '"C:\\Program Files\\codex.exe" ${args}' }
+        }
+      `
+      return execFileSync(cmd, [...argv.slice(0, -1), fixture + argv.at(-1)], options)
+    })
+    assert.equal(opened, expected, args)
+  }
+})
+test('a nested CLI inheriting the wrapper environment owns a separate pane', async t => {
+  if (process.platform !== 'win32') return t.skip('Windows named pipe')
+  const launches = []
+  const run = (_, args) => {
+    if (args.includes('split-pane')) launches.push(args)
+    return 'https://github.com/example/orchard'
+  }
+  await openPane(event, env, run)
+  const session = launches[0].find(a => a.startsWith('--session=')).slice(10)
+  t.after(await bindPane(session, cwd, id, () => assert.fail('Rebound the outer pane')))
+  await openPane({ ...event, session_id: randomUUID() }, env, run, '789-999:345')
+  assert.ok(launches[0].includes('--owner=' + token))
+  assert.ok(launches[1].includes('--owner=789-999'))
+  assert.ok(!launches[1].includes('--session=' + session))
 })
 test('deduplicate a resumed thread only within its owning invocation', async t => {
   if (process.platform !== 'win32') return t.skip('Windows named pipe')
@@ -89,7 +128,7 @@ test('deduplicate a resumed thread only within its owning invocation', async t =
   assert.equal(await openPane(resume, env, run), true)
   t.after(await bindPane(sessions[0], cwd, id, () => assert.fail()))
   assert.equal(await openPane(resume, env, () => assert.fail()), false)
-  const second = { ...env, GH_STATUS_OWNER: randomUUID().replaceAll('-', '') }
+  const second = { ...env, GH_STATUS_OWNER: '42-' + randomUUID().replaceAll('-', '') }
   assert.equal(await openPane(resume, second, run), true)
   assert.notEqual(sessions[0], sessions[1])
   t.after(await bindPane(sessions[1], cwd, id, () => assert.fail()))
@@ -101,7 +140,7 @@ test('preview before SessionStart, bind in place and detach on the next launch',
   await previewPane(cwd, terminal, (_, args) => {
     if (args.includes('split-pane')) {
       assert.ok(!args.some(a => a.startsWith('--thread=')))
-      assert.ok(args.includes('--owner=' + terminal.GH_STATUS_OWNER))
+      assert.ok(args.includes('--owner=' + token))
       session = args.find(a => a.startsWith('--session=')).slice(10)
     }
     return 'https://github.com/example/orchard'

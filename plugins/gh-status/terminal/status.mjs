@@ -26,6 +26,8 @@ import {
   failedIssue,
   fetchSnapshot,
   workState,
+  sortedRows,
+  PR_ROWS_DRAWN,
   mergeArgv,
   mergeStatus,
   mergeFirst,
@@ -79,6 +81,7 @@ const esc = '\x1b[',
   pink = '1;97;48;2;174;0;155'
 const clean = s => String(s).replace(/[\p{Cc}\p{Cf}]/gu, ' ')
 const closed = new Set()
+const recent = new Set()
 let snap, busy = false,
   stale = false,
   note = '',
@@ -316,13 +319,23 @@ function build() {
       draw()
     }])
     if (closed.has(name)) return
+    if (name !== 'CI') {
+      line([recent.has(name) ? 'Most recent' : 'Lowest number', blue, () => {
+        if (recent.has(name)) recent.delete(name)
+        else recent.add(name)
+        draw()
+      }])
+      items = sortedRows(items, recent.has(name))
+    }
     if (filter) line([search ? '/ ' + entry + '▏' : query ? 'Search: ' + query : 'Search all open issues', search ? '96' : dim, () => {
       search = true;
       entry = query;
       draw()
     }], query ? ['  Clear', blue, () => refresh('')] : '')
     if (!items.length) line(['  ' + empty, dim])
-    items.forEach(render)
+    const shown = name === 'Pull requests' ? items.slice(0, PR_ROWS_DRAWN) : items
+    shown.forEach(render)
+    if (shown.length < items.length) line(['  ' + (items.length - shown.length) + ' more not drawn', dim])
   }
   if (snap) {
     const s = snap
@@ -567,6 +580,18 @@ if (!watch) {
     }
     event(['click', 1, visible.findIndex(r => plain(r).includes('Issues ('))]);
     assert(closed.has('Issues'))
+    closed.delete('Issues')
+    snap.issues.push({ ...snap.issues[0], number: 45, updatedAt: '2026-12-17T00:00:00Z' })
+    visible = build()
+    const issueHeading = visible.findIndex(r => plain(r).includes('Issues ('))
+    const issueRows = () => build().map(plain).filter(r => r.startsWith('Work Plan Link '))
+    assert.match(issueRows()[0], /#42/)
+    event(['click', 1, issueHeading + 1])
+    assert.match(issueRows()[0], /#45/)
+    assert.equal(recent.has('In work'), false)
+    visible = build()
+    event(['click', 1, visible.findIndex(r => plain(r).startsWith('Work Plan Link ') && plain(r).includes('#45'))])
+    assert.match(note, /GitHub issue #45:/)
     console.log('Mouse action tests passed')
   }
 }

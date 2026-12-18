@@ -551,3 +551,48 @@ test('narrow CI pane displays timing for mixed run states', async ($, on) => {
   }
   await ui.unmount()
 })
+
+test('changing issue order sorts before the row budget and survives refresh', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  const rows = Array.from({ length: 501 }, (_, i) => ({
+    number: i + 1, updated_at: i === 500 ? '2026-12-17T00:00:00Z' : '2026-12-16T00:00:00Z',
+  }))
+  repository(on, () => rows)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ key: 'issues-501' })).toBeUndefined()
+  await ui.press({ key: 'sort-issues' })
+  expect(await ui.find({ key: 'issues-501' })).toBeDefined()
+  expect(await ui.find({ key: 'issues-500' })).toBeUndefined()
+  expect((await ui.find({ key: 'sort-work' }))?.text).toBe('Lowest number')
+  await $.command.run(REFRESH)
+  expect(await ui.find({ key: 'issues-501' })).toBeDefined()
+  await ui.press({ key: 'sort-issues' })
+  expect(await ui.find({ key: 'issues-501' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('truncated PR refresh retains the last good pane and its in-work rows', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  let truncated = false
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('process.run', (_, e) => {
+    const isPr = e.argv[1] === 'pr'
+    const stdout = e.argv[1] === 'repo' ? '{"nameWithOwner":"a/b"}'
+      : isPr ? truncated ? '[{"number":' : '[{"number":12,"headRefName":"issue/3-fix"}]'
+      : e.argv[1] === 'api' ? '{"number":3}' : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: isPr && truncated, isStderrTruncated: false } }
+  })
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+  expect(await ui.find({ key: 'pr-12' })).toBeDefined()
+  expect(await ui.find({ key: 'work-3' })).toBeDefined()
+  truncated = true
+  await $.command.run(REFRESH)
+  expect(await ui.find({ key: 'pr-12' })).toBeDefined()
+  expect(await ui.find({ key: 'work-3' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /refresh output was truncated/ })).toBeDefined()
+  await ui.unmount()
+})

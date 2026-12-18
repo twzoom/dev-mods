@@ -30,6 +30,7 @@
 <script>
 const el = id => document.getElementById(id)
 const pending = new Map()
+const recent = new Set()
 let sequence = 0, sending = false, current, timer
 function rpc(method, params) {
   const id = ++sequence
@@ -94,31 +95,49 @@ function render(data) {
   el('branch').textContent = data.branch + ' ↑' + data.ahead + ' ↓' + data.behind + ' · ' + (data.dirty === 0 ? 'Clean' : data.dirty + ' changed')
   el('stamp').textContent = 'Updated ' + new Date().toLocaleTimeString() + ' · every 30s'
   el('warning').textContent = ''
+  renderSections(data)
+}
+function renderSections(data) {
   const feed = el('feed')
   const closed = [...feed.children].map(section => !section.open)
   feed.replaceChildren()
-  function group(name, items, format) {
+  function group(name, items, format, sortable = true) {
     const box = add(feed, 'details', '')
     box.open = !closed[feed.children.length - 1]
     add(box, 'summary', name + ' · ' + items.length)
+    if (sortable) {
+      add(box, 'button', recent.has(name) ? 'Most recent' : 'Lowest number').onclick = () => {
+        if (recent.has(name)) recent.delete(name)
+        else recent.add(name)
+        renderSections(data)
+      }
+      items = [...items].sort((a, b) => {
+        const time = recent.has(name) ? (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0) : 0
+        return time || a.number - b.number
+      })
+    }
     if (!items.length) add(box, 'small', 'No ' + name.toLowerCase())
-    for (const item of items) format(add(box, 'section', ''), item)
+    const shown = name === 'Open PRs' ? items.slice(0, 30) : items
+    for (const item of shown) format(add(box, 'section', ''), item)
+    if (shown.length < items.length) add(box, 'small', (items.length - shown.length) + ' more not drawn')
   }
   group('Recent runs', data.runs, (row, run) => {
     row.textContent = run.state + ' · ' + run.workflow + ' · ' + run.branch
     add(row, 'div', run.timing ?? 'timing unknown')
-  })
+  }, false)
   group('Open PRs', data.prs, (row, pr) => {
     row.textContent = '#' + pr.number + ' ' + pr.title + ' · ' + pr.checks
     if (pr.failures?.length) add(row, 'div', pr.failures.join(', '))
     if (pr.issue) add(row, 'button', 'Work').onclick = () => act('Resume', { number: pr.issue })
   })
-  group('Open issues', data.issues, (row, issue) => {
+  function issueRow(row, issue) {
     add(row, 'div', '#' + issue.number + ' ' + issue.title)
     for (const action of [issue.inWork ? 'Resume' : 'Work', 'Plan']) {
       add(row, 'button', action).onclick = () => act(action, issue)
     }
-  })
+  }
+  group('Open issues', data.issues.filter(issue => !issue.inWork), issueRow)
+  group('In work', data.issues.filter(issue => issue.inWork), issueRow)
   for (const result of data.cleanup ?? []) add(feed, 'div', result)
 }
 function failed() {

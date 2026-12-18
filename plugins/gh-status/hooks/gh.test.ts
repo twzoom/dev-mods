@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, drawnRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, rollup, searchArgv, workState } from './gh'
+import { cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, drawnRows, sortedRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -90,7 +90,7 @@ test('REST issues map to the web address, and tell whether the repo has statuses
   const without = parseOpenIssues(`${lines(row)}\nnot json\n`)
   expect(without.hasStatuses).toBe(false)
   expect(without.issues).toEqual([
-    { number: 1, title: '', url: 'u/1', labels: [], assignees: ['sam'], milestone: '', createdAt: 'then', status: '' },
+    { number: 1, title: '', url: 'u/1', labels: [], assignees: ['sam'], milestone: '', createdAt: 'then', updatedAt: '', status: '' },
   ])
   expect(parseOpenIssues(lines({ ...row, status: null })).hasStatuses).toBe(true)
   expect(parseOpenIssues(lines({ ...row, status: { name: 'In review' } })).issues[0]!.status).toBe('In review')
@@ -229,4 +229,38 @@ test('run timing uses start and completion, with queued and unknown states', () 
     'queued',
     'started 20m ago · duration unknown',
   ])
+})
+
+test('PR fetch keeps older candidates past the first thousand for both sort choices', async () => {
+  const rows = Array.from({ length: 1001 }, (_, i) => ({
+    number: 1001 - i, updatedAt: i === 1000 ? '2026-12-17T00:00:00Z' : '2026-12-16T00:00:00Z',
+  }))
+  const snap = await fetchSnapshot(async argv => {
+    if (argv[1] === 'pr') return ok(JSON.stringify(rows.slice(0, Number(argv[4]))))
+    return ok(REPO)
+  }, 1)
+  expect(snap.prs.length).toBe(1001)
+  expect(sortedRows(snap.prs)[0]?.number).toBe(1)
+  expect(sortedRows(snap.prs, true)[0]?.number).toBe(1)
+})
+
+test('truncated PR output fails the refresh before replacing a snapshot', async () => {
+  const snap = await fetchSnapshot(async argv => argv[1] === 'pr'
+    ? { ...ok('[{"number":'), isStdoutTruncated: true }
+    : ok(REPO), 1)
+  expect(snap.repo).toBe('')
+  expect(snap.error).toContain('refresh output was truncated')
+})
+
+test('sort rows before drawing, with stable number ties and no mutation', () => {
+  const rows = [
+    { number: 8, updatedAt: '2026-12-17T00:00:00Z' },
+    { number: 2, updatedAt: '2026-12-16T00:00:00Z' },
+    { number: 4, updatedAt: '2026-12-17T00:00:00Z' },
+    { number: 1 },
+  ]
+  expect(sortedRows(rows).map(r => r.number)).toEqual([1, 2, 4, 8])
+  expect(sortedRows(rows, true).map(r => r.number)).toEqual([4, 8, 2, 1])
+  expect(drawnRows([], sortedRows(rows, true), 1).issues[0]?.number).toBe(4)
+  expect(rows.map(r => r.number)).toEqual([8, 2, 4, 1])
 })

@@ -84,6 +84,7 @@ export function parsePrs(text: string): Pr[] {
   const rows = list(text)
   return rows.map(r => ({
     number: r.number,
+    updatedAt: r.updatedAt ?? '',
     title: r.title ?? '',
     author: r.author?.login ?? '',
     isDraft: Boolean(r.isDraft),
@@ -113,6 +114,7 @@ export function parseIssues(text: string): Issue[] {
   const rows = list(text)
   return rows.map(r => ({
     number: r.number,
+    updatedAt: r.updatedAt ?? '',
     title: r.title ?? '',
     url: r.url ?? '',
     labels: (r.labels ?? []).map((l: Raw) => l.name),
@@ -130,7 +132,7 @@ export function parseOpenIssues(text: string): { issues: Issue[]; hasStatuses: b
     .map(line => json(line))
     .filter(r => typeof r?.number === 'number')
   // REST names: `url` there is the API address.
-  const issues = parseIssues(JSON.stringify(rows.map(r => ({ ...r, url: r.html_url, createdAt: r.created_at })))).map(
+  const issues = parseIssues(JSON.stringify(rows.map(r => ({ ...r, url: r.html_url, createdAt: r.created_at, updatedAt: r.updated_at })))).map(
     (issue, i) => ({ ...issue, status: String(rows[i]!.status?.name ?? '') }),
   )
   // A repository with statuses has the key on every issue, maybe null.
@@ -278,13 +280,18 @@ export function mergeArgv(number: number, method: string, deleteBranch: boolean)
   return argv
 }
 
-export type FetchOptions = { ciRuns?: number; query?: string; pane?: { previous: string[]; repo?: string } }
+export type FetchOptions = { ciRuns?: number; prLimit?: number; query?: string; pane?: { previous: string[]; repo?: string } }
 
 // GitHub search returns no more than this.
 const SEARCH_LIMIT = 1000
+export const PR_ROWS_DRAWN = 30
+// gh paginates until the requested limit or the last open PR. Avoid cutting candidates before sorting.
+const ALL_PRS = 2_147_483_647
+// Check rollups carry URLs and timestamps that the pane never uses. Reduce output before it reaches the runner.
+const PRS_JQ = 'map(.statusCheckRollup |= ((. // []) | map({name,context,status,state,conclusion})) | .labels |= map({name}) | .closingIssuesReferences |= map({url}) | .author |= {login})'
 
 export function searchArgv(query: string): string[] {
-  const fields = 'number,title,labels,assignees,milestone,url,createdAt'
+  const fields = 'number,title,labels,assignees,milestone,url,createdAt,updatedAt'
   return ['gh', 'issue', 'list', '--limit', String(SEARCH_LIMIT), '--json', fields, '--search', query.trim()]
 }
 
@@ -292,12 +299,20 @@ export function searchArgv(query: string): string[] {
 // `status` must stay absent.
 const OPEN_ISSUES_JQ = [
   '.[] | select(has("pull_request") | not)',
-  'with_entries(select(.key | IN("number","title","html_url","labels","assignees","milestone","created_at","status")))',
+  'with_entries(select(.key | IN("number","title","html_url","labels","assignees","milestone","created_at","updated_at","status")))',
   '.labels |= map({name}) | .assignees |= map({login}) | .milestone |= (if . then {title} else . end)',
 ].join(' | ')
 
 // A pane tree over the engine's 20,000 nodes is refused whole, and text past 100,000 characters is cut.
 export const ROWS_DRAWN = 500
+
+/** Sort a copy so refresh and other sections retain their original rows. */
+export function sortedRows<T extends { number: number; updatedAt?: string }>(rows: T[], recent = false): T[] {
+  return [...rows].sort((a, b) => {
+    const time = recent ? (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0) : 0
+    return time || a.number - b.number
+  })
+}
 
 /** The rows the pane draws of both issue lists, In work first, and how many are left out of each. */
 export function drawnRows<T>(inWork: T[], listed: T[], budget = ROWS_DRAWN) {
@@ -325,10 +340,13 @@ export async function fetchSnapshot(run: Runner, now: number, opts: FetchOptions
     run(['git', 'status', '-sb', '--porcelain=v1']),
     run(['git', 'branch', '-a', '--format=%(refname:short)']),
     run(['gh', 'run', 'list', '--limit', String(opts.ciRuns ?? DEFAULTS.ciRuns), '--json', 'databaseId,workflowName,displayTitle,headBranch,status,conclusion,createdAt,startedAt,updatedAt,url']),
-    run(['gh', 'pr', 'list', '--limit', '30', '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,isCrossRepository,statusCheckRollup,labels,headRefName,headRefOid,url,closingIssuesReferences']),
+    run(['gh', 'pr', 'list', '--limit', String(opts.prLimit ?? ALL_PRS), '--json', 'number,title,author,isDraft,reviewDecision,mergeStateStatus,mergeable,isCrossRepository,statusCheckRollup,labels,headRefName,headRefOid,url,updatedAt,closingIssuesReferences', '--jq', PRS_JQ]),
     run(openIssuesArgv(host, name)),
     query ? run(searchArgv(query)) : undefined,
   ])
+  if (prs.isStdoutTruncated) {
+    return { ...EMPTY, fetchedAt: now, error: 'Too many open pull requests: refresh output was truncated' }
+  }
   const status = parseGitStatus(git.stdout)
   const all = parseOpenIssues(open.stdout)
   // Search results carry no status: take the open list's entry.

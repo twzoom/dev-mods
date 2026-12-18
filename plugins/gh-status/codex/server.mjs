@@ -48,11 +48,11 @@ async function snapshot() {
       repo, branch, ahead, behind, dirty, cleanup,
       runs: snap.runs.map(run => ({ workflow: run.workflow, branch: run.branch, state: run.state, timing: runTiming(run, Date.now()) })),
       prs: snap.prs.map(pr => ({
-        number: pr.number, title: pr.title, checks: pr.checks, failures: pr.failures,
+        number: pr.number, updatedAt: pr.updatedAt, title: pr.title, checks: pr.checks, failures: pr.failures,
         issue: failedIssue(pr, snap)?.number,
       })),
       issues: snap.issues.map(issue => ({
-        number: issue.number, title: issue.title, inWork: workState(issue, snap).inWork,
+        number: issue.number, updatedAt: issue.updatedAt, title: issue.title, inWork: workState(issue, snap).inWork,
       })),
     }
   }

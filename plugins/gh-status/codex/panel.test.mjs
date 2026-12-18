@@ -52,7 +52,7 @@ async function panel(message = { text:{} }, data = snapshot) {
   deliver({ id:sent[0].id, result:{ hostCapabilities:{ message } } })
   await Promise.resolve()
   update(data)
-  const click = (row, index) => nodes.feed.children[2].children[row + 1].children[index + 1].onclick()
+  const click = (row, index) => nodes.feed.children[row === 1 ? 3 : 2].children[2].children[index + 1].onclick()
   return { nodes, sent, deliver, update, click, tick, period }
 }
 
@@ -148,7 +148,7 @@ test('poll every 30s without overlap and reconfirm after a branch change', async
   deliver({ id:sent.at(-1).id, result:{ structuredContent:changed } })
   await second
   assert.match(nodes.branch.textContent, /^next /)
-  assert.equal(nodes.feed.children[2].children[1].children[0].textContent, '#17 Refresh me')
+  assert.equal(nodes.feed.children[2].children[2].children[0].textContent, '#17 Refresh me')
   assert.equal(nodes.target.checked, false)
   await click(0,0)
   assert.equal(nodes.fallback.hidden, false)
@@ -158,7 +158,7 @@ test('poll every 30s without overlap and reconfirm after a branch change', async
 test('Work on a failing PR resumes the issue', async () => {
   const { nodes, update } = await panel()
   update({ ...snapshot, prs:[{ number:11, failures:['lint'], issue:42 }] })
-  const [name, work] = nodes.feed.children[1].children[1].children
+  const [name, work] = nodes.feed.children[1].children[2].children
   assert.equal(name.textContent, 'lint')
   assert.equal(work.textContent, 'Work')
   await work.onclick()
@@ -183,4 +183,25 @@ test('show timing on a separate row for mixed workflow states', async () => {
   const { nodes } = await panel(null, { ...snapshot, runs })
   assert.deepEqual(nodes.feed.children[0].children.slice(1).map(row => row.children[0].textContent),
     [...runs.slice(0, 3).map(run => run.timing), 'timing unknown'])
+})
+
+test('sort each list independently, preserve selection on refresh and route the sorted row', async () => {
+  const issues = [
+    { number: 9, title: 'Recent', updatedAt: '2026-12-17T00:00:00Z' },
+    { number: 2, title: 'Older', updatedAt: '2026-12-16T00:00:00Z' },
+    { number: 5, title: 'Working', inWork: true },
+  ]
+  const data = { ...snapshot, issues, prs: [{ number: 12 }, { number: 3 }] }
+  const { nodes, update, click } = await panel(null, data)
+  const group = index => nodes.feed.children[index]
+  const first = () => group(2).children[2].children[0].textContent
+  assert.equal(first(), '#2 Older')
+  group(2).children[1].onclick()
+  assert.equal(first(), '#9 Recent')
+  assert.equal(group(1).children[1].textContent, 'Lowest number')
+  assert.equal(group(3).children[1].textContent, 'Lowest number')
+  update({ ...data, issues: [...issues].reverse() })
+  assert.equal(first(), '#9 Recent')
+  await click(0, 0)
+  assert.match(nodes.prompt.value, /example\/orchard#9/)
 })

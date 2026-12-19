@@ -33,7 +33,7 @@ From the repository root:
     npm --prefix dashboard/web run lint
     npm --prefix dashboard/web test
     npm --prefix dashboard/web run build
-    node --test dashboard/tests
+    node --test "dashboard/tests/*.test.ts"
 
 The screenshot script reads py-flow's app record. Its step file is a JSON array of objects with
 `name`, `width` and `height`, for example `[{"name":"repositories","width":1024,"height":768}]`.

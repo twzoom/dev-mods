@@ -106,4 +106,4 @@ jobs:
         working-directory: dashboard/web
       - run: npm test
         working-directory: dashboard/web
-      - run: node --test dashboard/tests
+      - run: node --test "dashboard/tests/*.test.ts"

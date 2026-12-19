@@ -86,7 +86,7 @@ command = ["npm", "--prefix", "dashboard/web", "test"]
 [[check.commands]]
 name = "dashboard server tests"
 paths = ["dashboard/"]
-command = ["node", "--test", "dashboard/tests"]
+command = ["node", "--test", "dashboard/tests/*.test.ts"]
 
 [visible]
 paths = ["dashboard/web/"]

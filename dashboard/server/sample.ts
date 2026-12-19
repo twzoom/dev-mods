@@ -82,6 +82,7 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
       issues: [issue(atlas, 2, 'Draw the coastline', ['model:balanced'], 200, { inWork: true, notes: ['PR #3'] })],
     }),
     page(garden, {
+      ahead: 1, dirty: 3,
       runs: [run(garden, 2, 'issue/7-seed-list', 'pending', 2), run(garden, 3, 'main', 'pass', 1440)],
       prs: [
         pr(garden, 8, 'Add the watering schedule', 'issue/6-watering', 30, { labels: ['merge:manual'] }),
@@ -111,6 +112,25 @@ export const sampleActions: Actions = {
     const words = query.toLowerCase().split(/\s+/);
     return (repo.issues ?? []).filter(issue => words.every(word => issue.title.toLowerCase().includes(word)));
   },
+  changes: async repo => repo.folder === 'garden' ? { head: 'sample-head', ahead: 1, behind: 0, more: 0, files: [
+    { path: 'web/src/calendar.ts', state: 'modified', secret: false, truncated: false, binary: false,
+      diff: '@@ -3,3 +3,3 @@\n const beds = 4;\n-const weeks = 2;\n+const weeks = 4;\n' },
+    { path: 'notes/seeds.md', state: 'untracked', secret: false, truncated: false, binary: false,
+      diff: '+# Seeds to order\n+- beans' },
+    { path: '.env', state: 'untracked', secret: true, truncated: false, binary: false, diff: '+WEATHER_KEY=made-up' },
+  ] } : { head: 'sample-head', ahead: 0, behind: 0, more: 0, files: [] },
+  commit: async () => ({ ok: false, message: 'Sample data: nothing committed' }),
+  push: async () => ({ ok: false, message: 'Sample data: nothing pushed' }),
+  cleanupPlan: async repo => ({ items: repo.folder === 'garden' ? [
+    { id: 'sample-session', action: 'remove', session: { short: '0a1b2c3d', name: 'garden-4' } },
+    { id: 'sample-issue', action: 'remove', branch: 'issue/3-frost-dates', issue: true, worktree: '.claude/worktrees/3',
+      pr: { number: 5, url: 'https://github.com/example/garden/pull/5' } },
+    { id: 'sample-topic', action: 'remove', branch: 'tidy-labels',
+      pr: { number: 2, url: 'https://github.com/example/garden/pull/2' } },
+    { id: 'sample-kept', action: 'keep', branch: 'issue/6-watering', issue: true, reason: 'an agent is running',
+      pr: { number: 8, url: 'https://github.com/example/garden/pull/8' } },
+  ] : [] }),
+  cleanupRun: async () => ({ lines: ['Sample data: nothing removed'] }),
 };
 
 /** Sample mode starts, opens and stops nothing, but asks for a model like the real one. */

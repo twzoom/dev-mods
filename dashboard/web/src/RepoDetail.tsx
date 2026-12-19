@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ago, DEFAULTS, mergeFirst, mergeQuestion, runTiming, sortedRows, tierText } from '../../../plugins/gh-status/hooks/gh';
+import { ChangesSection, type ChangeActions } from './Changes';
+import { CleanupDialog, type CleanupActions } from './Cleanup';
 import { Confirm } from './Confirm';
 import { Header, type Status } from './Header';
 import { ciSymbols } from './Repos';
@@ -9,7 +11,7 @@ import { follow } from './follow';
 import { hostNames, saveHost, savedHost } from './host';
 import type { MergeResult, Repo, Session, SessionHost, StartAction, StartChoice, StartRequest, StartResult, WorkIssue } from './state';
 
-export type RepoActions = {
+export type RepoActions = ChangeActions & CleanupActions & {
   merge: (folder: string, number: number, head: string) => Promise<MergeResult>;
   search: (folder: string, query: string) => Promise<WorkIssue[]>;
   start: (request: StartRequest) => Promise<StartResult>;
@@ -74,6 +76,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
   const [merging, setMerging] = useState<number>();
   const [asking, setAsking] = useState<{ pr: Pr; question: string; answer: string }>();
   const [note, setNote] = useState('');
+  const [cleaning, setCleaning] = useState(false);
   const [failure, setFailure] = useState('');
   const sort = (section: string) => () => setRecent(current => ({ ...current, [section]: !current[section] }));
   const sorted = <T extends { number: number; updatedAt?: string }>(rows: T[], section: string) =>
@@ -161,11 +164,13 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
       {hosts.length > 1 && <fieldset className="switch" aria-label="Agent for Work, Resume and Plan">{hosts.map(id => <label key={id}>
         <input type="radio" name="agent" checked={host === id} onChange={() => { setPreferred(id); saveHost(id); }} />{hostNames[id]}</label>)}
       </fieldset>}
+      <button type="button" onClick={() => setCleaning(true)}>Clean up…</button>
       <button type="button" aria-pressed={pane} onClick={() => onPane(!pane)}>
         Setup{repo.setup?.differences ? ` · ${repo.setup.differences} differ` : ''}
       </button>
     </Header>
     <div className={pane ? 'split' : undefined}><div>
+    <ChangesSection repo={repo} actions={actions} onNote={setNote} onFailure={setFailure} />
     {repo.fetchedAt === undefined ? <p className="empty">Waiting for GitHub…</p> : <>
       <Section title="CI" count={runs.length} empty="no runs">{runs.map(run => <li key={run.id}>
         <div><span className={runClass[run.state]}>{ciSymbols[runClass[run.state]]}</span>
@@ -207,6 +212,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
       setChoosing(undefined);
       if (choice !== undefined) void start({ ...choosing.request, key: choosing.key, choice });
     }} />}
+    {cleaning && <CleanupDialog folder={repo.folder} actions={actions} onClose={() => setCleaning(false)} />}
     {asking && <Confirm question={asking.question} answer={asking.answer} onAnswer={confirmed => {
       setAsking(undefined);
       if (confirmed) void merge(asking.pr);

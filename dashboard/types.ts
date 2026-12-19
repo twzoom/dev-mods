@@ -87,3 +87,21 @@ export type InboxItem = {
 };
 export type Quota = { remaining: number; limit: number; reset: number };
 export type Budgets = Record<string, Record<string, Quota>>;
+export type ChangedFile = {
+  path: string; state: 'modified' | 'added' | 'deleted' | 'untracked';
+  /** Looks like a secret, so committing it needs a second confirmation. */
+  secret: boolean; diff: string; truncated: boolean; binary: boolean;
+};
+/** The main checkout's changes. `more` counts the files left out of `files`. */
+export type Changes = { head: string; ahead: number; behind: number; files: ChangedFile[]; more: number };
+export type WriteResult = { ok: boolean; message: string };
+/** A branch with a merged pull request, or a stopped background session. */
+export type CleanupItem = {
+  id: string; action: 'remove' | 'keep'; reason?: string;
+  branch?: string; pr?: { number: number; url: string }; worktree?: string;
+  /** py-flow's cleanup removes it, which also pulls main. */
+  issue?: boolean;
+  session?: { short: string; name?: string };
+};
+export type CleanupPlan = { items: CleanupItem[] };
+export type CleanupResult = { lines: string[] };

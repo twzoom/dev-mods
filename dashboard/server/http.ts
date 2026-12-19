@@ -4,8 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
 import type { AgentRequests } from './starts.ts';
-import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, ToolsState,
-  UsageState, WorkIssue } from '../types.ts';
+import type { Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction,
+  SessionHost, StartAction, ToolsState, UsageState, WorkIssue, WriteResult } from '../types.ts';
+import { Refused, say, type CommitRequest } from './git.ts';
 import { inboxItems } from './inbox.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
@@ -21,6 +22,11 @@ const types: Record<string, string> = {
 export type Actions = {
   merge: (repo: RepoSnapshot, number: number) => Promise<MergeResult>;
   search: (repo: RepoSnapshot, query: string) => Promise<WorkIssue[]>;
+  changes: (repo: RepoSnapshot) => Promise<Changes>;
+  commit: (repo: RepoSnapshot, request: CommitRequest) => Promise<WriteResult>;
+  push: (repo: RepoSnapshot, request: { head: string }) => Promise<WriteResult>;
+  cleanupPlan: (repo: RepoSnapshot) => Promise<CleanupPlan>;
+  cleanupRun: (repo: RepoSnapshot, ids: string[]) => Promise<CleanupResult>;
 };
 
 const hosts: SessionHost[] = ['claude', 'codex'];
@@ -29,14 +35,20 @@ const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript'];
 /** One line that becomes part of a prompt. */
 const CONTEXT = /^[^\p{Cc}\u2028\u2029]{1,300}$/u;
 
+const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
+
 /** A small JSON object from the page; anything else is undefined. */
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown> | undefined> {
-  let body = '';
+async function readJson(request: IncomingMessage, limit = 1024): Promise<Record<string, unknown> | undefined> {
+  const chunks: Buffer[] = [];
+  let size = 0;
   try {
     // Read to the end even when too long, so the client still gets the answer.
-    for await (const chunk of request) if (body.length <= 1024) body += chunk;
-    if (body.length <= 1024 && request.headers['content-type'] === 'application/json') {
-      return JSON.parse(body) ?? undefined;
+    for await (const chunk of request) {
+      size += chunk.length;
+      if (size <= limit) chunks.push(chunk);
+    }
+    if (size <= limit && request.headers['content-type'] === 'application/json') {
+      return JSON.parse(Buffer.concat(chunks).toString('utf8')) ?? undefined;
     }
   } catch { /* A broken body is a bad request. */ }
 }
@@ -131,6 +143,47 @@ export async function serve(options: {
       console.error('Dashboard merge:', (error as Error).message);
       answer(response, 502, { message: `Merge of #${pr.number} failed` });
     } finally { merging.delete(key); }
+  }
+  /** Repositories with a commit, push or clean up under way. */
+  const writing = new Set<string>();
+  /** A git request on one repository; what forbids it is answered with its reason. */
+  async function repository(response: ServerResponse, folder: unknown, writes: boolean,
+    run: (repo: RepoSnapshot, actions: Actions) => Promise<object>) {
+    const repo = state.repos.find(item => item.folder === folder);
+    if (!repo || !options.actions) { response.writeHead(404).end(); return; }
+    if (writes && writing.has(repo.folder)) { answer(response, 409, { message: `${repo.folder} is busy` }); return; }
+    if (writes) writing.add(repo.folder);
+    try { answer(response, 200, await run(repo, options.actions)); }
+    catch (error) {
+      if (error instanceof Refused) { answer(response, 409, { message: error.message }); return; }
+      console.error('Dashboard git:', (error as Error).message);
+      answer(response, 502, { message: say((error as Error).message) || 'That did not work' });
+    } finally { if (writes) writing.delete(repo.folder); }
+  }
+  async function changes(request: IncomingMessage, response: ServerResponse) {
+    const folder = (await readJson(request))?.folder;
+    if (typeof folder !== 'string') { response.writeHead(400).end(); return; }
+    await repository(response, folder, false, (repo, actions) => actions.changes(repo));
+  }
+  async function commit(request: IncomingMessage, response: ServerResponse) {
+    const { folder, head, files, message, secrets } = await readJson(request, 64 * 1024) ?? {};
+    if (typeof folder !== 'string' || typeof head !== 'string' || !strings(files) || typeof message !== 'string'
+      || !strings(secrets)) { response.writeHead(400).end(); return; }
+    await repository(response, folder, true, (repo, actions) => actions.commit(repo, { head, files, message, secrets }));
+  }
+  async function push(request: IncomingMessage, response: ServerResponse) {
+    const { folder, head } = await readJson(request) ?? {};
+    if (typeof folder !== 'string' || typeof head !== 'string') { response.writeHead(400).end(); return; }
+    await repository(response, folder, true, (repo, actions) => actions.push(repo, { head }));
+  }
+  /** Without `ids` this lists; with them it removes those. */
+  async function cleanup(request: IncomingMessage, response: ServerResponse) {
+    const { folder, ids } = await readJson(request, 64 * 1024) ?? {};
+    if (typeof folder !== 'string' || (ids !== undefined && !(strings(ids) && ids.length))) {
+      response.writeHead(400).end(); return;
+    }
+    await repository(response, folder, ids !== undefined, (repo, actions) =>
+      ids ? actions.cleanupRun(repo, ids) : actions.cleanupPlan(repo));
   }
   async function search(request: IncomingMessage, response: ServerResponse) {
     const body = await readJson(request);
@@ -240,6 +293,10 @@ export async function serve(options: {
       }
       if (request.method === 'POST' && pathname === '/api/merge') { await merge(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/search') { await search(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/changes') { await changes(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/commit') { await commit(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/push') { await push(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/cleanup') { await cleanup(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/update') { await update(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/start') { await guarded(start, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/agent') { await guarded(act, request, response); return; }

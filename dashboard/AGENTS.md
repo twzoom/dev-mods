@@ -73,7 +73,22 @@ with it: the first Ctrl+C names running Codex agents and a second one within 10 
 approval requests stay unanswered until Open terminal, which stops the thread before `codex resume`
 (`server/terminal.ts`). Threads append their own `started` and `ended` lines, with a `name`, to `events/sessions/`, as Codex has no
 hook for an end. `terminal: true` on the last one means a terminal has the session, so no second one opens. The next
-start ends named sessions that a closed or crashed dashboard left behind. Session paths never go to the page. Never call `claude rm`: it can delete a worktree.
+start ends named sessions that a closed or crashed dashboard left behind. Session paths never go to the page. Never call `claude rm`: it can delete a worktree. The one
+exception is Clean up (below).
+
+## Changes on main and Clean up
+
+`/api/changes` (`folder`), `/api/commit` (`folder`, `head`, `files`, `message`, `secrets`) and `/api/push`
+(`folder`, `head`) work on a main checkout that is on `main` and follows `origin/main`; anything else is a 409 with
+the reason. `server/git.ts` passes the message and paths to git through files, commits only the named files and
+refuses a moved HEAD or an unconfirmed secret file. Push fetches first, refuses a diverged main and never forces.
+
+`/api/cleanup` with `folder` lists, and with `ids` also removes (`server/cleanup.ts`). Only branches whose PR merged
+at their current head are removed: issue branches through py-flow's cleanup (`cleanupArgv`), others with
+`git worktree remove` (no `--force`) and `git update-ref -d`. A dirty worktree, or one where a session may still run,
+is never touched, and every check runs again right before each removal. Plain `claude rm <short id>` is allowed only
+here, only for a stopped background Claude session whose working folder is the main checkout, and never with
+`--discard-unpushed` or `--force-remove-worktree`.
 
 ## Agent CLIs
 

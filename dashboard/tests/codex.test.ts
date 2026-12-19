@@ -69,6 +69,12 @@ test('the Codex adapter owns one client and closes it before an update', async (
   const context = { run: async () => { assert.ok(exited); return { stdout: '', stderr: '', exitCode: 0 }; },
     system: { platform: 'darwin', env: {}, exists: () => false, realpath: (path: string) => path } };
   assert.equal(adapter.appServer(found), adapter.appServer(found));
-  assert.equal(await adapter.usage!(found, context), 'account/rateLimits/read');
+  // The fake answers with the method's name, which holds no windows.
+  const sent: unknown[] = [];
+  const client = adapter.appServer(found);
+  const request = client.request.bind(client);
+  client.request = (method, params) => { sent.push(method); return request(method, params); };
+  assert.deepEqual(await adapter.limits!(found, context), []);
+  assert.deepEqual(sent, ['account/rateLimits/read']);
   await adapter.update(found, context);
 });

@@ -210,6 +210,7 @@ test('launcher reuses before building and previews leave live state alone', asyn
     { headers: { 'X-Dashboard-Token': preview.token } })).json() as State;
   assert.deepEqual([...new Set(state.sessions?.map(session => session.group))],
     ['needs-input', 'review', 'working', 'completed']);
+  assert.deepEqual(state.usage?.limits.map(tool => tool.state), ['ok', 'ok', 'missing']);
   assert.equal(await readFile(join(directory, 'dashboard.lock'), 'utf8'), before);
   await assert.rejects(stat(join(directory, 'settings.json')), { code: 'ENOENT' });
   assert.equal(opened.length, 2);

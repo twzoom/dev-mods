@@ -43,6 +43,22 @@ export type ToolRow = {
 export type ToolsState = {
   rows: ToolRow[]; running?: { current?: ToolId; pending: ToolId[] }; nextRun?: number; error?: string;
 };
+/** One usage limit of a tool; a tool may report any number of them. */
+export type LimitWindow = {
+  id: string; label: string;
+  /** Percent left, 0-100. */
+  remaining: number;
+  resetsAt?: number; readAt: number;
+  /** The reset time has passed, so `remaining` is from before it. */
+  resetSinceReading?: boolean;
+};
+export type ToolLimits = {
+  id: ToolId; name: string;
+  /** `none`: the tool reports no limits. */
+  state: 'ok' | 'missing' | 'off' | 'none' | 'error';
+  windows: LimitWindow[]; message?: string; note?: string;
+};
+export type UsageState = { limits: ToolLimits[] };
 export type InboxKind = 'agent-waiting' | 'agent-review' | 'pr-ready' | 'ci-failing' | 'update-failed';
 export type InboxAction =
   | { type: 'agents' }

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSettings, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleSetup, sampleTools, sampleUpdate } from './sample.ts';
+  sampleSetup, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
@@ -13,6 +13,7 @@ import { build } from './build.ts';
 import { Refresh, setupReader } from './refresh.ts';
 import { adapters, liveSystem, updateRunner } from './agents.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
+import { UsageReader } from './usage.ts';
 
 const checkout = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const directory = join(homedir(), '.dev-mods');
@@ -26,24 +27,31 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-/** The update job, which runs real commands: only the command line starts it. */
-function liveUpdates(refresh: Refresh) {
+/** The update job and the usage reader, which run real commands: only the command line starts them. */
+function liveTools(refresh: Refresh) {
   const context = { run: updateRunner(checkout), system: liveSystem() };
-  return new Updates({
-    directory, checkout, context, adapters: adapters(checkout),
+  const list = adapters(checkout, undefined, directory);
+  let usage: UsageReader | undefined;
+  const updates = new Updates({
+    directory, checkout, context, adapters: list,
     working: host => refresh.working({ host }),
     plugins: pluginStep(checkout, context.run, context.system),
     published: publishedReader(checkout, async () => (await loadSettings(directory, checkout)).enterpriseHosts),
+    idle: async () => { await usage?.idle(); },
   });
+  usage = new UsageReader({
+    adapters: list, updates, context: { ...context, run: updateRunner(checkout, 60_000) },
+  });
+  return { updates, usage };
 }
 
 type Options = {
   checkout: string; directory: string; browser: (port: number, token: string) => void; build: typeof build;
-  updates?: (refresh: Refresh) => Updates;
+  tools?: (refresh: Refresh) => { updates: Updates; usage: UsageReader };
 };
 
 export async function launch(args: string[], options: Options = {
-  checkout, directory, browser, build, updates: liveUpdates,
+  checkout, directory, browser, build, tools: liveTools,
 }) {
   const web = join(options.checkout, 'dashboard', 'web');
   const sample = args.includes('--sample');
@@ -63,6 +71,7 @@ export async function launch(args: string[], options: Options = {
   }
   let refresh: Refresh | undefined;
   let updates: Updates | undefined;
+  let usage: UsageReader | undefined;
   try {
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
     const samples = sampleSnapshot(Date.now()).map(repo => ({ ...repo, ...baseline
@@ -73,15 +82,17 @@ export async function launch(args: string[], options: Options = {
       refresh = new Refresh(settings.root, undefined, undefined, undefined, undefined, undefined,
         setupReader(options.checkout));
       await refresh.start(options.directory);
-      updates = options.updates?.(refresh);
+      ({ updates, usage } = options.tools?.(refresh) ?? {});
     }
     const running = await serve({
       port, fixed: preview, preview, web: join(web, 'dist'), sample,
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
-        return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos), tools: updates?.state() };
-      } : async () => ({ repos: samples, budgets: sampleBudgets, sessions: sampleSessions(), tools: sampleTools() }),
+        return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos), tools: updates?.state(),
+          usage: await usage?.state() };
+      } : async () => ({ repos: samples, budgets: sampleBudgets, sessions: sampleSessions(), tools: sampleTools(),
+        usage: sampleUsage() }),
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
         merge: (repo, number) => refresh!.merge(repo, number),
@@ -105,6 +116,7 @@ export async function launch(args: string[], options: Options = {
     const stop = async () => {
       if (stopping) return;
       stopping = true;
+      await usage?.close();
       await updates?.close();
       refresh?.close();
       await running.close();
@@ -113,6 +125,7 @@ export async function launch(args: string[], options: Options = {
     if (!preview) options.browser(running.port, running.token);
     return { ...running, close: stop };
   } catch (error) {
+    await usage?.close();
     await updates?.close();
     refresh?.close();
     await lock?.release?.();

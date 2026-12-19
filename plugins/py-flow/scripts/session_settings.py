@@ -86,9 +86,24 @@ def codex(path: Path, session: str, root: Path, ticket: str | None = None) -> Se
     )
 
 
+def pending(item: dict[str, Any], call: str, request: dict[str, Any]) -> dict[str, Any]:
+    """Return the assistant message that made a tool call, or nothing once the call has its result.
+
+    Tools called in parallel may add their own messages and results after it.
+    """
+    for block in item["message"]["content"]:
+        if not isinstance(block, dict):
+            continue
+        if item["type"] == "assistant" and block.get("id") == call:
+            request = item
+        elif block.get("tool_use_id") == call:
+            request = {}
+    return request
+
+
 def claude(path: Path, session: str, root: Path, evidence: dict[str, Any]) -> Settings:
     """Match the assistant message requesting this check and the Bash tool's effective effort."""
-    last: dict[str, Any] = {}
+    request: dict[str, Any] = {}
     first_prompt = None
     prompt_id = None
     with path.open(encoding="utf-8") as stream:
@@ -100,7 +115,7 @@ def claude(path: Path, session: str, root: Path, evidence: dict[str, Any]) -> Se
                 if isinstance(content, str) and first_prompt is None:
                     first_prompt = content
             if item.get("type") in {"assistant", "user"}:
-                last = item
+                request = pending(item, evidence["tool_use_id"], request)
     if (
         not prompt_id
         or prompt_id != evidence.get("prompt_id")
@@ -108,13 +123,12 @@ def claude(path: Path, session: str, root: Path, evidence: dict[str, Any]) -> Se
             evidence.get("expected")
             and prompt_hash(first_prompt or "") != evidence["expected"]
         )
-        or last.get("sessionId") != session
-        or last.get("type") != "assistant"
-        or last.get("isSidechain")
-        or Path(last["cwd"]).resolve() != root.resolve()
+        or request.get("sessionId") != session
+        or request.get("isSidechain")
+        or Path(request["cwd"]).resolve() != root.resolve()
     ):
         return UNKNOWN
-    message = last["message"]
+    message = request["message"]
     for block in message["content"]:
         if (
             block.get("id") == evidence["tool_use_id"]
@@ -125,8 +139,8 @@ def claude(path: Path, session: str, root: Path, evidence: dict[str, Any]) -> Se
             effort = os.environ.get("CLAUDE_EFFORT")
             if (
                 (evidence.get("effort") or {}).get("level") != effort
-                or last.get("effort") != effort
-                or last.get("perTurnEffort", effort) != effort
+                or request.get("effort") != effort
+                or request.get("perTurnEffort", effort) != effort
             ):
                 effort = None
             return message.get("model"), effort

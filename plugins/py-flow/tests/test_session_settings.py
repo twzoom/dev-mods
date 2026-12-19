@@ -134,3 +134,39 @@ def test_claude_tool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     capture("q", "high")
     other = settings.prompt_hash("Resume --ticket other")
     assert settings.actual("claude", tmp_path, other) == settings.UNKNOWN
+
+
+def test_parallel_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CLAUDE_EFFORT", "medium")
+    path = tmp_path / f"{SESSION}.jsonl"
+
+    def call(name: str) -> dict[str, object]:
+        command = {"command": "pr-flow coding 4 --verify --host claude"}
+        block = {"id": name, "type": "tool_use", "name": "Bash", "input": command}
+        return {
+            "sessionId": SESSION,
+            "cwd": str(tmp_path),
+            "type": "assistant",
+            "effort": "medium",
+            "message": {"model": f"model-{name}", "content": [block]},
+        }
+
+    def result(name: str) -> dict[str, object]:
+        block = {"type": "tool_result", "tool_use_id": name, "content": "Done"}
+        return {"type": "user", "promptId": "p", "message": {"content": [block]}}
+
+    def observe(*rows: dict[str, object]) -> tuple[str | None, str | None]:
+        prompt = {"type": "user", "promptId": "p", "message": {"content": "Work"}}
+        path.write_text("\n".join(map(json.dumps, [prompt, *rows])), encoding="utf-8")
+        evidence = {
+            "prompt_id": "p",
+            "tool_use_id": "check",
+            "effort": {"level": "medium"},
+        }
+        return settings.claude(path, SESSION, tmp_path, evidence)
+
+    # Another tool finishes first and a further call follows. The check still finds its own call.
+    rows = [call("skill"), call("check"), result("skill"), call("later")]
+    assert observe(*rows) == ("model-check", "medium")
+    # A call that already has its result is not the one running now.
+    assert observe(*rows, result("check")) == settings.UNKNOWN

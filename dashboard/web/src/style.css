@@ -20,10 +20,11 @@ h2 { margin: 0; font-size: var(--font-secondary); font-weight: 600; color: var(-
 .sidebar nav a { display: flex; align-items: center; gap: 8px; min-height: var(--row-min); padding: 0 var(--row-padding); border-radius: 6px; color: var(--text-secondary); text-decoration: none; }
 .sidebar nav a:hover, .sidebar nav a[aria-current] { background: var(--selected); color: var(--text); }
 .sidebar nav a span { flex: 1; }
-.count { color: var(--text-muted); font-size: var(--font-secondary); }
+.count { color: var(--text-muted); font-size: var(--font-secondary); font-style: normal; }
 .count.badge { background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 0 6px; }
 .count.update { color: var(--status-update); }
 .search { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; color: var(--text-secondary); }
+.search kbd { white-space: nowrap; }
 
 main { padding: 24px; min-width: 0; }
 .header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 16px; }

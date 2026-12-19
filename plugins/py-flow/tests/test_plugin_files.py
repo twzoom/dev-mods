@@ -130,12 +130,26 @@ def test_marketplace_lists_the_plugins() -> None:
 
     assert market["name"] == "claude-mods"
     assert listed == {
+        "agent-events": "./plugins/agent-events",
         "gh-status": "./plugins/gh-status",
         "py-flow": "./plugins/py-flow",
     }
     for name, source in listed.items():
         manifest = REPO / source / ".claude-plugin" / "plugin.json"
         assert json.loads(manifest.read_text(encoding="utf-8"))["name"] == name
+
+
+def test_agent_events_versions_match() -> None:
+    codex, claude = (
+        json.loads(
+            (REPO / f"plugins/agent-events/.{host}-plugin/plugin.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        for host in ("codex", "claude")
+    )
+    assert codex["version"] == claude["version"]
+    assert codex["hooks"] == "./hooks/codex.json"
 
 
 def _activation_shells() -> list[str]:

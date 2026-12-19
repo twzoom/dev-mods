@@ -7,6 +7,7 @@ For GitHub status alone, use gh-status in Claude Code, Codex or a terminal.
 | --- | --- |
 | [`plugins/gh-status`](plugins/gh-status/README.md) | A pane showing the repo's CI runs, PRs and issues, with Work, Plan and Merge buttons. Usable alone. |
 | [`plugins/py-flow`](plugins/py-flow/README.md) | The issue-to-PR workflow for uv Python projects: skills, reviewer agents, commands and hooks. |
+| [`plugins/agent-events`](plugins/agent-events/README.md) | A hook recording Claude Code and Codex session events for the dashboard. |
 | [`setup`](#bootstrap-options) | Shared user settings, machine profiles, a status line and a bootstrap script. |
 
 ## Shared prerequisites
@@ -307,6 +308,7 @@ run. Approval allows CI to use a runner and leaves the merge decision to a maint
     uv run ruff check . && uv run ruff format --check . && uv run pyrefly check
     uv run typos
     uv run unref
+    claude plugin validate plugins/agent-events
     claude plugin validate plugins/gh-status
     claude plugin validate plugins/py-flow
     claude plugin test plugins/gh-status

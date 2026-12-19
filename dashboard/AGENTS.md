@@ -1,0 +1,40 @@
+# Dashboard
+
+Read the [repository instructions](../AGENTS.md). Start with `just dash` from the checkout. Use
+`just dash --sample` for made-up repositories. A running instance is reused, including in sample mode.
+Stop it with Ctrl+C in its original terminal. An isolated review preview uses
+`node dashboard/server/start.ts --sample --port 4181`.
+
+The server uses Node 24 TypeScript and built-in modules only. npm is confined to `web/`, where
+React, TypeScript and Vite render the dashboard. Keep the lockfile committed and build output ignored.
+Do not use Git or GitHub commands for repository discovery or sample data.
+
+## Settings and state
+
+State belongs in `~/.dev-mods/`. The settings file contains `root` (absolute path, default
+the checkout's parent), `ignore` (folder names), `enterpriseHosts` (custom GitHub Enterprise
+hostnames), and objects `agents`, `updates` and `planets`. Unknown keys are preserved.
+Future keys are `limits`, `cache`, `remote` and `voice`.
+Never store long-lived credentials. GitHub access goes through gh auth per host.
+The per-start token belongs only in the owner-only lock and opened URL fragment. API requests
+carry the token in a header. Bind to loopback, validate Host and send no CORS headers.
+
+Put each kind of persistent data in its own subfolder, such as `events/pr-flow/`,
+`events/sessions/`, `batches/`, `reviews/` and `builds/`. Every JSON line includes `"v": 1`.
+Use UTF-8 and node:path for filesystem operations.
+
+## Checks
+
+From the repository root:
+
+    npm --prefix dashboard/web ci
+    npm --prefix dashboard/web run typecheck
+    npm --prefix dashboard/web run lint
+    npm --prefix dashboard/web test
+    npm --prefix dashboard/web run build
+    node --test dashboard/tests
+
+The screenshot script reads py-flow's app record. Its step file is a JSON array of objects with
+`name`, `width` and `height`, for example `[{"name":"repositories","width":1024,"height":768}]`.
+It uses an installed Chrome or Edge with a disposable browser profile.
+

@@ -1,0 +1,68 @@
+import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { dirname, isAbsolute, join } from 'node:path';
+
+export type Settings = {
+  root: string;
+  ignore: string[];
+  enterpriseHosts: string[];
+  agents: Record<string, unknown>;
+  updates: Record<string, unknown>;
+  planets: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+export function defaults(checkout: string): Settings {
+  return { root: dirname(checkout), ignore: [], enterpriseHosts: [], agents: {}, updates: {}, planets: {} };
+}
+
+function invalid(key: string): never {
+  throw new Error(`Invalid settings.json key: ${key}`);
+}
+
+function object(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function validate(value: unknown, checkout: string): Settings {
+  if (!object(value)) invalid('settings');
+  const settings = { ...defaults(checkout), ...value };
+  if (typeof settings.root !== 'string' || !isAbsolute(settings.root)) invalid('root');
+  for (const key of ['ignore', 'enterpriseHosts'] as const) {
+    const list = settings[key];
+    if (!Array.isArray(list) || !list.every(item => typeof item === 'string' && item.length > 0)) invalid(key);
+  }
+  if (!settings.enterpriseHosts.every(host => /^[a-z0-9.-]+$/i.test(host))) invalid('enterpriseHosts');
+  for (const key of ['agents', 'updates', 'planets'] as const) {
+    if (!object(settings[key])) invalid(key);
+  }
+  return settings;
+}
+
+export async function saveSettings(directory: string, settings: Settings, checkout: string) {
+  const checked = validate(settings, checkout);
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const temporary = join(directory, `settings-${randomUUID()}.tmp`);
+  try {
+    await writeFile(temporary, JSON.stringify(checked, null, 2) + '\n', { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    await rename(temporary, join(directory, 'settings.json'));
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+export async function loadSettings(directory: string, checkout: string): Promise<Settings> {
+  let content: string;
+  try {
+    content = await readFile(join(directory, 'settings.json'), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const settings = defaults(checkout);
+    await saveSettings(directory, settings, checkout);
+    return settings;
+  }
+  let value: unknown;
+  try { value = JSON.parse(content); } catch { invalid('JSON'); }
+  return validate(value, checkout);
+}
+

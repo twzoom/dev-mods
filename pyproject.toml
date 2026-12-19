@@ -54,6 +54,10 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"dashboard/screenshots.py" = [
+    "INP001", # standalone screenshot command
+    "S603", # fixed arguments for an installed browser
+]
 "plugins/py-flow/hooks/*.py" = [
     "INP001", # standalone scripts run with `uv run --no-project`
     "S603", # hooks shell out to uv with fixed argument lists
@@ -85,13 +89,13 @@ ignore = [
 quote-style = "double"
 
 [tool.pyrefly]
-project-includes = ["plugins/py-flow", "setup"]
+project-includes = ["plugins/py-flow", "setup", "dashboard"]
 search-path = ["plugins/py-flow", "plugins/py-flow/scripts"]
 python-version = "3.14"
 # One platform for every machine: the POSIX-only calls sit behind `sys.platform` checks.
 python-platform = "linux"
 
 [tool.pytest.ini_options]
-testpaths = ["plugins/py-flow/tests", "setup/tests"]
+testpaths = ["plugins/py-flow/tests", "setup/tests", "dashboard/tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 markers = ["slow: long tests"]

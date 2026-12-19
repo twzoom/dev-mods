@@ -1,6 +1,6 @@
 # dev-mods
 
-A private Claude Code plugin marketplace (`.claude-plugin/marketplace.json`) with two separate plugins and the owner's
+A public Claude Code plugin marketplace (`.claude-plugin/marketplace.json`) with two separate plugins and the owner's
 machine setup. See README.md.
 
 ## Layout
@@ -9,6 +9,7 @@ machine setup. See README.md.
 - `plugins/py-flow/`: the issue workflow. `scripts/` (stdlib), `bin/` wrappers (`sh` and `.cmd`), `hooks/`, `skills/`,
   `agents/`, `templates/`, `tests/`.
 - `setup/`: `bootstrap.py` merges `settings.base.json` and `profiles/*.json` into the user settings; `statusline.py`.
+- `dashboard/`: local repository dashboard. Read its [AGENTS.md](dashboard/AGENTS.md) before changing it.
 
 ## Develop
 
@@ -20,6 +21,7 @@ machine setup. See README.md.
 
 The focused test checks marketplace entries, Codex registration and py-flow version parity.
 Run the [gh-status checks](plugins/gh-status/AGENTS.md#checks) for changes to that plugin.
+Run the [dashboard checks](dashboard/AGENTS.md#checks) for changes to the dashboard.
 
 ## Rules
 

@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSettings, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
-import { sampleRepos, sampleBudgets, sampleSnapshot, sampleActions } from './sample.ts';
+import { sampleRepos, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions } from './sample.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
 import { build } from './build.ts';
@@ -55,8 +55,8 @@ export async function launch(args: string[], options = {
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
-        return refresh!.state(repos);
-      } : async () => ({ repos: samples, budgets: sampleBudgets }),
+        return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos) };
+      } : async () => ({ repos: samples, budgets: sampleBudgets, sessions: sampleSessions() }),
       actions: refresh ? {
         merge: (repo, number) => refresh!.merge(repo, number),
         search: (repo, query) => refresh!.search(repo, query),

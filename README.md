@@ -7,6 +7,7 @@ For GitHub status alone, use gh-status in Claude Code, Codex or a terminal.
 | --- | --- |
 | [`plugins/gh-status`](plugins/gh-status/README.md) | A pane showing the repo's CI runs, PRs and issues, with Work, Plan and Merge buttons. Usable alone. |
 | [`plugins/py-flow`](plugins/py-flow/README.md) | The issue-to-PR workflow for uv Python projects: skills, reviewer agents, commands and hooks. |
+| [`plugins/agent-events`](plugins/agent-events/README.md) | A hook recording Claude Code and Codex session events for the dashboard. |
 | [`setup`](#bootstrap-options) | Shared user settings, machine profiles, a status line and a bootstrap script. |
 
 ## Shared prerequisites
@@ -43,7 +44,8 @@ For status only, follow the [gh-status guide](plugins/gh-status/README.md) and s
 To update installed `claude-mods` plugins in Claude Code and the Codex CLI, install
 [just](https://just.systems/) with `brew install just` on macOS or
 `winget install Casey.Just` on Windows. From the repository root, run `just update`,
-then restart open sessions. This uses the CLIs on PATH and leaves the checkout alone.
+then restart open sessions. This uses the CLIs on PATH and leaves the checkout alone. It also installs
+`agent-events` where it is missing; in Codex, trust its hooks in `/hooks`.
 `just update --dry-run` previews commands without running either CLI, so Claude plugin
 names and scopes appear as placeholders. Run `just` to list recipes. For example,
 `just bootstrap --shared` runs the shared setup check.
@@ -204,7 +206,7 @@ The work profile suits API billing, where the prompt cache lasts five minutes by
 one-hour cache; setting Claude Code's `promptCacheTtl` to `"1h"` is an option there, which the bootstrap leaves to you.
 
 `setup/settings.base.json` holds the marketplaces shared by both Claude profiles, plugins (skins, filetree, cache-tax, subagent-progress,
-gh-status, py-flow) and their options. It only adds what is missing; a profile's values are set even over existing
+gh-status, py-flow, agent-events) and their options. It only adds what is missing; a profile's values are set even over existing
 ones. No key is ever removed, and a file is backed up before it changes. If you delete an old status line script, do
 it after the new status line shows.
 
@@ -307,6 +309,7 @@ run. Approval allows CI to use a runner and leaves the merge decision to a maint
     uv run ruff check . && uv run ruff format --check . && uv run pyrefly check
     uv run typos
     uv run unref
+    claude plugin validate plugins/agent-events
     claude plugin validate plugins/gh-status
     claude plugin validate plugins/py-flow
     claude plugin test plugins/gh-status

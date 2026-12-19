@@ -1,0 +1,42 @@
+import { expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Agents, ago } from './Agents';
+import type { Session } from './state';
+
+const session = (id: string, group: Session['group'], more: Partial<Session> = {}): Session => ({
+  host: 'claude', id, group, state: 'working', last: 'working', at: 0, repo: 'atlas', limited: false, ...more,
+});
+const render = (sessions: Session[]) => renderToStaticMarkup(<Agents sessions={sessions} now={120000} />);
+
+it('shows the groups in order with their rows', () => {
+  const page = render([
+    session('d', 'completed', { repo: undefined, folder: 'notes' }),
+    session('c', 'working', { issue: 15, worktree: '15', branch: 'issue/15-tiles' }),
+    session('b', 'review', { host: 'codex', limited: true }),
+    session('a', 'needs-input', { notification: 'permission_prompt', last: 'waiting' }),
+  ]);
+  const titles = ['Needs input · 1', 'Ready for review · 1', 'Working · 1', 'Completed · 1'];
+  const places = titles.map(title => page.indexOf(`>${title}</h2>`));
+  expect(places).toEqual([...places].sort((a, b) => a - b));
+  expect(places[0]).toBeGreaterThan(0);
+  expect(page).toContain('Waiting for permission');
+  expect(page).toContain('atlas · #15');
+  expect(page).toContain('issue/15-tiles · worktree 15 · working · 2 min ago');
+  expect(page).toContain('not a discovered repository');
+  expect(page.match(/Codex reports only start and stop/g)).toHaveLength(1);
+});
+
+it('names each kind of waiting and leaves out empty groups', () => {
+  const page = render([
+    session('a', 'needs-input', { notification: 'elicitation_dialog' }),
+    session('b', 'needs-input', { notification: 'idle_prompt' }),
+  ]);
+  expect(page).toContain('Asking a question');
+  expect(page).toContain('Waiting for you');
+  expect(page).not.toContain('Ready for review');
+});
+
+it('has an empty state and short ages', () => {
+  expect(render([])).toContain('agent-events plugin');
+  expect([ago(0, 5000), ago(0, 7200000), ago(0, 3 * 86400000)]).toEqual(['5 s ago', '2 h ago', '3 d ago']);
+});

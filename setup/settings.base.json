@@ -37,7 +37,8 @@
     "cache-tax@claude-code-mods": true,
     "subagent-progress@afterever-mods": true,
     "gh-status@claude-mods": true,
-    "py-flow@claude-mods": true
+    "py-flow@claude-mods": true,
+    "agent-events@claude-mods": true
   },
   "pluginConfigs": {
     "filetree@claude-code-filetree": {

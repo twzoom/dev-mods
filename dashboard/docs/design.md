@@ -52,6 +52,15 @@ button and a primary Start batch button.
 
 Every screen shows when it last refreshed and the last error, if any.
 
+## Agents
+
+From the approved mockups for [#105](https://github.com/twzoom/dev-mods/issues/105). Sessions are grouped Needs
+input, Ready for review, Working and Completed, in that order, with a count; an empty group is left out. A row shows
+the tool in its color, the repo and issue, and the state: asking pink for Needs input, the passing color for Ready for
+review, the running color for Working, muted for Completed. Below it, in muted text: branch, worktree, last event and
+its age. Codex rows add that Codex reports only start and stop, so it never shows as waiting. The sidebar count is the
+sessions not completed, hidden at zero.
+
 ## Shortcuts
 
 Single-key shortcuts show beside their actions. They are ignored while typing.

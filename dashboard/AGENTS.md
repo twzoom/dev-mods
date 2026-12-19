@@ -39,6 +39,11 @@ the discovery root limited to trusted Git checkouts. Active checks are polled at
 reuse ETags in memory, and host quotas slow periodic reads below 20% and suspend backup polls
 below 5%. Failed refreshes retain the last successful snapshot and timestamp.
 
+Agent sessions come from the agent-events hook's files in `events/sessions/`, one per session, merged with
+`claude agents --json --all` (read at most every 15 seconds). A `finished` or `waiting` line refreshes that
+session's repository. `Refresh.working({ repo, host })` says whether a repository or CLI has a session working,
+as of the last scan.
+
 ## Checks
 
 From the repository root:

@@ -1,4 +1,4 @@
-"""Refresh installed claude-mods plugins through the two CLIs."""
+"""Refresh claude-mods plugins through the two CLIs, adding the required ones."""
 
 import argparse
 import json
@@ -8,6 +8,8 @@ import subprocess
 import sys
 
 MARKET = "claude-mods"
+# Installed where missing; every other plugin is only updated.
+REQUIRED = ("agent-events",)
 type Inventory = dict[tuple[str, str], str]
 
 
@@ -66,6 +68,8 @@ def update(tool: str, path: str, *, dry_run: bool) -> None:
         say(*refresh)
         if not codex:
             say(*base, "update <installed-plugin>@claude-mods --scope <scope>")
+        for name in REQUIRED:
+            say(*install(base, f"{name}@{MARKET}", codex=codex), "(if missing)")
         say(*listing)
         return
 
@@ -85,19 +89,54 @@ def update(tool: str, path: str, *, dry_run: bool) -> None:
             except (OSError, RuntimeError, UnicodeError) as exc:
                 failures.append(f"{plugin} ({scope}): {exc}")
 
+    added = add_required(base, before, failures, codex=codex)
+
     after = inventory(listing, codex=codex)
-    report(tool, before, after, failures)
+    report(tool, before, after, added, failures)
 
 
-def report(tool: str, before: Inventory, after: Inventory, failures: list[str]) -> None:
+def install(base: list[str], plugin: str, *, codex: bool) -> list[str]:
+    """Build the command that adds a plugin for this user."""
+    if codex:
+        return [*base, "add", plugin]
+    return [*base, "install", plugin, "--scope", "user"]
+
+
+def add_required(
+    base: list[str], before: Inventory, failures: list[str], *, codex: bool
+) -> set[tuple[str, str]]:
+    """Install the required plugins that have no installation yet."""
+    added = set()
+    installed = {plugin for plugin, _ in before}
+    for name in REQUIRED:
+        plugin = f"{name}@{MARKET}"
+        if plugin in installed:
+            continue
+        try:
+            run(install(base, plugin, codex=codex))
+            added.add((plugin, "" if codex else "user"))
+        except (OSError, RuntimeError, UnicodeError) as exc:
+            failures.append(f"{plugin}: {exc}")
+    return added
+
+
+def report(
+    tool: str,
+    before: Inventory,
+    after: Inventory,
+    added: set[tuple[str, str]],
+    failures: list[str],
+) -> None:
     """Show partial successes before surfacing failures."""
-    for (plugin, scope), old in before.items():
-        new = after.get((plugin, scope), "missing")
+    for key in [*before, *sorted(added)]:
+        plugin, scope = key
         label = f"{plugin} ({scope})" if scope else plugin
-        say(f"{tool} {label}: {old} -> {new}")
+        say(
+            f"{tool} {label}: {before.get(key, 'missing')} -> {after.get(key, 'missing')}"
+        )
     if before == after:
         say(f"{tool}: nothing changed")
-    elif before.keys() != after.keys():
+    elif before.keys() | added != after.keys():
         failures.append("The set of installed plugins changed during the update")
     if failures:
         message = "\n".join(failures)

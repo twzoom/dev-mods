@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
+import { resolve } from 'node:path';
 import { GitHub, slug } from '../server/github.ts';
 import { Refresh } from '../server/refresh.ts';
 
@@ -68,6 +69,27 @@ test('pending checks are polled once per interval, failures retain data, actions
   await tick();
   assert.equal(full, 7);
   assert.equal(checks, previous);
+});
+
+test('a session folder refreshes the repository that holds it', async t => {
+  let full = 0;
+  let locals = 0;
+  class Fake extends GitHub {
+    override async snapshot() { full++; return { ...initial, pending: [] }; }
+    override fraction() { return 1; }
+  }
+  const root = resolve('dev');
+  const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }), Date.now,
+    async () => { locals++; return { branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }; });
+  t.after(() => refresh.close());
+  await refresh.reconcile([repo]);
+  await setImmediate();
+  refresh.touched(resolve(root, 'elsewhere'));
+  await setImmediate();
+  assert.deepEqual([full, locals], [1, 1]);
+  refresh.touched(resolve(root, 'repo', '.claude', 'worktrees', '3'));
+  await setImmediate();
+  assert.deepEqual([full, locals], [2, 2]);
 });
 
 test('state adds merge status and tiers, and a failed tier load keeps issues', async t => {

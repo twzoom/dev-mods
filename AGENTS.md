@@ -1,6 +1,6 @@
 # dev-mods
 
-A public Claude Code plugin marketplace (`.claude-plugin/marketplace.json`) with two separate plugins and the owner's
+A public Claude Code plugin marketplace (`.claude-plugin/marketplace.json`) with separate plugins and the owner's
 machine setup. See README.md.
 
 ## Layout
@@ -8,6 +8,7 @@ machine setup. See README.md.
 - `plugins/gh-status/`: GitHub status for Claude Code, Codex and the terminal. Read its [AGENTS.md](plugins/gh-status/AGENTS.md) before changing it.
 - `plugins/py-flow/`: the issue workflow. `scripts/` (stdlib), `bin/` wrappers (`sh` and `.cmd`), `hooks/`, `skills/`,
   `agents/`, `templates/`, `tests/`.
+- `plugins/agent-events/`: session events for the dashboard. Read its [AGENTS.md](plugins/agent-events/AGENTS.md) before changing it.
 - `setup/`: `bootstrap.py` merges `settings.base.json` and `profiles/*.json` into the user settings; `statusline.py`.
 - `dashboard/`: local repository dashboard. Read its [AGENTS.md](dashboard/AGENTS.md) before changing it.
 

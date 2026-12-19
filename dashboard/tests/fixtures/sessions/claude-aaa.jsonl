@@ -1,0 +1,3 @@
+{"v": 1, "event": "started", "session": "aaa", "cwd": "ROOT/atlas/.claude/worktrees/12", "transcript": "t/aaa.jsonl", "time": 1000}
+{"v": 1, "event": "working", "session": "aaa", "cwd": "ROOT/atlas/.claude/worktrees/12", "transcript": "t/aaa.jsonl", "time": 2000}
+{"v": 1, "event": "waiting", "session": "aaa", "cwd": "ROOT/atlas/.claude/worktrees/12", "transcript": "t/aaa.jsonl", "time": 3000, "notification": "permission_prompt"}

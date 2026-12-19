@@ -203,6 +203,10 @@ test('launcher reuses before building and previews leave live state alone', asyn
   const before = await readFile(join(directory, 'dashboard.lock'), 'utf8');
   const preview = await launch(['--sample', '--port', String(first.port + 1)], options);
   assert.ok(preview);
+  const state = await (await fetch(`http://127.0.0.1:${preview.port}/api/state`,
+    { headers: { 'X-Dashboard-Token': preview.token } })).json() as State;
+  assert.deepEqual([...new Set(state.sessions?.map(session => session.group))],
+    ['needs-input', 'review', 'working', 'completed']);
   assert.equal(await readFile(join(directory, 'dashboard.lock'), 'utf8'), before);
   await assert.rejects(stat(join(directory, 'settings.json')), { code: 'ENOENT' });
   assert.equal(opened.length, 2);

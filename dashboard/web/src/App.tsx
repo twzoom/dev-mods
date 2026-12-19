@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Agents } from './Agents';
 import { buildCommands, shortcutFor } from './commands';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
@@ -42,11 +43,13 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       {route === 'notFound' ? <p className="empty">No screen at this address.{' '}
         <a href={'/' + hash} onClick={event => follow(event, '/' + hash, onGo)}>Go home</a></p>
         : route === 'repos' ? state && <Repos repos={state.repos} now={now} hash={hash} onGo={onGo} />
-          : <p className="empty">Nothing here yet. {title} arrives in a later issue.</p>}
+          : route === 'agents' ? state && <Agents sessions={state.sessions ?? []} now={now} />
+            : <p className="empty">Nothing here yet. {title} arrives in a later issue.</p>}
     </>;
   }
   return <div className="shell">
-    <Sidebar route={route} counts={{ repos: state?.repos.length }} sample={state?.sample} hash={hash}
+    <Sidebar route={route} counts={{ repos: state?.repos.length,
+      agents: state?.sessions?.filter(session => session.group !== 'completed').length || undefined }} sample={state?.sample} hash={hash}
       onGo={onGo} onSearch={onSearch} />
     <main>
       {content()}

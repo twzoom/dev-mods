@@ -1,6 +1,6 @@
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
-import type { RepoSnapshot, WorkIssue } from '../types.ts';
+import type { RepoSnapshot, Session, WorkIssue } from '../types.ts';
 import type { Actions } from './http.ts';
 import type { Repo } from './repos.ts';
 
@@ -69,3 +69,19 @@ export const sampleActions: Actions = {
     return (repo.issues ?? []).filter(issue => words.every(word => issue.title.toLowerCase().includes(word)));
   },
 };
+
+export function sampleSessions(now = Date.now()): Session[] {
+  const ago = (minutes: number) => now - minutes * 60000;
+  return [
+    { host: 'claude', id: 'sample-1', state: 'waiting', group: 'needs-input', last: 'waiting', at: ago(2),
+      notification: 'permission_prompt', repo: 'atlas', issue: 12, worktree: '12', branch: 'issue/12-map-export', limited: false },
+    { host: 'claude', id: 'sample-2', state: 'finished', group: 'review', last: 'finished', at: ago(9),
+      repo: 'garden', branch: 'main', limited: false },
+    { host: 'codex', id: 'sample-3', state: 'finished', group: 'review', last: 'finished', at: ago(24),
+      repo: 'workbench', issue: 7, worktree: '7', branch: 'issue/7-faster-search', limited: true },
+    { host: 'claude', id: 'sample-4', state: 'working', group: 'working', last: 'working', at: ago(1),
+      repo: 'atlas', issue: 15, worktree: '15', branch: 'issue/15-tile-cache', limited: false },
+    { host: 'claude', id: 'sample-5', state: 'ended', group: 'completed', last: 'ended', at: ago(190),
+      folder: 'notes', limited: false },
+  ];
+}

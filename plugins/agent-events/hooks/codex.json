@@ -1,0 +1,24 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/record.py\" codex"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/record.py\" codex"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,7 +1,7 @@
-import type { Budgets, MergeResult, RepoSnapshot, WorkIssue } from '../../types';
-export type { Budgets, MergeResult, RepoSnapshot as Repo, WorkIssue } from '../../types';
+import type { Budgets, MergeResult, RepoSnapshot, Session, WorkIssue } from '../../types';
+export type { Budgets, MergeResult, RepoSnapshot as Repo, Session, SessionGroup, WorkIssue } from '../../types';
 export type HomeView = 'list' | 'solar';
-export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets };
+export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets; sessions?: Session[] };
 
 export async function streamStates(
   response: Response,

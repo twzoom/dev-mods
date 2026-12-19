@@ -1,0 +1,5 @@
+[
+  {"pid": 11, "cwd": "ROOT/atlas/.claude/worktrees/12", "kind": "interactive", "startedAt": 1000, "sessionId": "aaa", "name": "map export", "status": "idle"},
+  {"pid": 12, "cwd": "ROOT/garden", "kind": "interactive", "startedAt": 1500, "sessionId": "bbb", "name": "seeds", "status": "busy"},
+  {"pid": 13, "cwd": "ROOT/garden", "kind": "interactive", "startedAt": 900, "sessionId": "eee", "name": "no hook yet", "status": "busy"}
+]

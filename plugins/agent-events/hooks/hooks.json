@@ -1,0 +1,55 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/record.py\" claude"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/record.py\" claude"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|idle_prompt|elicitation_dialog",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/record.py\" claude"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/record.py\" claude"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/record.py\" claude"
+          }
+        ]
+      }
+    ]
+  }
+}

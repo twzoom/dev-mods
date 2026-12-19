@@ -1,18 +1,7 @@
+import { mainCi } from '../../ci';
 import type { Repo } from './state';
 
-export type Ci = 'passing' | 'running' | 'failing';
-
-/** The default branch's state: the latest run of each workflow among the fetched runs. */
-export function mainCi(repo: Repo): Ci | undefined {
-  const latest = new Map<string, string>();
-  const runs = (repo.runs ?? []).filter(run => run.branch === (repo.defaultBranch || 'main'))
-    .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
-  for (const run of runs) if (!latest.has(run.workflow)) latest.set(run.workflow, run.state);
-  const states = [...latest.values()];
-  if (states.includes('fail')) return 'failing';
-  if (states.includes('pending')) return 'running';
-  return states.length ? 'passing' : undefined;
-}
+export { mainCi, type Ci } from '../../ci';
 
 /** Uncommitted and unpushed work in the main checkout. */
 export const changes = (repo: Repo) => (repo.dirty ?? 0) + (repo.ahead ?? 0);

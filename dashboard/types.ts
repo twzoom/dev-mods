@@ -25,5 +25,16 @@ export type Session = {
   /** The host reports only start and stop, so the session never shows as waiting. */
   limited: boolean;
 };
+export type InboxKind = 'agent-waiting' | 'agent-review' | 'pr-ready' | 'ci-failing';
+export type InboxAction =
+  | { type: 'agents' }
+  | { type: 'merge'; folder: string; number: number; head: string }
+  | { type: 'link'; url: string };
+/** Something that needs the owner. The id stays the same as long as its cause does. */
+export type InboxItem = {
+  id: string; kind: InboxKind; title: string; since: number; action: InboxAction;
+  /** A discovered repository's folder; `place` names a session's folder outside one. */
+  repo?: string; place?: string; number?: number;
+};
 export type Quota = { remaining: number; limit: number; reset: number };
 export type Budgets = Record<string, Record<string, Quota>>;

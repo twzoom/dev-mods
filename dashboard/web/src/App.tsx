@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Agents } from './Agents';
 import { buildCommands, shortcutFor } from './commands';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
 import { Home } from './Home';
+import { Inbox, type Notifications } from './Inbox';
+import { announce, blocked, choose as chooseNotifications, notificationText, savedChoice } from './notify';
 import { Palette } from './Palette';
 import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
@@ -16,8 +18,8 @@ const noActions: RepoActions = {
   search: () => Promise.reject(new Error('Could not search issues')),
 };
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, onGo = () => {}, onSearch = () => {}, onView = () => {} }: {
-  state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions;
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {} }: {
+  state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
 }) {
   // A failed action never hides a connection or scan error.
@@ -26,7 +28,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   const title = screens.find(screen => screen.id === route)?.label ?? 'Not found';
   function content() {
     if (route === 'home') {
-      return <Home repos={state?.repos} view={view ?? state?.homeView ?? 'list'} status={status} hash={hash} onGo={onGo} onView={onView} />;
+      return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} view={view ?? state?.homeView ?? 'list'} status={status} hash={hash} onGo={onGo} onView={onView} />;
     }
     if (route === 'repo') {
       const repo = state?.repos.find(item => item.folder === folder);
@@ -39,6 +41,10 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
           <a href={'/repos' + hash} onClick={event => follow(event, '/repos' + hash, onGo)}>Show all repos</a></p>}
       </>;
     }
+    if (route === 'inbox') {
+      return <Inbox items={state && (state.inbox ?? [])} repos={state?.repos ?? []} status={status} hash={hash} onGo={onGo}
+        merge={actions.merge} notifications={notifications} />;
+    }
     return <>
       <Header title={title} status={status} />
       {route === 'notFound' ? <p className="empty">No screen at this address.{' '}
@@ -49,7 +55,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
     </>;
   }
   return <div className="shell">
-    <Sidebar route={route} counts={{ repos: state?.repos.length,
+    <Sidebar route={route} counts={{ inbox: state?.inbox?.length || undefined, repos: state?.repos.length,
       agents: state?.sessions?.filter(session => session.group !== 'completed').length || undefined }} sample={state?.sample} hash={hash}
       onGo={onGo} onSearch={onSearch} />
     <main>
@@ -69,6 +75,9 @@ export function App() {
   const [palette, setPalette] = useState(false);
   const [pending, setPending] = useState<HomeView>();
   const [now, setNow] = useState(Date.now);
+  const [notify, setNotify] = useState(savedChoice);
+  const [notifyProblem, setNotifyProblem] = useState('');
+  const seen = useRef<ReadonlySet<string>>(undefined);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -96,6 +105,24 @@ export function App() {
     setRoute(parseRoute(location.pathname));
     setFolder(repoFolder(location.pathname));
     setPane(paneFrom(location.search));
+  }
+
+  useEffect(() => {
+    if (!state) return;
+    const items = state.inbox ?? [];
+    const fresh = announce(seen.current, items);
+    seen.current = new Set(items.map(item => item.id));
+    if (!notify || Notification.permission !== 'granted') return;
+    for (const item of fresh) {
+      const { title, body } = notificationText(item);
+      const shown = new Notification(title, { body, tag: item.id });
+      shown.onclick = () => { window.focus(); go('/inbox' + location.hash); shown.close(); };
+    }
+  }, [state?.inbox]);
+
+  function toggleNotifications() {
+    setNotifyProblem('');
+    chooseNotifications(!notify).then(setNotify, (failure: Error) => setNotifyProblem(failure.message || blocked));
   }
 
   function choose(view: HomeView) {
@@ -144,6 +171,7 @@ export function App() {
         merge: (name, number, head) => merge(location.hash.slice(1), name, number, head),
         search: (name, query) => search(location.hash.slice(1), name, query),
       }}
+      notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={choose} />
     {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
   </>;

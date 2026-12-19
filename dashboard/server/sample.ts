@@ -112,6 +112,9 @@ export const sampleActions: Actions = {
 
 export function sampleSessions(now = Date.now()): Session[] {
   const ago = (minutes: number) => now - minutes * 60000;
+  // One agent starts waiting every other half minute, so a notification can be seen.
+  const turn = Math.floor(now / 30000);
+  const asks = turn % 2 === 1;
   return [
     { host: 'claude', id: 'sample-1', state: 'waiting', group: 'needs-input', last: 'waiting', at: ago(2),
       notification: 'permission_prompt', repo: 'atlas', issue: 12, worktree: '12', branch: 'issue/12-map-export', limited: false },
@@ -123,5 +126,8 @@ export function sampleSessions(now = Date.now()): Session[] {
       repo: 'atlas', issue: 15, worktree: '15', branch: 'issue/15-tile-cache', limited: false },
     { host: 'claude', id: 'sample-5', state: 'ended', group: 'completed', last: 'ended', at: ago(190),
       folder: 'notes', limited: false },
+    { host: 'claude', id: 'sample-6', state: asks ? 'waiting' : 'working', group: asks ? 'needs-input' : 'working',
+      last: asks ? 'waiting' : 'working', at: asks ? turn * 30000 : ago(4), notification: asks ? 'permission_prompt' : undefined,
+      repo: 'garden', issue: 7, worktree: '7', branch: 'issue/7-seed-list', limited: false },
   ];
 }

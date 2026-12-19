@@ -123,7 +123,7 @@ test('HTTP requires Host and token, and streams state', async t => {
   assert.equal(response.headers.get('access-control-allow-origin'), null);
   const { updated, ...first } = await response.json();
   assert.equal(typeof updated, 'number');
-  assert.deepEqual(first, { sample: true, repos: sampleRepos, error: '', homeView: 'list' });
+  assert.deepEqual(first, { sample: true, repos: sampleRepos, inbox: [], error: '', homeView: 'list' });
   const stream = await fetch(url + '/api/events', { headers });
   const reader = stream.body!.getReader();
   const { value } = await reader.read();
@@ -358,6 +358,22 @@ test('a PR being merged is not merged twice', async t => {
   release.resolve();
   assert.equal(await first, 200);
   assert.equal(calls, 1);
+});
+
+test('inbox follows each scan', async t => {
+  const web = await fixture(t);
+  let repos = sampleSnapshot(Date.now());
+  const app = await serve({ web, port: 0, sample: true, repos: async () => sampleRepos,
+    snapshot: async () => ({ repos }), scanInterval: 30 });
+  t.after(app.close);
+  const headers = { 'X-Dashboard-Token': app.token };
+  const url = `http://127.0.0.1:${app.port}`;
+  const first = await (await fetch(url + '/api/state', { headers })).json() as State;
+  assert.deepEqual(first.inbox.map(item => item.kind), ['pr-ready', 'ci-failing']);
+  repos = [];
+  const events = (await fetch(url + '/api/events', { headers })).body!.getReader();
+  await until(events, state => state.inbox.length === 0);
+  await events.cancel();
 });
 
 test('sample repos carry setup data', async () => {

@@ -2,7 +2,14 @@ import type { Issue, Pr, Run } from '../plugins/gh-status/types/index.d.ts';
 import type { MergeStatus } from '../plugins/gh-status/hooks/gh.ts';
 
 export type Repo = { folder: string; host: string; owner: string; name: string };
-export type WorkIssue = Issue & { inWork: boolean; notes: string[] };
+export type FileOverlap = { path: string; branches: string[] };
+export type BranchConflict = { branches: [string, string]; files: string[]; since: number };
+export type Flights = {
+  branches: { name: string; files: string[]; issue?: number }[];
+  shared: FileOverlap[];
+  conflicts: BranchConflict[];
+};
+export type WorkIssue = Issue & { inWork: boolean; notes: string[]; overlaps?: FileOverlap[] };
 export type MergePr = Pr & { merge: MergeStatus };
 export type MergeResult = { merged: boolean; message: string };
 /** `differs` says how the item differs from py-flow. */
@@ -13,6 +20,7 @@ export type RepoSnapshot = Repo & {
   branch?: string; ahead?: number; behind?: number; dirty?: number; branches?: string[]; revision?: string;
   worktrees?: { folder?: string; branch?: string; revision?: string }[];
   defaultBranch?: string; runs?: Run[]; prs?: MergePr[]; issues?: WorkIssue[];
+  flights?: Flights; flightError?: string;
   fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;
 };
 export type SessionHost = 'claude' | 'codex';

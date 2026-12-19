@@ -172,13 +172,13 @@ export function Solar({ repos, inbox, sessions, usage, planets, now, hash, merge
   const item = (folder: string) => inbox.find(entry => entry.repo === folder);
   const style = (repo: Repo) => repo === sun ? SUN : styleOf(planets, repo.folder);
   return <div className="solar">
-    <fieldset className="switch agent-style" aria-label="Show agents as">
+    <div className="agent-style"><span className="muted" aria-hidden="true">Agents as</span><fieldset className="switch" aria-label="Show agents as">
       {craftKinds.map(option => <label key={option.id}>
         <input type="radio" name="agent-style" value={option.id} checked={kind === option.id}
           onChange={() => { setKind(option.id); saveCraft(option.id); }} />
         {option.label}
       </label>)}
-    </fieldset>
+    </fieldset></div>
     <div className="stage">
       <div className="scene-box">
         <div className="scene">

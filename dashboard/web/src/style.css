@@ -120,7 +120,7 @@ button[aria-pressed='true'] { background: var(--selected); }
 
 main:has(.solar) { background: var(--solar-page); }
 .solar { display: flex; flex-direction: column; gap: 12px; }
-.agent-style { align-self: flex-end; }
+.agent-style { align-self: flex-end; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .stage { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
 .scene-box { flex: 999 1 480px; min-width: 0; container-type: inline-size; }
 .scene { position: relative; aspect-ratio: 16 / 10; overflow: hidden; background: var(--solar-scene); border: 2px solid var(--solar-border); }
@@ -132,6 +132,7 @@ main:has(.solar) { background: var(--solar-page); }
 .planet { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: var(--grid); min-height: 0; padding: 0; background: none; border: 0; font-family: var(--pixel-font); }
 .planet:hover, .planet:focus-visible { z-index: 1; }
 .disc { position: relative; display: block; width: var(--size); height: var(--size); }
+.planet[aria-pressed='true'] { background: none; }
 .planet[aria-pressed='true'] .disc { outline: 2px solid var(--accent); outline-offset: 6px; }
 .globe, .large, .satellite canvas { display: block; image-rendering: pixelated; }
 .globe { width: 100%; height: 100%; }

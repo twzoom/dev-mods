@@ -240,13 +240,12 @@ def dispatch(
         "Stop on failure. Use that verification for this invocation only. "
         f"{scope}{'Prompt' if named else 'Additional context'}: {extra}"
     )
-    # Planning reassesses changed requirements itself.
-    if preview["status"] == "changed" and action != "plan":
+    if preview["status"] == "changed":
         prompt = (
             f"Verify the checkout matches {preview['repo']} and stop on mismatch. "
             f"Assessment only for GitHub issue #{number}. Use py-flow:issue-work's assessment-only path "
             "to reassess the model label and planner need with the current requirements. "
-            "Do not start work. Ask the owner to reopen Work or Resume for a fresh preview."
+            "Do not start work. Ask the owner to reopen Work, Resume or Plan for a fresh preview."
         )
         args = command(host, setting, prompt, session, name)
         started = start(root, preview, setting, args)

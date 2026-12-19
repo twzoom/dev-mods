@@ -67,8 +67,9 @@ Never build an agent command here. Agents start in the main checkout, because ve
 service and outlives the dashboard. Codex runs as a thread of the one app-server (`server/threads.ts`) and ends
 with it: the first Ctrl+C names running Codex agents and a second one within 10 seconds stops them. The app-server's
 approval requests stay unanswered until Open terminal, which stops the thread before `codex resume`
-(`server/terminal.ts`). Threads append their own `ended` line, with a `name`, to `events/sessions/`, as Codex has no
-hook for it. Session paths never go to the page. Never call `claude rm`: it can delete a worktree.
+(`server/terminal.ts`). Threads append their own `started` and `ended` lines, with a `name`, to `events/sessions/`, as Codex has no
+hook for an end. `terminal: true` on the last one means a terminal has the session, so no second one opens. The next
+start ends named sessions that a closed or crashed dashboard left behind. Session paths never go to the page. Never call `claude rm`: it can delete a worktree.
 
 ## Agent CLIs
 

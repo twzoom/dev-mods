@@ -14,6 +14,7 @@ import { Refresh, setupReader } from './refresh.ts';
 import { adapters, detect, liveSystem, updateRunner, type CodexAdapter } from './agents.ts';
 import { Agents, type AgentRequests } from './starts.ts';
 import { Threads } from './threads.ts';
+import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
 
 const checkout = resolve(fileURLToPath(new URL('../../', import.meta.url)));
@@ -28,7 +29,11 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-type Live = { updates: Updates; agents?: AgentRequests; threads?: Threads };
+type Live = { updates: Updates; agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
+
+/** Whether an update must wait. It closes the app-server, and a Codex agent that waits for the owner would end with it. */
+export const busyWith = (refresh: Pick<Refresh, 'working'>, threads: Pick<Threads, 'busy'>) => (host: SessionHost) =>
+  refresh.working({ host }) || (host === 'codex' && threads.busy());
 
 /** The update job and the agents, which run real commands: only the command line starts them. */
 function liveTools(refresh: Refresh, root: string): Live {
@@ -36,15 +41,16 @@ function liveTools(refresh: Refresh, root: string): Live {
   const tools = adapters(checkout);
   const codex = tools.find(adapter => adapter.id === 'codex') as CodexAdapter;
   const threads = new Threads(async () => {
+    if (updates.updating('codex')) throw new Error('Codex is being updated. Try again in a minute');
     const found = await detect(codex, context);
     if (!found) throw new Error('Codex was not found on PATH');
     return codex.appServer(found);
   }, directory);
   refresh.threads = () => threads.list();
+  void threads.recover(refresh.recordedSessions());
   const updates = new Updates({
     directory, checkout, context, adapters: tools,
-    // An update closes the app-server, and a thread that waits for the owner would end with it.
-    working: host => refresh.working({ host }) || (host === 'codex' && threads.running().length > 0),
+    working: busyWith(refresh, threads),
     plugins: pluginStep(checkout, context.run, context.system),
     published: publishedReader(checkout, async () => (await loadSettings(directory, checkout)).enterpriseHosts),
   });
@@ -145,7 +151,8 @@ export async function launch(args: string[], options: Options = {
       await lock?.release?.();
     };
     if (!preview) options.browser(running.port, running.token);
-    return { ...running, close: stop, agents: () => live?.threads?.running().map(thread => thread.name) ?? [] };
+    return { ...running, close: stop, 
+      agents: () => [...new Set([...live?.threads?.running().map(thread => thread.name) ?? [], ...live?.agents?.pending?.() ?? []])] };
   } catch (error) {
     await updates?.close();
     refresh?.close();
@@ -159,6 +166,8 @@ if (import.meta.main) {
     if (!running) return;
     process.on('SIGINT', interrupter(running.agents, running.close, text => console.log(text)));
     process.on('SIGTERM', running.close);
+    // The terminal window was closed.
+    process.on('SIGHUP', running.close);
     console.log(`Dashboard listening on http://127.0.0.1:${running.port}`);
   }).catch(error => {
     console.error((error as Error).message);

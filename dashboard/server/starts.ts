@@ -30,7 +30,6 @@ const verbs = { work: 'Work', resume: 'Resume', plan: 'Plan' } as const;
 const unresolved: Record<string, string> = {
   missing: 'has no model label', removed: 'lost its model label', conflict: 'has more than one model label',
   legacy: 'has an old model label', interrupted: 'has an unfinished model label change',
-  changed: 'changed since its model was chosen',
 };
 /** `claude agents` takes a moment to list a new agent, so a second click could start another one. */
 const SETTLING = 30_000;
@@ -43,11 +42,12 @@ async function readSettings(path: string): Promise<Settings> {
 
 /** A runner that keeps the command's own last line of error for the page. */
 function launcher(folder: string, invoke: (file: string, args: string[], options: object) => Promise<unknown> = execute) {
-  const failure = { text: '' };
+  const failure = { text: '', slow: false };
   const run: Runner = commandRunner(folder, async (file: string, args: string[], options: object) => {
     try { return await invoke(file, args, options); }
     catch (error) {
       const { stderr, killed } = error as { stderr?: string; killed?: boolean };
+      failure.slow = Boolean(killed);
       failure.text = killed ? 'it took too long' : String(stderr ?? '').trim().split(/\r?\n/).pop() ?? '';
       throw error;
     }
@@ -62,7 +62,8 @@ function explain(line: string, fallback: string) {
 
 export type AgentsOptions = {
   root: string; system: System;
-  threads: { start: (thread: CodexThread) => Promise<string>; stop: (id: string) => Promise<void> };
+  threads: { start: (thread: CodexThread) => Promise<string>; stop: (id: string) => Promise<void>;
+    handOver: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown> };
   session: (host: SessionHost, id: string) => Target | undefined;
   changed: () => Promise<void>;
   /** The folder of the user's Claude settings. */
@@ -74,11 +75,16 @@ export type AgentsOptions = {
 export class Agents implements AgentRequests {
   private readonly options: AgentsOptions;
   private readonly now: () => number;
-  private readonly starting = new Set<string>();
+  private readonly starting = new Map<string, string | undefined>();
+  /** Codex sessions a terminal has. Two programs must never drive one, also before the page shows the change. */
+  private readonly handed = new Set<string>();
   private readonly recent = new Map<string, number>();
   private readonly acting = new Set<string>();
 
   constructor(options: AgentsOptions) { this.options = options; this.now = options.now ?? Date.now; }
+
+  /** The Codex agents being started, which a stop of the dashboard would end. */
+  pending() { return [...this.starting.values()].filter(name => name !== undefined); }
 
   async start(request: StartRequest): Promise<Reply<StartResult>> {
     const { repo, issue } = request;
@@ -86,7 +92,7 @@ export class Agents implements AgentRequests {
     if (this.starting.has(key) || this.now() - (this.recent.get(key) ?? -SETTLING) < SETTLING) {
       return { status: 409, body: { message: `An agent for #${issue.number} was just started` } };
     }
-    this.starting.add(key);
+    this.starting.set(key, request.host === 'codex' ? `${repo.name}-${issue.number}` : undefined);
     try {
       const reply = await this.launch(request);
       if (reply.status === 200) this.recent.set(key, this.now());
@@ -123,7 +129,7 @@ export class Agents implements AgentRequests {
       if (!request.key) {
         const preview = await coding(run, slug, issue.number, host);
         // Without py-flow in the repo there is no label to resolve. Changed requirements are reassessed by the launcher.
-        if (workflow !== 'off' && !preview.ready && (preview.status !== 'changed' || action === 'plan')) {
+        if (workflow !== 'off' && !preview.ready && preview.status !== 'changed') {
           const why = unresolved[preview.status] ?? 'has no clear model';
           return { status: 409, body: { message: `#${issue.number} ${why}. Choose the model for this start.`, key: preview.key,
             choices: preview.choices.map(({ model, effort }) => ({ model, effort })) } };
@@ -142,6 +148,11 @@ export class Agents implements AgentRequests {
         : `${names[host]} started on #${issue.number} in the background` } };
     } catch (error) {
       console.error('Dashboard start:', failure.text || (error as Error).message);
+      if (failure.slow) {
+        // The launcher's own process can outlive the wait.
+        this.recent.set(`${repo.folder}#${issue.number}`, this.now());
+        return { status: 502, body: { message: `#${issue.number} took too long and may still start. Look at the Agents screen first.` } };
+      }
       return { status: 502, body: { message:
         `#${issue.number} did not start: ${explain(failure.text, 'check gh, uv and the py-flow plugin')}` } };
     }
@@ -174,9 +185,15 @@ export class Agents implements AgentRequests {
     const wt = platform === 'win32' ? (this.options.terminal ?? windowsTerminal)() : undefined;
     const command = terminalCommand(platform, target.cwd, this.program(host),
       host === 'claude' ? ['attach', target.short!] : ['resume', id], wt);
-    // Two programs must never drive one Codex session.
-    if (host === 'codex') await this.options.threads.stop(id);
+    if (host === 'codex') {
+      if (this.handed.has(id)) throw new Error('A terminal already has that Codex session');
+      await this.options.threads.stop(id);
+    }
     await this.show(command);
+    if (host === 'codex') {
+      this.handed.add(id);
+      await this.options.threads.handOver({ id, ...target });
+    }
     return `Opened ${names[host]} in a terminal`;
   }
 

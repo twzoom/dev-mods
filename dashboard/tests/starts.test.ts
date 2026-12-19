@@ -13,8 +13,8 @@ const key = 'e'.repeat(64);
 const choices = [{ model: 'opus', effort: 'high', tier: 'strongest' }, { model: 'sonnet', effort: 'medium', tier: 'balanced' }];
 const thread = { cwd: '/grove', model: 'm', effort: 'high', prompt: 'Work', name: 'orchard-7' };
 
-async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', target, platform = 'win32' }: {
-  preview?: object; receipt?: object; fail?: string; target?: Target; platform?: string;
+async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', killed = false, target, platform = 'win32' }: {
+  preview?: object; receipt?: object; fail?: string; killed?: boolean; target?: Target; platform?: string;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'starts-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -29,14 +29,15 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
     root, home, now: () => clock.now, terminal: () => 'C:\\wt.exe',
     system: { platform, env: { PATH: platform === 'win32' ? 'C:\\bin' : '/bin' }, exists: () => true, realpath: path => path },
     threads: { start: async item => { log.push(`start ${item.name}`); return 'id'; },
-      stop: async id => { if (fail === 'stop') throw new Error('Codex did not stop'); log.push(`stop ${id}`); } },
+      stop: async id => { if (fail === 'stop') throw new Error('Codex did not stop'); log.push(`stop ${id}`); },
+      handOver: async ({ id }) => { log.push(`hand over ${id}`); } },
     session: () => target, changed: async () => { log.push('changed'); },
     open: async command => { log.push('open'); opened.push(command); },
     invoke: async (_file, args) => {
       const at = args.indexOf('coding');
       calls.push(at < 0 ? args : args.slice(at));
       const launching = args.includes('--launch');
-      if (fail && launching) throw Object.assign(new Error('failed'), { stderr: `warning: x\n${fail}\n` });
+      if (fail && launching) throw Object.assign(new Error('failed'), { stderr: `warning: x\n${fail}\n`, killed });
       const host = args[args.indexOf('--host') + 1];
       return { stdout: at < 0 ? '' : JSON.stringify(launching
         ? { pending: true, ...host === 'claude' ? { session: '6c509b42' } : { thread }, ...receipt }
@@ -73,11 +74,11 @@ test('without a recommendation nothing starts until a model is picked', async t 
   assert.equal(calls[1][calls[1].indexOf('--choice') + 1], '1');
 });
 
-test('changed requirements start only the reassessment, and a plan asks for the model', async t => {
+test('changed requirements start only the reassessment, for every action', async t => {
   const changed = { preview: { ready: false, status: 'changed' }, receipt: { assessment: true } };
   const { start } = await setup(t, changed);
   assert.match((await start()).body.message, /reassessing #7. Click Work again/);
-  assert.equal((await (await setup(t, changed)).start({ action: 'plan' })).status, 409);
+  assert.match((await (await setup(t, changed)).start({ action: 'plan' })).body.message, /reassessing #7. Click Plan again/);
 });
 
 test('own prompts and py-flow off are passed on as in gh-status', async t => {
@@ -139,8 +140,10 @@ test('Codex stops here before its terminal opens', async t => {
   const target: Target = { actions: ['terminal', 'stop'], cwd: 'C:\\grove' };
   const { agents, log, opened } = await setup(t, { target });
   assert.equal((await agents.act('codex', 'one', 'terminal')).status, 200);
-  assert.deepEqual(log, ['stop one', 'open']);
+  assert.deepEqual(log, ['stop one', 'open', 'hand over one']);
   assert.deepEqual(opened[0].args.slice(-2), ['resume', 'one']);
+  assert.match((await agents.act('codex', 'one', 'terminal')).body.message, /already has/);
+  assert.equal(opened.length, 1);
   const stuck = await setup(t, { target, fail: 'stop' });
   assert.deepEqual(await stuck.agents.act('codex', 'one', 'terminal'), { status: 502, body: { message: 'Codex did not stop' } });
   assert.deepEqual(stuck.opened, []);
@@ -164,4 +167,21 @@ test('Claude stops by its short ID, and a failure says why', async t => {
   assert.deepEqual(reply, { status: 200, body: { message: 'Stopped Claude' } });
   assert.deepEqual(calls[0], ['stop', '6c509b42']);
   assert.deepEqual(log, ['changed']);
+});
+
+test('a launcher that takes too long may still start its agent', async t => {
+  const { start } = await setup(t, { fail: 'x', killed: true });
+  assert.match((await start()).body.message, /may still start. Look at the Agents screen/);
+  assert.equal((await start()).status, 409);
+});
+
+test('a Codex start counts as an agent from the first moment', async t => {
+  const { start, agents } = await setup(t);
+  const starting = start({ host: 'codex' });
+  assert.deepEqual(agents.pending(), ['orchard-7']);
+  await starting;
+  assert.deepEqual(agents.pending(), []);
+  const claude = start({ issue: { ...issue, number: 8 } });
+  assert.deepEqual(agents.pending(), []);
+  await claude.catch(() => {});
 });

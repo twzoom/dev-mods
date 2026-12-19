@@ -193,17 +193,23 @@ test('agents started here name their issue and offer actions', async t => {
   const hook = (id: string, event: 'working' | 'ended', more = {}) =>
     ({ host: 'codex' as const, id, event, at: 1, cwd: atlas, transcript: '/rollout', ...more });
   const thread = { id: 'mine', name: 'atlas-9', cwd: atlas, state: 'waiting' as const, at: 2 };
-  const merged = merge([hook('mine', 'working'), hook('elsewhere', 'working'), hook('over', 'ended', { name: 'atlas-8' })],
+  const merged = merge([hook('mine', 'working'), hook('elsewhere', 'working'), hook('over', 'ended', { name: 'atlas-8' }),
+    hook('moved', 'ended', { name: 'atlas-8', terminal: true })],
     agents, places, 10, [thread]);
   const found = Object.fromEntries(merged.map(row => [row.id, [row.group, row.issue, row.limited, row.actions]]));
   assert.deepEqual(found, {
     mine: ['needs-input', 9, false, ['terminal', 'stop']],
     elsewhere: ['working', undefined, true, ['transcript']],
-    over: ['completed', 8, true, ['terminal', 'transcript']],
+    over: ['completed', 8, false, ['terminal', 'transcript']],
+    moved: ['completed', 8, false, ['transcript']],
     bg: ['working', 7, false, ['terminal', 'stop']],
     done: ['completed', undefined, false, ['terminal']],
     window: ['working', undefined, false, []],
   });
+  assert.equal(merged.find(row => row.id === 'moved')!.last, 'moved to a terminal');
+  // The main checkout's own branch says nothing about an agent that only starts there.
+  const garden = { id: 'own', name: 'garden-9', cwd: join(root, 'garden'), state: 'working' as const, at: 2 };
+  assert.deepEqual(merge([], undefined, places, 10, [garden, { ...garden, id: 'unnamed', name: 'x' }]).map(row => row.issue), [9, 4]);
 });
 
 test('an action finds its session, and a forced read does not wait', async t => {
@@ -224,6 +230,6 @@ test('an action finds its session, and a forced read does not wait', async t => 
   assert.equal(reads, 2);
   await sessions.list(places);
   assert.deepEqual(sessions.target('claude', 'bg'), { actions: ['terminal', 'stop', 'transcript'], short: '6c509b42',
-    cwd: join(root, 'atlas'), transcript: '/transcripts/bg.jsonl' });
+    cwd: join(root, 'atlas'), transcript: '/transcripts/bg.jsonl', name: undefined });
   assert.equal(sessions.target('codex', 'bg'), undefined);
 });

@@ -9,7 +9,7 @@ import type { AppServer } from '../server/codex.ts';
 const agent = { cwd: '/orchard', model: 'configured', effort: 'high', prompt: 'Work #7', name: 'orchard-7' };
 
 /** An app-server that records requests and lets a test send its notifications. */
-function fake({ stuck = false, fail = '' } = {}) {
+function fake({ stuck = false, fail = '', late = false } = {}) {
   const sent: [string, any][] = [];
   const listeners = new Map<string, (params: unknown) => void>();
   let exit = () => {};
@@ -24,6 +24,10 @@ function fake({ stuck = false, fail = '' } = {}) {
       if (method === fail) throw new Error(`${method} failed`);
       if (method === 'thread/start') return { thread: { id: `thread-${++threads}`, path: '/rollouts/one.jsonl' } };
       if (method === 'turn/start') return { turn: { id: `turn-${params.threadId}` } };
+      if (method === 'turn/interrupt' && late) {
+        emit('turn/completed', { threadId: params.threadId, turn: { id: params.turnId, status: 'completed' } });
+        throw new Error('no active turn');
+      }
       if (method === 'turn/interrupt' && !stuck) {
         setImmediate(() => emit('turn/completed', { threadId: params.threadId, turn: { id: params.turnId } }));
       }
@@ -37,9 +41,12 @@ function fake({ stuck = false, fail = '' } = {}) {
 async function setup(options?: Parameters<typeof fake>[0]) {
   const directory = await mkdtemp(join(tmpdir(), 'threads-'));
   const codex = fake(options);
-  const threads = new Threads(async () => codex.server, directory, () => 5000, 20);
-  const line = async (id: string) => JSON.parse(await readFile(join(directory, 'events', 'sessions', `codex-${id}.jsonl`), 'utf8'));
-  return { ...codex, threads, line, clean: () => rm(directory, { recursive: true, force: true }) };
+  const connecting = { wait: Promise.resolve() };
+  const threads = new Threads(async () => { await connecting.wait; return codex.server; }, directory, () => 5000, 20);
+  const lines = async (id: string) => (await readFile(join(directory, 'events', 'sessions', `codex-${id}.jsonl`), 'utf8'))
+    .trim().split('\n').map(text => JSON.parse(text));
+  const line = async (id: string) => (await lines(id)).at(-1);
+  return { ...codex, threads, connecting, lines, line, clean: () => rm(directory, { recursive: true, force: true }) };
 }
 
 test('starts a named thread with the launcher\'s settings and follows its state', async () => {
@@ -68,9 +75,10 @@ test('starts a named thread with the launcher\'s settings and follows its state'
 });
 
 test('a stop interrupts, waits for the turn and then lets go', async () => {
-  const { threads, sent, line, clean } = await setup();
+  const { threads, sent, line, lines, clean } = await setup();
   await threads.start(agent);
   await threads.stop('thread-1');
+  assert.deepEqual((await lines('thread-1')).map(item => [item.event, item.name]), [['started', 'orchard-7'], ['ended', 'orchard-7']]);
   assert.deepEqual(sent.slice(3), [
     ['turn/interrupt', { threadId: 'thread-1', turnId: 'turn-thread-1' }],
     ['thread/unsubscribe', { threadId: 'thread-1' }],
@@ -110,5 +118,51 @@ test('closing stops every agent', async () => {
   await threads.close();
   assert.equal(sent.filter(([method]) => method === 'turn/interrupt').length, 2);
   assert.deepEqual(threads.list(), []);
+  await clean();
+});
+
+test('nothing starts once the dashboard stops, also not a start in progress', async () => {
+  const { threads, connecting, sent, clean } = await setup();
+  const connected = Promise.withResolvers<void>();
+  connecting.wait = connected.promise;
+  const starting = assert.rejects(threads.start(agent), /stopping/);
+  assert.equal(threads.busy(), true);
+  const closing = threads.close();
+  connected.resolve();
+  await Promise.all([starting, closing]);
+  assert.equal(threads.busy(), false);
+  await assert.rejects(threads.start(agent), /stopping/);
+  assert.deepEqual(sent, []);
+  await clean();
+});
+
+test('a stop that meets the end of the turn still lets go', async () => {
+  const { threads, sent, clean } = await setup({ late: true });
+  await threads.start(agent);
+  await threads.stop('thread-1');
+  assert.deepEqual(threads.list(), []);
+  assert.equal(sent.at(-1)![0], 'thread/unsubscribe');
+  await clean();
+});
+
+test('a failed turn says so', async () => {
+  const { threads, emit, clean } = await setup();
+  await threads.start(agent);
+  emit('turn/completed', { threadId: 'thread-1', turn: { id: 'turn-thread-1', status: 'failed' } });
+  assert.deepEqual([threads.list()[0].state, threads.list()[0].last], ['finished', 'failed']);
+  await threads.close();
+  await clean();
+});
+
+test('ends what an earlier dashboard left, but not what a terminal has', async () => {
+  const { threads, line, clean } = await setup();
+  const left = { host: 'codex' as const, event: 'working' as const, at: 1, cwd: '/orchard' };
+  await threads.recover([{ ...left, id: 'lost', name: 'orchard-7' }, { ...left, id: 'other' },
+    { ...left, id: 'moved', name: 'orchard-8', terminal: true }]);
+  assert.deepEqual([(await line('lost')).event, (await line('lost')).name], ['ended', 'orchard-7']);
+  await assert.rejects(line('other'));
+  await assert.rejects(line('moved'));
+  await threads.handOver({ id: 'lost', cwd: '/orchard', name: 'orchard-7' });
+  assert.equal((await line('lost')).terminal, true);
   await clean();
 });

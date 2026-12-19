@@ -447,14 +447,11 @@ def test_background_codex(
     assert len(receipts(tmp_path)) == 1
 
 
-@pytest.mark.parametrize("status", ["ready", "changed"])
 def test_plan_action(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any], status: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any]
 ) -> None:
     calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
-    result = json.loads(
-        launch.dispatch(tmp_path, claude | {"status": status}, "plan", 0, "")
-    )
+    result = json.loads(launch.dispatch(tmp_path, claude, "plan", 0, ""))
     assert "assessment" not in result
     prompt = calls[0][0][-1]
     assert "Plan GitHub issue #7 using py-flow:issue-plan" in prompt
@@ -463,12 +460,13 @@ def test_plan_action(
     assert "--verify --ticket" in prompt
 
 
+@pytest.mark.parametrize("action", ["work", "resume", "plan"])
 def test_background_changed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any], action: str
 ) -> None:
     calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
     stale = claude | {"status": "changed", "ready": False}
-    result = json.loads(launch.dispatch(tmp_path, stale, "work", 0, ""))
+    result = json.loads(launch.dispatch(tmp_path, stale, action, 0, ""))
     assert result == {"pending": True, "assessment": True, "session": "6c509b42"}
     assert "Assessment only" in calls[0][0][-1]
     assert not receipts(tmp_path)

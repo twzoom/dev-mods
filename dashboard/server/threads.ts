@@ -3,13 +3,17 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CodexThread } from '../../plugins/gh-status/hooks/gh.ts';
 import type { AppServer } from './codex.ts';
+import type { HookSession } from './sessions.ts';
 import type { SessionState } from '../types.ts';
 
 export type LiveThread = {
   id: string; name: string; cwd: string; transcript?: string; state: SessionState; at: number;
   /** The turn that runs now. */
   turn?: string;
+  /** How the last turn ended, when it did not complete. */
+  last?: string;
 };
+type Line = { id: string; cwd?: string; transcript?: string; name?: string };
 
 /** What only the owner can answer. The agent shows as waiting until Open terminal takes it over. */
 const ASKS = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval',
@@ -21,6 +25,8 @@ export class Threads {
   private readonly attached = new WeakSet<AppServer>();
   /** Turns that ended, maybe before the answer to their start was read. */
   private readonly ended = new Set<string>();
+  private readonly starting = new Set<Promise<string>>();
+  private closed = false;
   private writing: Promise<unknown> = Promise.resolve();
   private readonly server: () => Promise<AppServer>;
   private readonly events: string;
@@ -37,13 +43,29 @@ export class Threads {
   /** The agents a stop would interrupt. */
   running(): LiveThread[] { return this.list().filter(thread => thread.turn); }
 
-  async start({ cwd, model, effort, prompt, name }: CodexThread): Promise<string> {
+  /** Whether an update of Codex would end an agent: one that works, waits or is being started. */
+  busy(): boolean { return this.starting.size > 0 || this.running().length > 0; }
+
+  start(thread: CodexThread): Promise<string> {
+    const started = this.begin(thread).finally(() => { this.starting.delete(started); });
+    this.starting.add(started);
+    return started;
+  }
+
+  /** A start that outlives `close()` would open an app-server that nothing ends. */
+  private open() { if (this.closed) throw new Error('The dashboard is stopping'); }
+
+  private async begin({ cwd, model, effort, prompt, name }: CodexThread): Promise<string> {
+    this.open();
     const server = await this.connect();
+    this.open();
     const { thread } = await server.request('thread/start', { cwd, model }) as { thread: { id: string; path?: string } };
     this.live.set(thread.id, { id: thread.id, name, cwd, transcript: thread.path ?? undefined, state: 'started', at: this.now() });
+    void this.write('started', this.live.get(thread.id)!);
     try {
       // The name is only for people: an agent without one still works.
       await server.request('thread/name/set', { threadId: thread.id, name }).catch(() => {});
+      this.open();
       const { turn } = await server.request('turn/start', {
         threadId: thread.id, model, effort, input: [{ type: 'text', text: prompt, text_elements: [] }],
       }) as { turn: { id: string } };
@@ -71,8 +93,8 @@ export class Threads {
         await server.request('turn/interrupt', { threadId: id, turnId: thread.turn });
         if (!await stopped) throw new Error('Codex did not stop. Try again in a moment.');
       } catch (error) {
-        // An app-server that ended took the agent with it.
-        if (this.live.has(id)) throw error;
+        // The turn ended by itself, or with the app-server.
+        if (this.live.get(id)?.turn) throw error;
       } finally { clearTimeout(timer); this.waiting.delete(id); }
     }
     if (!this.live.has(id)) return;
@@ -80,8 +102,21 @@ export class Threads {
     await this.end(id);
   }
 
+  /** A terminal drives the session now. Until Codex says more, this keeps a second one from opening. */
+  handOver(session: Line) { return this.write('ended', session, { terminal: true }); }
+
+  /** Ends what an earlier dashboard could not: its agents went with it, and only this class writes names. */
+  async recover(sessions: HookSession[]) {
+    for (const session of sessions) {
+      if (session.host === 'codex' && session.name && !session.terminal && session.event !== 'ended') void this.write('ended', session);
+    }
+    await this.writing;
+  }
+
   /** Stops every agent; one that does not answer ends with the app-server. */
   async close() {
+    this.closed = true;
+    await Promise.allSettled([...this.starting]);
     await Promise.allSettled(this.list().map(thread => this.stop(thread.id)));
     await this.writing;
   }
@@ -96,9 +131,11 @@ export class Threads {
       this.change(threadId, 'working', turn.id);
     });
     server.on('turn/completed', params => {
-      const { threadId, turn } = params as { threadId: string; turn: { id: string } };
+      const { threadId, turn } = params as { threadId: string; turn: { id: string; status?: string } };
       this.ended.add(turn.id);
       this.change(threadId, 'finished');
+      const thread = this.live.get(threadId);
+      if (thread && turn.status !== 'completed') thread.last = turn.status;
       this.waiting.get(threadId)?.();
     });
     server.on('thread/status/changed', params => {
@@ -120,15 +157,20 @@ export class Threads {
     if (thread.state !== state) thread.at = this.now();
     thread.state = state;
     thread.turn = turn;
+    thread.last = undefined;
   }
 
-  /** Codex has no hook for the end of a session, so its event file gets the line from here. */
   private end(id: string): Promise<unknown> {
     const thread = this.live.get(id);
     if (!thread) return this.writing;
     this.live.delete(id);
-    const line = JSON.stringify({ v: 1, event: 'ended', session: id, cwd: thread.cwd, transcript: thread.transcript ?? null,
-      time: this.now(), name: thread.name }) + '\n';
+    return this.write('ended', thread);
+  }
+
+  /** Codex has no hook for the end of a session, so its event file gets lines from here too. */
+  private write(event: 'started' | 'ended', { id, cwd, transcript, name }: Line, more: { terminal?: true } = {}): Promise<unknown> {
+    const line = JSON.stringify({ v: 1, event, session: id, cwd: cwd ?? null, transcript: transcript ?? null,
+      time: this.now(), name, ...more }) + '\n';
     this.writing = this.writing.then(async () => {
       await mkdir(this.events, { recursive: true });
       await appendFile(join(this.events, `codex-${id}.jsonl`), line);

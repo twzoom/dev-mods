@@ -13,12 +13,14 @@ const FILE = /^(claude|codex)-([\w-]{1,128})\.jsonl$/;
 
 export type HookSession = {
   host: SessionHost; id: string; event: SessionState; at: number;
-  cwd?: string; transcript?: string; notification?: string; name?: string;
+  cwd?: string; transcript?: string; notification?: string;
+  /** Only lines of this dashboard's own Codex threads have these: their name, and that a terminal took them over. */
+  name?: string; terminal?: boolean;
 };
 /** `short` is the ID `claude attach` and `claude stop` take, which only background sessions have. */
 export type Agent = { id: string; cwd: string; status: string; startedAt: number; name?: string; short?: string };
 /** What an action on a listed session needs. The paths stay on the server. */
-export type Target = { actions: SessionAction[]; short?: string; cwd?: string; transcript?: string };
+export type Target = { actions: SessionAction[]; short?: string; cwd?: string; transcript?: string; name?: string };
 /** `since` holds, per session, the earliest moment its current status can have begun. */
 export type Agents = { rows: Agent[]; readAt: number; since: Map<string, number> };
 /** A repository's checkout folder and the worktrees Git lists for it. */
@@ -32,7 +34,8 @@ export function parseLine(line: string, host: SessionHost, id: string): HookSess
   try { data = JSON.parse(line); } catch { return; }
   if (data?.v !== 1 || data.session !== id || !EVENTS.includes(data.event) || !Number.isSafeInteger(data.time)) return;
   return { host, id, event: data.event, at: data.time, cwd: text(data.cwd),
-    transcript: text(data.transcript), notification: text(data.notification), name: text(data.name) };
+    transcript: text(data.transcript), notification: text(data.notification), name: text(data.name),
+    terminal: data.terminal === true || undefined };
 }
 
 type Tail = { offset: number; identity: string; rest: Buffer; session?: HookSession };
@@ -109,7 +112,8 @@ export class SessionsWatch {
     for (const line of data.subarray(0, end).toString('utf8').split('\n')) {
       const next = parseLine(line, host as SessionHost, id);
       if (!next) continue;
-      tail.session = { ...next, cwd: next.cwd ?? tail.session?.cwd, name: next.name ?? tail.session?.name };
+      tail.session = { ...next, cwd: next.cwd ?? tail.session?.cwd, name: next.name ?? tail.session?.name,
+        terminal: next.terminal ?? tail.session?.terminal };
       if (this.primed && !this.closed) this.changed(tail.session);
     }
   }
@@ -203,11 +207,11 @@ function issueOf(name: string | undefined, folder: string | undefined, places: P
   return /^[1-9]\d{0,8}$/.test(number) ? Number(number) : undefined;
 }
 
-function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short?: string; live: boolean; transcript?: string }) {
+function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short?: string; live: boolean; transcript?: string; terminal?: boolean }) {
   const ended = row.state === 'ended';
   const actions: SessionAction[] = [];
   // A Codex session that runs elsewhere must not get a second driver.
-  if (row.host === 'claude' ? has.short : has.live || ended) actions.push('terminal');
+  if (row.host === 'claude' ? has.short : has.live || (ended && !has.terminal)) actions.push('terminal');
   if (row.host === 'claude' ? has.short && !ended : has.live) actions.push('stop');
   if (has.transcript) actions.push('transcript');
   return actions;
@@ -220,14 +224,16 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
   const listed = new Map(agents?.rows.map(row => [row.id, row]));
   const rows: Session[] = [];
   const add = (row: Omit<Session, 'group' | 'limited' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder' | 'actions'>,
-    cwd?: string, has: { short?: string; transcript?: string } = {}) => {
+    cwd?: string, has: { short?: string; transcript?: string; terminal?: boolean } = {}) => {
     const at = locate(cwd, places);
     const own = row.host === 'codex' && live.has(row.id);
-    rows.push({ ...row, ...at, issue: at.issue ?? issueOf(row.name, at.repo, places), folder: cwd ? basename(cwd) : undefined,
-      group: groupOf(row.state), limited: row.host === 'codex' && !own, actions: actionsOf(row, { ...has, live: own }) });
+    rows.push({ ...row, ...at, 
+      // In the main checkout the branch says nothing about the agent.
+      issue: at.worktree ? at.issue : issueOf(row.name, at.repo, places) ?? at.issue, folder: cwd ? basename(cwd) : undefined,
+      group: groupOf(row.state), limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own }) });
   };
   for (const thread of threads) {
-    add({ host: 'codex', id: thread.id, state: thread.state, last: thread.state, at: thread.at, name: thread.name },
+    add({ host: 'codex', id: thread.id, state: thread.state, last: thread.last ?? thread.state, at: thread.at, name: thread.name },
       thread.cwd, thread);
   }
   for (const hook of hooks) {
@@ -235,7 +241,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     const agent = hook.host === 'claude' ? listed.get(hook.id) : undefined;
     if (hook.host === 'claude') listed.delete(hook.id);
     let state = hook.event;
-    let last: string = hook.event;
+    let last: string = hook.event === 'ended' && hook.terminal ? 'moved to a terminal' : hook.event;
     let at = hook.at;
     let notification = hook.event === 'waiting' ? hook.notification : undefined;
     if (agent) {
@@ -251,7 +257,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     }
     if (now - at > HIDE_AFTER && !agent) continue;
     add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name ?? hook.name },
-      hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript });
+      hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal });
   }
   for (const agent of listed.values()) {
     const state = stateOf(agent.status);
@@ -292,6 +298,9 @@ export class Sessions {
     return this.rows;
   }
 
+  /** The sessions as their hook lines tell them. */
+  recorded() { return this.watch.sessions(); }
+
   /** Reads `claude agents` now, after an agent was started or stopped. */
   reread() { return this.agents.update(true); }
 
@@ -303,7 +312,7 @@ export class Sessions {
     const agent = host === 'claude' ? this.agents.current()?.rows.find(item => item.id === id) : undefined;
     const thread = host === 'codex' ? this.threads().find(item => item.id === id) : undefined;
     return { actions: row.actions ?? [], short: agent?.short, cwd: thread?.cwd ?? hook?.cwd ?? agent?.cwd,
-      transcript: thread?.transcript ?? hook?.transcript };
+      transcript: thread?.transcript ?? hook?.transcript, name: row.name };
   }
 
   /** Whether a repository folder or a CLI had a session working at the last `list()`, run on each scan. */

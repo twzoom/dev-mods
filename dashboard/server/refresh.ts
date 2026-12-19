@@ -92,6 +92,8 @@ export class Refresh {
 
   session(...args: Parameters<Sessions['target']>) { return this.sessions?.target(...args); }
 
+  recordedSessions() { return this.sessions?.recorded() ?? []; }
+
   /** An agent was started or stopped, which `claude agents` shows before any hook does. */
   async agentsChanged() { await this.sessions?.reread(); }
 

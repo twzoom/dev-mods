@@ -1,6 +1,7 @@
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
-import type { RepoSnapshot, Session, WorkIssue } from '../types.ts';
+import type { RepoSetup, RepoSnapshot, Session, WorkIssue } from '../types.ts';
+import { analyzeSetup, type Baseline } from './setup.ts';
 import type { Actions } from './http.ts';
 import type { Repo } from './repos.ts';
 
@@ -9,6 +10,45 @@ export const sampleRepos: Repo[] = [
   { folder: 'garden', host: 'github.com', owner: 'example', name: 'garden' },
   { folder: 'workbench', host: 'github.com', owner: 'example', name: 'workbench' },
 ];
+
+/** Made-up files of each repository, compared with the real templates. */
+function sampleFiles(folder: string, baseline: Baseline): Record<string, string> {
+  const standard = {
+    '.github/workflows/ci.yml': baseline.ci,
+    '.github/workflows/merge.yml': baseline.merge,
+    '.claude/workflow.toml': `default_merge = "${baseline.defaultMerge}"\n`,
+    '.claude/settings.json': '{"enabledPlugins": {"py-flow@claude-mods": true}}',
+    'AGENTS.md': 'Run `pr-flow paths <n>` first.\n',
+    'CLAUDE.md': '@AGENTS.md\n',
+    'pyproject.toml': '[dependency-groups]\ndev = ["pytest", "pytest-xdist"]\n[tool.pytest.ini_options]\n',
+    'uv.lock': '',
+    'src/atlas/map.py': '',
+  };
+  if (folder === 'garden') {
+    return { ...standard,
+      '.github/workflows/ci.yml': 'name: CI\non:\n  pull_request:\n    paths: ["src/**"]\njobs:\n  check:\n    runs-on: ubuntu-latest\n',
+      '.claude/workflow.toml': `default_merge = "auto"\n[test]\nlocal_only = ["-m", "local_only"]\n`
+        + '[[check.commands]]\nname = "web"\ncommand = ["npm", "test"]\n[visible]\npaths = ["web/"]\n',
+      'package.json': '{"devDependencies": {"vitest": "^4.0.0"}}',
+      'package-lock.json': '',
+      'web/src/main.ts': '',
+    };
+  }
+  if (folder === 'workbench') {
+    return {
+      Jenkinsfile: "pipeline {\n  agent { label 'linux' }\n  triggers { pollSCM('H/5 * * * *') }\n}\n",
+      'requirements.txt': '',
+      'tools/label.py': '',
+    };
+  }
+  return standard;
+}
+
+export function sampleSetup(repo: Repo, baseline: Baseline): RepoSetup {
+  const contents = sampleFiles(repo.folder, baseline);
+  return analyzeSetup(repo, { paths: Object.keys(contents), read: path => contents[path] }, baseline,
+    { branch: 'main', revision: 'a1b2c3d' });
+}
 
 export const sampleBudgets = { 'github.com': { core: { remaining: 4250, limit: 5000, reset: 0 } } };
 

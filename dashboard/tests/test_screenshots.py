@@ -54,3 +54,28 @@ def test_capture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
     with pytest.raises(ValueError, match="Invalid screenshot"):
         capture(98, steps, out)
+
+
+def test_capture_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    capture = runpy.run_path(str(SCRIPT))["capture"]
+    monkeypatch.setitem(capture.__globals__, "browser", lambda: "chrome")
+    monkeypatch.setitem(capture.__globals__, "app_port", lambda _issue: 4181)
+    steps = tmp_path / "steps.json"
+    step = {"name": "pane", "width": 800, "height": 600}
+    steps.write_text(
+        json.dumps([{**step, "path": "/repos/atlas?pane=setup"}]), encoding="utf-8"
+    )
+
+    def run(command: list[str], **kwargs: object) -> None:
+        url = "http://127.0.0.1:4181/?open=%2Frepos%2Fatlas%3Fpane%3Dsetup"
+        assert url in command
+        target = next(word for word in command if word.startswith("--screenshot="))
+        Path(target.removeprefix("--screenshot=")).write_bytes(b"PNG")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    capture(98, steps, tmp_path / "out")
+    assert (tmp_path / "out" / "01-pane.png").is_file()
+    for path in ("//host", "https://host/", "/a\\b", "/" + "a" * 201):
+        steps.write_text(json.dumps([{**step, "path": path}]), encoding="utf-8")
+        with pytest.raises(ValueError, match="Invalid screenshot path"):
+            capture(98, steps, tmp_path / "out")

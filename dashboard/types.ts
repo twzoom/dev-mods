@@ -5,11 +5,15 @@ export type Repo = { folder: string; host: string; owner: string; name: string }
 export type WorkIssue = Issue & { inWork: boolean; notes: string[] };
 export type MergePr = Pr & { merge: MergeStatus };
 export type MergeResult = { merged: boolean; message: string };
+/** `differs` says how the item differs from py-flow. */
+export type SetupItem = { label: string; value: string; details?: string[]; differs?: string };
+export type SetupSection = { title: string; items: SetupItem[] };
+export type RepoSetup = { branch: string; revision: string; sections: SetupSection[]; differences: number };
 export type RepoSnapshot = Repo & {
   branch?: string; ahead?: number; behind?: number; dirty?: number; branches?: string[]; revision?: string;
   worktrees?: { folder?: string; branch?: string; revision?: string }[];
   defaultBranch?: string; runs?: Run[]; prs?: MergePr[]; issues?: WorkIssue[];
-  fetchedAt?: number; stale?: boolean;
+  fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;
 };
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';

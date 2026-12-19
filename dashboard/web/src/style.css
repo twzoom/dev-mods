@@ -68,11 +68,17 @@ button.small { min-height: 24px; padding: 0 8px; font-size: var(--font-secondary
 .issue-search { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .issue-search input { flex: 1; max-width: 420px; min-height: var(--row-min); padding: 0 var(--row-padding); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 6px; }
 .issue-search input::placeholder { color: var(--text-muted); }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 20px; align-items: start; }
+.pane { border-left: 1px solid var(--border); padding-left: 20px; }
+.pane h2.pane-title { font-size: var(--font-body); color: var(--text); }
+.pane-sub { margin: 0 0 16px; font-size: var(--font-secondary); color: var(--text-muted); overflow-wrap: anywhere; }
+button[aria-pressed='true'] { background: var(--selected); }
 .confirm { width: min(460px, calc(100vw - 32px)); margin: 18vh auto auto; padding: 16px; color: var(--text); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 10px; }
 .confirm::backdrop { background: color-mix(in srgb, var(--page) 70%, transparent); }
 .confirm p { margin: 0 0 16px; overflow-wrap: anywhere; }
 .confirm .actions { justify-content: flex-end; }
 .empty { padding: 32px var(--row-padding); text-align: center; color: var(--text-muted); border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere; }
+.empty.failing, .pane-sub.failing { color: var(--status-failing); }
 
 .backdrop { position: fixed; inset: 0; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; background: color-mix(in srgb, var(--page) 70%, transparent); }
 .palette { width: 100%; max-width: 560px; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
@@ -90,4 +96,6 @@ button.small { min-height: 24px; padding: 0 8px; font-size: var(--font-secondary
   .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
   .sidebar nav { flex-direction: row; flex-wrap: wrap; }
   main { padding: 16px; }
+  .split { grid-template-columns: minmax(0, 1fr); }
+  .pane { order: -1; border-left: 0; padding-left: 0; border-bottom: 1px solid var(--border); }
 }

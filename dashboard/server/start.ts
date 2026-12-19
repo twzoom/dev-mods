@@ -4,11 +4,13 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSettings, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
-import { sampleRepos, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions } from './sample.ts';
+import { sampleRepos, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
+  sampleSetup } from './sample.ts';
+import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
 import { build } from './build.ts';
-import { Refresh } from './refresh.ts';
+import { Refresh, setupReader } from './refresh.ts';
 
 const checkout = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const directory = join(homedir(), '.dev-mods');
@@ -42,12 +44,15 @@ export async function launch(args: string[], options = {
     return;
   }
   let refresh: Refresh | undefined;
-  const samples = sampleSnapshot(Date.now());
   try {
+    const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
+    const samples = sampleSnapshot(Date.now()).map(repo => ({ ...repo, ...baseline
+      ? { setup: sampleSetup(repo, baseline) } : { setupError: 'py-flow templates not found' } }));
     await options.build(web, options.directory);
     const settings = sample ? undefined : await loadSettings(options.directory, options.checkout);
     if (settings) {
-      refresh = new Refresh(settings.root);
+      refresh = new Refresh(settings.root, undefined, undefined, undefined, undefined, undefined,
+        setupReader(options.checkout));
       await refresh.start(options.directory);
     }
     const running = await serve({

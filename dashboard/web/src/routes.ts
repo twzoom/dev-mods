@@ -25,3 +25,7 @@ export function parseRoute(pathname: string): Route {
   if (repoFolder(path)) return 'repo';
   return screens.find(screen => screen.path === path)?.id ?? 'notFound';
 }
+
+/** The pane a screen address opens beside the screen. */
+export const paneFrom = (search: string) =>
+  new URLSearchParams(search).get('pane') === 'setup' ? 'setup' as const : undefined;

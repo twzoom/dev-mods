@@ -137,3 +137,13 @@ it('agents screen and its count of unfinished sessions', () => {
   expect(page).toContain('aria-label="Working"');
   expect(render(state, 'agents')).toContain('No agent sessions yet');
 });
+
+it('opens the setup pane beside a repo', () => {
+  const setup = { branch: 'main', revision: 'a1b2c3d', differences: 4, sections: [] };
+  const detail = (pane?: 'setup') => renderToStaticMarkup(<Dashboard state={{ ...state, repos: [{ ...full, setup }] }}
+    route="repo" folder="atlas" pane={pane} error="" now={6000} />).replaceAll('<!-- -->', '');
+  expect(detail()).toContain('aria-pressed="false">Setup · 4 differ</button>');
+  expect(detail()).not.toContain('<aside class="pane"');
+  expect(detail('setup')).toContain('aria-pressed="true"');
+  expect(detail('setup')).toContain('<aside class="pane" aria-label="Setup">');
+});

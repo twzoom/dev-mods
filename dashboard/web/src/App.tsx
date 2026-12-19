@@ -9,7 +9,7 @@ import { announce, blocked, choose as chooseNotifications, notificationText, sav
 import { Palette } from './Palette';
 import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
-import { parseRoute, repoFolder, repoPath, screens, type Route } from './routes';
+import { paneFrom, parseRoute, repoFolder, repoPath, screens, type Route } from './routes';
 import { Sidebar } from './Sidebar';
 import { merge, search, setHomeView, subscribe, type HomeView, type State } from './state';
 
@@ -18,8 +18,8 @@ const noActions: RepoActions = {
   search: () => Promise.reject(new Error('Could not search issues')),
 };
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, hash = '', actions = noActions, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {} }: {
-  state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; hash?: string; actions?: RepoActions; notifications?: Notifications;
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {} }: {
+  state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
 }) {
   // A failed action never hides a connection or scan error.
@@ -33,7 +33,8 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
     if (route === 'repo') {
       const repo = state?.repos.find(item => item.folder === folder);
       // Keyed, so one repo's search and messages never show on another.
-      if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} />;
+      if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} pane={pane === 'setup'}
+        onPane={open => onGo(repoPath(repo.folder) + (open ? '?pane=setup' : '') + hash)} />;
       return <>
         <Header title={folder ?? title} status={status} />
         {state && <p className="empty">No repository named {folder}.{' '}
@@ -70,6 +71,7 @@ export function App() {
   const [actionError, setActionError] = useState('');
   const [route, setRoute] = useState(() => parseRoute(location.pathname));
   const [folder, setFolder] = useState(() => repoFolder(location.pathname));
+  const [pane, setPane] = useState(() => paneFrom(location.search));
   const [palette, setPalette] = useState(false);
   const [pending, setPending] = useState<HomeView>();
   const [now, setNow] = useState(Date.now);
@@ -87,7 +89,7 @@ export function App() {
   }, []);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
-    const back = () => { setRoute(parseRoute(location.pathname)); setFolder(repoFolder(location.pathname)); };
+    const back = () => { setRoute(parseRoute(location.pathname)); setFolder(repoFolder(location.pathname)); setPane(paneFrom(location.search)); };
     addEventListener('popstate', back);
     return () => { clearInterval(timer); removeEventListener('popstate', back); };
   }, []);
@@ -102,6 +104,7 @@ export function App() {
     history.pushState(null, '', address);
     setRoute(parseRoute(location.pathname));
     setFolder(repoFolder(location.pathname));
+    setPane(paneFrom(location.search));
   }
 
   useEffect(() => {
@@ -145,7 +148,10 @@ export function App() {
       const id = shortcutFor(event);
       if (!id || (event.repeat && id === 'palette')) return;
       if (id === 'palette' || id === 'close') {
-        if (id === 'close' && !palette) return;
+        if (id === 'close' && !palette) {
+          if (route === 'repo' && pane && folder) { event.preventDefault(); go(repoPath(folder) + location.hash); }
+          return;
+        }
         event.preventDefault();
         setPalette(id === 'palette' && !palette);
         return;
@@ -160,7 +166,7 @@ export function App() {
   });
 
   return <>
-    <Dashboard state={state} error={error} actionError={actionError} route={route} now={now} view={pending} folder={folder}
+    <Dashboard state={state} error={error} actionError={actionError} route={route} now={now} view={pending} folder={folder} pane={pane}
       actions={{
         merge: (name, number, head) => merge(location.hash.slice(1), name, number, head),
         search: (name, query) => search(location.hash.slice(1), name, query),

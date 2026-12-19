@@ -36,6 +36,9 @@ function answer(response: ServerResponse, status: number, body: object) {
   response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
 }
 
+/** A screen address of this page, never another origin. */
+const SCREEN = /^\/(?!\/)[\w.~/?=&%-]{0,199}$/;
+
 export async function serve(options: {
   port: number; fixed?: boolean; preview?: boolean; web: string;
   sample: boolean; repos: () => Promise<Repo[]>; scanInterval?: number;
@@ -158,7 +161,9 @@ export async function serve(options: {
     if (request.method !== 'GET') { response.writeHead(405).end(); return; }
     if (options.preview && pathname === '/') {
       // Fragments are not sent to the server. The preview entrypoint is distinct.
-      response.writeHead(302, { Location: `/index.html#${token}` }).end(); return;
+      const open = new URL(request.url!, 'http://localhost').searchParams.get('open');
+      const target = open && SCREEN.test(open) ? open : '/index.html';
+      response.writeHead(302, { Location: `${target}#${token}` }).end(); return;
     }
     const root = resolve(options.web);
     let file = resolve(join(root, pathname === '/' ? 'index.html' : pathname));

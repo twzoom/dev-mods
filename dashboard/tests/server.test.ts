@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaults, loadSettings, saveSettings } from '../server/settings.ts';
 import { discover, parseRepo } from '../server/repos.ts';
-import { sampleRepos, sampleSnapshot, sampleActions } from '../server/sample.ts';
+import { sampleRepos, sampleSnapshot, sampleActions, sampleSetup } from '../server/sample.ts';
+import { loadBaseline } from '../server/setup.ts';
+import { fileURLToPath } from 'node:url';
 import { serve, type State } from '../server/http.ts';
 import { acquire } from '../server/lock.ts';
 import { build } from '../server/build.ts';
@@ -372,4 +374,29 @@ test('inbox follows each scan', async t => {
   const events = (await fetch(url + '/api/events', { headers })).body!.getReader();
   await until(events, state => state.inbox.length === 0);
   await events.cancel();
+});
+
+test('sample repos carry setup data', async () => {
+  const baseline = await loadBaseline(fileURLToPath(new URL('../../', import.meta.url)));
+  const [atlas, garden, workbench] = sampleRepos.map(repo => sampleSetup(repo, baseline));
+  assert.equal(atlas.differences, 0);
+  const differing = (setup: typeof garden) =>
+    setup.sections.flatMap(section => section.items).filter(item => item.differs).map(item => item.label);
+  assert.deepEqual(differing(garden), ['Workflow CI', 'Check commands', 'Local-only tests', 'Default merge']);
+  assert.ok(differing(workbench).includes('System'));
+});
+
+test('preview opens a screen address', async t => {
+  const web = await mkdtemp(join(tmpdir(), 'dashboard-'));
+  t.after(() => rm(web, { recursive: true, force: true }));
+  const app = await serve({ web, port: 0, sample: true, preview: true, repos: async () => sampleRepos });
+  t.after(() => app.close());
+  const location = async (query: string) =>
+    (await fetch(`http://127.0.0.1:${app.port}/${query}`, { redirect: 'manual' })).headers.get('location');
+  const open = (path: string) => location(`?open=${encodeURIComponent(path)}`);
+  assert.equal(await open('/repos/atlas?pane=setup'), `/repos/atlas?pane=setup#${app.token}`);
+  for (const bad of ['//host', 'https://host/', '/a\\b', '/\r\nX: y', '/' + 'a'.repeat(201), 'repos']) {
+    assert.equal(await open(bad), `/index.html#${app.token}`, bad);
+  }
+  assert.equal(await location(''), `/index.html#${app.token}`);
 });

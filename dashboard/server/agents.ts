@@ -171,9 +171,9 @@ const spawnAppServer = (cwd: string) => (path: string): Child => {
   });
 };
 
-export type CodexAdapter = Adapter & { appServer: (found: Found) => AppServer; close: () => Promise<void> };
+export type CodexAdapter = Adapter & { appServer: (found: Pick<Found, 'path'>) => AppServer; close: () => Promise<void> };
 
-export function codexAdapter(start: (path: string) => Child): CodexAdapter {
+export function codexAdapter(start: (path: string) => Child = spawnAppServer(process.cwd())): CodexAdapter {
   let client: AppServer | undefined;
   let path = '';
   const adapter: CodexAdapter = {

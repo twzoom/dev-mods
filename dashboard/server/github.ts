@@ -5,7 +5,8 @@ import type { Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Repo } from './repos.ts';
 import type { Quota } from '../types.ts';
 
-type Page = { body: any; etag?: string; next?: string };
+type CommentMarker = { id: number; at: number; mockup: boolean; owner: boolean };
+type Page = { body: any; etag?: string; next?: string; markers?: CommentMarker[] };
 
 export const slug = (repo: Repo) => `${repo.host}/${repo.owner}/${repo.name}`.toLowerCase();
 
@@ -105,13 +106,21 @@ export class GitHub {
     if (parsed.errors?.length) throw Error('GitHub GraphQL request failed');
     if (endpoint.includes('/actions/runs?')) validateRestRuns(parsed);
     if (endpoint.includes('/issues?')) validateRestIssues(parsed);
+    let markers: CommentMarker[] | undefined;
     if (endpoint.includes('/comments?')) {
       if (!Array.isArray(parsed)) throw Error('Invalid comments');
+      markers = parsed.flatMap(c => {
+        const at = Date.parse(c.created_at);
+        if (!Number.isFinite(at) || !Number.isSafeInteger(c.id)) return [];
+        return [{ id: c.id, at, owner: c.author_association === 'OWNER',
+          mockup: ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association) &&
+            typeof c.body === 'string' && /^(?:#{1,6}\s+|\*\*)?Mockups(?:\*\*)?\s*(?:\r?\n|$)/.test(c.body) }];
+      });
       parsed = parsed.filter(c => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association)
         && typeof c.body === 'string' && c.body.startsWith('<!-- py-flow:model:v1 '))
         .map(({ id, body, author_association }) => ({ id, body, author_association }));
     }
-    const page = { body: parsed, etag: headers.get('etag'), next: next ?? undefined };
+    const page = { body: parsed, etag: headers.get('etag'), next: next ?? undefined, markers };
     if (!fields.length) this.pages.set(key, page);
     return page;
   }
@@ -174,6 +183,39 @@ export class GitHub {
       page = result.next ?? '';
     } while (page);
     return comments;
+  }
+
+  mockup(repo: Repo, number: number) {
+    const prefix = `${slug(repo)}:repos/${repo.owner}/${repo.name}/issues/${number}/comments?per_page=100&page=`;
+    const markers: CommentMarker[] = [];
+    let page = '1';
+    while (page) {
+      const cached = this.pages.get(prefix + page);
+      if (!cached) return;
+      markers.push(...cached.markers ?? []);
+      if (cached.next && Number(cached.next) <= Number(page)) return;
+      page = cached.next ?? '';
+    }
+    const latest = markers.filter(marker => marker.mockup).sort((a, b) => b.at - a.at || b.id - a.id)[0];
+    if (!latest) return;
+    return { at: latest.at, url: `https://${repo.host}/${repo.owner}/${repo.name}/issues/${number}#issuecomment-${latest.id}`,
+      answered: markers.some(marker => marker.owner && (marker.at > latest.at || marker.at === latest.at && marker.id > latest.id)) };
+  }
+
+  async mergedIssues(repo: Repo, number: number, active = () => true) {
+    const query = `query { repository(owner: ${JSON.stringify(repo.owner)}, name: ${JSON.stringify(repo.name)}) { pullRequest(number: ${number}) { mergedAt isCrossRepository headRefName closingIssuesReferences(first:100) { nodes { url } } } } }`;
+    const data = await this.graph(repo, ['-f', `query=${query}`], active);
+    const pr = data?.repository?.pullRequest;
+    if (!pr?.mergedAt) return [];
+    const at = Date.parse(pr.mergedAt);
+    const prefix = `https://${slug(repo)}/issues/`;
+    const numbers = (pr.closingIssuesReferences?.nodes ?? []).flatMap((issue: { url: string }) => {
+      const url = issue.url.toLowerCase();
+      return url.startsWith(prefix) && /^\d+$/.test(url.slice(prefix.length)) ? [Number(url.slice(prefix.length))] : [];
+    });
+    const branch = !pr.isCrossRepository && /^issue\/(\d+)-/.exec(pr.headRefName);
+    if (branch) numbers.push(Number(branch[1]));
+    return Number.isFinite(at) ? [...new Set<number>(numbers)].map(number => ({ number, at })) : [];
   }
 
   pruneModelComments(repo: Repo, open: Set<number>) {

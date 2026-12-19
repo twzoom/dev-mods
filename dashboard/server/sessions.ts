@@ -4,6 +4,8 @@ import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import type { LiveThread } from './threads.ts';
 import type { Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
+import type { FlowNote } from './watch.ts';
+import type { Issue, Pr } from '../../plugins/gh-status/types/index.d.ts';
 
 const AGENTS_EVERY = 15000;
 const HIDE_AFTER = 7 * 24 * 3600000;
@@ -16,6 +18,7 @@ export type HookSession = {
   cwd?: string; transcript?: string; notification?: string;
   /** Only lines of this dashboard's own Codex threads have these: their name, and that a terminal took them over. */
   name?: string; terminal?: boolean;
+  turnAt?: number;
 };
 /** `short` is the ID `claude attach` and `claude stop` take, which only background sessions have. */
 export type Agent = { id: string; cwd: string; status: string; startedAt: number; name?: string; short?: string;
@@ -33,7 +36,10 @@ export type Presence = {
   fresh: boolean;
 };
 /** A repository's checkout folder and the worktrees Git lists for it. */
-export type Place = { repo: Repo; path: string; worktrees: { folder?: string; branch?: string }[] };
+export type Place = { repo: Repo; path: string; worktrees: { folder?: string; branch?: string }[];
+  issues?: Issue[]; prs?: Pr[]; fetchedAt?: number; stale?: boolean;
+  mockups?: Map<number, { url: string; at: number; answered: boolean }>;
+  merged?: Map<number, number> };
 
 const text = (value: unknown) => typeof value === 'string' && value ? value : undefined;
 
@@ -42,9 +48,11 @@ export function parseLine(line: string, host: SessionHost, id: string): HookSess
   let data: any;
   try { data = JSON.parse(line); } catch { return; }
   if (data?.v !== 1 || data.session !== id || !EVENTS.includes(data.event) || !Number.isSafeInteger(data.time)) return;
+  if (data.event === 'waiting' && data.notification === 'idle_prompt') return;
   return { host, id, event: data.event, at: data.time, cwd: text(data.cwd),
     transcript: text(data.transcript), notification: text(data.notification), name: text(data.name),
-    terminal: data.terminal === true || undefined };
+    terminal: data.terminal === true || undefined,
+    turnAt: Number.isSafeInteger(data.turnAt) && data.turnAt <= data.time ? data.turnAt : undefined };
 }
 
 type Tail = { offset: number; identity: string; rest: Buffer; session?: HookSession };
@@ -121,7 +129,8 @@ export class SessionsWatch {
     for (const line of data.subarray(0, end).toString('utf8').split('\n')) {
       const next = parseLine(line, host as SessionHost, id);
       if (!next) continue;
-      tail.session = { ...next, cwd: next.cwd ?? tail.session?.cwd, name: next.name ?? tail.session?.name,
+      tail.session = { ...next, turnAt: next.turnAt ?? (next.event === 'working' || next.event === 'started' ? next.at : tail.session?.turnAt),
+        cwd: next.cwd ?? tail.session?.cwd, name: next.name ?? tail.session?.name,
         terminal: next.terminal ?? tail.session?.terminal };
       if (this.primed && !this.closed) this.changed(tail.session);
     }
@@ -208,7 +217,7 @@ const groupOf = (state: SessionState): SessionGroup =>
 
 const stateOf = (status: string): SessionState =>
   // A background session has only `state` until its process answers.
-  status === 'busy' || status === 'working' ? 'working' : status === 'idle' ? 'finished' : status === 'waiting' ? 'waiting' : 'ended';
+  status === 'idle' ? 'finished' : status === 'waiting' ? 'waiting' : STOPPED.includes(status) ? 'ended' : 'working';
 
 /** Statuses that say a session's process is gone. Anything else, such as `blocked`, may still run. */
 const STOPPED = ['done', 'stopped', 'failed'];
@@ -223,7 +232,7 @@ export function presence(rows: Session[], hooks: HookSession[], agents: Agent[],
     const thread = row.host === 'codex' ? threads.find(item => item.id === row.id) : undefined;
     return { cwds: [thread?.cwd, hook?.cwd, agent?.cwd].filter(cwd => cwd !== undefined), repo: row.repo, issue: row.issue,
       // An `ended` hook line may be older than what runs now, and a terminal may hold the session.
-      busy: row.group !== 'completed' || Boolean(hook?.terminal) || Boolean(agent && !gone(agent)) };
+      busy: row.state !== 'ended' || Boolean(hook?.terminal) || Boolean(agent && !gone(agent)) || Boolean(thread) };
   });
   const stopped = !fresh ? [] : agents.flatMap(agent => {
     const hook = hooks.find(item => item.host === 'claude' && item.id === agent.id);
@@ -254,22 +263,24 @@ function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short
 
 /** One row per session from the hook lines, `claude agents` and this dashboard's Codex threads, grouped and newest first. */
 export function merge(hooks: HookSession[], agents: Agents | undefined, places: Place[], now: number,
-  threads: LiveThread[] = []): Session[] {
+  threads: LiveThread[] = [], notes: FlowNote[] = []): Session[] {
   const live = new Map(threads.map(thread => [thread.id, thread]));
   const listed = new Map(agents?.rows.map(row => [row.id, row]));
   const rows: Session[] = [];
   const add = (row: Omit<Session, 'group' | 'limited' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder' | 'actions'>,
-    cwd?: string, has: { short?: string; transcript?: string; terminal?: boolean } = {}) => {
+    cwd?: string, has: { short?: string; transcript?: string; terminal?: boolean; turnAt?: number; confirmedIdle?: boolean } = {}) => {
     const at = locate(cwd, places);
     const own = row.host === 'codex' && live.has(row.id);
-    rows.push({ ...row, ...at, 
+    const session: Session = { ...row, ...at,
       // In the main checkout the branch says nothing about the agent.
       issue: at.worktree ? at.issue : issueOf(row.name, at.repo, places) ?? at.issue, folder: cwd ? basename(cwd) : undefined,
-      group: groupOf(row.state), limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own }) });
+      group: groupOf(row.state), limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own }) };
+    classify(session, places.find(place => place.repo.folder === session.repo), notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle));
+    rows.push(session);
   };
   for (const thread of threads) {
     add({ host: 'codex', id: thread.id, state: thread.state, last: thread.last ?? thread.state, at: thread.at, name: thread.name },
-      thread.cwd, thread);
+      thread.cwd, { ...thread, confirmedIdle: thread.state === 'finished' });
   }
   for (const hook of hooks) {
     if (hook.host === 'codex' && live.has(hook.id)) continue;
@@ -279,28 +290,68 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     let last: string = hook.event === 'ended' && hook.terminal ? 'moved to a terminal' : hook.event;
     let at = hook.at;
     let notification = hook.event === 'waiting' ? hook.notification : undefined;
+    let turnAt = hook.turnAt ?? hook.at;
     if (agent) {
       // Answering a prompt or interrupting a turn fires no hook: a later status change shows it.
       const since = agents!.since.get(agent.id)!;
-      const resumed = agent.status === 'busy';
+      const resumed = agent.status === 'busy' || agent.status === 'working';
       const interrupted = agent.status === 'idle' && (state === 'started' || state === 'working');
-      if (since > hook.at && state !== 'ended' && (resumed || interrupted)) {
+      if (gone(agent) && agents!.readAt >= hook.at) { state = 'ended'; notification = undefined; }
+      else if (since > hook.at && state !== 'ended' && (resumed || interrupted)) {
         state = stateOf(agent.status); last = agent.status; at = since; notification = undefined;
+        if (resumed) turnAt = since;
       }
     } else if (hook.host === 'claude' && agents && agents.readAt > hook.at && state !== 'ended') {
       state = 'ended'; notification = undefined;
     }
     if (now - at > HIDE_AFTER && !agent) continue;
     add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name ?? hook.name },
-      hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal });
+      hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal,
+        turnAt, confirmedIdle: agent?.status === 'idle' });
   }
   for (const agent of listed.values()) {
     const state = stateOf(agent.status);
     const at = agents!.since.get(agent.id)!;
     if (state === 'ended' && now - at > HIDE_AFTER) continue;
-    add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd, agent);
+    add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd,
+      { ...agent, turnAt: agent.startedAt, confirmedIdle: agent.status === 'idle' });
   }
   return rows.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || b.at - a.at);
+}
+
+function classify(session: Session, place: Place | undefined, notes: FlowNote[], turnAt: number, confirmedIdle: boolean) {
+  if (session.state === 'ended') return;
+  const number = session.issue;
+  const issue = place?.issues?.find(item => item.number === number);
+  const repo = place && `${place.repo.host}/${place.repo.owner}/${place.repo.name}`.toLowerCase();
+  const url = repo && `https://${repo}/issues/${number}`;
+  const pr = place?.prs?.find(item => item.closes.some(close => close.toLowerCase() === url) ||
+    (number && !item.fork && item.branch.startsWith(`issue/${number}-`)));
+  const fresh = place?.fetchedAt !== undefined && place.fetchedAt >= turnAt && !place.stale;
+  const mergedAt = number === undefined ? undefined : place?.merged?.get(number);
+  const done = number !== undefined && ((fresh && place?.issues && !issue) ||
+    mergedAt !== undefined && mergedAt >= turnAt && !pr);
+  if (done) { session.phase = 'done'; session.group = 'completed'; return; }
+  if (session.state === 'waiting') return;
+  const phase = notes.filter(note => note.repo === repo && note.number === number && note.at >= turnAt &&
+    ['plan-review', 'code-review', 'mockups'].includes(note.kind))
+    .sort((a, b) => b.at - a.at)[0];
+  if (phase?.kind === 'plan-review' || phase?.kind === 'code-review') {
+    session.phase = phase.kind; session.group = 'working'; return;
+  }
+  if (phase?.kind === 'mockups') {
+    const mockup = number === undefined ? undefined : place?.mockups?.get(number);
+    if (!mockup || mockup.at >= turnAt - 1000 && !mockup.answered) {
+      session.phase = 'mockups'; session.group = 'needs-input'; session.mockupsUrl = mockup?.url; return;
+    }
+  }
+  if (pr) { session.phase = 'pr-open'; session.group = 'review'; return; }
+  if (session.limited) { session.phase = 'unknown'; session.group = 'review'; return; }
+  if (session.state === 'finished') {
+    session.phase = 'idle';
+    session.resume = Boolean(confirmedIdle && fresh && issue && session.actions?.includes('terminal'));
+    if (session.resume) session.group = 'needs-input';
+  }
 }
 
 export class Sessions {
@@ -325,11 +376,11 @@ export class Sessions {
     void this.agents.update();
   }
 
-  async list(places: Place[]): Promise<Session[]> {
+  async list(places: Place[], notes: FlowNote[] = []): Promise<Session[]> {
     await this.watch.reconcile().catch(() => {});
     // The command can take seconds; this list uses the last answer and the next one the new.
     void this.agents.update();
-    this.rows = merge(this.watch.sessions(), this.agents.current(), places, this.now(), this.threads());
+    this.rows = merge(this.watch.sessions(), this.agents.current(), places, this.now(), this.threads(), notes);
     return this.rows;
   }
 
@@ -363,7 +414,7 @@ export class Sessions {
 
   /** Whether a repository folder or a CLI had a session working at the last `list()`, run on each scan. */
   working({ repo, host }: { repo?: string; host?: SessionHost } = {}): boolean {
-    return this.rows.some(row => row.group === 'working' &&
+    return this.rows.some(row => (row.group === 'working' || row.state === 'working' || row.state === 'started') &&
       (repo === undefined || row.repo === repo) && (host === undefined || row.host === host));
   }
 

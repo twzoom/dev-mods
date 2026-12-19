@@ -1,10 +1,10 @@
 import { failingRun } from '../ci.ts';
-import type { InboxItem, InboxKind, RepoSnapshot, Session, SessionGroup, ToolsState } from '../types.ts';
+import type { InboxItem, InboxKind, RepoSnapshot, Session, ToolsState } from '../types.ts';
 
 type Input = { repos: RepoSnapshot[]; sessions?: Session[]; tools?: ToolsState };
 
-function agents(input: Input, group: SessionGroup, kind: InboxKind, state: string): InboxItem[] {
-  return (input.sessions ?? []).filter(session => session.group === group).map(session => ({
+function agents(input: Input, include: (session: Session) => boolean, kind: InboxKind, state: string): InboxItem[] {
+  return (input.sessions ?? []).filter(include).map(session => ({
     id: `${kind}:${session.host}:${session.id}`, kind, repo: session.repo, place: session.folder, number: session.issue,
     title: `${session.host === 'codex' ? 'Codex' : 'Claude'} ${state}`, since: session.at, action: { type: 'agents' },
   }));
@@ -12,8 +12,14 @@ function agents(input: Input, group: SessionGroup, kind: InboxKind, state: strin
 
 /** One producer per kind. A new kind adds its producer here and its label on the screen. */
 const producers: ((input: Input) => InboxItem[])[] = [
-  input => agents(input, 'needs-input', 'agent-waiting', 'is waiting for your answer'),
-  input => agents(input, 'review', 'agent-review', 'finished and is ready for review'),
+  input => agents(input, session => session.group === 'needs-input' && session.state === 'waiting', 'agent-waiting', 'is waiting for your answer'),
+  input => agents(input, session => session.resume === true, 'agent-resume', 'needs you to resume it'),
+  input => [...new Map((input.sessions ?? []).flatMap(session => {
+    if (session.phase !== 'mockups' || !session.mockupsUrl) return [];
+    const item: InboxItem = { id: `mockups:${session.mockupsUrl}`, kind: 'mockups', repo: session.repo, number: session.issue,
+      title: 'Mockups to approve', since: session.at, action: { type: 'link', url: session.mockupsUrl } };
+    return [[item.id, item] as const];
+  })).values()],
   ({ repos }) => repos.flatMap(repo => (repo.prs ?? [])
     .filter(pr => pr.merge.state === 'ready' && pr.labels.some(label => label.toLowerCase() === 'merge:manual'))
     .map(pr => ({

@@ -15,7 +15,7 @@ it('shows the groups in order with their rows', () => {
     session('b', 'review', { host: 'codex', limited: true }),
     session('a', 'needs-input', { notification: 'permission_prompt', last: 'waiting' }),
   ]);
-  const titles = ['Needs input · 1', 'Ready for review · 1', 'Working · 1', 'Ended sessions · 1'];
+  const titles = ['Needs input · 1', 'Inactive · 1', 'Working · 1', 'Completed · 1'];
   const places = titles.map(title => page.indexOf(`>${title}</h2>`));
   expect(places).toEqual([...places].sort((a, b) => a - b));
   expect(places[0]).toBeGreaterThan(0);
@@ -31,10 +31,10 @@ it('distinguishes handoffs and ended sessions from completed issue work', () => 
     session('a', 'completed', { host: 'codex', issue: 7, state: 'ended', last: 'moved to a terminal' }),
     session('b', 'completed', { state: 'ended', last: 'ended' }),
   ]);
-  expect(page).toContain('Ended sessions · 2');
+  expect(page).toContain('Completed · 2');
   expect(page).toContain('Moved to terminal');
   expect(page).toContain('Session ended');
-  expect(page).not.toContain('Completed');
+  expect(page).not.toContain('>Done<');
 });
 
 it('names each kind of waiting and leaves out empty groups', () => {

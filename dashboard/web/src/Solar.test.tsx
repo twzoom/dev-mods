@@ -60,7 +60,7 @@ it('panel shows status, action and picker', () => {
   expect(page).toContain('>Sun (center)</option>');
   expect(page).toContain(`<option value="${styleOf({}, 'atlas')}" selected="">`);
   expect(render({ initial: { planet: 'quiet' } })).toContain('>Open repo</a>');
-  expect(render({ initial: { planet: 'atlas' }, sessions: [session('4', 'review')] })).toContain('1 ready for review');
+  expect(render({ initial: { planet: 'atlas' }, sessions: [session('4', 'review')] })).toContain('1 inactive');
 });
 
 it('usage bars', () => {

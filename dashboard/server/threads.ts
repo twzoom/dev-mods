@@ -10,16 +10,18 @@ export type LiveThread = {
   id: string; name: string; cwd: string; transcript?: string; state: SessionState; at: number;
   /** The turn that runs now. */
   turn?: string;
+  turnAt?: number;
   /** A terminal joined this thread. Closing the dashboard must leave its turns alone. */
   terminal?: boolean;
   /** How the last turn ended, when it did not complete. */
   last?: string;
 };
-type Line = { id: string; cwd?: string; transcript?: string; name?: string };
+type Line = { id: string; cwd?: string; transcript?: string; name?: string; turnAt?: number };
 
 /** What only the owner can answer. The agent shows as waiting until Open terminal takes it over. */
 const ASKS = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval',
   'item/tool/requestUserInput', 'mcpServer/elicitation/request', 'execCommandApproval', 'applyPatchApproval'];
+const waitingForOwner = (flags?: string[]) => flags?.some(flag => ['waitingOnApproval', 'waitingOnUserInput'].includes(flag));
 
 export class Threads {
   private readonly live = new Map<string, LiveThread>();
@@ -115,7 +117,7 @@ export class Threads {
   handOver(session: Line) {
     const thread = this.live.get(session.id);
     if (thread) thread.terminal = true;
-    return this.write(thread?.state ?? 'ended', session, { terminal: true });
+    return this.write(thread?.state ?? 'ended', { ...session, turnAt: thread?.turnAt }, { terminal: true });
   }
 
   /** The daemon can outlive the dashboard. Only rejoin named threads still loaded there. */
@@ -150,8 +152,8 @@ export class Threads {
     if (this.closed || thread.id !== session.id || !session.name) return;
     const turn = thread.turns.findLast(item => item.status === 'inProgress')?.id;
     this.live.set(thread.id, { id: thread.id, name: session.name, cwd: thread.cwd, transcript: thread.path,
-      at: session.at, terminal: session.terminal, turn,
-      state: turn ? (thread.status.activeFlags?.length ? 'waiting' : 'working') : 'finished' });
+      at: session.at, terminal: session.terminal, turn, turnAt: session.turnAt ?? session.at,
+      state: turn ? (waitingForOwner(thread.status.activeFlags) ? 'waiting' : 'working') : 'finished' });
   }
 
   /** Only stop work that has no terminal. Closing the client releases the other subscriptions. */
@@ -188,7 +190,7 @@ export class Threads {
       const { threadId, status } = params as { threadId: string; status: { type: string; activeFlags?: string[] } };
       const thread = this.live.get(threadId);
       if (status.type === 'active' && thread?.turn) {
-        this.change(threadId, status.activeFlags?.length ? 'waiting' : 'working', thread.turn);
+        this.change(threadId, waitingForOwner(status.activeFlags) ? 'waiting' : 'working', thread.turn);
       }
     });
     server.onExit(() => {
@@ -203,10 +205,13 @@ export class Threads {
   private change(id: string, state: SessionState, turn?: string) {
     const thread = this.live.get(id);
     if (!thread) return;
+    const newTurn = turn && turn !== thread.turn;
+    if (newTurn) thread.turnAt = this.now();
     if (thread.state !== state) thread.at = this.now();
     thread.state = state;
     thread.turn = turn;
     thread.last = undefined;
+    if (newTurn) void this.write('working', thread);
   }
 
   private end(id: string): Promise<unknown> {
@@ -217,9 +222,9 @@ export class Threads {
   }
 
   /** Codex has no hook for the end of a session, so its event file gets lines from here too. */
-  private write(event: SessionState, { id, cwd, transcript, name }: Line, more: { terminal?: true } = {}): Promise<unknown> {
+  private write(event: SessionState, { id, cwd, transcript, name, turnAt }: Line, more: { terminal?: true } = {}): Promise<unknown> {
     const line = JSON.stringify({ v: 1, event, session: id, cwd: cwd ?? null, transcript: transcript ?? null,
-      time: this.now(), name, ...more }) + '\n';
+      time: this.now(), name, turnAt, ...more }) + '\n';
     this.writing = this.writing.then(async () => {
       await mkdir(this.events, { recursive: true });
       await appendFile(join(this.events, `codex-${id}.jsonl`), line);

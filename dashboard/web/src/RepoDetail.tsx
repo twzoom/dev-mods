@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ago, DEFAULTS, mergeFirst, mergeQuestion, runTiming, sortedRows, tierText } from '../../../plugins/gh-status/hooks/gh';
 import { ChangesSection, type ChangeActions } from './Changes';
+import { stateName, sessionColor } from './Agents';
 import { CleanupDialog, type CleanupActions } from './Cleanup';
 import { Confirm } from './Confirm';
 import { Header, type Status } from './Header';
@@ -143,8 +144,8 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
 
   const issueRow = (issue: WorkIssue) => <IssueRow key={issue.number} issue={issue} host={host} busy={starting}
     agent={liveAgent(sessions, repo.folder, issue.number)}
-    agentsLink={session => <a href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>
-      {hostNames[session.host]} {session.group === 'working' ? 'is working' : session.group === 'review' ? 'ready for review' : 'needs you'}</a>}
+    agentsLink={session => <a className={sessionColor(session)} href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>
+      {hostNames[session.host]} {session.phase ? stateName(session) : session.group === 'working' ? 'is working' : session.group === 'review' ? 'idle' : 'needs you'}</a>}
     onStart={(picked, action) => void start({ folder: repo.folder, number: picked.number, action, host })} />;
 
   function search() {

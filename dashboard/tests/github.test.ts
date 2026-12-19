@@ -130,3 +130,24 @@ test('a permission denial does not pause the host', async () => {
   assert.equal(calls, 2);
   assert.equal(github.pausedUntil(repo.host), undefined);
 });
+
+test('mockup markers retain only the latest trusted post and following owner reply', async () => {
+  const comment = (id: number, body: string, author_association: string) =>
+    ({ id, body, author_association, created_at: new Date(id * 1000).toISOString() });
+  const comments = [comment(1, '## Mockups', 'OWNER'), comment(2, 'change it', 'OWNER'),
+    comment(3, '**Mockups**\nNew preview', 'COLLABORATOR'), comment(4, '## Mockups', 'NONE')];
+  const github = new GitHub(() => async () => ({ stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(comments)}`, stderr: '', exitCode: 0 }));
+  assert.deepEqual(await github.modelComments(repo, 7), []);
+  assert.deepEqual(github.mockup(repo, 7), { at: 3000, url: 'https://github.com/example/repo/issues/7#issuecomment-3', answered: false });
+  comments.push(comment(5, 'approved', 'OWNER'));
+  await github.modelComments(repo, 7);
+  assert.equal(github.mockup(repo, 7)?.answered, true);
+});
+
+test('merged note identifies a pull request, whose branch and closing URLs identify issues', async () => {
+  const github = new GitHub(() => async () => ({ stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify({ data: { repository: { pullRequest: {
+    mergedAt: new Date(5000).toISOString(), isCrossRepository: false, headRefName: 'issue/12-map',
+    closingIssuesReferences: { nodes: [{ url: 'https://github.com/example/repo/issues/13' }, { url: 'https://github.com/example/other/issues/12' }] },
+  } } } })}`, stderr: '', exitCode: 0 }));
+  assert.deepEqual(await github.mergedIssues(repo, 50), [{ number: 13, at: 5000 }, { number: 12, at: 5000 }]);
+});

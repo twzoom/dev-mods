@@ -167,14 +167,14 @@ it('starts agents in one click and moves live issues into In work', () => {
   expect(detail(false)).not.toContain('aria-label="Agent for Work and Resume"');
   const session: Session = { host: 'codex', id: 'a', state: 'waiting', group: 'needs-input', last: 'waiting', at: 0, repo: 'atlas', issue: 7, limited: false };
   const live = detail(true, [session]);
-  expect(live).toContain('<a href="/agents#secret">Codex needs you</a>');
+  expect(live).toContain('<a class="asking" href="/agents#secret">Codex needs you</a>');
   expect(live).not.toContain('>Resume</button>');
   expect(detail(true, [{ ...session, limited: true }])).toContain('>Resume</button>');
-  for (const [group, label] of [['working', 'is working'], ['needs-input', 'needs you'], ['review', 'ready for review']] as const) {
+  for (const [group, label] of [['working', 'is working'], ['needs-input', 'needs you'], ['review', 'idle']] as const) {
     const active = detail(true, [{ ...session, issue: 9, group }]);
     expect(active).toContain('In work · 2');
     expect(active).toContain('Issues · 0');
-    expect(active).toContain(`<a href="/agents#secret">Codex ${label}</a>`);
+    expect(active).toContain(`href="/agents#secret">Codex ${label}</a>`);
     expect(active).not.toContain('>Work</button>');
   }
   for (const ended of [{ ...session, issue: 9, group: 'completed' as const }, { ...session, issue: 9, limited: true }, { ...session, issue: 9, repo: 'other' }]) {

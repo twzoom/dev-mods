@@ -87,14 +87,14 @@ test('a stop interrupts, waits for the turn and then lets go', async () => {
   const { threads, sent, line, lines, clean } = await setup();
   await threads.start(agent);
   await threads.stop('thread-1');
-  assert.deepEqual((await lines('thread-1')).map(item => [item.event, item.name]), [['started', 'orchard-7'], ['ended', 'orchard-7']]);
+  assert.deepEqual((await lines('thread-1')).map(item => [item.event, item.name]), [['started', 'orchard-7'], ['working', 'orchard-7'], ['ended', 'orchard-7']]);
   assert.deepEqual(sent.slice(3), [
     ['turn/interrupt', { threadId: 'thread-1', turnId: 'turn-thread-1' }],
     ['thread/unsubscribe', { threadId: 'thread-1' }],
   ]);
   assert.deepEqual(threads.list(), []);
   assert.deepEqual(await line('thread-1'), { v: 1, event: 'ended', session: 'thread-1', cwd: '/orchard',
-    transcript: '/rollouts/one.jsonl', time: 5000, name: 'orchard-7' });
+    transcript: '/rollouts/one.jsonl', time: 5000, name: 'orchard-7', turnAt: 5000 });
   await clean();
 });
 

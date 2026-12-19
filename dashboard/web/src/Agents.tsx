@@ -5,20 +5,24 @@ import { hostNames } from './host';
 import type { Session, SessionAction, SessionGroup } from './state';
 
 const groups: { id: SessionGroup; title: string }[] = [
-  { id: 'needs-input', title: 'Needs input' }, { id: 'review', title: 'Ready for review' },
-  { id: 'working', title: 'Working' }, { id: 'completed', title: 'Ended sessions' },
+  { id: 'needs-input', title: 'Needs input' }, { id: 'review', title: 'Inactive' },
+  { id: 'working', title: 'Working' }, { id: 'completed', title: 'Completed' },
 ];
 const waiting: Record<string, string> = {
   permission_prompt: 'Waiting for permission', elicitation_dialog: 'Asking a question',
 };
 const colors: Record<SessionGroup, string> = {
-  'needs-input': 'asking', review: 'passing', working: 'running', completed: 'muted',
+  'needs-input': 'asking', review: 'muted', working: 'running', completed: 'muted',
 };
+export const sessionColor = (session: Session) => colors[session.group];
 
-function stateName(session: Session) {
+export function stateName(session: Session) {
+  const phases = { 'plan-review': 'Plan review', 'code-review': 'Code review', mockups: 'Mockup review',
+    'pr-open': 'PR open', done: 'Done', idle: 'Idle', unknown: 'Activity unknown' };
+  if (session.phase) return phases[session.phase];
   if (session.group === 'needs-input') return waiting[session.notification ?? ''] ?? 'Waiting for you';
   if (session.group === 'completed') return session.last === 'moved to a terminal' ? 'Moved to terminal' : 'Session ended';
-  return session.group === 'review' ? 'Ready for review' : 'Working';
+  return session.group === 'review' ? 'Idle' : 'Working';
 }
 
 export function ago(at: number, now: number) {
@@ -49,7 +53,7 @@ function Row({ session, now, busy, onAct }: {
     <div>
       <span className={`tool ${session.host}`}>{hostNames[session.host]}</span>
       <strong>{place(session)}</strong>
-      <span className={`details ${colors[session.group]}`}>{stateName(session)}</span>
+      <span className={`details ${sessionColor(session)}`}>{stateName(session)}</span>
     </div>
     <div className="details muted">{details}</div>
     {session.limited && <div className="details muted">Codex reports only start and stop, so it never shows as waiting.</div>}

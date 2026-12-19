@@ -52,3 +52,16 @@ test('notes are versioned, deduplicated and invalid notes are ignored', async t 
   await watcher.reconcile();
   assert.equal(received.length, 1);
 });
+
+test('phase notes are available after startup and removed when cleared', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dashboard-phases-'));
+  const path = join(root, 'b'.repeat(64) + '.json');
+  const watcher = new NotesWatch(root, () => {});
+  t.after(async () => { watcher.close(); await rm(root, { recursive: true, force: true }); });
+  await writeFile(path, JSON.stringify({ v: 1, repo: 'github.com/example/repo', number: 4, kind: 'code-review' }));
+  await watcher.reconcile();
+  assert.equal(watcher.notes()[0].kind, 'code-review');
+  assert.ok(watcher.notes()[0].at > 0);
+  await rm(path);
+  await until(() => watcher.notes().length === 0);
+});

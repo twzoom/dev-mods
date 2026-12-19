@@ -103,10 +103,10 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
     <a className={className} href={address + hash} onClick={event => follow(event, address + hash, onGo)}>{text}</a>;
   function mainAction(): ReactNode {
     const action = item?.action;
-    if (action?.type === 'agents') return link('/agents', 'Open agent', 'button primary');
+    if (action?.type === 'agents') return link('/agents', item?.kind === 'agent-resume' ? 'Resume agent' : 'Open agent', 'button primary');
     if (action?.type === 'tools') return link('/tools', 'Open Tools', 'button primary');
     if (action?.type === 'link') {
-      return <a className="button primary" href={action.url} target="_blank" rel="noreferrer">Open run</a>;
+      return <a className="button primary" href={action.url} target="_blank" rel="noreferrer">{item?.kind === 'mockups' ? 'Open mockups' : 'Open run'}</a>;
     }
     if (action?.type === 'merge') {
       return <button type="button" className="primary" disabled={merger.merging} onClick={() => merger.ask(action)}>
@@ -114,7 +114,7 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
     }
     return link(repoPath(repo.folder), 'Open repo', 'button primary');
   }
-  const groups: [SessionGroup, string][] = [['needs-input', 'asking'], ['review', 'ready for review'],
+  const groups: [SessionGroup, string][] = [['needs-input', 'asking'], ['review', 'inactive'],
     ['working', 'working']];
   const busy = groups.map(([group, word]) => [agents.filter(session => session.group === group).length, word] as const)
     .filter(([count]) => count > 0).map(([count, word]) => `${count} ${word}`).join(', ');

@@ -109,6 +109,39 @@ test('a session newer than the last agents read is not completed', () => {
   assert.equal(row.group, 'working');
 });
 
+test('review phases, real asks, idle agents and PR completion use the current turn', async t => {
+  const { places, root } = await setup(t);
+  const place = places[0];
+  const url = 'https://github.com/example/atlas/issues/12';
+  place.issues = [{ number: 12, url, title: 'Map', labels: [], assignees: [], milestone: '', status: '' }];
+  place.fetchedAt = 500;
+  const thread = { id: 'one', name: 'atlas-12', cwd: join(root, 'atlas'), state: 'finished' as const, at: 300, turnAt: 100 };
+  const note = { repo: 'github.com/example/atlas', number: 12, kind: 'plan-review', at: 200 };
+  const row = (notes = [note], current: import('../server/threads.ts').LiveThread = thread) =>
+    merge([], undefined, places, 600, [current], notes)[0];
+  assert.equal(row().phase, 'plan-review');
+  assert.equal(row().group, 'working');
+  assert.equal(row([{ ...note, kind: 'code-review' }]).phase, 'code-review');
+  assert.equal(row([note], { ...thread, turnAt: 250 }).resume, true);
+  assert.equal(row([note], { ...thread, state: 'waiting' }).group, 'needs-input');
+  assert.equal(row([note], { ...thread, state: 'ended' }).phase, undefined);
+  place.mockups = new Map([[12, { url: `${url}#issuecomment-1`, at: 150, answered: false }]]);
+  assert.equal(row([{ ...note, kind: 'mockups' }]).mockupsUrl, `${url}#issuecomment-1`);
+  place.mockups.get(12)!.answered = true;
+  assert.equal(row([{ ...note, kind: 'mockups' }]).resume, true);
+  place.prs = [{ number: 50, branch: 'issue/12-map', closes: [], title: 'Map', author: '', url: '', isDraft: false,
+    review: '', checks: 'pass', conflicts: false, behind: false, mergeState: 'CLEAN', labels: [] }];
+  assert.equal(row([]).phase, 'pr-open');
+  assert.equal(row([], { ...thread, state: 'waiting' }).group, 'needs-input');
+  place.prs = [];
+  place.merged = new Map([[12, 400]]);
+  assert.equal(row([]).phase, 'done');
+  assert.ok(row([]).actions?.includes('stop'));
+  assert.equal(row([], { ...thread, turnAt: 450 }).phase, 'idle');
+  place.issues = [];
+  assert.equal(row([]).phase, 'done');
+});
+
 test('agent rows with unusable ids are dropped', () => {
   assert.deepEqual(parseAgents('[{"sessionId":"../x"},{"cwd":"y"},null]'), []);
   assert.throws(() => parseAgents('{}'));
@@ -200,7 +233,7 @@ test('agents started here name their issue and offer actions', async t => {
   const found = Object.fromEntries(merged.map(row => [row.id, [row.group, row.issue, row.limited, row.actions]]));
   assert.deepEqual(found, {
     mine: ['needs-input', 9, false, ['terminal', 'stop']],
-    elsewhere: ['working', undefined, true, ['transcript']],
+    elsewhere: ['review', undefined, true, ['transcript']],
     over: ['completed', 8, false, ['terminal', 'transcript']],
     moved: ['completed', 8, false, ['transcript']],
     bg: ['working', 7, false, ['terminal', 'stop']],

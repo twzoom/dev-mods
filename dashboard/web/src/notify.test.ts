@@ -6,7 +6,7 @@ const item = (id: string, kind: InboxItem['kind']): InboxItem =>
   ({ id, kind, repo: 'atlas', number: 3, title: 'Tests failed on main', since: 0, action: { type: 'agents' } });
 
 it('announces new waiting agents and failing main only', () => {
-  const items = [item('a', 'agent-waiting'), item('b', 'ci-failing'), item('c', 'agent-review'), item('d', 'pr-ready')];
+  const items = [item('a', 'agent-waiting'), item('b', 'ci-failing'), item('c', 'agent-resume'), item('d', 'pr-ready')];
   expect(announce(undefined, items)).toEqual([]);
   expect(announce(new Set(), items).map(next => next.id)).toEqual(['a', 'b']);
   expect(announce(new Set(['a']), items).map(next => next.id)).toEqual(['b']);

@@ -9,7 +9,7 @@ test('producers build each kind and drop gone causes', () => {
   const repos = sampleSnapshot(now);
   const items = inboxItems({ repos, sessions: sampleSessions(now) });
   assert.deepEqual(items.map(item => item.kind),
-    ['agent-waiting', 'agent-review', 'agent-review', 'pr-ready', 'ci-failing']);
+    ['agent-waiting', 'agent-resume', 'mockups', 'pr-ready', 'ci-failing']);
   assert.deepEqual(items.map(item => item.since), [...items.map(item => item.since)].sort((a, b) => b - a));
   const [, , , pr, ci] = items;
   assert.deepEqual(pr.action, { type: 'merge', folder: 'garden', number: 8, head: 'sample-8' });

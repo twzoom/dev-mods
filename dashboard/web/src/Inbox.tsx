@@ -23,7 +23,7 @@ export function useInboxMerge(repos: Repo[], merge: Merge) {
 
   function ask(action: MergeAction) {
     const pr = repos.find(repo => repo.folder === action.folder)?.prs?.find(item => item.number === action.number);
-    if (!pr) return;
+    if (!pr) { setFailure(`#${action.number} is no longer open`); return; }
     const asked = mergeQuestion(pr, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch);
     setFailure('blocked' in asked ? asked.blocked : '');
     if (!('blocked' in asked)) setAsking({ action, ...asked });

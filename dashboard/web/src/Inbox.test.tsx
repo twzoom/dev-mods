@@ -1,6 +1,7 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
+import { useInboxMerge, type Merge } from './Inbox';
 import type { Route } from './routes';
 import type { InboxItem, State } from './state';
 
@@ -39,4 +40,39 @@ it('needs you matches the inbox and is left out when empty or on the solar view'
   expect(render(empty, 'home')).not.toContain('Needs you');
   expect(render(empty, 'inbox')).toContain('Nothing needs you right now.');
   expect(render(empty, 'inbox')).not.toContain('count badge');
+});
+
+const pr = { number: 8, title: 'Add watering', branch: 'x', url: 'https://example.test/pull/8', head: 'x', author: '',
+  review: '', checks: 'pass' as const, isDraft: false, conflicts: false, behind: false, mergeState: 'CLEAN', closes: [],
+  labels: ['merge:manual'], updatedAt: '1970-01-01T00:00:01Z', merge: { state: 'ready' as const, reasons: [] } };
+
+/** Clicks Merge while rendering, so no DOM is needed, and returns what the list would then show. */
+function click(merge: Merge, prs: typeof pr[]) {
+  let clicked = false;
+  let shown: ReturnType<typeof useInboxMerge> | undefined;
+  function Harness() {
+    shown = useInboxMerge([{ ...repo, folder: 'garden', prs }], merge);
+    if (!clicked) {
+      clicked = true;
+      shown.ask({ type: 'merge', folder: 'garden', number: 8, head: 'x' });
+    }
+    return shown.dialog ?? null;
+  }
+  const page = renderToStaticMarkup(<Harness />);
+  return { page, shown: shown! };
+}
+
+it('writes ask first', () => {
+  const merge = vi.fn<Merge>(async () => ({ merged: true, message: 'Merged' }));
+  const { page, shown } = click(merge, [pr]);
+  expect(page).toContain('role="alertdialog"');
+  expect(merge).not.toHaveBeenCalled();
+  shown.dialog!.props.onAnswer(false);
+  expect(merge).not.toHaveBeenCalled();
+  shown.dialog!.props.onAnswer(true);
+  expect(merge).toHaveBeenCalledExactlyOnceWith('garden', 8, 'x');
+});
+
+it('says so when the PR is gone', () => {
+  expect(click(vi.fn<Merge>(), []).shown.failure).toBe('#8 is no longer open');
 });

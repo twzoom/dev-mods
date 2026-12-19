@@ -40,6 +40,8 @@ main { padding: 24px; min-width: 0; }
 .rows { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 .rows li { display: flex; flex-direction: column; gap: var(--grid); padding: 6px var(--row-padding); }
 .rows li + li { border-top: 1px solid var(--border); }
+.rows summary { cursor: pointer; overflow-wrap: anywhere; }
+.rows details[open] summary { margin-bottom: var(--grid); }
 .rows li div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--grid) 10px; overflow-wrap: anywhere; }
 .details { font-size: var(--font-secondary); }
 .inbox li { flex-direction: row; flex-wrap: wrap; align-items: center; gap: var(--grid) 12px; min-height: 48px; }

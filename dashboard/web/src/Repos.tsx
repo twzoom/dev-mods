@@ -2,7 +2,7 @@ import { ago } from '../../../plugins/gh-status/hooks/gh';
 import { follow } from './follow';
 import { repoPath } from './routes';
 import type { Repo } from './state';
-import { changes, lastActivity, mainCi, sortRepos } from './summary';
+import { changes, conflicted, lastActivity, mainCi, sortRepos } from './summary';
 
 export const ciSymbols = { passing: '✓', running: '●', failing: '✗' };
 
@@ -26,7 +26,11 @@ export function Repos({ repos, now, hash, onGo }: {
         <td className={ci ?? 'muted'}>{ci ? `${ciSymbols[ci]} ${ci}` : repo.fetchedAt === undefined ? '—' : '— no runs'}</td>
         <td>{repo.prs?.length ?? '—'}</td>
         <td className="muted">—</td>
-        <td className="muted">—</td>
+        <td className={conflicted(repo) ? 'failing' : undefined} title={repo.flightError}>
+          {repo.flights?.branches.length ?? '—'}
+          {conflicted(repo) && ` · ${repo.flights!.conflicts.length} conflict${repo.flights!.conflicts.length === 1 ? '' : 's'}`}
+          {repo.flightError && <span className="running"> · check failed</span>}
+        </td>
         <td className="muted">{active ? `${ago(active, now)} ago` : '—'}</td>
       </tr>;
     })}</tbody>

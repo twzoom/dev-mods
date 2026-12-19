@@ -17,7 +17,7 @@ const usage: UsageState = { tokens: [], limits: [
   { id: 'claude', name: 'Claude', state: 'ok', windows: [{ id: '5h', label: '5-hour', remaining: 62, readAt: 0 }] },
   { id: 'codex', name: 'Codex', state: 'off', windows: [] },
 ] };
-const merger = { merging: false, ask: () => {} };
+const merger = { fix: () => {}, merging: false, ask: () => {} };
 
 const render = (more: Partial<Parameters<typeof Solar>[0]> = {}) => renderToStaticMarkup(
   <Solar repos={[repo('atlas', 'fail'), repo('garden', 'pass'), repo('quiet')]} inbox={[item]}
@@ -83,4 +83,17 @@ it('reduced motion stops animations', () => {
   const style = readFileSync(join(import.meta.dirname, 'style.css'), 'utf8');
   expect(style).toMatch(/prefers-reduced-motion: reduce\)[^@]*\.solar[^{}]*\{[^}]*animation: none/);
   expect(style).toContain('image-rendering: pixelated');
+});
+
+it('only conflicts crack planets', () => {
+  const flights = { branches: [], shared: [{ path: 'map.py', branches: ['a', 'b'] }], conflicts: [] };
+  const atlas = { ...repo('atlas', 'pass'), flights };
+  expect(render({ repos: [atlas] })).not.toContain('conflict');
+  const conflict = { branches: ['a', 'b'] as [string, string], files: ['map.py'], since: 1 };
+  const page = render({ repos: [{ ...atlas, flights: { ...flights, conflicts: [conflict] } }],
+    inbox: [{ ...item, kind: 'conflict', action: { type: 'conflict', conflict, folder: 'atlas', issues: [2] } }],
+    initial: { planet: 'atlas' } });
+  expect(page).toContain('atlas PASS, needs you, conflict');
+  expect(page).toContain('<dt>Conflicts</dt><dd>yes</dd>');
+  expect(page).toContain('Fix conflict');
 });

@@ -21,10 +21,13 @@ function killTree(pid: number) {
 }
 
 /** Unlike gh-status's runner this keeps what git says, which is the reason of a refused commit or push. */
-export function git(path: string, args: string[], timeout = 60_000, limit = OUTPUT): Promise<GitResult> {
+export function git(path: string, args: string[], timeout = 60_000, limit = OUTPUT,
+  options?: { objects?: string; localOnly?: boolean }): Promise<GitResult> {
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (/^(GH_REPO$|GIT_)/i.test(key)) delete env[key];
   Object.assign(env, { GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' });
+  if (options?.objects) env.GIT_OBJECT_DIRECTORY = options.objects;
+  if (options?.localOnly) env.GIT_NO_LAZY_FETCH = '1';
   return new Promise(done => {
     const child = spawn('git', ['-c', 'core.fsmonitor=false', '--literal-pathspecs', ...args],
       { cwd: path, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });

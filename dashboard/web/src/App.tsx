@@ -40,10 +40,11 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   // A failed action never hides a connection or scan error.
   const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
   const status: Status = { updated: state?.updated, now, error: errors, budgets: state?.budgets, pauses: state?.pauses };
+  const starts = { start: actions.start, hosts: state ? startable(state) : [] };
   const title = screens.find(screen => screen.id === route)?.label ?? 'Not found';
   function content() {
     if (route === 'home') {
-      return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} view={solar ? 'solar' : view ?? state?.homeView ?? 'list'}
+      return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} starts={starts} view={solar ? 'solar' : view ?? state?.homeView ?? 'list'}
         sessions={state?.sessions} usage={state?.usage} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView}
         onUpdate={() => onUpdate()} updating={Boolean(state?.tools?.running)} />;
     }
@@ -51,7 +52,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       const repo = state?.repos.find(item => item.folder === folder);
       // Keyed, so one repo's search and messages never show on another.
       if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} pane={pane === 'setup'}
-        sessions={state!.sessions} hosts={startable(state!)} hash={hash} onGo={onGo}
+        sessions={state!.sessions} hosts={starts.hosts} hash={hash} onGo={onGo}
         onPane={open => onGo(repoPath(repo.folder) + (open ? '?pane=setup' : '') + hash)} />;
       return <>
         <Header title={folder ?? title} status={status} />
@@ -61,7 +62,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
     }
     if (route === 'inbox') {
       return <Inbox items={state && (state.inbox ?? [])} repos={state?.repos ?? []} status={status} hash={hash} onGo={onGo}
-        merge={actions.merge} notifications={notifications} />;
+        merge={actions.merge} starts={starts} notifications={notifications} />;
     }
     if (route === 'agents') return <Agents sessions={state && (state.sessions ?? [])} status={status} act={act} />;
     if (route === 'tools') return <Tools tools={state?.tools} status={status} note={note} onUpdate={onUpdate} />;

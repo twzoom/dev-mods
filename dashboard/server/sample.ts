@@ -77,9 +77,20 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
   const [atlas, garden, workbench] = sampleRepos;
   return [
     page(atlas, {
+      flights: {
+        branches: [
+          { name: 'issue/2-coastline', issue: 2, files: ['src/atlas/map.py', 'tests/test_map.py'] },
+          { name: 'issue/12-map-export', issue: 12, files: ['src/atlas/map.py'] },
+        ],
+        shared: [{ path: 'src/atlas/map.py', branches: ['issue/2-coastline', 'issue/12-map-export'] }],
+        conflicts: [{ branches: ['issue/2-coastline', 'issue/12-map-export'], files: ['src/atlas/map.py'], since: now - 60000 }],
+      },
       runs: [run(atlas, 1, 'main', 'fail', 180)],
       prs: [pr(atlas, 3, 'Draw the coastline', 'issue/2-coastline', 200, { mergeState: 'UNKNOWN' })],
-      issues: [issue(atlas, 2, 'Draw the coastline', ['model:balanced'], 200, { inWork: true, notes: ['PR #3'] })],
+      issues: [issue(atlas, 2, 'Draw the coastline', ['model:balanced'], 200, { inWork: true, notes: ['PR #3'] }),
+        issue(atlas, 16, 'Add a scale to the map', ['model:balanced'], 60, {
+          overlaps: [{ path: 'src/atlas/map.py', branches: ['issue/2-coastline', 'issue/12-map-export'] }],
+        })],
     }),
     page(garden, {
       ahead: 1, dirty: 3,

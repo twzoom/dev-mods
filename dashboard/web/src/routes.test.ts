@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { parseRoute, repoFolder, repoPath } from './routes';
+import { paneFrom, parseRoute, repoFolder, repoPath } from './routes';
 
 it('parses routes', () => {
   expect(['/', '/index.html', '/inbox', '/repos', '/repos/', '/agents', '/usage', '/tools', '/nope'].map(parseRoute))
@@ -9,4 +9,9 @@ it('parses routes', () => {
   expect(repoFolder(repoPath('my app.v2'))).toBe('my app.v2');
   expect(parseRoute('/repos/atlas/more')).toBe('notFound');
   expect(parseRoute('/repos/%')).toBe('notFound');
+});
+
+it('reads the pane from the query', () => {
+  expect(['?pane=setup', '?x=1&pane=setup', '?pane=other', ''].map(paneFrom))
+    .toEqual(['setup', 'setup', undefined, undefined]);
 });

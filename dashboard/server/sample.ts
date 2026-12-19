@@ -47,7 +47,7 @@ function sampleFiles(folder: string, baseline: Baseline): Record<string, string>
 export function sampleSetup(repo: Repo, baseline: Baseline): RepoSetup {
   const contents = sampleFiles(repo.folder, baseline);
   return analyzeSetup(repo, { paths: Object.keys(contents), read: path => contents[path] }, baseline,
-    { branch: 'main', revision: `sample-${repo.folder}` });
+    { branch: 'main', revision: 'a1b2c3d' });
 }
 
 export const sampleBudgets = { 'github.com': { core: { remaining: 4250, limit: 5000, reset: 0 } } };

@@ -69,7 +69,8 @@ function explain(line: string, fallback: string) {
 export type AgentsOptions = {
   root: string; system: System;
   threads: { start: (thread: CodexThread) => Promise<string>; stop: (id: string) => Promise<void>;
-    handOver: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown> };
+    handOver: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
+    dismiss: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown> };
   session: (host: SessionHost, id: string) => Target | undefined;
   changed: () => Promise<void>;
   /** The folder of the user's Claude settings. */
@@ -225,5 +226,10 @@ export class Agents implements AgentRequests {
     if (!(await stat(folder).catch(() => undefined))?.isDirectory()) throw new Error('The transcript folder is gone');
     await this.show(folderCommand(this.options.system.platform, folder));
     return 'Opened the transcript folder';
+  }
+
+  private async dismiss(host: SessionHost, id: string, { cwd, transcript, name }: Target) {
+    await this.options.threads.dismiss({ id, cwd, transcript, name });
+    return `Dismissed ${names[host]}`;
   }
 }

@@ -61,7 +61,9 @@ the tool in its color, the repo and issue, and the status below. Below it, muted
 its age, omitting repeated events. Codex rows add that Codex reports only start and stop, so it never shows as
 waiting, except for agents this dashboard started. The sidebar count excludes ended sessions and hides at zero.
 
-A last line has the small buttons that session offers: Open terminal, Stop (asks first) and Open transcript folder.
+A last line has the small buttons that session offers: Open terminal, Stop (asks first), Open transcript folder and Dismiss.
+Dismiss is for Codex sessions this dashboard did not start, as nothing tells when they close. It moves the row to
+Completed without stopping Codex; new activity brings the row back.
 For a live Codex session, the title of Open terminal explains that joining keeps the current turn running.
 
 | Status | Group and color | When shown | Owner needed |
@@ -78,7 +80,7 @@ For a live Codex session, the title of Open terminal explains that joining keeps
 | Done | Completed, muted | Issue closed or matched PR merged | No |
 | Session ended / Moved to terminal | Completed, muted | Host ended or handed off session | No |
 
-Open terminal, Stop and Open transcript folder depend on the host's actual session state and available controls.
+Open terminal, Stop, Open transcript folder and Dismiss depend on the host's actual session state and available controls.
 Done may retain those controls while the agent is alive. Cleanup continues to protect live sessions. A repo offers no Work or Resume
 button, and starts no second agent, while a session on the issue has not ended.
 

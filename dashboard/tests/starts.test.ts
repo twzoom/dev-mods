@@ -39,7 +39,8 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
         if (fail === 'stop') throw new Error('Codex did not stop');
         log.push(`stop ${id}`);
       },
-      handOver: async ({ id }) => { log.push(`hand over ${id}`); } },
+      handOver: async ({ id }) => { log.push(`hand over ${id}`); },
+      dismiss: async ({ id }) => { log.push(`dismiss ${id}`); } },
     session: () => target, changed: async () => { log.push('changed'); },
     open: async command => {
       if (fail === 'open') throw new Error('Could not open a window');
@@ -202,6 +203,12 @@ test('the transcript folder opens only while it exists', async t => {
   assert.deepEqual(opened[0].args, [tmpdir()]);
   target.transcript = join(tmpdir(), 'no-such-folder', 'one.jsonl');
   assert.match((await agents.act('claude', 'one', 'transcript')).body.message, /gone/);
+});
+
+test('Dismiss records the end and opens or stops nothing', async t => {
+  const { agents, log } = await setup(t, { target: { actions: ['dismiss'], cwd: 'C:\\grove' } });
+  assert.deepEqual(await agents.act('codex', 'one', 'dismiss'), { status: 200, body: { message: 'Dismissed Codex' } });
+  assert.deepEqual(log, ['dismiss one']);
 });
 
 test('Claude stops by its short ID, and a failure says why', async t => {

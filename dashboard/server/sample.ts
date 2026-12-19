@@ -166,7 +166,7 @@ export function sampleSessions(now = Date.now()): Session[] {
     { host: 'claude', id: 'sample-2', state: 'finished', group: 'needs-input', phase: 'idle', resume: true, last: 'finished', at: ago(9),
       repo: 'garden', issue: 4, branch: 'main', limited: false, actions: ['terminal', 'stop'] },
     { host: 'codex', id: 'sample-3', state: 'finished', group: 'review', last: 'finished', at: ago(24),
-      repo: 'workbench', issue: 7, worktree: '7', branch: 'issue/7-faster-search', phase: 'unknown', limited: true, actions: ['transcript'] },
+      repo: 'workbench', issue: 7, worktree: '7', branch: 'issue/7-faster-search', phase: 'unknown', limited: true, actions: ['transcript', 'dismiss'] },
     { host: 'claude', id: 'sample-4', state: 'working', group: 'working', last: 'working', at: ago(1),
       repo: 'atlas', issue: 15, worktree: '15', branch: 'issue/15-tile-cache', phase: 'code-review', limited: false, actions: ['transcript'] },
     { host: 'codex', id: 'sample-7', state: 'working', group: 'working', last: 'working', at: ago(3), name: 'workbench-5',

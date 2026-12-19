@@ -104,6 +104,7 @@ test('a turn that does not end keeps its thread', async () => {
   await assert.rejects(threads.stop('thread-1'), /did not stop/);
   assert.equal(threads.running().length, 1);
   assert.ok(!sent.some(([method]) => method === 'thread/unsubscribe'));
+  await assert.rejects(threads.dismiss(threads.list()[0]), /Stop it instead/);
   await clean();
 });
 

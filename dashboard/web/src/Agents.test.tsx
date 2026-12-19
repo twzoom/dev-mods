@@ -60,6 +60,7 @@ it('offers only the actions of each session', () => {
     .toEqual([['Open terminal', undefined], ['Stop', undefined], ['Open transcript folder', undefined]]);
   expect(buttons({ host: 'codex', actions: ['terminal', 'stop'] })[0][1]).toContain('without interrupting');
   expect(buttons({ host: 'codex', actions: ['terminal'] })[0][1]).toBeUndefined();
+  expect(buttons({ host: 'codex', limited: true, actions: ['dismiss'] })).toEqual([['Dismiss', expect.stringContaining('does not stop Codex')]]);
 });
 
 it('names each phase in its group and color', () => {

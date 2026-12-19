@@ -33,7 +33,8 @@ export function ago(at: number, now: number) {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
-const labels: Record<SessionAction, string> = { terminal: 'Open terminal', stop: 'Stop', transcript: 'Open transcript folder' };
+const labels: Record<SessionAction, string> = { terminal: 'Open terminal', stop: 'Stop', transcript: 'Open transcript folder',
+  dismiss: 'Dismiss' };
 const place = (session: Session) => {
   const where = session.repo ?? session.folder ?? 'Unknown folder';
   return session.issue ? `${where} · #${session.issue}` : where;
@@ -59,7 +60,8 @@ function Row({ session, now, busy, onAct }: {
     {session.limited && <div className="details muted">Codex reports only start and stop, so it never shows as waiting.</div>}
     {!!session.actions?.length && <div>{session.actions.map(action =>
       <button key={action} type="button" className="small" disabled={busy} onClick={() => onAct(session, action)}
-        title={action === 'terminal' && joinsThread ? 'Joins the same Codex session without interrupting its work' : undefined}>
+        title={action === 'terminal' && joinsThread ? 'Joins the same Codex session without interrupting its work'
+          : action === 'dismiss' ? 'Moves it to Completed. This does not stop Codex, and new activity brings it back' : undefined}>
         {labels[action]}</button>)}</div>}
   </li>;
 }

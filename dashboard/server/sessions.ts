@@ -53,7 +53,7 @@ export function parseLine(line: string, host: SessionHost, id: string): HookSess
   if (data.event === 'waiting' && data.notification === 'idle_prompt') return;
   return { host, id, event: data.event, at: data.time, cwd: text(data.cwd),
     transcript: text(data.transcript), notification: text(data.notification), name: text(data.name),
-    terminal: data.terminal === true || undefined,
+    terminal: typeof data.terminal === 'boolean' ? data.terminal : undefined,
     turnAt: Number.isSafeInteger(data.turnAt) && data.turnAt <= data.time ? data.turnAt : undefined };
 }
 
@@ -267,6 +267,8 @@ function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short
   if (row.host === 'claude' ? has.short : ready || (ended && !has.terminal)) actions.push('terminal');
   if (row.host === 'claude' ? has.short && !ended : ready) actions.push('stop');
   if (has.transcript) actions.push('transcript');
+  // Nothing tells when such a session closes, so the owner does.
+  if (row.host === 'codex' && !has.live && !ended) actions.push('dismiss');
   return actions;
 }
 

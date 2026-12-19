@@ -21,7 +21,8 @@ previous planet. Sample mode keeps the choice in memory.
 `/api/start` takes `folder`, `number`, `action` (`work`, `resume`), `host` (`claude`, `codex`) and optionally
 `context` (one line, at most 300 characters, added to the prompt). It starts one agent without a window. Without a
 clear model label it starts nothing and answers 409 with `key` and `choices`; send the `key` and a `choice` index back.
-`/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop` or `transcript`.
+`/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
+`dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
 
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 

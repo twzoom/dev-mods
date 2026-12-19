@@ -31,7 +31,7 @@ export type Actions = {
 
 const hosts: SessionHost[] = ['claude', 'codex'];
 const startActions: StartAction[] = ['work', 'resume'];
-const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript'];
+const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript', 'dismiss'];
 /** One line that becomes part of a prompt. */
 const CONTEXT = /^[^\p{Cc}\u2028\u2029]{1,300}$/u;
 

@@ -4,6 +4,7 @@ import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'no
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, presence, type Agents, type Place } from '../server/sessions.ts';
+import { Threads } from '../server/threads.ts';
 
 const fixtures = join(import.meta.dirname, 'fixtures', 'sessions');
 
@@ -233,7 +234,7 @@ test('agents started here name their issue and offer actions', async t => {
   const found = Object.fromEntries(merged.map(row => [row.id, [row.group, row.issue, row.limited, row.actions]]));
   assert.deepEqual(found, {
     mine: ['needs-input', 9, false, ['terminal', 'stop']],
-    elsewhere: ['review', undefined, true, ['transcript']],
+    elsewhere: ['review', undefined, true, ['transcript', 'dismiss']],
     over: ['completed', 8, false, ['terminal', 'transcript']],
     moved: ['completed', 8, false, ['transcript']],
     bg: ['working', 7, false, ['terminal', 'stop']],
@@ -244,6 +245,27 @@ test('agents started here name their issue and offer actions', async t => {
   // The main checkout's own branch says nothing about an agent that only starts there.
   const garden = { id: 'own', name: 'garden-9', cwd: join(root, 'garden'), state: 'working' as const, at: 2 };
   assert.deepEqual(merge([], undefined, places, 10, [garden, { ...garden, id: 'unnamed', name: 'x' }]).map(row => row.issue), [9, 4]);
+});
+
+test('a dismissed session is over, also after a terminal had it, until it does something again', async t => {
+  const { directory, root, sessions: folder, places, open } = await setup(t);
+  const path = join(folder, 'codex-old.jsonl');
+  const line = (event: string, time: number, more = {}) => JSON.stringify({ v: 1, event, session: 'old',
+    cwd: join(root, 'atlas'), transcript: '/rollout', time, ...more }) + '\n';
+  const watcher = new SessionsWatch(folder, () => {});
+  open.push(watcher);
+  const row = async () => {
+    await watcher.reconcile();
+    const found = merge(watcher.sessions(), undefined, places, 10).find(item => item.id === 'old')!;
+    return [found.group, found.last, found.actions];
+  };
+  await writeFile(path, line('working', 1, { name: 'atlas-8', terminal: true }) + line('finished', 2));
+  assert.deepEqual(await row(), ['review', 'finished', ['transcript', 'dismiss']]);
+  const threads = new Threads(async () => { throw new Error('not needed'); }, directory, () => 3);
+  await threads.dismiss({ id: 'old', cwd: join(root, 'atlas'), transcript: '/rollout', name: 'atlas-8' });
+  assert.deepEqual(await row(), ['completed', 'ended', ['terminal', 'transcript']]);
+  await appendFile(path, line('finished', 4));
+  assert.deepEqual(await row(), ['review', 'finished', ['transcript', 'dismiss']]);
 });
 
 test('an action finds its session, and a forced read does not wait', async t => {

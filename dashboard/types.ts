@@ -37,7 +37,7 @@ export type Session = {
   /** What the owner can do with it here. */
   actions?: SessionAction[];
 };
-export type SessionAction = 'terminal' | 'stop' | 'transcript';
+export type SessionAction = 'terminal' | 'stop' | 'transcript' | 'dismiss';
 export type StartAction = 'work' | 'resume';
 /** A launch that needs the owner to pick a model first, bound to the preview it came from. */
 export type StartChoice = { key: string; choices: { model: string; effort: string }[] };

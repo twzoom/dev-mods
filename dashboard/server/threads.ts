@@ -120,6 +120,12 @@ export class Threads {
     return this.write(thread?.state ?? 'ended', { ...session, turnAt: thread?.turnAt }, { terminal: true });
   }
 
+  /** The owner says that a session this dashboard does not follow is over, also one a terminal had. */
+  async dismiss(session: Line) {
+    if (this.live.has(session.id)) throw new Error('That Codex session is open here. Stop it instead.');
+    await this.write('ended', session, { terminal: false });
+  }
+
   /** The daemon can outlive the dashboard. Only rejoin named threads still loaded there. */
   async recover(sessions: HookSession[]) {
     const candidates = sessions.filter(s => s.host === 'codex' && s.name && s.event !== 'ended');
@@ -222,7 +228,7 @@ export class Threads {
   }
 
   /** Codex has no hook for the end of a session, so its event file gets lines from here too. */
-  private write(event: SessionState, { id, cwd, transcript, name, turnAt }: Line, more: { terminal?: true } = {}): Promise<unknown> {
+  private write(event: SessionState, { id, cwd, transcript, name, turnAt }: Line, more: { terminal?: boolean } = {}): Promise<unknown> {
     const line = JSON.stringify({ v: 1, event, session: id, cwd: cwd ?? null, transcript: transcript ?? null,
       time: this.now(), name, turnAt, ...more }) + '\n';
     this.writing = this.writing.then(async () => {

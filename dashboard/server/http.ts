@@ -3,9 +3,11 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
+import type { Budgets, RepoSnapshot } from '../types.ts';
 import { homeViews, type HomeView } from './settings.ts';
 
-export type State = { sample: boolean; repos: Repo[]; updated: number; error: string; homeView: HomeView };
+type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets };
+export type State = Snapshot & { sample: boolean; updated: number; error: string; homeView: HomeView };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -14,11 +16,16 @@ const types: Record<string, string> = {
 export async function serve(options: {
   port: number; fixed?: boolean; preview?: boolean; web: string;
   sample: boolean; repos: () => Promise<Repo[]>; scanInterval?: number;
+  snapshot?: (repos: Repo[]) => Promise<Snapshot>;
   homeView?: HomeView; setHomeView?: (view: HomeView) => Promise<void>;
 }) {
   const token = randomBytes(32).toString('hex');
+  const readSnapshot = async (): Promise<Snapshot> => {
+    const repos = await options.repos();
+    return options.snapshot ? await options.snapshot(repos) : { repos };
+  };
   let state: State = {
-    sample: options.sample, repos: await options.repos(), updated: Date.now(), error: '',
+    sample: options.sample, ...await readSnapshot(), updated: Date.now(), error: '',
     homeView: options.homeView ?? 'list',
   };
   const clients = new Set<ServerResponse>();
@@ -126,8 +133,8 @@ export async function serve(options: {
     if (scanning) return;
     scanning = true;
     try {
-      const repos = await options.repos();
-      state = { ...state, repos, updated: Date.now(), error: '' };
+      const snapshot = await readSnapshot();
+      state = { ...state, ...snapshot, updated: Date.now(), error: '' };
     } catch (error) {
       const message = (error as Error).message;
       if (message !== state.error) console.error('Dashboard rescan:', message);

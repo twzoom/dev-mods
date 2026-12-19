@@ -15,7 +15,7 @@ export function Dashboard({ state, error, actionError, route, now, view, selecte
 }) {
   // A failed action never hides a connection or scan error.
   const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
-  const status: Status = { updated: state?.updated, now, error: errors };
+  const status: Status = { updated: state?.updated, now, error: errors, budgets: state?.budgets };
   const title = screens.find(screen => screen.id === route)?.label ?? 'Not found';
   function content() {
     if (route === 'home') {

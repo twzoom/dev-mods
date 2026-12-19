@@ -4,10 +4,11 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSettings, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
-import { sampleRepos } from './sample.ts';
+import { sampleRepos, sampleBudgets } from './sample.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
 import { build } from './build.ts';
+import { Refresh } from './refresh.ts';
 
 const checkout = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const directory = join(homedir(), '.dev-mods');
@@ -40,12 +41,21 @@ export async function launch(args: string[], options = {
     options.browser(lock.existing.port!, lock.existing.token!);
     return;
   }
+  let refresh: Refresh | undefined;
   try {
     await options.build(web, options.directory);
     const settings = sample ? undefined : await loadSettings(options.directory, options.checkout);
+    if (settings) {
+      refresh = new Refresh(settings.root);
+      await refresh.start(options.directory);
+    }
     const running = await serve({
       port, fixed: preview, preview, web: join(web, 'dist'), sample,
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
+      snapshot: refresh ? async repos => {
+        await refresh!.reconcile(repos);
+        return refresh!.state(repos);
+      } : async repos => ({ repos, budgets: sampleBudgets }),
       homeView: settings?.homeView,
       // Sample mode keeps the choice in memory: previews never write settings.json.
       setHomeView: settings && (async homeView => {
@@ -63,12 +73,14 @@ export async function launch(args: string[], options = {
     const stop = async () => {
       if (stopping) return;
       stopping = true;
+      refresh?.close();
       await running.close();
       await lock?.release?.();
     };
     if (!preview) options.browser(running.port, running.token);
     return { ...running, close: stop };
   } catch (error) {
+    refresh?.close();
     await lock?.release?.();
     throw error;
   }

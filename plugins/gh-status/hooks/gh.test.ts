@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import { dashboardChecksPending, dashboardPending, dashboardPrFields, dashboardCheckFields, graphPrs, restRuns, validateRestRuns } from './gh'
 
 import { optionsFor, tierText, cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, isPluginOff, drawnRows, sortedRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, rollup, searchArgv, workState } from './gh'
 
@@ -7,6 +8,23 @@ test('rollup: failure beats pending beats success', () => {
   expect(rollup([{ conclusion: 'SUCCESS' }, { state: 'SUCCESS' }])).toBe('pass')
   expect(rollup([{ conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS' }])).toBe('pending')
   expect(rollup([{ status: 'IN_PROGRESS' }, { conclusion: 'FAILURE' }])).toBe('fail')
+})
+
+test('dashboard maps workflow runs and mixed PR checks using pane semantics', () => {
+  const runs = [{ id: 12, name: 'CI', display_title: 'Build', status: 'in_progress', check_suite_node_id: 'CS_12',
+    head_branch: 'main', created_at: '', updated_at: '', html_url: 'https://example.test/run/12' }]
+  const prs = [{ id: 'PR_2', number: 2, labels: { nodes: [] }, closingIssuesReferences: { nodes: [] },
+    commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [
+      { name: 'build', status: 'IN_PROGRESS' }, { name: 'test', conclusion: 'FAILURE' },
+    ] } } } }] } }]
+  validateRestRuns({ workflow_runs: runs })
+  expect(restRuns(runs)[0]!.state).toBe('pending')
+  expect(graphPrs(prs)[0]!.checks).toBe('fail')
+  expect(dashboardPending(runs, prs)).toEqual(['CS_12', 'PR_2'])
+  expect(dashboardChecksPending({ nodes: [{ id: 'CS_12', __typename: 'CheckSuite', status: 'COMPLETED' },
+    { ...prs[0], __typename: 'PullRequest' }] }, ['CS_12', 'PR_2'])).toBe(true)
+  expect(dashboardPrFields('owner', 'repo', 'cursor').slice(-2)).toEqual(['-f', 'cursor=cursor'])
+  expect(dashboardCheckFields(['CS_12']).slice(-2)).toEqual(['-f', 'ids[]=CS_12'])
 })
 
 test('git status line', () => {

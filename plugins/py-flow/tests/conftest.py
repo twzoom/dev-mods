@@ -2,6 +2,7 @@
 
 import io
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,6 +14,13 @@ if TYPE_CHECKING:
 
 # The repository root: a uv project with ruff.
 ROOT = Path(__file__).parents[3]
+
+
+@pytest.fixture(autouse=True)
+def dashboard_event_directory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Keep workflow test notifications outside the real dashboard state."""
+    if module := sys.modules.get("dashboard_events"):
+        monkeypatch.setattr(module, "event_directory", lambda: tmp_path / "events")
 
 
 @pytest.fixture(autouse=True)

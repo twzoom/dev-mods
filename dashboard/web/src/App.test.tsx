@@ -64,3 +64,16 @@ it('palette shows shortcuts', () => {
   expect(page).toContain('<span>Switch to Solar system view</span><kbd>s</kbd>');
   expect(page).toContain('aria-disabled="true"');
 });
+
+it('shows calls left for each GitHub host', () => {
+  const html = render({ ...state, budgets: {
+    'github.com': { core: { remaining: 100, limit: 5000, reset: 0 } },
+    'example.test': { core: { remaining: 0, limit: 1000, reset: 0 } },
+    'unknown.test': {},
+  } });
+  expect(html).toContain('github.com');
+  expect(html).toContain('example.test');
+  expect(html).toContain('calls left');
+  expect(html).toContain('0 / 1,000 calls left');
+  expect(html).toContain('calls left unknown');
+});

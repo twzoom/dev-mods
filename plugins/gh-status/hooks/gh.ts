@@ -611,9 +611,23 @@ export function optionsFor(p: Preview) {
 }
 
 /** A confirmed launch is only pending: the new session verifies its settings before any work starts. */
-export type Receipt = { pending: true; assessment: boolean; message?: string }
+export type Receipt = {
+  pending: true; assessment: boolean; message?: string
+  /** In the background: the Claude session that started, or the Codex thread the caller must start. */
+  session?: string; thread?: CodexThread
+}
 
-export type Confirmation = { action: 'work' | 'resume'; key: string; choice: number; context?: string; workflow?: 'prompt' | 'off' }
+export type CodexThread = { cwd: string; model: string; effort: string; prompt: string; name: string }
+
+export type Confirmation = {
+  action: 'work' | 'resume' | 'plan'; key: string; choice: number; context?: string; workflow?: 'prompt' | 'off'
+  /** Start without a window. Needs py-flow 0.26. */
+  background?: boolean
+}
+
+function isThread(value: Raw): value is CodexThread {
+  return ['cwd', 'model', 'effort', 'prompt', 'name'].every(key => typeof value?.[key] === 'string' && value[key])
+}
 
 /** A confirmation carries only an index and snapshot key. py-flow resolves both settings again. */
 export async function coding(run: Runner, repo: string, number: number, host: Preview['host']): Promise<Preview>
@@ -622,17 +636,20 @@ export async function coding(run: Runner, repo: string, number: number, host: Pr
   if (!Number.isSafeInteger(number) || number <= 0 || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error('Invalid issue')
   const args = ['coding', String(number), '--host', host, '--repo', repo]
   if (confirm) {
-    if (!['work','resume'].includes(confirm.action) || !/^[a-f0-9]{64}$/.test(confirm.key) ||
+    if (!['work','resume','plan'].includes(confirm.action) || !/^[a-f0-9]{64}$/.test(confirm.key) ||
       !Number.isSafeInteger(confirm.choice) || confirm.choice < 0) throw Error('Invalid selection')
     if (confirm.workflow) args.push('--workflow', confirm.workflow)
+    if (confirm.background) args.push('--background')
     args.push('--launch', confirm.action, '--choice', String(confirm.choice), '--expect', confirm.key, '--context=' + (confirm.context ?? ''))
   }
   const result = await run(flow(...args))
   const data = json(result.stdout)
   if (!result.exitCode && !result.isStdoutTruncated) {
     if (confirm && data?.pending === true && (data.assessment === undefined || data.assessment === true) &&
-      (data.message === undefined || typeof data.message === 'string'))
-      return { pending: true, assessment: data.assessment === true, ...(typeof data.message === 'string' ? { message: data.message } : {}) }
+      (data.message === undefined || typeof data.message === 'string') &&
+      (!confirm.background || (host === 'claude' ? /^[a-f0-9]{8}$/.test(data.session) : isThread(data.thread))))
+      return { pending: true, assessment: data.assessment === true, ...(typeof data.message === 'string' ? { message: data.message } : {}),
+        ...(!confirm.background ? {} : host === 'claude' ? { session: data.session } : { thread: data.thread }) }
     if (!confirm && data?.repo === repo && data.number === number && data.host === host &&
       /^[a-f0-9]{64}$/.test(data.key) && Array.isArray(data.choices) && data.choices.length &&
       data.choices.every((c: Raw) => typeof c.model === 'string' && typeof c.effort === 'string' && c.model && c.effort)) return data

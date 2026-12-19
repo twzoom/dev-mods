@@ -277,8 +277,8 @@ test('terminal and desktop use an origin-pinned preview and no prompt fallback o
   await assert.rejects(coding(run,'example/other',42,'codex'))
   const confirm = {key:p.key,choice:0,action:'work'}
   const answer = stdout => async () => ({exitCode:0, stdout})
-  assert.deepEqual(await coding(answer('{"pending":true,"message":"Check"}'),preview.repo,42,'codex',confirm),
-    {pending:true,assessment:false,message:'Check'})
+  assert.deepEqual(await coding(answer('{"pending":true,"message":"Check. Status was not set: denied"}'),preview.repo,42,'codex',confirm),
+    {pending:true,assessment:false,message:'Check. Status was not set: denied'})
   assert.deepEqual(await coding(answer('{"pending":true,"assessment":true}'),preview.repo,42,'codex',confirm),
     {pending:true,assessment:true})
   for (const bad of [JSON.stringify(preview), '{"pending":true,"assessment":1}', '{"pending":true,"message":5}'])

@@ -357,8 +357,12 @@ def test_launch_status(
     )
 
 
+@pytest.mark.parametrize("failure", [pr_flow.FlowError, OSError])
 def test_status_failure_keeps_launch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    preview: dict[str, Any],
+    failure: type[Exception],
 ) -> None:
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
     monkeypatch.setattr(launch, "start", lambda *_: {})
@@ -369,7 +373,7 @@ def test_status_failure_keeps_launch(
 
     def fail_status(*_: object) -> None:
         msg = "permission denied"
-        raise pr_flow.FlowError(msg)
+        raise failure(msg)
 
     monkeypatch.setattr(pr_flow, "set_status", fail_status)
     argv = [

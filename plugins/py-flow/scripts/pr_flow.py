@@ -1747,7 +1747,7 @@ def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
         def mark_in_progress() -> str:
             try:
                 set_status(root, number, "in-progress")
-            except FlowError as error:
+            except (FlowError, OSError) as error:
                 return f" Status was not set: {error}"
             return ""
 

@@ -220,9 +220,10 @@ test('live Work and Resume preview both settings and confirm a one-time choice w
     const dispatch = sent.at(-1)
     assert.equal(dispatch.params.arguments.choice,1)
     assert.equal(dispatch.params.arguments.key,'a'.repeat(64))
-    deliver({ id:dispatch.id, result:{isError:true} })
+    const warning = 'Check the new Codex terminal. Status was not set: denied'
+    deliver({ id:dispatch.id, result: row ? {structuredContent:{pending:true,message:warning}} : {isError:true} })
     await confirm
-    assert.match(nodes.note.textContent,/No confirmation/)
+    assert.match(nodes.note.textContent,row ? /Status was not set: denied/ : /No confirmation/)
     assert.equal(sent.some(m => m.method === 'ui/message'),false)
   }
 })

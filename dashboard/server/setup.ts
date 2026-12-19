@@ -1,15 +1,17 @@
 /** How a repository is set up, compared with the py-flow templates in this checkout. */
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { readToml, readYaml, table, type Value } from './formats.ts';
 import type { Repo, RepoSetup, SetupItem, SetupSection } from '../types.ts';
 
 /** The tracked paths of one revision, and the content of the wanted ones. */
 export type Files = { paths: string[]; read: (path: string) => string | undefined };
 export type Baseline = { ci: string; merge: string; defaultMerge: string; digest: string };
-/** `enabledPlugins` of settings files outside the revision, later ones winning. */
-export type Extra = { branch: string; revision: string; settings?: string[] };
+/** The user's settings and the checkout's untracked local ones, both outside the revision. */
+export type Extra = { branch: string; revision: string; user?: string; local?: string };
 
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const ISSUE_TEMPLATE = /^\.github\/ISSUE_TEMPLATE\/[^/]+$/;
@@ -193,7 +195,7 @@ function workflowSection(files: Files, baseline: Baseline, extra: Extra): SetupS
   const claude = files.read('CLAUDE.md');
   const imports = claude?.split(/\r?\n/).find(line => line.trim())?.trim() === '@AGENTS.md';
   const enabled: Record<string, Value> = {};
-  for (const text of [...extra.settings ?? [], files.read('.claude/settings.json')]) {
+  for (const text of [extra.user, files.read('.claude/settings.json'), extra.local]) {
     Object.assign(enabled, table(json(text)?.enabledPlugins));
   }
   const plugins = Object.keys(enabled).filter(name => enabled[name] === true).sort();
@@ -242,4 +244,58 @@ export function analyzeSetup(repo: Repo, files: Files, baseline: Baseline, extra
   ];
   const differences = sections.flatMap(section => section.items).filter((item: SetupItem) => item.differs).length;
   return { branch: extra.branch, revision: extra.revision, sections, differences };
+}
+
+const LIMIT = 262144;
+export type SetupRead = { key: string; setup?: RepoSetup };
+type Run = ReturnType<typeof commandRunner>;
+
+const optional = (path: string) => readFile(path, 'utf8').catch(() => undefined);
+const changed = (path: string) => stat(path).then(found => found.mtimeMs, () => 0);
+
+/**
+ * Read a repository at its main branch with read-only Git commands. `setup` is left out when nothing
+ * `previous` was read from has changed.
+ */
+export async function readSetup(root: string, repo: Repo, defaultBranch: string | undefined, baseline: Baseline,
+  previous?: string, run: Run = commandRunner(join(root, repo.folder)),
+  home = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')): Promise<SetupRead> {
+  const git = (...args: string[]) => run(['git', '-c', 'core.fsmonitor=false', ...args]);
+  const output = async (...args: string[]) => {
+    const result = await git(...args);
+    if (result.exitCode) throw Error(`git ${args[0]} failed`);
+    return result.stdout;
+  };
+  let branch = defaultBranch;
+  if (!branch) {
+    const head = await git('symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD');
+    branch = head.exitCode ? 'main' : head.stdout.trim().replace(/^origin\//, '');
+  }
+  let found = await git('rev-parse', '-q', '--verify', `refs/heads/${branch}^{commit}`);
+  if (found.exitCode) found = await git('rev-parse', '-q', '--verify', `refs/remotes/origin/${branch}^{commit}`);
+  if (found.exitCode) throw Error(`No ${branch} branch`);
+  const revision = found.stdout.trim();
+  const local = join(root, repo.folder, '.claude', 'settings.local.json');
+  const user = join(home, 'settings.json');
+  const key = [repo.host, branch, revision, baseline.digest, await changed(local), await changed(user)].join(' ');
+  if (key === previous) return { key };
+
+  const paths: string[] = [];
+  const reads: string[] = [];
+  for (const record of (await output('ls-tree', '-r', '-z', '-l', revision)).split('\0')) {
+    const match = /^\d+ blob [0-9a-f]+ +(\d+)\t([\s\S]+)$/.exec(record);
+    if (!match) continue;
+    paths.push(match[2]);
+    if (wanted(match[2]) && Number(match[1]) <= LIMIT) reads.push(match[2]);
+  }
+  const contents = new Map<string, string>();
+  const reader = async () => {
+    for (let path = reads.pop(); path !== undefined; path = reads.pop()) {
+      contents.set(path, await output('cat-file', 'blob', `${revision}:${path}`));
+    }
+  };
+  await Promise.all([reader(), reader(), reader(), reader()]);
+  const setup = analyzeSetup(repo, { paths, read: path => contents.get(path) }, baseline,
+    { branch, revision, user: await optional(user), local: await optional(local) });
+  return { key, setup };
 }

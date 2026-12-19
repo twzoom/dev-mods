@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { readToml, readYaml } from '../server/formats.ts';
-import { analyzeSetup, loadBaseline, type Files } from '../server/setup.ts';
+import { analyzeSetup, loadBaseline, readSetup, type Files } from '../server/setup.ts';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import type { Repo, RepoSetup } from '../types.ts';
 
 const checkout = fileURLToPath(new URL('../../', import.meta.url));
@@ -52,9 +57,11 @@ test('line endings do not count', async () => {
 test('plugins turned on for the user count', async () => {
   const contents = await standard();
   delete contents['.claude/settings.json'];
-  const user = { ...extra, settings: ['{"enabledPlugins": {"py-flow@claude-mods": true}}'] };
+  const user = { ...extra, user: '{"enabledPlugins": {"py-flow@claude-mods": true}}' };
   assert.deepEqual(differing(analyzeSetup(repo, files(contents), baseline, user)), []);
   assert.deepEqual(differing(analyzeSetup(repo, files(contents), baseline, extra)), ['Plugins turned on']);
+  const off = { ...user, local: '{"enabledPlugins": {"py-flow@claude-mods": false}}' };
+  assert.deepEqual(differing(analyzeSetup(repo, files(contents), baseline, off)), ['Plugins turned on']);
 });
 
 test('jenkins on an enterprise remote', () => {
@@ -131,4 +138,40 @@ test('readers tolerate malformed files', () => {
   assert.equal(readToml('a = ['), undefined);
   assert.equal(readToml('a = ' + '['.repeat(100000)), undefined);
   assert.deepEqual(readToml('[a.b]\nc = { d = "e#f" } # g\n[[h]]\ni = 1'), { a: { b: { c: { d: 'e#f' } } }, h: [{ i: 1 }] });
+});
+
+test('reads a revision without changing the repo', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'setup-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const folder = join(root, 'repo');
+  const git = (...args: string[]) => {
+    const result = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
+      { cwd: folder, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  await mkdir(folder);
+  git('init', '-q', '-b', 'main');
+  for (const [path, content] of Object.entries(await standard())) {
+    await mkdir(dirname(join(folder, path)), { recursive: true });
+    await writeFile(join(folder, path), content, 'utf8');
+  }
+  git('add', '-A');
+  git('commit', '-q', '-m', 'standard');
+  const before = [git('status', '--porcelain'), await readdir(folder, { recursive: true })];
+
+  const commands: string[][] = [];
+  const real = commandRunner(folder);
+  const run: typeof real = command => { commands.push(command); return real(command); };
+  const read = await readSetup(root, repo, undefined, baseline, undefined, run, root);
+  assert.equal(read.setup!.differences, 0);
+  assert.equal(read.setup!.branch, 'main');
+  assert.equal(read.setup!.revision, git('rev-parse', 'HEAD').trim());
+  assert.equal((await readSetup(root, repo, 'main', baseline, read.key, run, root)).setup, undefined);
+  for (const command of commands) {
+    assert.deepEqual(command.slice(0, 3), ['git', '-c', 'core.fsmonitor=false']);
+    assert.ok(['rev-parse', 'symbolic-ref', 'ls-tree', 'cat-file'].includes(command[3]), command[3]);
+  }
+  assert.deepEqual([git('status', '--porcelain'), await readdir(folder, { recursive: true })], before);
+  await assert.rejects(readSetup(root, repo, 'gone', baseline, undefined, run, root), /No gone branch/);
 });

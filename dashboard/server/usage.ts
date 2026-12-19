@@ -117,6 +117,8 @@ export class UsageReader {
   /** Counts the tokens again when due; the run goes on in the background. */
   count(repos: Folder[]): Promise<void> {
     const due = this.tokensAt === undefined || this.now() - this.tokensAt >= COUNT;
+    // With nothing to count, the count is done.
+    if (!repos.length && this.options.tokens) this.tokensAt = this.now();
     if (this.closed || !this.options.tokens || !repos.length || !due) return this.counting ?? Promise.resolve();
     this.counting ??= this.countAll(repos, this.options.tokens).finally(() => { this.counting = undefined; });
     return this.counting;

@@ -25,8 +25,8 @@ test('claude limits from the file', async t => {
     seven_day: { used_percentage: 110, resets_at: null } };
   await writeFile(file, JSON.stringify(reading), 'utf8');
   assert.deepEqual(await claudeLimits(file), [
-    { id: 'five_hour', label: '5-hour', remaining: 67.6, resetsAt: 200_000, readAt: 100_000 },
-    { id: 'seven_day', label: 'Weekly', remaining: 0, readAt: 100_000 },
+    { id: 'five_hour', label: '5-hour', minutes: 300, remaining: 67.6, resetsAt: 200_000, readAt: 100_000 },
+    { id: 'seven_day', label: 'Weekly', minutes: 10080, remaining: 0, readAt: 100_000 },
   ]);
   await writeFile(file, '{}', 'utf8');
   await assert.rejects(claudeLimits(file), /Unexpected limits.json/);
@@ -48,9 +48,13 @@ test('antigravity limits from the real output', async () => {
   const windows = agyLimits(output, NOW);
   assert.equal(windows.length, 1);
   assert.deepEqual({ ...windows[0], resetsAt: undefined },
-    { id: 'gemini-weekly', label: 'Weekly', remaining: 100, resetsAt: undefined, readAt: NOW });
+    { id: 'gemini-weekly', label: 'Weekly', minutes: 10080, remaining: 100, resetsAt: undefined, readAt: NOW });
   assert.ok(windows[0].resetsAt! > 0);
   assert.throws(() => agyLimits('{"status":"ERROR"}', NOW), /Unexpected/);
+  const groups = [{ buckets: [{ window: 'weekly', remaining_fraction: 1 }] },
+    { name: 'Other', buckets: [{ window: '5h', remaining_fraction: 0.5 }] }];
+  assert.deepEqual(agyLimits(JSON.stringify({ command: { data: { groups } } }), NOW).map(item => item.label),
+    ['Weekly', 'Other 5-hour']);
 });
 
 test('labels any window length', () => {

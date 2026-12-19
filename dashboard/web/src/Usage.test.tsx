@@ -8,12 +8,12 @@ const HOUR = 3600_000;
 const usage: UsageState = {
   limits: [
     { id: 'claude', name: 'Claude Code', state: 'ok', windows: [
-      { id: 'a', label: '5-hour', remaining: 100, resetsAt: 0, readAt: 0, resetSinceReading: true },
-      { id: 'b', label: 'Weekly', remaining: 100, resetsAt: 0, readAt: 0, resetSinceReading: true },
+      { id: 'a', label: '5-hour', minutes: 300, remaining: 100, resetsAt: 0, readAt: 0, resetSinceReading: true },
+      { id: 'b', label: 'Weekly', minutes: 10080, remaining: 100, resetsAt: 0, readAt: 0, resetSinceReading: true },
     ] },
     { id: 'codex', name: 'Codex CLI', state: 'error', message: 'offline', windows: [
-      { id: 'c', label: '5-hour', remaining: 64, resetsAt: 2.5 * HOUR, readAt: 0 },
-      { id: 'd', label: 'Weekly', remaining: 12, resetsAt: 50 * HOUR, readAt: 0 },
+      { id: 'c', label: '5-hour', minutes: 300, remaining: 64, resetsAt: 2.5 * HOUR, readAt: 0 },
+      { id: 'd', label: 'Weekly', minutes: 10080, remaining: 12, resetsAt: 50 * HOUR, readAt: 0 },
     ] },
     { id: 'antigravity', name: 'Antigravity CLI', state: 'missing', windows: [] },
   ],

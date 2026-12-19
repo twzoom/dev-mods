@@ -12,10 +12,10 @@ export function countdown(ms: number, days: boolean) {
   return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-function resets({ label, resetsAt, resetSinceReading }: LimitWindow, now: number) {
+function resets({ minutes = 0, resetsAt, resetSinceReading }: LimitWindow, now: number) {
   if (resetsAt === undefined) return 'reset time unknown';
   if (resetSinceReading) return `reset ${when(resetsAt)}`;
-  return `resets in ${countdown(resetsAt - now, /Weekly|-day/.test(label))} · ${when(resetsAt)}`;
+  return `resets in ${countdown(resetsAt - now, minutes >= 1440)} · ${when(resetsAt)}`;
 }
 
 const empty: Record<Exclude<ToolLimits['state'], 'ok' | 'error'>, string> = {
@@ -29,7 +29,7 @@ function Limit({ tool, item, now }: { tool: ToolLimits; item: LimitWindow; now: 
     <div className="bar" role="meter" aria-label={`${tool.name} ${item.label}`} aria-valuemin={0} aria-valuemax={100}
       aria-valuenow={item.remaining}><i className={tool.id} style={{ width: `${item.remaining}%` }} /></div>
     {/* A reset 5-hour window needs no line about when it did. */}
-    {!(item.resetSinceReading && item.label.endsWith('5-hour'))
+    {!(item.resetSinceReading && item.minutes !== undefined && item.minutes <= 300)
       && <span className="details muted">{resets(item, now)}</span>}
   </li>;
 }
@@ -44,7 +44,8 @@ function Tool({ tool, now }: { tool: ToolLimits; now: number }) {
   </section>;
 }
 
-const count = (value: number) => value >= 1e6 ? `${(value / 1e6).toFixed(1)}M` : `${Math.round(value / 1e3)}k`;
+const count = (value: number) => value >= 999_500 ? `${(value / 1e6).toFixed(1)}M`
+  : value >= 1000 ? `${Math.round(value / 1e3)}k` : String(value);
 
 function cell(item: IssueTokens, host: 'claude' | 'codex') {
   const tokens = item[host];

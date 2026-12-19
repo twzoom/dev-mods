@@ -568,7 +568,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.host == "codex":
         home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         sessions = codex_sessions(args.project or home / "sessions", root, args.since)
-        issues = codex_groups(sessions)
+        issues = codex_groups(sessions) if args.json else {}
         lines = codex_report(sessions)
         if args.issues and (grouped := codex_issues(sessions)):
             lines.extend(["", *grouped])

@@ -46,6 +46,8 @@ export type ToolsState = {
 /** One usage limit of a tool; a tool may report any number of them. */
 export type LimitWindow = {
   id: string; label: string;
+  /** The window's length, when the tool says. */
+  minutes?: number;
   /** Percent left, 0-100. */
   remaining: number;
   resetsAt?: number; readAt: number;

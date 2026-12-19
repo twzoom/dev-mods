@@ -1,0 +1,19 @@
+import type { ReactNode } from 'react';
+
+export type Status = { updated?: number; now: number; error: string };
+
+/** Every screen's header: title, when it last refreshed and the last error. */
+export function Header({ title, totals, status, children }: {
+  title: string; totals?: string; status: Status; children?: ReactNode;
+}) {
+  const age = status.updated === undefined ? undefined
+    : `updated ${Math.max(0, Math.floor((status.now - status.updated) / 1000))} s ago`;
+  return <header className="header">
+    <div>
+      <h1>{title}</h1>
+      <p>{[totals, age ?? 'not updated yet'].filter(Boolean).join(' · ')}</p>
+      {status.error && <p className="error" role="alert">{status.error}</p>}
+    </div>
+    {children && <div className="actions">{children}</div>}
+  </header>;
+}

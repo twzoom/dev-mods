@@ -1,5 +1,6 @@
 export type Repo = { folder: string; host: string; owner: string; name: string };
-export type State = { sample: boolean; repos: Repo[] };
+export type HomeView = 'list' | 'solar';
+export type State = { sample: boolean; repos: Repo[]; updated: number; error: string; homeView: HomeView };
 
 export async function streamStates(
   response: Response,
@@ -32,20 +33,28 @@ export async function subscribe(
   onError: (message: string) => void,
 ) {
   const options = { signal, headers: { 'X-Dashboard-Token': token } };
-  try {
-    const response = await fetch('/api/state', options);
-    if (!response.ok) throw new Error('Could not load repositories');
-    onState(await response.json());
-  } catch (error) {
-    if (!signal.aborted) onError((error as Error).message);
-    return;
-  }
+  let loaded = false;
   while (!signal.aborted) {
     try {
+      if (!loaded) {
+        const response = await fetch('/api/state', options);
+        if (!response.ok) throw new Error('Could not load repositories');
+        onState(await response.json());
+        loaded = true;
+      }
       await streamStates(await fetch('/api/events', options), onState);
-    } catch {
-      if (!signal.aborted) onError('Disconnected from dashboard. Reconnecting…');
+    } catch (error) {
+      if (!signal.aborted) onError(loaded ? 'Disconnected from dashboard. Reconnecting…' : (error as Error).message);
     }
     if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 1500));
   }
+}
+
+export async function setHomeView(token: string, view: HomeView) {
+  const response = await fetch('/api/home-view', {
+    method: 'POST',
+    headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ view }),
+  });
+  if (!response.ok) throw new Error('Could not save the home view');
 }

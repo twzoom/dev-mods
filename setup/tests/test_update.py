@@ -18,6 +18,7 @@ tool, *args = sys.argv[1:]
 with Path("calls").open("a", encoding="utf-8") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
 state = Path(tool + ".updated")
+added = Path(tool + ".added")
 if args[1] == "list":
     row = {"version": "2" if state.exists() else "1", "enabled": False}
     if tool == "claude":
@@ -25,12 +26,20 @@ if args[1] == "list":
                 dict(row, id="b@other", scope="local")]
         if os.getenv("PARTIAL"):
             rows.insert(0, dict(id="first@claude-mods", scope="local", version="1"))
+        if added.exists():
+            rows.append(dict(id="agent-events@claude-mods", scope="user",
+                             version="0.1.0"))
         print(json.dumps(rows))
     else:
-        print(json.dumps({"installed": [dict(row, pluginId="a@claude-mods")],
+        rows = [dict(row, pluginId="a@claude-mods")]
+        if added.exists():
+            rows.append(dict(pluginId="agent-events@claude-mods", version="0.1.0"))
+        print(json.dumps({"installed": rows,
                           "available": [{"pluginId": "c@claude-mods"}]}))
 elif os.getenv("FAIL_TOOL") == tool or "first@claude-mods" in args:
     sys.exit("offline")
+elif args[1] in ("install", "add"):
+    added.touch()
 elif args[1] == "update" or tool == "codex":
     state.touch()
     print(json.dumps({"selectedMarketplaces": ["claude-mods"], "errors": []}))
@@ -72,9 +81,11 @@ def test_update(commands: Path) -> None:
         "claude plugin list --json",
         "claude plugin marketplace update claude-mods",
         "claude plugin update a@claude-mods --scope user",
+        "claude plugin install agent-events@claude-mods --scope user",
         "claude plugin list --json",
         "codex plugin list --json --marketplace claude-mods",
         "codex plugin marketplace upgrade claude-mods --json",
+        "codex plugin add agent-events@claude-mods",
         "codex plugin list --json --marketplace claude-mods",
     ]
     assert invoke(commands).stdout.count("nothing changed") == 2
@@ -99,6 +110,27 @@ def test_partial_failure(commands: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert "first@claude-mods (local): 1 -> 1" in result.stdout
     assert "a@claude-mods (user): 1 -> 2" in result.stdout
     assert "codex a@claude-mods: 1 -> 2" in result.stdout
+
+
+def test_installs_missing_required_plugin(commands: Path) -> None:
+    first = invoke(commands)
+    assert first.returncode == 0, first.stderr
+    assert "claude agent-events@claude-mods (user): missing -> 0.1.0" in first.stdout
+    assert "codex agent-events@claude-mods: missing -> 0.1.0" in first.stdout
+    (commands / "calls").unlink()
+
+    assert invoke(commands).returncode == 0
+    calls = (commands / "calls").read_text(encoding="utf-8")
+    assert "install" not in calls
+    assert "plugin add" not in calls
+
+
+def test_dry_run_lists_install(commands: Path) -> None:
+    output = invoke(commands, "--dry-run").stdout
+
+    assert "claude plugin install agent-events@claude-mods --scope user" in output
+    assert "codex plugin add agent-events@claude-mods" in output
+    assert not (commands / "calls").exists()
 
 
 def test_preview(commands: Path) -> None:

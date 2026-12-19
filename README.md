@@ -44,7 +44,8 @@ For status only, follow the [gh-status guide](plugins/gh-status/README.md) and s
 To update installed `claude-mods` plugins in Claude Code and the Codex CLI, install
 [just](https://just.systems/) with `brew install just` on macOS or
 `winget install Casey.Just` on Windows. From the repository root, run `just update`,
-then restart open sessions. This uses the CLIs on PATH and leaves the checkout alone.
+then restart open sessions. This uses the CLIs on PATH and leaves the checkout alone. It also installs
+`agent-events` where it is missing; in Codex, trust its hooks in `/hooks`.
 `just update --dry-run` previews commands without running either CLI, so Claude plugin
 names and scopes appear as placeholders. Run `just` to list recipes. For example,
 `just bootstrap --shared` runs the shared setup check.
@@ -205,7 +206,7 @@ The work profile suits API billing, where the prompt cache lasts five minutes by
 one-hour cache; setting Claude Code's `promptCacheTtl` to `"1h"` is an option there, which the bootstrap leaves to you.
 
 `setup/settings.base.json` holds the marketplaces shared by both Claude profiles, plugins (skins, filetree, cache-tax, subagent-progress,
-gh-status, py-flow) and their options. It only adds what is missing; a profile's values are set even over existing
+gh-status, py-flow, agent-events) and their options. It only adds what is missing; a profile's values are set even over existing
 ones. No key is ever removed, and a file is backed up before it changes. If you delete an old status line script, do
 it after the new status line shows.
 

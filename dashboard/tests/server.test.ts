@@ -124,7 +124,7 @@ test('HTTP requires Host and token, and streams state', async t => {
   assert.equal(response.headers.get('access-control-allow-origin'), null);
   const { updated, ...first } = await response.json();
   assert.equal(typeof updated, 'number');
-  assert.deepEqual(first, { sample: true, repos: sampleRepos, inbox: [], error: '', homeView: 'list' });
+  assert.deepEqual(first, { sample: true, repos: sampleRepos, inbox: [], error: '', homeView: 'list', planets: {} });
   const stream = await fetch(url + '/api/events', { headers });
   const reader = stream.body!.getReader();
   const { value } = await reader.read();
@@ -511,4 +511,52 @@ test('Ctrl+C names running Codex agents before it stops them', () => {
   names = [];
   interrupter(() => names, () => { stops++; }, text => said.push(text), () => now)();
   assert.deepEqual([said.length, stops], [2, 2]);
+});
+
+test('settings validate planets', async t => {
+  const root = await fixture(t);
+  const checkout = join(root, 'dev-mods');
+  const directory = join(root, 'data');
+  const planets = { atlas: { style: 'not-yet-drawn', extra: true } };
+  await saveSettings(directory, { ...defaults(checkout), planets }, checkout);
+  assert.deepEqual((await loadSettings(directory, checkout)).planets, planets);
+  for (const atlas of ['earth', {}, { style: 3 }]) {
+    await assert.rejects(saveSettings(directory, { ...defaults(checkout), planets: { atlas } as never }, checkout),
+      /planets\.atlas/);
+  }
+});
+
+test('planet choice saves, swaps the sun and reaches the page', async t => {
+  const web = await fixture(t);
+  const saved: string[] = [];
+  const serveWith = async (setPlanet?: Parameters<typeof serve>[0]['setPlanet']) => {
+    const app = await serve({ port: 0, web, sample: true, repos: async () => sampleRepos,
+      planets: { garden: { style: 'sun' } }, setPlanet });
+    t.after(app.close);
+    const url = `http://127.0.0.1:${app.port}`;
+    return {
+      post: (body: string, token: string = app.token) => fetch(url + '/api/planet', {
+        method: 'POST', headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' }, body }),
+      planets: async () => (await (await fetch(url + '/api/state',
+        { headers: { 'X-Dashboard-Token': app.token } })).json() as State).planets,
+    };
+  };
+  const memory = await serveWith();
+  const choice = JSON.stringify({ folder: 'atlas', style: 'sun' });
+  assert.equal((await memory.post(choice, 'wrong')).status, 403);
+  for (const body of ['nope', '{"folder":"missing","style":"earth"}', '{"folder":"atlas","style":"cheese"}']) {
+    assert.equal((await memory.post(body)).status, 400, body);
+  }
+  assert.equal((await memory.post(choice)).status, 204);
+  const planets = await memory.planets();
+  assert.equal(planets.atlas.style, 'sun');
+  assert.notEqual(planets.garden.style, 'sun');
+
+  const stored = await serveWith(async (folder, style) => {
+    saved.push(`${folder}:${style}`);
+    return { [folder]: { style } };
+  });
+  assert.equal((await stored.post(choice)).status, 204);
+  assert.deepEqual(saved, ['atlas:sun']);
+  assert.deepEqual(await stored.planets(), { atlas: { style: 'sun' } });
 });

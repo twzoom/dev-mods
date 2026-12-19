@@ -134,17 +134,21 @@ test('one lock is published to concurrent launchers and dead owners are replaced
   assert.equal(existing.token, app.token);
   const file = join(directory, 'dashboard.lock');
   if (process.platform === 'win32') {
-    const identity = spawnSync('whoami.exe', ['/user'], { encoding: 'utf8' });
-    const sid = /S-1-\d+(?:-\d+)+/.exec(identity.stdout)?.[0];
-    assert.ok(sid);
-    const aclFile = join(directory, 'acl.txt');
-    const result = spawnSync('icacls.exe', [file, '/save', aclFile], { encoding: 'utf8' });
-    assert.equal(result.status, 0);
-    const acl = await readFile(aclFile, 'utf16le');
-    const descriptor = acl.split(/\r?\n/).find(line => line.startsWith('D:'));
-    assert.ok(descriptor?.startsWith('D:P'));
-    assert.equal(descriptor.match(/\([^()]+\)/g)?.length, 1);
-    assert.ok(descriptor.endsWith(`;;;${sid})`));
+    // Resolve the access rules to SIDs. SDDL may use an account alias
+    // (for example, for the local administrator on a hosted CI runner).
+    const command = [
+      '$ErrorActionPreference = "Stop"',
+      '$acl = [IO.File]::GetAccessControl($env:DASHBOARD_TEST_LOCK)',
+      '$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+      '$rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))',
+      'if (-not $acl.AreAccessRulesProtected -or $rules.Count -ne 1) { throw "Expected one protected access rule" }',
+      'if ($rules[0].IsInherited -or $rules[0].IdentityReference.Value -ne $sid) { throw "Expected the owner account only" }',
+      'if ($rules[0].AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or $rules[0].FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl) { throw "Expected owner full control" }',
+    ].join('; ');
+    const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], {
+      env: { ...process.env, DASHBOARD_TEST_LOCK: file }, encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(result.status, 0, result.stderr);
   } else {
     assert.equal((await stat(file)).mode & 0o777, 0o600);
   }

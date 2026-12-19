@@ -538,6 +538,23 @@ export function cleanupArgv(number: number, url: string, sha: string): string[] 
     'cleanup', String(number), '--merged', url, sha]
 }
 
+/** gh could not answer, so whether the branch has a merged pull request is unknown. */
+export class GhFailed extends Error {}
+
+/** The one merged pull request of a branch of `repo`, when it has no other merged or open one. */
+export async function mergedPr(run: Runner, repo: string, branch: string):
+  Promise<{ number: number; url: string; head: string } | undefined> {
+  const response = await run(['gh','pr','list','--head',branch,'--state','all','--json',
+    'number,url,state,isCrossRepository,headRefName,headRefOid'])
+  if (response.exitCode || response.isStdoutTruncated) throw new GhFailed('GitHub could not be asked')
+  const rows = list(response.stdout).filter(r => r.isCrossRepository === false && r.headRefName === branch)
+  const [pr, other] = rows.filter(r => r.state === 'MERGED')
+  if (!pr || other || rows.some(r => r.state === 'OPEN') || !/^[a-f0-9]{40}$/.test(pr.headRefOid) ||
+      !Number.isSafeInteger(pr.number) ||
+      !String(pr.url).toLowerCase().endsWith('/' + repo.toLowerCase() + '/pull/' + pr.number)) return
+  return { number: pr.number, url: pr.url, head: pr.headRefOid }
+}
+
 /** Live panes only. The installed command owns the durable, cross-process claim. */
 export async function cleanupMerged(run: Runner, snap: Snapshot, previous: string[] = []): Promise<string[]> {
   if (snap.error || !snap.repo) return previous
@@ -548,16 +565,17 @@ export async function cleanupMerged(run: Runner, snap: Snapshot, previous: strin
     if (heads.filter(b => b.startsWith('issue/' + number + '-')).length !== 1 ||
         snap.prs.some(p => p.branch === branch)) continue
     try {
-      const response = await run(['gh','pr','list','--head',branch,'--state','all','--json',
-        'number,url,state,isCrossRepository,headRefName,headRefOid'])
-      if (response.exitCode || response.isStdoutTruncated) continue
-      const rows = list(response.stdout).filter(r => r.isCrossRepository === false && r.headRefName === branch)
-      const [pr, other] = rows.filter(r => r.state === 'MERGED')
-      if (!pr || other || rows.some(r => r.state === 'OPEN') || !/^[a-f0-9]{40}$/.test(pr.headRefOid) ||
-          !Number.isSafeInteger(pr.number) || !String(pr.url).endsWith('/' + snap.repo + '/pull/' + pr.number)) continue
+      let pr
+      try {
+        pr = await mergedPr(run, snap.repo, branch)
+      } catch (error) {
+        if (error instanceof GhFailed) continue
+        throw error
+      }
+      if (!pr) continue
       const prefix = 'PR #' + pr.number + ': '
       if (results.some(line => line.startsWith(prefix))) continue
-      const result = await run(cleanupArgv(number, pr.url, pr.headRefOid))
+      const result = await run(cleanupArgv(number, pr.url, pr.head))
       const message = result.exitCode ? 'Cleanup unavailable. Check py-flow and origin.' : result.stdout.trim()
       const line = prefix + message.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 300)
       const index = results.findIndex(s => s.startsWith(prefix))

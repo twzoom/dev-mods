@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import { dashboardChecksPending, dashboardPending, dashboardPrFields, dashboardCheckFields, graphPrs, restRuns, validateRestRuns } from './gh'
 
-import { optionsFor, tierText, cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, isPluginOff, drawnRows, sortedRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, mergePr, mergeQuestion, dashboardDefaultBranch, rollup, searchArgv, workState } from './gh'
+import { optionsFor, tierText, cleanupMerged, mergedPr, EMPTY, failedIssue, canRun, commandPlugin, isPluginOff, drawnRows, sortedRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, mergePr, mergeQuestion, dashboardDefaultBranch, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -320,4 +320,26 @@ test('mergeQuestion and mergePr', async () => {
   expect(await mergePr(runner('OPEN'), 4, 'squash', true)).toEqual({ merged: false, message: 'Merge of #4 failed: nope' })
   expect(dashboardDefaultBranch({ repository: { defaultBranchRef: { name: 'trunk' } } })).toBe('trunk')
   expect(dashboardDefaultBranch({ repository: { defaultBranchRef: null } })).toBe('')
+})
+
+const mergedRow = { number: 8, url: 'https://github.com/o/r/pull/8', state: 'MERGED', isCrossRepository: false,
+  headRefName: 'topic', headRefOid: 'a'.repeat(40) }
+const answering = (rows: object[], exitCode = 0) => async () => ({ exitCode, stdout: JSON.stringify(rows), stderr: '' })
+
+test('mergedPr finds one merged same-repo PR', async () => {
+  expect(await mergedPr(answering([mergedRow]), 'O/R', 'topic')).toEqual({ number: 8, url: mergedRow.url, head: mergedRow.headRefOid })
+  for (const rows of [[], [{ ...mergedRow, state: 'CLOSED' }], [{ ...mergedRow, isCrossRepository: true }],
+    [mergedRow, { ...mergedRow, number: 9, state: 'OPEN' }], [mergedRow, { ...mergedRow, number: 9 }]]) {
+    expect(await mergedPr(answering(rows), 'o/r', 'topic')).toBeUndefined()
+  }
+  await expect(mergedPr(answering([], 1), 'o/r', 'topic')).rejects.toThrow('GitHub could not be asked')
+})
+
+test('one failing gh lookup does not stop the next cleanup', async () => {
+  const run = async (argv: string[]) => argv[0] === 'gh'
+    ? argv[4] === 'issue/3-x' ? { exitCode: 1, stdout: '', stderr: 'no' }
+      : { exitCode: 0, stdout: JSON.stringify([{ ...mergedRow, headRefName: 'issue/4-y' }]), stderr: '' }
+    : { exitCode: 0, stdout: '#4: cleaned', stderr: '' }
+  const snap = { ...EMPTY, repo: 'o/r', branches: ['issue/3-x', 'issue/4-y'] }
+  expect(await cleanupMerged(run, snap)).toEqual(['PR #8: #4: cleaned'])
 })

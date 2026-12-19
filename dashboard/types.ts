@@ -56,7 +56,7 @@ export type ToolLimits = {
   id: ToolId; name: string;
   /** `none`: the tool reports no limits. */
   state: 'ok' | 'missing' | 'off' | 'none' | 'error';
-  windows: LimitWindow[]; message?: string; note?: string;
+  windows: LimitWindow[]; message?: string;
 };
 export type Tokens = { input: number; output: number };
 /** `issue` is `?` for sessions that name none. */

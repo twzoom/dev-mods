@@ -41,7 +41,6 @@ function Tool({ tool, now }: { tool: ToolLimits; now: number }) {
       <Limit tool={tool} item={item} now={now} key={item.id} />)}</ul>}
     {tool.state === 'error' && <p className="note failing">{tool.message}</p>}
     {tool.state !== 'ok' && tool.state !== 'error' && <p className="note muted">{empty[tool.state]}</p>}
-    {tool.note && <p className="note muted">{tool.note}</p>}
   </section>;
 }
 

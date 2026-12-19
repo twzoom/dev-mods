@@ -3,8 +3,9 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
+import type { Quota } from './github.ts';
 
-export type State = { sample: boolean; repos: Repo[] };
+export type State = { sample: boolean; repos: Repo[]; budgets?: Record<string, Record<string, Quota>> };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -13,9 +14,14 @@ const types: Record<string, string> = {
 export async function serve(options: {
   port: number; fixed?: boolean; preview?: boolean; web: string;
   sample: boolean; repos: () => Promise<Repo[]>; scanInterval?: number;
+  snapshot?: (repos: Repo[]) => Promise<Omit<State, 'sample'>>;
 }) {
   const token = randomBytes(32).toString('hex');
-  let state: State = { sample: options.sample, repos: await options.repos() };
+  const readState = async (): Promise<State> => {
+    const repos = await options.repos();
+    return { sample: options.sample, ...(options.snapshot ? await options.snapshot(repos) : { repos }) };
+  };
+  let state = await readState();
   const clients = new Set<ServerResponse>();
   const send = (response: ServerResponse) => response.write(`data: ${JSON.stringify(state)}\n\n`);
   const server = createServer(async (request, response) => {
@@ -90,7 +96,7 @@ export async function serve(options: {
     if (scanning) return;
     scanning = true;
     try {
-      const next = { sample: options.sample, repos: await options.repos() };
+      const next = await readState();
       if (JSON.stringify(next) !== JSON.stringify(state)) {
         state = next;
         for (const client of clients) send(client);

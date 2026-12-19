@@ -1,5 +1,7 @@
 export type Repo = { folder: string; host: string; owner: string; name: string };
-export type State = { sample: boolean; repos: Repo[] };
+export type State = { sample: boolean; repos: Repo[]; budgets?: Record<string, Record<string, {
+  remaining: number; limit: number; reset: number;
+}>> };
 
 export async function streamStates(
   response: Response,

@@ -30,19 +30,23 @@ export function parseRepo(folder: string, url: string, enterpriseHosts: string[]
   return { folder, host, owner: parts[0], name: parts[1] };
 }
 
-async function gitConfig(folder: string): Promise<string> {
+export async function gitDirectories(folder: string) {
   let directory = join(folder, '.git');
   if ((await stat(directory)).isFile()) {
     const link = /^gitdir:\s*(.+)\s*$/i.exec(await readFile(directory, 'utf8'));
     if (!link) throw new Error('Invalid gitdir');
     directory = resolve(folder, link[1].trim());
     try {
-      directory = resolve(directory, (await readFile(join(directory, 'commondir'), 'utf8')).trim());
+      return { head: directory, common: resolve(directory, (await readFile(join(directory, 'commondir'), 'utf8')).trim()) };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
   }
-  return readFile(join(directory, 'config'), 'utf8');
+  return { head: directory, common: directory };
+}
+
+async function gitConfig(folder: string): Promise<string> {
+  return readFile(join((await gitDirectories(folder)).common, 'config'), 'utf8');
 }
 
 export async function discover(settings: Settings): Promise<Repo[]> {

@@ -3,7 +3,11 @@ import { subscribe, type State } from './state';
 
 export function Dashboard({ state, error }: { state?: State; error: string }) {
   return <main>
-    <header><h1>dev-mods</h1>{state?.sample && <span>Sample data</span>}</header>
+    <header><h1>dev-mods</h1>{state?.sample && <span>Sample data</span>}
+      {state && Object.entries(state.budgets ?? {}).map(([host, resources]) =>
+        <span key={host}>{host} · {Object.entries(resources).map(([name, quota]) =>
+          `${name}: ${quota.remaining.toLocaleString()} / ${quota.limit.toLocaleString()}`).join(' · ')} calls left</span>)}
+    </header>
     <h2>Repositories</h2>
     {error && <p role="alert">{error}</p>}
     {!state && !error && <p>Loading repositories…</p>}

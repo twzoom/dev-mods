@@ -15,3 +15,13 @@ it('renders loading, error, empty and replacement repository snapshots', () => {
   expect(second.match(/<li>/g)).toHaveLength(1);
   expect(second).toContain('github.com/example/garden');
 });
+
+it('shows calls left for each GitHub host', () => {
+  const html = renderToStaticMarkup(<Dashboard error="" state={{ sample: true, repos: [], budgets: {
+    'github.com': { core: { remaining: 100, limit: 5000, reset: 0 } },
+    'example.test': { core: { remaining: 0, limit: 1000, reset: 0 } },
+  } }} />);
+  expect(html).toContain('github.com');
+  expect(html).toContain('example.test');
+  expect(html).toContain('calls left');
+});

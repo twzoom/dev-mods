@@ -1,3 +1,5 @@
+import { craftKinds } from './art';
+
 export const screens = [
   { id: 'home', label: 'Home', path: '/', key: 'h' },
   { id: 'inbox', label: 'Inbox', path: '/inbox', key: 'i' },
@@ -29,3 +31,10 @@ export function parseRoute(pathname: string): Route {
 /** The pane a screen address opens beside the screen. */
 export const paneFrom = (search: string) =>
   new URLSearchParams(search).get('pane') === 'setup' ? 'setup' as const : undefined;
+
+/** What a `/?view=solar` address opens: the solar view without saving it, an agent style and a planet's panel. */
+export function solarFrom(search: string) {
+  const query = new URLSearchParams(search);
+  if (query.get('view') !== 'solar') return;
+  return { agents: craftKinds.find(item => item.id === query.get('agents'))?.id, planet: query.get('planet') ?? undefined };
+}

@@ -1,11 +1,12 @@
 import type { Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, WriteResult, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
   ToolsState, UsageState, WorkIssue } from '../../types';
+import type { Planets } from '../../planets';
 export type { IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartChoice, StartResult, WorkIssue } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
-export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState };
+export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState };
 
 export async function streamStates(
   response: Response,
@@ -62,6 +63,15 @@ export async function setHomeView(token: string, view: HomeView) {
     body: JSON.stringify({ view }),
   });
   if (!response.ok) throw new Error('Could not save the home view');
+}
+
+export async function setPlanet(token: string, folder: string, style: string) {
+  const response = await fetch('/api/planet', {
+    method: 'POST',
+    headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ folder, style }),
+  });
+  if (!response.ok) throw new Error('Could not save the planet');
 }
 
 /** Posts an action; a refusal carries the server's own message, unless `accept` takes its answer. */

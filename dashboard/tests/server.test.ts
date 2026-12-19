@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defaults, loadSettings, saveSettings } from '../server/settings.ts';
+import { defaults, loadSettings, savePlanet, saveSettings } from '../server/settings.ts';
 import { discover, parseRepo } from '../server/repos.ts';
 import { sampleRepos, sampleSnapshot, sampleActions, sampleAgents, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
 import { inboxItems } from '../server/inbox.ts';
@@ -125,7 +125,7 @@ test('HTTP requires Host and token, and streams state', async t => {
   assert.equal(response.headers.get('access-control-allow-origin'), null);
   const { updated, ...first } = await response.json();
   assert.equal(typeof updated, 'number');
-  assert.deepEqual(first, { sample: true, repos: sampleRepos, inbox: [], error: '', homeView: 'list' });
+  assert.deepEqual(first, { sample: true, repos: sampleRepos, inbox: [], error: '', homeView: 'list', planets: {} });
   const stream = await fetch(url + '/api/events', { headers });
   const reader = stream.body!.getReader();
   const { value } = await reader.read();
@@ -213,6 +213,15 @@ test('launcher reuses before building and previews leave live state alone', asyn
     ['needs-input', 'review', 'working', 'completed']);
   assert.deepEqual(state.usage?.limits.map(tool => tool.state), ['ok', 'ok', 'missing']);
   assert.equal(await readFile(join(directory, 'dashboard.lock'), 'utf8'), before);
+  const picked = await fetch(`http://127.0.0.1:${preview.port}/api/planet`, {
+    method: 'POST', body: '{"folder":"atlas","style":"sun"}',
+    headers: { 'X-Dashboard-Token': preview.token, 'Content-Type': 'application/json' },
+  });
+  assert.equal(picked.status, 204);
+  const { planets } = await (await fetch(`http://127.0.0.1:${preview.port}/api/state`,
+    { headers: { 'X-Dashboard-Token': preview.token } })).json() as State;
+  assert.equal(planets.atlas.style, 'sun');
+  assert.notEqual(planets.garden.style, 'sun');
   await assert.rejects(stat(join(directory, 'settings.json')), { code: 'ENOENT' });
   assert.equal(opened.length, 2);
   await preview.close();
@@ -557,4 +566,63 @@ test('changes, commit, push and cleanup routes', async t => {
   assert.deepEqual(await sampleActions.commit(samples[1], good), { ok: false, message: 'Sample data: nothing committed' });
   assert.deepEqual(await sampleActions.push(samples[1], good), { ok: false, message: 'Sample data: nothing pushed' });
   assert.deepEqual(await sampleActions.cleanupRun(samples[1], []), { lines: ['Sample data: nothing removed'] });
+});
+
+test('settings validate planets', async t => {
+  const root = await fixture(t);
+  const checkout = join(root, 'dev-mods');
+  const directory = join(root, 'data');
+  const planets = { atlas: { style: 'not-yet-drawn', extra: true } };
+  await saveSettings(directory, { ...defaults(checkout), planets }, checkout);
+  assert.deepEqual((await loadSettings(directory, checkout)).planets, planets);
+  for (const atlas of ['earth', {}, { style: 3 }]) {
+    await assert.rejects(saveSettings(directory, { ...defaults(checkout), planets: { atlas } as never }, checkout),
+      /planets\.atlas/);
+  }
+});
+
+test('planet choice saves, swaps the sun and reaches the page', async t => {
+  const web = await fixture(t);
+  const saved: string[] = [];
+  const serveWith = async (setPlanet?: Parameters<typeof serve>[0]['setPlanet']) => {
+    const app = await serve({ port: 0, web, sample: true, repos: async () => sampleRepos,
+      planets: { garden: { style: 'sun' } }, setPlanet });
+    t.after(app.close);
+    const url = `http://127.0.0.1:${app.port}`;
+    return {
+      post: (body: string, token: string = app.token) => fetch(url + '/api/planet', {
+        method: 'POST', headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' }, body }),
+      planets: async () => (await (await fetch(url + '/api/state',
+        { headers: { 'X-Dashboard-Token': app.token } })).json() as State).planets,
+    };
+  };
+  const memory = await serveWith();
+  const choice = JSON.stringify({ folder: 'atlas', style: 'sun' });
+  assert.equal((await memory.post(choice, 'wrong')).status, 403);
+  for (const body of ['nope', '{"folder":"missing","style":"earth"}', '{"folder":"atlas","style":"cheese"}']) {
+    assert.equal((await memory.post(body)).status, 400, body);
+  }
+  assert.equal((await memory.post(choice)).status, 204);
+  const planets = await memory.planets();
+  assert.equal(planets.atlas.style, 'sun');
+  assert.notEqual(planets.garden.style, 'sun');
+
+  const stored = await serveWith(async (folder, style) => {
+    saved.push(`${folder}:${style}`);
+    return { [folder]: { style } };
+  });
+  assert.equal((await stored.post(choice)).status, 204);
+  assert.deepEqual(saved, ['atlas:sun']);
+  assert.deepEqual(await stored.planets(), { atlas: { style: 'sun' } });
+});
+
+test('a saved planet swaps the sun on disk and keeps other settings', async t => {
+  const checkout = await fixture(t);
+  const directory = join(checkout, 'data');
+  const planets = { atlas: { style: 'mars' }, garden: { style: 'sun' } };
+  await saveSettings(directory, { ...defaults(checkout), planets, future: 42 }, checkout);
+  await savePlanet(directory, checkout, 'atlas', 'sun');
+  const saved = await loadSettings(directory, checkout);
+  assert.deepEqual(saved.planets, { atlas: { style: 'sun' }, garden: { style: 'mars' } });
+  assert.equal(saved.future, 42);
 });

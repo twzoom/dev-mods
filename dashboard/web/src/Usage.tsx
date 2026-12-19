@@ -12,13 +12,13 @@ export function countdown(ms: number, days: boolean) {
   return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-function resets({ minutes = 0, resetsAt, resetSinceReading }: LimitWindow, now: number) {
+export function resets({ minutes = 0, resetsAt, resetSinceReading }: LimitWindow, now: number) {
   if (resetsAt === undefined) return 'reset time unknown';
   if (resetSinceReading) return `reset ${when(resetsAt)}`;
   return `resets in ${countdown(resetsAt - now, minutes >= 1440)} · ${when(resetsAt)}`;
 }
 
-const empty: Record<Exclude<ToolLimits['state'], 'ok' | 'error'>, string> = {
+export const unread: Record<Exclude<ToolLimits['state'], 'ok' | 'error'>, string> = {
   missing: 'Not installed', off: 'Turned off in settings', none: 'No limits reported',
 };
 
@@ -40,7 +40,7 @@ function Tool({ tool, now }: { tool: ToolLimits; now: number }) {
     {tool.windows.length > 0 && <ul className="limits">{tool.windows.map(item =>
       <Limit tool={tool} item={item} now={now} key={item.id} />)}</ul>}
     {tool.state === 'error' && <p className="note failing">{tool.message}</p>}
-    {tool.state !== 'ok' && tool.state !== 'error' && <p className="note muted">{empty[tool.state]}</p>}
+    {tool.state !== 'ok' && tool.state !== 'error' && <p className="note muted">{unread[tool.state]}</p>}
   </section>;
 }
 

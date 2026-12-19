@@ -133,3 +133,68 @@ button[aria-pressed='true'] { background: var(--selected); }
   .split { grid-template-columns: minmax(0, 1fr); }
   .pane { order: -1; border-left: 0; padding-left: 0; border-bottom: 1px solid var(--border); }
 }
+
+main:has(.solar) { background: var(--solar-page); }
+.solar { display: flex; flex-direction: column; gap: 12px; }
+.agent-style { align-self: flex-end; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.stage { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.scene-box { flex: 999 1 480px; min-width: 0; container-type: inline-size; }
+.scene { position: relative; aspect-ratio: 16 / 10; overflow: hidden; background: var(--solar-scene); border: 2px solid var(--solar-border); }
+.sky { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sky ellipse { fill: none; stroke: var(--solar-orbit); stroke-width: 2; stroke-dasharray: 7 7; vector-effect: non-scaling-stroke; }
+.sky .star-0 { fill: var(--solar-star-dim); }
+.sky .star-1 { fill: var(--solar-star); }
+.sky .star-2 { fill: var(--solar-star-bright); }
+.planet { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: var(--grid); min-height: 0; padding: 0; background: none; border: 0; font-family: var(--pixel-font); }
+.planet:hover, .planet:focus-visible { z-index: 1; }
+.disc { position: relative; display: block; width: var(--size); height: var(--size); }
+.planet[aria-pressed='true'] { background: none; }
+.planet[aria-pressed='true'] .disc { outline: 2px solid var(--accent); outline-offset: 6px; }
+.globe, .large, .satellite canvas { display: block; image-rendering: pixelated; }
+.globe { width: 100%; height: 100%; }
+.planet-label { white-space: nowrap; font-size: var(--font-body); font-weight: 500; }
+.pixel { font-family: var(--pixel-font); font-weight: 700; }
+.ci-passing { color: var(--solar-pass); }
+.ci-running { color: var(--solar-run); }
+.ci-failing { color: var(--solar-fail); }
+.bang { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); width: 18px; line-height: 18px; background: var(--solar-asking); color: var(--solar-page); font-weight: 700; }
+.satellite { position: absolute; top: 50%; left: 50%; width: 0; height: 0; display: flex; align-items: center; justify-content: center; transform: rotate(var(--angle)) translateX(calc(var(--size) / 2 + 14px)) rotate(calc(-1 * var(--angle))); animation: circle 24s linear infinite; }
+.satellite canvas { flex: none; transform: scale(2); }
+.more { position: absolute; left: 100%; bottom: 0; font-size: var(--font-secondary); color: var(--text-secondary); }
+@keyframes circle {
+  to { transform: rotate(calc(var(--angle) + 360deg)) translateX(calc(var(--size) / 2 + 14px)) rotate(calc(-1 * var(--angle) - 360deg)); }
+}
+@container (max-width: 560px) {
+  .planet-label { font-size: var(--font-secondary); }
+  .satellite canvas { transform: none; }
+}
+.planet-panel { flex: 1 1 270px; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.planet-panel p { margin: 0; }
+.planet-panel h2 { font-family: var(--pixel-font); font-size: var(--font-title); font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
+.planet-panel h2 a { color: inherit; text-decoration: none; }
+.planet-panel .large { width: 160px; height: 160px; align-self: center; }
+.planet-panel dl { display: grid; grid-template-columns: auto 1fr; gap: var(--grid) 12px; margin: 0; font-size: var(--font-secondary); }
+.planet-panel dt { color: var(--text-muted); }
+.planet-panel dd { margin: 0; }
+.picker { display: flex; flex-direction: column; gap: var(--grid); color: var(--text-muted); font-size: var(--font-secondary); }
+.picker select { font: inherit; font-size: var(--font-body); color: var(--text); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 6px; min-height: var(--row-min); padding: 0 var(--row-padding); }
+.planet-panel .button, .planet-panel > button { display: flex; align-items: center; justify-content: center; min-height: var(--row-min); border-radius: 6px; text-decoration: none; }
+.planet-panel a.button.primary { background: var(--accent); color: var(--on-accent); }
+.usage-bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.limit-tool { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.limit-tool h2 { color: inherit; }
+.limit-tool.claude { color: var(--tool-claude); }
+.limit-tool.codex { color: var(--tool-codex); }
+.limit-tool.antigravity { color: var(--tool-antigravity); }
+.limit-tool p { margin: 0; color: var(--text); }
+.limit-tool p.muted, .limit-tool p .muted { color: var(--text-muted); font-size: var(--font-secondary); }
+.window { display: flex; flex-direction: column; gap: var(--grid); }
+.cells { display: flex; gap: 2px; }
+.cells i { flex: 1; height: 10px; background: var(--border); }
+.cells i.full { background: currentColor; }
+@media (max-width: 720px) {
+  .planet-panel { flex-basis: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .solar * { animation: none; }
+}

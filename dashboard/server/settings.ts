@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join } from 'node:path';
+import { pickPlanet, type Planets } from '../planets.ts';
 
 export const homeViews = ['list', 'solar'] as const;
 export type HomeView = typeof homeViews[number];
@@ -12,7 +13,7 @@ export type Settings = {
   enterpriseHosts: string[];
   agents: Record<string, unknown>;
   updates: Record<string, unknown>;
-  planets: Record<string, unknown>;
+  planets: Planets;
   [key: string]: unknown;
 };
 
@@ -43,6 +44,9 @@ export function validate(value: unknown, checkout: string): Settings {
   for (const [id, agent] of Object.entries(settings.agents)) {
     if (!object(agent) || !['boolean', 'undefined'].includes(typeof agent.enabled)) invalid(`agents.${id}`);
   }
+  for (const [folder, planet] of Object.entries(settings.planets)) {
+    if (!object(planet) || typeof planet.style !== 'string') invalid(`planets.${folder}`);
+  }
   if (!homeViews.includes(settings.homeView as HomeView)) invalid('homeView');
   return settings;
 }
@@ -72,4 +76,12 @@ export async function loadSettings(directory: string, checkout: string): Promise
   let value: unknown;
   try { value = JSON.parse(content); } catch { invalid('JSON'); }
   return validate(value, checkout);
+}
+
+/** Saves one repository's planet, with the sun swap, keeping every other setting. */
+export async function savePlanet(directory: string, checkout: string, folder: string, style: string) {
+  const current = await loadSettings(directory, checkout);
+  const planets = pickPlanet(current.planets, folder, style);
+  await saveSettings(directory, { ...current, planets }, checkout);
+  return planets;
 }

@@ -9,11 +9,11 @@ import { announce, blocked, choose as chooseNotifications, notificationText, sav
 import { Palette } from './Palette';
 import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
-import { paneFrom, parseRoute, repoFolder, repoPath, screens, type Route } from './routes';
+import { paneFrom, parseRoute, repoFolder, repoPath, screens, solarFrom, type Route } from './routes';
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
 import { Usage } from './Usage';
-import { actOn, changes, cleanupPlan, cleanupRun, commit, merge, push, search, setHomeView, startAgent, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, changes, cleanupPlan, cleanupRun, commit, merge, push, search, setHomeView, setPlanet, startAgent, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
@@ -31,10 +31,11 @@ const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'))
 const startable = (state: State) => (['claude', 'codex'] as SessionHost[]).filter(id =>
   state.tools?.rows.some(tool => tool.id === id && tool.state === 'on'));
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {} }: {
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet }: {
   state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; act?: Act; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
   note?: string; onUpdate?: (tool?: string) => void;
+  solar?: ReturnType<typeof solarFrom>; onPlanet?: (folder: string, style: string) => void;
 }) {
   // A failed action never hides a connection or scan error.
   const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
@@ -42,7 +43,8 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   const title = screens.find(screen => screen.id === route)?.label ?? 'Not found';
   function content() {
     if (route === 'home') {
-      return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} view={view ?? state?.homeView ?? 'list'} status={status} hash={hash} onGo={onGo} onView={onView}
+      return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} view={solar ? 'solar' : view ?? state?.homeView ?? 'list'}
+        sessions={state?.sessions} usage={state?.usage} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView}
         onUpdate={() => onUpdate()} updating={Boolean(state?.tools?.running)} />;
     }
     if (route === 'repo') {
@@ -91,6 +93,7 @@ export function App() {
   const [route, setRoute] = useState(() => parseRoute(location.pathname));
   const [folder, setFolder] = useState(() => repoFolder(location.pathname));
   const [pane, setPane] = useState(() => paneFrom(location.search));
+  const [solar, setSolar] = useState(() => solarFrom(location.search));
   const [palette, setPalette] = useState(false);
   const [pending, setPending] = useState<HomeView>();
   const [now, setNow] = useState(Date.now);
@@ -108,7 +111,7 @@ export function App() {
   }, []);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
-    const back = () => { setRoute(parseRoute(location.pathname)); setFolder(repoFolder(location.pathname)); setPane(paneFrom(location.search)); };
+    const back = () => { setRoute(parseRoute(location.pathname)); setFolder(repoFolder(location.pathname)); setPane(paneFrom(location.search)); setSolar(solarFrom(location.search)); };
     addEventListener('popstate', back);
     return () => { clearInterval(timer); removeEventListener('popstate', back); };
   }, []);
@@ -124,6 +127,7 @@ export function App() {
     setRoute(parseRoute(location.pathname));
     setFolder(repoFolder(location.pathname));
     setPane(paneFrom(location.search));
+    setSolar(solarFrom(location.search));
   }
 
   useEffect(() => {
@@ -159,6 +163,8 @@ export function App() {
 
   function choose(view: HomeView) {
     if (!state) return;
+    // A choice replaces the view an address asked for.
+    if (solar) { history.replaceState(null, '', '/' + location.hash); setSolar(undefined); }
     setPending(view);
     setActionError('');
     setHomeView(location.hash.slice(1), view).then(
@@ -213,7 +219,11 @@ export function App() {
       act={(session, action) => actOn(location.hash.slice(1), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={choose}
-      note={note} onUpdate={startUpdate} />
+      note={note} onUpdate={startUpdate} solar={solar}
+      onPlanet={(name, style) => {
+        setActionError('');
+        setPlanet(location.hash.slice(1), name, style).catch((failure: Error) => setActionError(failure.message));
+      }} />
     {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
   </>;
 }

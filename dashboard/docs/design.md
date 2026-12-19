@@ -132,3 +132,31 @@ Single-key shortcuts show beside their actions. They are ignored while typing.
 | Esc | Close the palette, else the Setup pane |
 | h, i, r, a, u, t | Home, Inbox, Repos, Agents, Usage, Tools |
 | l, s | List view, Solar system view (on Home) |
+
+## Solar system
+
+From the approved mockups for [#110](https://github.com/twzoom/dev-mods/issues/110). Home's Solar system view shows
+the List view's data. Page #05060d behind a 16:10 scene of #070915 with a 2px #1c2036 border, square
+stars (#3a4266, #6c76a8, #c9d2ff) and three dashed elliptical orbits in #1f2540.
+
+Each repository is a planet, or the one sun at the center. Without a sun the center holds a plain sun that is no
+button. Planets are placed in folder order over the orbits and shrink once there are more than nine. They are 64 by 64
+canvases scaled with hard pixel edges, shaded with a 4 by 4 ordered dither: the eight real planets, ringed violet,
+ember, gas giant, ocean, jungle, ice, pluto, desert, lava, toxic, crystal, storm and tundra.
+
+Labels use Pixelify Sans (bundled): the folder and CI as PASS, RUN or FAIL. A magenta "!" above a planet means it needs
+you, a red crack means a conflict. Agents circle their planet as moons, spacecraft or an Ingenuity-style helicopter
+(a switch above the scene, kept in that browser), magenta while asking; four are drawn, then "+N". Reduced motion
+stops them.
+
+A click opens a panel beside the scene, below it in a narrow window: the large planet, its status, a Planet picker and
+one main button, the repo's newest Inbox action or Open repo. Under the scene, each tool's limits are bars of 20 cells
+in the tool's color with what is left and the reset time.
+
+| Use | Color |
+| --- | --- |
+| CI passing | #8fd3ff |
+| CI running | #ffd36e |
+| CI failing | #ff7a6a |
+| Needs you | #ff8ad8 |
+| Conflict crack | #ff5a3c |

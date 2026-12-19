@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,12 @@ const issue = { number: 7, title: 'Prune', url: 'https://github.com/example/orch
 const key = 'e'.repeat(64);
 const choices = [{ model: 'opus', effort: 'high', tier: 'strongest' }, { model: 'sonnet', effort: 'medium', tier: 'balanced' }];
 const thread = { cwd: '/grove', model: 'm', effort: 'high', prompt: 'Work', name: 'orchard-7' };
+
+// On Windows the runner looks uv up on PATH before it calls the fake `invoke`, and CI's dashboard job has no uv.
+const bin = await mkdtemp(join(tmpdir(), 'starts-bin-'));
+after(() => rm(bin, { recursive: true, force: true }));
+await writeFile(join(bin, 'uv.exe'), '');
+process.env.PATH = bin;
 
 async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', killed = false, target, platform = 'win32' }: {
   preview?: object; receipt?: object; fail?: string; killed?: boolean; target?: Target; platform?: string;

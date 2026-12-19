@@ -40,6 +40,9 @@ export function validate(value: unknown, checkout: string): Settings {
   for (const key of ['agents', 'updates', 'planets'] as const) {
     if (!object(settings[key])) invalid(key);
   }
+  for (const [id, agent] of Object.entries(settings.agents)) {
+    if (!object(agent) || !['boolean', 'undefined'].includes(typeof agent.enabled)) invalid(`agents.${id}`);
+  }
   if (!homeViews.includes(settings.homeView as HomeView)) invalid('homeView');
   return settings;
 }

@@ -11,16 +11,18 @@ import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
 import { paneFrom, parseRoute, repoFolder, repoPath, screens, type Route } from './routes';
 import { Sidebar } from './Sidebar';
-import { merge, search, setHomeView, subscribe, type HomeView, type State } from './state';
+import { Tools } from './Tools';
+import { merge, search, setHomeView, update, subscribe, type HomeView, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
   search: () => Promise.reject(new Error('Could not search issues')),
 };
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {} }: {
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {} }: {
   state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
+  note?: string; onUpdate?: (tool?: string) => void;
 }) {
   // A failed action never hides a connection or scan error.
   const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
@@ -28,7 +30,8 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   const title = screens.find(screen => screen.id === route)?.label ?? 'Not found';
   function content() {
     if (route === 'home') {
-      return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} view={view ?? state?.homeView ?? 'list'} status={status} hash={hash} onGo={onGo} onView={onView} />;
+      return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} view={view ?? state?.homeView ?? 'list'} status={status} hash={hash} onGo={onGo} onView={onView}
+        onUpdate={() => onUpdate()} updating={Boolean(state?.tools?.running)} />;
     }
     if (route === 'repo') {
       const repo = state?.repos.find(item => item.folder === folder);
@@ -45,6 +48,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       return <Inbox items={state && (state.inbox ?? [])} repos={state?.repos ?? []} status={status} hash={hash} onGo={onGo}
         merge={actions.merge} notifications={notifications} />;
     }
+    if (route === 'tools') return <Tools tools={state?.tools} status={status} note={note} onUpdate={onUpdate} />;
     return <>
       <Header title={title} status={status} />
       {route === 'notFound' ? <p className="empty">No screen at this address.{' '}
@@ -69,6 +73,7 @@ export function App() {
   const [state, setState] = useState<State>();
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
+  const [note, setNote] = useState('');
   const [route, setRoute] = useState(() => parseRoute(location.pathname));
   const [folder, setFolder] = useState(() => repoFolder(location.pathname));
   const [pane, setPane] = useState(() => paneFrom(location.search));
@@ -120,6 +125,19 @@ export function App() {
     }
   }, [state?.inbox]);
 
+  function startUpdate(tool?: string) {
+    setActionError('');
+    setNote('');
+    if (route !== 'tools') go('/tools' + location.hash);
+    update(location.hash.slice(1), tool).then(setNote, (failure: Error) => setActionError(failure.message));
+  }
+
+  useEffect(() => {
+    if (!note) return;
+    const timer = setTimeout(() => setNote(''), 10_000);
+    return () => clearTimeout(timer);
+  }, [note]);
+
   function toggleNotifications() {
     setNotifyProblem('');
     chooseNotifications(!notify).then(setNotify, (failure: Error) => setNotifyProblem(failure.message || blocked));
@@ -139,7 +157,8 @@ export function App() {
     go: path => go(path + location.hash),
     openRepo: name => go(repoPath(name) + location.hash),
     setView: view => { if (route !== 'home') go('/' + location.hash); choose(view); },
-  });
+    update: startUpdate,
+  }, state?.tools?.rows);
 
   useEffect(() => {
     function press(event: KeyboardEvent) {
@@ -172,7 +191,8 @@ export function App() {
         search: (name, query) => search(location.hash.slice(1), name, query),
       }}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
-      hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={choose} />
+      hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={choose}
+      note={note} onUpdate={startUpdate} />
     {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
   </>;
 }

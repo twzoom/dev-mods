@@ -1,5 +1,5 @@
 import { screens } from './routes';
-import type { HomeView, Repo } from './state';
+import type { HomeView, Repo, ToolRow } from './state';
 
 export type Command = {
   id: string; label: string; group: 'Screens' | 'Repos' | 'Actions';
@@ -12,12 +12,13 @@ export const views: { id: HomeView; label: string; key: string }[] = [
 ];
 
 /** Actions whose features come in later issues. */
-export const later = ['Update tools', 'Start batch'];
+export const later = ['Start batch'];
 export const laterTitle = 'Arrives in a later issue';
 
 export function buildCommands(repos: Repo[], handlers: {
   go: (path: string) => void; openRepo: (folder: string) => void; setView: (view: HomeView) => void;
-}): Command[] {
+  update: (tool?: string) => void;
+}, tools: ToolRow[] = []): Command[] {
   return [
     ...screens.map(screen => ({
       id: `screen:${screen.id}`, label: screen.label, group: 'Screens' as const, key: screen.key,
@@ -30,6 +31,11 @@ export function buildCommands(repos: Repo[], handlers: {
     ...views.map(view => ({
       id: `view:${view.id}`, label: `Switch to ${view.label} view`, group: 'Actions' as const, key: view.key,
       run: () => handlers.setView(view.id),
+    })),
+    { id: 'update:all', label: 'Update all tools', group: 'Actions' as const, run: () => handlers.update() },
+    ...tools.filter(tool => tool.state === 'on').map(tool => ({
+      id: `update:${tool.id}`, label: `Update ${tool.name} now`, group: 'Actions' as const,
+      run: () => handlers.update(tool.id),
     })),
     ...later.map(label => ({
       id: `later:${label}`, label, group: 'Actions' as const, disabled: true, run: () => {},

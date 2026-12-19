@@ -1,6 +1,6 @@
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
-import type { RepoSetup, RepoSnapshot, Session, WorkIssue } from '../types.ts';
+import type { RepoSetup, RepoSnapshot, Session, ToolsState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import type { Actions } from './http.ts';
 import type { Repo } from './repos.ts';
@@ -131,3 +131,23 @@ export function sampleSessions(now = Date.now()): Session[] {
       repo: 'garden', issue: 7, worktree: '7', branch: 'issue/7-seed-list', limited: false },
   ];
 }
+
+/** Made-up tools: one current, one that failed and one behind main. */
+export function sampleTools(now = Date.now()): ToolsState {
+  const hours = (count: number) => now - count * 3600_000;
+  const run = { v: 1 as const, at: hours(2), trigger: 'daily' as const, full: true };
+  const failure = { ...run, tool: 'codex' as const, ok: false, before: '0.89.0', after: '0.89.0',
+    error: 'the update needs elevated rights; run `winget upgrade --id OpenAI.Codex` yourself' };
+  return {
+    nextRun: now + 22 * 3600_000,
+    rows: [
+      { id: 'claude', name: 'Claude Code', state: 'on', version: '2.4.0', install: 'native',
+        last: { ...run, tool: 'claude', ok: true, before: '2.3.9', after: '2.4.0' }, plugins: { state: 'match' } },
+      { id: 'codex', name: 'Codex CLI', state: 'on', version: '0.89.0', install: 'winget',
+        last: failure, failure, plugins: { state: 'differs', detail: 'py-flow 0.25.0, main has 0.26.0' } },
+      { id: 'antigravity', name: 'Antigravity CLI', state: 'missing', plugins: { state: 'unknown' } },
+    ],
+  };
+}
+
+export const sampleUpdate = async () => ({ status: 200, message: 'Sample data: nothing updated' });

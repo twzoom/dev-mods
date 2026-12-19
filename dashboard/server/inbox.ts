@@ -1,7 +1,7 @@
 import { failingRun } from '../ci.ts';
-import type { InboxItem, InboxKind, RepoSnapshot, Session, SessionGroup } from '../types.ts';
+import type { InboxItem, InboxKind, RepoSnapshot, Session, SessionGroup, ToolsState } from '../types.ts';
 
-type Input = { repos: RepoSnapshot[]; sessions?: Session[] };
+type Input = { repos: RepoSnapshot[]; sessions?: Session[]; tools?: ToolsState };
 
 function agents(input: Input, group: SessionGroup, kind: InboxKind, state: string): InboxItem[] {
   return (input.sessions ?? []).filter(session => session.group === group).map(session => ({
@@ -29,6 +29,10 @@ const producers: ((input: Input) => InboxItem[])[] = [
       action: { type: 'link' as const, url: run.url },
     }] : [];
   }),
+  ({ tools }) => (tools?.rows ?? []).flatMap(row => row.failure ? [{
+    id: `update-failed:${row.id}:${row.failure.at}`, kind: 'update-failed' as const, place: 'Tools',
+    title: `${row.name} update failed: ${row.failure.error}`, since: row.failure.at, action: { type: 'tools' as const },
+  }] : []),
 ];
 
 /** Everything that needs the owner, newest first. Derived from each scan, so a gone cause drops its item. */

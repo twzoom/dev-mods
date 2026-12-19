@@ -54,6 +54,19 @@ The setup pane (`server/setup.ts`) compares each repo with the templates in this
 Sample repos go through the same analyzer from in-memory files. A preview's `/?open=<path>` opens a screen
 address, which a screenshot step names as `path`.
 
+## Agent CLIs
+
+`server/agents.ts` has one adapter per CLI (find it and its version and install method, update it, list its dev-mods
+plugins, read its usage). Adding a CLI is one adapter there, its `ToolId` in `types.ts`, and its plugin step in
+`setup/update.py`. `server/codex.ts` is the only `codex app-server` client; reuse it through the Codex adapter.
+
+The settings key `agents` holds `{"<id>": {"enabled": true}}`; an absent CLI is off, and the first run turns on those
+found. `server/updates.ts` runs the daily job while the dashboard is open, 24 hours after the last full run, so a
+missed day runs at start. It skips a CLI whose session is working and retries in an hour, never elevates and records
+a lower version as a failure. Each CLI of a run appends a `"v": 1` line to `~/.dev-mods/updates.jsonl` (at the top of
+the folder, not in a subfolder). `POST /api/update` takes an optional `tool`. Only the command line starts the job:
+tests of `launch` and sample previews never run a CLI.
+
 ## Checks
 
 From the repository root:

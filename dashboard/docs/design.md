@@ -72,6 +72,15 @@ browser's permission the first time; the choice stays in that browser. The sideb
 
 Home's List view shows the same rows under "Needs you" above the repos, and leaves the section out when empty.
 
+## Tools
+
+From the approved mockups for [#103](https://github.com/twzoom/dev-mods/issues/103). The header has totals, the next
+daily run and a primary Update all button; while running it names the CLI being updated. The screen is a list of
+sections, first Agent CLIs: one row per CLI with its name in its tool color, version and install method, the last
+result (✓ in the passing color, ✗ in the failing color, a skip or wait muted, Updating… in the running color),
+whether its plugins match main, and an Update button, disabled while running and for a CLI that is off or not
+installed. A failed update is a FAILED Inbox item with Open Tools.
+
 ## Setup pane
 
 From the approved mockups for [#102](https://github.com/twzoom/dev-mods/issues/102). A repo's screen has a Setup

@@ -5,12 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { loadSettings, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleSetup } from './sample.ts';
+  sampleSetup, sampleTools, sampleUpdate } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
 import { build } from './build.ts';
 import { Refresh, setupReader } from './refresh.ts';
+import { adapters, liveSystem, updateRunner } from './agents.ts';
+import { pluginStep, publishedReader, Updates } from './updates.ts';
 
 const checkout = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const directory = join(homedir(), '.dev-mods');
@@ -24,8 +26,24 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-export async function launch(args: string[], options = {
-  checkout, directory, browser, build,
+/** The update job, which runs real commands: only the command line starts it. */
+function liveUpdates(refresh: Refresh) {
+  const context = { run: updateRunner(checkout), system: liveSystem() };
+  return new Updates({
+    directory, checkout, context, adapters: adapters(checkout),
+    working: host => refresh.working({ host }),
+    plugins: pluginStep(checkout, context.run, context.system),
+    published: publishedReader(checkout, async () => (await loadSettings(directory, checkout)).enterpriseHosts),
+  });
+}
+
+type Options = {
+  checkout: string; directory: string; browser: (port: number, token: string) => void; build: typeof build;
+  updates?: (refresh: Refresh) => Updates;
+};
+
+export async function launch(args: string[], options: Options = {
+  checkout, directory, browser, build, updates: liveUpdates,
 }) {
   const web = join(options.checkout, 'dashboard', 'web');
   const sample = args.includes('--sample');
@@ -44,6 +62,7 @@ export async function launch(args: string[], options = {
     return;
   }
   let refresh: Refresh | undefined;
+  let updates: Updates | undefined;
   try {
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
     const samples = sampleSnapshot(Date.now()).map(repo => ({ ...repo, ...baseline
@@ -54,14 +73,16 @@ export async function launch(args: string[], options = {
       refresh = new Refresh(settings.root, undefined, undefined, undefined, undefined, undefined,
         setupReader(options.checkout));
       await refresh.start(options.directory);
+      updates = options.updates?.(refresh);
     }
     const running = await serve({
       port, fixed: preview, preview, web: join(web, 'dist'), sample,
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
-        return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos) };
-      } : async () => ({ repos: samples, budgets: sampleBudgets, sessions: sampleSessions() }),
+        return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos), tools: updates?.state() };
+      } : async () => ({ repos: samples, budgets: sampleBudgets, sessions: sampleSessions(), tools: sampleTools() }),
+      update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
         merge: (repo, number) => refresh!.merge(repo, number),
         search: (repo, query) => refresh!.search(repo, query),
@@ -79,10 +100,12 @@ export async function launch(args: string[], options = {
       await running.close();
       throw error;
     }
+    updates?.start().catch(error => console.error('Dashboard updates:', (error as Error).message));
     let stopping = false;
     const stop = async () => {
       if (stopping) return;
       stopping = true;
+      await updates?.close();
       refresh?.close();
       await running.close();
       await lock?.release?.();
@@ -90,6 +113,7 @@ export async function launch(args: string[], options = {
     if (!preview) options.browser(running.port, running.token);
     return { ...running, close: stop };
   } catch (error) {
+    await updates?.close();
     refresh?.close();
     await lock?.release?.();
     throw error;

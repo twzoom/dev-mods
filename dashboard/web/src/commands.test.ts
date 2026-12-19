@@ -4,19 +4,24 @@ import { buildCommands, filterCommands, shortcutFor } from './commands';
 const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas' };
 
 it('palette lists screens, repos and actions', () => {
-  const handlers = { go: vi.fn(), openRepo: vi.fn(), setView: vi.fn() };
-  const commands = buildCommands([repo], handlers);
+  const handlers = { go: vi.fn(), openRepo: vi.fn(), setView: vi.fn(), update: vi.fn() };
+  const tool = { plugins: { state: 'unknown' as const } };
+  const commands = buildCommands([repo], handlers, [
+    { ...tool, id: 'codex', name: 'Codex CLI', state: 'on' }, { ...tool, id: 'claude', name: 'Claude Code', state: 'off' },
+  ]);
   expect(commands.map(command => [command.group, command.label, command.key])).toEqual([
     ['Screens', 'Home', 'h'], ['Screens', 'Inbox', 'i'], ['Screens', 'Repos', 'r'],
     ['Screens', 'Agents', 'a'], ['Screens', 'Usage', 'u'], ['Screens', 'Tools', 't'],
     ['Repos', 'atlas (example/atlas)', undefined],
     ['Actions', 'Switch to List view', 'l'], ['Actions', 'Switch to Solar system view', 's'],
-    ['Actions', 'Update tools', undefined], ['Actions', 'Start batch', undefined],
+    ['Actions', 'Update all tools', undefined], ['Actions', 'Update Codex CLI now', undefined],
+    ['Actions', 'Start batch', undefined],
   ]);
   for (const command of commands) command.run();
   expect(handlers.go).toHaveBeenCalledWith('/inbox');
   expect(handlers.openRepo).toHaveBeenCalledWith('atlas');
   expect(handlers.setView).toHaveBeenCalledWith('solar');
+  expect(handlers.update.mock.calls).toEqual([[], ['codex']]);
   expect(filterCommands(commands, ' SOLAR ').map(command => command.id)).toEqual(['view:solar']);
   expect(filterCommands(commands, 'zzz')).toEqual([]);
 });

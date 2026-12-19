@@ -41,11 +41,14 @@ Install py-flow once using [Claude Code](#claude-code), [Codex](#codex) or a
 [standalone agent](#standalone-agents). Then [set up your project](#set-up-a-new-project).
 For status only, follow the [gh-status guide](plugins/gh-status/README.md) and skip project setup.
 
-To update installed `claude-mods` plugins in Claude Code and the Codex CLI, install
+To update installed `claude-mods` plugins in Claude Code, the Codex CLI and the Antigravity CLI, install
 [just](https://just.systems/) with `brew install just` on macOS or
 `winget install Casey.Just` on Windows. From the repository root, run `just update`,
 then restart open sessions. This uses the CLIs on PATH and leaves the checkout alone. It also installs
-`agent-events` where it is missing; in Codex, trust its hooks in `/hooks`.
+`agent-events` where it is missing; in Codex, trust its hooks in `/hooks`. Antigravity has no marketplace of its own,
+so this runs `agy plugin import claude`, which also copies your other user-level Claude plugins into it.
+`--tool claude`, `codex` or `antigravity` limits the run. The dashboard runs the same update daily and updates the
+CLIs themselves.
 `just update --dry-run` previews commands without running either CLI, so Claude plugin
 names and scopes appear as placeholders. Run `just` to list recipes. For example,
 `just bootstrap --shared` runs the shared setup check.

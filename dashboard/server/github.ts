@@ -116,6 +116,14 @@ export class GitHub {
     return { defaultBranch, runs: parsedRuns, prs: parsedPrs, ...parseOpenIssues(issues.map(r => JSON.stringify(r)).join('\n')), pending };
   }
 
+  /** A file's text at a ref, read again only when it changed. */
+  async file(repo: Repo, path: string, ref: string, active = () => true): Promise<string> {
+    const endpoint = `repos/${repo.owner}/${repo.name}/contents/${path}?ref=${ref}`;
+    const { body } = await this.request(repo, endpoint, [], active);
+    if (typeof body.content !== 'string') throw Error('GitHub file unavailable');
+    return Buffer.from(body.content, 'base64').toString('utf8');
+  }
+
   async checks(repo: Repo, ids: string[], active = () => true) {
     const data = await this.graph(repo, dashboardCheckFields(ids), active);
     return dashboardChecksPending(data, ids);

@@ -34,7 +34,7 @@ it('shell states and status line', () => {
     actionError="Could not save the home view" now={6000} hash="#secret" />);
   expect(both).toContain('Could not save the home view · root is gone');
   expect(both).toContain('href="/repos#secret"');
-  expect(render(state, 'tools')).toContain('Tools arrives in a later issue');
+  expect(render(state, 'tools')).toContain('<h1>Tools</h1>');
   expect(render(state, 'notFound')).toContain('Not found');
 });
 
@@ -57,7 +57,7 @@ it('view switch follows state', () => {
 });
 
 it('palette shows shortcuts', () => {
-  const commands = buildCommands([repo], { go: () => {}, openRepo: () => {}, setView: () => {} });
+  const commands = buildCommands([repo], { go: () => {}, openRepo: () => {}, setView: () => {}, update: () => {} });
   const page = renderToStaticMarkup(<Palette commands={commands} onClose={() => {}} />);
   expect(page).toContain('role="dialog" aria-modal="true"');
   for (const group of ['Screens', 'Repos', 'Actions']) expect(page).toContain(`role="group" aria-label="${group}"`);

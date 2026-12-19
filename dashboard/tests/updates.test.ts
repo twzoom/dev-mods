@@ -1,0 +1,211 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { adapters, type System } from '../server/agents.ts';
+import { fillAgents, pluginState, pluginStep, publishedReader, Updates } from '../server/updates.ts';
+import { loadSettings, saveSettings } from '../server/settings.ts';
+import { inboxItems } from '../server/inbox.ts';
+import type { GitHub } from '../server/github.ts';
+import type { ToolId, UpdateRecord } from '../types.ts';
+
+const HOUR = 3600_000;
+const system: System = {
+  platform: 'darwin', env: { PATH: '/bin' }, realpath: path => path,
+  exists: path => ['/bin/claude', '/bin/agy', '/bin/uv'].includes(path),
+};
+
+type Temporary = { after: (callback: () => Promise<void>) => void };
+
+async function fixture(t: Temporary, options: { directory?: string; start?: number } = {}) {
+  let directory = options.directory;
+  if (!directory) {
+    const made = await mkdtemp(join(tmpdir(), 'updates-'));
+    t.after(() => rm(made, { recursive: true, force: true }));
+    directory = made;
+  }
+  const machine = {
+    now: options.start ?? 1000 * HOUR, versions: { claude: '1.0.0', agy: '2.0.0' } as Record<string, string>,
+    next: { claude: '1.1.0' } as Record<string, string>, failing: '', busy: false,
+    plugins: [] as ToolId[][], calls: [] as string[],
+  };
+  const run = async ([path, ...args]: string[]) => {
+    const name = path.split('/').pop()!;
+    machine.calls.push([name, ...args].join(' '));
+    if (args[0] === 'update') {
+      if (machine.failing === name) return { stdout: '', stderr: 'offline', exitCode: 1 };
+      machine.versions[name] = machine.next[name] ?? machine.versions[name];
+    }
+    const listing = name === 'agy' ? '[{"name":"py-flow","version":"0.1.0"}]' : '[{"id":"py-flow@claude-mods","version":"0.2.0"}]';
+    return { stdout: args[0] === 'plugin' ? listing : machine.versions[name], stderr: '', exitCode: 0 };
+  };
+  const updates = new Updates({
+    directory, checkout: directory, context: { run, system }, adapters: adapters(directory),
+    working: host => machine.busy && host === 'claude',
+    plugins: async tools => { machine.plugins.push(tools); return {}; },
+    published: async () => ({ 'py-flow': '0.2.0' }),
+    now: () => machine.now,
+  });
+  t.after(() => updates.close());
+  const log = async () => (await readFile(join(directory, 'updates.jsonl'), 'utf8')).trim().split('\n')
+    .map(line => JSON.parse(line) as UpdateRecord);
+  const enable = async () => {
+    await fillAgents(directory, directory, ['claude', 'antigravity']);
+    await updates.load();
+    await updates.refresh();
+  };
+  return { directory, machine, updates, log, enable };
+}
+
+test('fills agents on first run', async t => {
+  const { directory } = await fixture(t);
+  await fillAgents(directory, directory, ['codex']);
+  assert.deepEqual((await loadSettings(directory, directory)).agents, { codex: { enabled: true } });
+  await fillAgents(directory, directory, ['claude']);
+  assert.deepEqual((await loadSettings(directory, directory)).agents, { codex: { enabled: true } });
+});
+
+test('logs each run', async t => {
+  const { machine, updates, log, enable } = await fixture(t);
+  await enable();
+  await updates.tick();
+  const at = machine.now;
+  assert.deepEqual(await log(), [
+    { v: 1, at, trigger: 'daily', tool: 'claude', full: true, before: '1.0.0', after: '1.1.0', ok: true },
+    { v: 1, at, trigger: 'daily', tool: 'antigravity', full: true, before: '2.0.0', after: '2.0.0', ok: true },
+  ]);
+  assert.deepEqual(machine.plugins, [['claude', 'antigravity']]);
+  const { rows, nextRun } = updates.state();
+  assert.deepEqual(rows.map(row => [row.id, row.state, row.version]),
+    [['claude', 'on', '1.1.0'], ['codex', 'missing', undefined], ['antigravity', 'on', '2.0.0']]);
+  assert.equal(nextRun, at + 24 * HOUR);
+});
+
+test('never downgrades', async t => {
+  const { machine, updates, log, enable } = await fixture(t);
+  await enable();
+  machine.next.claude = '0.9.0';
+  await updates.run({ tools: ['claude'], trigger: 'manual' });
+  assert.equal((await log())[0].error, 'downgraded from 1.0.0 to 0.9.0');
+});
+
+test('skips a working CLI and retries in an hour', async t => {
+  const { directory, machine, updates, log, enable } = await fixture(t);
+  await enable();
+  machine.busy = true;
+  await updates.tick();
+  assert.equal((await log())[0].skipped, 'a session is working');
+  assert.equal(updates.state().rows[0].retryAt, machine.now + HOUR);
+  assert.deepEqual(machine.plugins, [['antigravity']]);
+  machine.busy = false;
+  machine.now += HOUR - 1;
+  await updates.tick();
+  assert.equal((await log()).length, 2);
+  // A restart keeps the retry.
+  const again = await fixture(t, { directory, start: machine.now + 1 });
+  await again.updates.load();
+  await again.updates.tick();
+  const lines = await again.log();
+  assert.deepEqual(lines.slice(2).map(line => [line.tool, line.ok, line.full]), [['claude', true, undefined]]);
+});
+
+test('catches up at start', async t => {
+  const first = await fixture(t);
+  await first.enable();
+  await first.updates.tick();
+  const soon = await fixture(t, { directory: first.directory, start: first.machine.now + 23 * HOUR });
+  await soon.enable();
+  await soon.updates.tick();
+  assert.equal((await soon.log()).length, 2);
+  const late = await fixture(t, { directory: first.directory, start: first.machine.now + 48 * HOUR });
+  await late.enable();
+  await late.updates.tick();
+  assert.equal((await late.log()).length, 4);
+});
+
+test('failed run reaches the Inbox', async t => {
+  const { directory, machine, updates, enable } = await fixture(t);
+  await enable();
+  machine.failing = 'claude';
+  await updates.tick();
+  const [item] = inboxItems({ repos: [], tools: updates.state() });
+  assert.deepEqual([item.kind, item.place, item.title], ['update-failed', 'Tools',
+    'Claude Code update failed: claude update exited 1: offline']);
+  // A skip afterwards keeps the failure.
+  machine.busy = true;
+  machine.now += HOUR;
+  await updates.run({ tools: ['claude'], trigger: 'manual' });
+  assert.equal(inboxItems({ repos: [], tools: updates.state() }).length, 1);
+  machine.busy = false;
+  const settings = await loadSettings(directory, directory);
+  await saveSettings(directory, { ...settings, agents: {} }, directory);
+  await updates.tick();
+  assert.deepEqual(inboxItems({ repos: [], tools: updates.state() }), []);
+  await saveSettings(directory, settings, directory);
+  machine.failing = '';
+  await updates.run({ tools: ['claude'], trigger: 'manual' });
+  assert.deepEqual(inboxItems({ repos: [], tools: updates.state() }), []);
+});
+
+test('update requests', async t => {
+  const { directory, updates, enable } = await fixture(t);
+  await enable();
+  assert.equal((await updates.request('codex')).status, 400);
+  assert.equal((await updates.request('nope')).status, 400);
+  const settings = await loadSettings(directory, directory);
+  await saveSettings(directory, { ...settings, agents: { claude: { enabled: false }, antigravity: { enabled: true } } }, directory);
+  assert.equal((await updates.request('claude')).status, 400);
+  assert.equal((await updates.request('antigravity')).status, 202);
+  assert.equal((await updates.request()).status, 409);
+  while (updates.state().running) await new Promise(done => setTimeout(done, 5));
+});
+
+test('an update waits for a read in progress', async t => {
+  const { machine, updates, enable } = await fixture(t);
+  await enable();
+  machine.calls.length = 0;
+  const reading = updates.refresh();
+  await updates.run({ tools: ['claude'], trigger: 'manual' });
+  await reading;
+  // The whole read comes first: it ends with Antigravity's plugin list.
+  assert.ok(machine.calls.indexOf('claude update') > machine.calls.indexOf('agy plugin list --json'));
+});
+
+test('plugin match', async t => {
+  assert.deepEqual(pluginState({ 'py-flow': '1' }, { 'py-flow': '1' }), { state: 'match' });
+  assert.deepEqual(pluginState({ 'py-flow': '1', other: '3' }, { 'py-flow': '2' }),
+    { state: 'differs', detail: 'py-flow 1, main has 2' });
+  assert.deepEqual(pluginState({ other: '3' }, { 'py-flow': '2' }), { state: 'unknown' });
+  assert.deepEqual(pluginState(undefined, undefined), { state: 'unknown' });
+  const { updates, enable } = await fixture(t);
+  await enable();
+  assert.deepEqual(updates.state().rows.map(row => row.plugins.state), ['match', 'unknown', 'differs']);
+});
+
+test('the plugin step names what failed per CLI', async () => {
+  const commands: string[][] = [];
+  const step = pluginStep('/repo', async command => {
+    commands.push(command);
+    return { stdout: '', stderr: 'codex: offline\n', exitCode: 1 };
+  }, system);
+  assert.deepEqual(await step(['claude', 'codex']), { codex: 'offline' });
+  assert.deepEqual(commands[0].slice(0, 5), ['/bin/uv', 'run', '--no-project', '--python', '>=3.14']);
+  assert.deepEqual(commands[0].slice(6), ['--tool', 'claude', '--tool', 'codex']);
+});
+
+test('reads the versions on main from the origin repository', async t => {
+  const { directory } = await fixture(t);
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  await mkdir(join(directory, '.git'));
+  await writeFile(join(directory, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/example/mods.git\n');
+  const files: Record<string, string> = {
+    '.claude-plugin/marketplace.json': '{"plugins":[{"name":"py-flow","source":"./plugins/py-flow"}]}',
+    'plugins/py-flow/.claude-plugin/plugin.json': '{"version":"0.3.0"}',
+  };
+  const github = { file: async (repo: { owner: string }, path: string, ref: string) => {
+    assert.deepEqual([repo.owner, ref], ['example', 'main']);
+    return files[path];
+  } } as unknown as GitHub;
+  assert.deepEqual(await publishedReader(directory, async () => [], github)(), { 'py-flow': '0.3.0' });
+});

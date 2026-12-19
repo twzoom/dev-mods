@@ -4,9 +4,9 @@ import { InboxList, useInboxMerge, type Merge } from './Inbox';
 import { Repos } from './Repos';
 import type { HomeView, InboxItem, Repo } from './state';
 
-export function Home({ repos, inbox = [], view, status, hash, merge, onGo, onView }: {
+export function Home({ repos, inbox = [], view, status, hash, merge, onGo, onView, onUpdate, updating }: {
   repos?: Repo[]; inbox?: InboxItem[]; view: HomeView; status: Status; hash: string; merge: Merge;
-  onGo: (path: string) => void; onView: (view: HomeView) => void;
+  onGo: (path: string) => void; onView: (view: HomeView) => void; onUpdate: () => void; updating?: boolean;
 }) {
   const totals = repos && `${repos.length} ${repos.length === 1 ? 'repo' : 'repos'}`;
   const merger = useInboxMerge(repos ?? [], merge);
@@ -19,6 +19,7 @@ export function Home({ repos, inbox = [], view, status, hash, merge, onGo, onVie
           {item.label} <kbd>{item.key}</kbd>
         </label>)}
       </fieldset>
+      <button type="button" disabled={updating} onClick={onUpdate}>Update tools</button>
       {later.map((label, index) => <button type="button" key={label} disabled title={laterTitle}
         className={index === later.length - 1 ? 'primary' : undefined}>{label}</button>)}
     </Header>

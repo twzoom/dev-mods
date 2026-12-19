@@ -1,8 +1,9 @@
 import { join } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
-import { parseGitStatus, workState } from '../../plugins/gh-status/hooks/gh.ts';
+import { parseGitStatus, workState, loadTiers, mergeStatus, mergePr, searchArgv, parseIssues, DEFAULTS } from '../../plugins/gh-status/hooks/gh.ts';
 import { GitHub, slug, liveGitHub } from './github.ts';
 import { RefWatch, NotesWatch } from './watch.ts';
+import type { Issue } from '../../plugins/gh-status/types/index.d.ts';
 import type { Repo } from './repos.ts';
 
 const CHECK = 30000;
@@ -28,6 +29,9 @@ async function localState(root: string, repo: Repo) {
     }) };
 }
 
+const tierNotes = (root: string, repo: Repo, issues: Issue[]) =>
+  loadTiers(commandRunner(join(root, repo.folder)), { open: issues, repo: `${repo.owner}/${repo.name}` });
+
 export class Refresh {
   private remotes = new Map<string, Remote>();
   private locals = new Map<string, Local>();
@@ -37,8 +41,12 @@ export class Refresh {
   private readonly github: GitHub;
   private readonly now: () => number;
   private readonly readLocal: typeof localState;
-  constructor(root: string, github = liveGitHub(root), now = Date.now, readLocal = localState) {
+  private readonly readTiers: typeof tierNotes;
+  private readonly runner: typeof commandRunner;
+  constructor(root: string, github = liveGitHub(root), now = Date.now, readLocal = localState,
+    readTiers = tierNotes, runner = commandRunner) {
     this.root = root; this.github = github; this.now = now; this.readLocal = readLocal;
+    this.readTiers = readTiers; this.runner = runner;
   }
 
   async start(directory: string) {
@@ -115,6 +123,8 @@ export class Refresh {
           if (!active()) return;
           entry.data = data;
           entry.fetchedAt = this.now(); entry.stale = false; entry.checking = this.now();
+          // Without the notes the rows still show what their labels say.
+          if (data.issues.length) await this.readTiers(this.root, entry.repo, data.issues).catch(() => {});
         } catch {
           entry.stale = true;
           if (this.github.fraction(entry.repo.host) === 0) { entry.deferred = true; return; }
@@ -143,15 +153,34 @@ export class Refresh {
     finally { void this.refresh(slug(repo)); void this.local(repo.folder); }
   }
 
+  private work(repo: Repo, issues: Issue[]) {
+    const data = this.remotes.get(slug(repo))?.data;
+    const snap = { prs: data?.prs ?? [], branches: this.locals.get(repo.folder)?.data?.branches ?? [],
+      hasStatuses: data?.hasStatuses ?? false };
+    return issues.map(issue => ({ ...issue, ...workState(issue, snap) }));
+  }
+
+  merge(repo: Repo, number: number) {
+    const run = this.runner(join(this.root, repo.folder));
+    return this.action(repo, () => mergePr(run, number, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch));
+  }
+
+  async search(repo: Repo, query: string) {
+    const result = await this.runner(join(this.root, repo.folder))(searchArgv(query));
+    if (result.exitCode || result.isStdoutTruncated) throw Error('GitHub search failed');
+    const open = this.remotes.get(slug(repo))?.data?.issues ?? [];
+    // Search results carry no status or tier notes: take the open list's entry.
+    return this.work(repo, parseIssues(result.stdout).map(found => open.find(o => o.number === found.number) ?? found));
+  }
+
   state(repos: Repo[]) {
     return { budgets: this.github.budgets([...new Set(repos.map(repo => repo.host))]), repos: repos.map(repo => {
       const remote = this.remotes.get(slug(repo));
       const local = this.locals.get(repo.folder)?.data;
       const data = remote?.data;
-      const issues = data?.issues.map(issue => ({ ...issue, ...workState(issue, {
-        prs: data.prs, branches: local?.branches ?? [], hasStatuses: data.hasStatuses,
-      }) }));
-      return { ...repo, ...local, runs: data?.runs, prs: data?.prs, issues,
+      const prs = data?.prs.map(pr => ({ ...pr, merge: mergeStatus(pr) }));
+      return { ...repo, ...local, defaultBranch: data?.defaultBranch, runs: data?.runs, prs,
+        issues: data && this.work(repo, data.issues),
         fetchedAt: remote?.fetchedAt, stale: remote?.stale ?? false };
     }) };
   }

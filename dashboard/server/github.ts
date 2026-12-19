@@ -1,6 +1,6 @@
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { graphPrs, restRuns, parseOpenIssues, githubApiArgv, dashboardPrFields, dashboardCheckFields,
-  dashboardPrPage, dashboardPending, dashboardChecksPending, validateRestRuns, validateRestIssues } from '../../plugins/gh-status/hooks/gh.ts';
+  dashboardPrPage, dashboardDefaultBranch, dashboardPending, dashboardChecksPending, validateRestRuns, validateRestIssues } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Repo } from './repos.ts';
 import type { Quota } from '../types.ts';
@@ -100,9 +100,11 @@ export class GitHub {
     } while (page);
     const prs = [];
     let cursor: string | undefined;
+    let defaultBranch = '';
     do {
       const data = await this.graph(repo, dashboardPrFields(repo.owner, repo.name, cursor), active);
       const connection = dashboardPrPage(data);
+      defaultBranch ||= dashboardDefaultBranch(data);
       prs.push(...connection.nodes);
       const next = connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : undefined;
       if (connection.pageInfo.hasNextPage && (!next || next === cursor)) throw Error('Invalid pagination');
@@ -111,7 +113,7 @@ export class GitHub {
     const parsedRuns = restRuns(runs);
     const parsedPrs = graphPrs(prs);
     const pending = dashboardPending(runs, prs);
-    return { runs: parsedRuns, prs: parsedPrs, ...parseOpenIssues(issues.map(r => JSON.stringify(r)).join('\n')), pending };
+    return { defaultBranch, runs: parsedRuns, prs: parsedPrs, ...parseOpenIssues(issues.map(r => JSON.stringify(r)).join('\n')), pending };
   }
 
   async checks(repo: Repo, ids: string[], active = () => true) {

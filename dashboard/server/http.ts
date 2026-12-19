@@ -3,7 +3,8 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
-import type { Budgets, RepoSnapshot } from '../types.ts';
+import type { Budgets, MergeResult, RepoSnapshot, WorkIssue } from '../types.ts';
+import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
 
 type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets };
@@ -13,11 +14,33 @@ const types: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
 };
 
+export type Actions = {
+  merge: (repo: RepoSnapshot, number: number) => Promise<MergeResult>;
+  search: (repo: RepoSnapshot, query: string) => Promise<WorkIssue[]>;
+};
+
+/** A small JSON object from the page; anything else is undefined. */
+async function readJson(request: IncomingMessage): Promise<Record<string, unknown> | undefined> {
+  let body = '';
+  try {
+    // Read to the end even when too long, so the client still gets the answer.
+    for await (const chunk of request) if (body.length <= 1024) body += chunk;
+    if (body.length <= 1024 && request.headers['content-type'] === 'application/json') {
+      return JSON.parse(body) ?? undefined;
+    }
+  } catch { /* A broken body is a bad request. */ }
+}
+
+function answer(response: ServerResponse, status: number, body: object) {
+  response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+}
+
 export async function serve(options: {
   port: number; fixed?: boolean; preview?: boolean; web: string;
   sample: boolean; repos: () => Promise<Repo[]>; scanInterval?: number;
   snapshot?: (repos: Repo[]) => Promise<Snapshot>;
   homeView?: HomeView; setHomeView?: (view: HomeView) => Promise<void>;
+  actions?: Actions;
 }) {
   const token = randomBytes(32).toString('hex');
   const readSnapshot = async (): Promise<Snapshot> => {
@@ -33,13 +56,7 @@ export async function serve(options: {
   const broadcast = () => { for (const client of clients) send(client); };
   let saving: Promise<unknown> = Promise.resolve();
   async function saveHomeView(request: IncomingMessage, response: ServerResponse) {
-    let body = '';
-    let view: unknown;
-    try {
-      // Read to the end even when too long, so the client still gets the answer.
-      for await (const chunk of request) if (body.length <= 1024) body += chunk;
-      if (body.length <= 1024 && request.headers['content-type'] === 'application/json') view = JSON.parse(body)?.view;
-    } catch { /* A broken body is a bad request. */ }
+    const view = (await readJson(request))?.view;
     const chosen = homeViews.find(item => item === view);
     if (!chosen) { response.writeHead(400).end(); return; }
     // One save at a time: each rewrites the whole settings file.
@@ -55,6 +72,40 @@ export async function serve(options: {
       response.writeHead(500).end(); return;
     }
     response.writeHead(204).end();
+  }
+  async function merge(request: IncomingMessage, response: ServerResponse) {
+    const body = await readJson(request);
+    const { folder, number, head } = body ?? {};
+    if (typeof folder !== 'string' || !Number.isSafeInteger(number) || typeof head !== 'string') {
+      response.writeHead(400).end(); return;
+    }
+    const repo = state.repos.find(item => item.folder === folder);
+    const pr = repo?.prs?.find(item => item.number === number);
+    if (!repo || !pr || !options.actions) { response.writeHead(404).end(); return; }
+    const status = mergeStatus(pr);
+    if (status.state === 'blocked') {
+      answer(response, 409, { message: `#${pr.number} is blocked: ${status.reasons.join(', ')}` }); return;
+    }
+    if (head !== pr.head) {
+      answer(response, 409, { message: `#${pr.number} changed since this page showed it. Check it and merge again.` }); return;
+    }
+    try { answer(response, 200, await options.actions.merge(repo, pr.number)); }
+    catch (error) {
+      console.error('Dashboard merge:', (error as Error).message);
+      answer(response, 502, { message: `Merge of #${pr.number} failed` });
+    }
+  }
+  async function search(request: IncomingMessage, response: ServerResponse) {
+    const body = await readJson(request);
+    const query = typeof body?.query === 'string' ? body.query.trim() : '';
+    if (typeof body?.folder !== 'string' || !query || query.length > 256) { response.writeHead(400).end(); return; }
+    const repo = state.repos.find(item => item.folder === body.folder);
+    if (!repo || !options.actions) { response.writeHead(404).end(); return; }
+    try { answer(response, 200, { issues: await options.actions.search(repo, query) }); }
+    catch (error) {
+      console.error('Dashboard search:', (error as Error).message);
+      answer(response, 502, { message: 'GitHub search failed' });
+    }
   }
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
@@ -94,6 +145,8 @@ export async function serve(options: {
       if (request.method === 'POST' && pathname === '/api/home-view') {
         await saveHomeView(request, response); return;
       }
+      if (request.method === 'POST' && pathname === '/api/merge') { await merge(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/search') { await search(request, response); return; }
       response.writeHead(404).end(); return;
     }
     if (request.method !== 'GET') { response.writeHead(405).end(); return; }

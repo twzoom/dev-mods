@@ -10,7 +10,6 @@ import { acquire } from './lock.ts';
 import { build } from './build.ts';
 
 const checkout = resolve(fileURLToPath(new URL('../../', import.meta.url)));
-const web = join(checkout, 'dashboard', 'web');
 const directory = join(homedir(), '.dev-mods');
 
 function browser(port: number, token: string) {
@@ -22,8 +21,10 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-async function main() {
-  const args = process.argv.slice(2);
+export async function launch(args: string[], options = {
+  checkout, directory, browser, build,
+}) {
+  const web = join(options.checkout, 'dashboard', 'web');
   const sample = args.includes('--sample');
   const portIndex = args.indexOf('--port');
   const preview = portIndex >= 0;
@@ -34,14 +35,14 @@ async function main() {
   if (args.some((arg, index) => arg !== '--sample' && arg !== '--port' && !(preview && index === portIndex + 1))) {
     throw new Error('Unknown dashboard argument');
   }
-  const lock = preview ? undefined : await acquire(directory);
+  const lock = preview ? undefined : await acquire(options.directory);
   if (lock?.existing) {
-    browser(lock.existing.port!, lock.existing.token!);
+    options.browser(lock.existing.port!, lock.existing.token!);
     return;
   }
   try {
-    await build(web, directory);
-    const settings = sample ? undefined : await loadSettings(directory, checkout);
+    await options.build(web, options.directory);
+    const settings = sample ? undefined : await loadSettings(options.directory, options.checkout);
     const running = await serve({
       port, fixed: preview, preview, web: join(web, 'dist'), sample,
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
@@ -59,18 +60,22 @@ async function main() {
       await running.close();
       await lock?.release?.();
     };
-    process.on('SIGINT', stop);
-    process.on('SIGTERM', stop);
-    if (!preview) browser(running.port, running.token);
-    console.log(`Dashboard listening on http://127.0.0.1:${running.port}`);
+    if (!preview) options.browser(running.port, running.token);
+    return { ...running, close: stop };
   } catch (error) {
     await lock?.release?.();
     throw error;
   }
 }
 
-main().catch(error => {
-  console.error((error as Error).message);
-  process.exitCode = 1;
-});
-
+if (import.meta.main) {
+  launch(process.argv.slice(2)).then(running => {
+    if (!running) return;
+    process.on('SIGINT', running.close);
+    process.on('SIGTERM', running.close);
+    console.log(`Dashboard listening on http://127.0.0.1:${running.port}`);
+  }).catch(error => {
+    console.error((error as Error).message);
+    process.exitCode = 1;
+  });
+}

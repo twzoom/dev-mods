@@ -65,4 +65,3 @@ export async function loadSettings(directory: string, checkout: string): Promise
   try { value = JSON.parse(content); } catch { invalid('JSON'); }
   return validate(value, checkout);
 }
-

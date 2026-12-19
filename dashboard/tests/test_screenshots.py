@@ -43,3 +43,14 @@ def test_capture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(subprocess, "run", fail)
     with pytest.raises(subprocess.CalledProcessError):
         capture(98, steps, out)
+
+    monkeypatch.setattr(subprocess, "run", lambda *_args, **_kwargs: None)
+    with pytest.raises(RuntimeError, match="did not create"):
+        capture(98, steps, out)
+    assert (out / "01-repos.png").read_bytes() == b"PNG"
+    steps.write_text(
+        json.dumps([{"name": "../bad", "width": 800, "height": 600}]),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Invalid screenshot"):
+        capture(98, steps, out)

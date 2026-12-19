@@ -5,4 +5,3 @@ export const sampleRepos: Repo[] = [
   { folder: 'garden', host: 'github.com', owner: 'example', name: 'garden' },
   { folder: 'workbench', host: 'github.com', owner: 'example', name: 'workbench' },
 ];
-

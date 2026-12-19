@@ -49,4 +49,3 @@ export async function subscribe(
     if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 1500));
   }
 }
-

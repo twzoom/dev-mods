@@ -1,15 +1,42 @@
 import { spawnSync } from 'node:child_process';
 import { mkdir, open, readFile, rename, unlink, link } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 
-type Lock = { pid: number; port?: number; token?: string };
+type Lock = { pid: number; started?: string; port?: number; token?: string };
 
 function alive(pid: number): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; }
   catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
+}
+
+function identity(pid: number): string | undefined {
+  if (!alive(pid)) return;
+  const result = process.platform === 'win32'
+    ? spawnSync('powershell.exe', ['-NoProfile', '-Command',
+      `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToUniversalTime().Ticks }`],
+      { encoding: 'utf8', windowsHide: true })
+    : spawnSync('ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8' });
+  return result.status === 0 ? result.stdout.trim() || undefined : undefined;
+}
+
+function current(lock: Lock): boolean {
+  return !!lock.started && identity(lock.pid) === lock.started;
+}
+
+async function verify(lock: Lock): Promise<boolean> {
+  const challenge = randomBytes(32).toString('hex');
+  const expected = createHmac('sha256', lock.token!).update(challenge).digest('hex');
+  try {
+    const response = await fetch(`http://127.0.0.1:${lock.port}/api/instance?challenge=${challenge}`, {
+      signal: AbortSignal.timeout(2000), redirect: 'error',
+    });
+    const proof = await response.text();
+    return response.ok && proof.length === expected.length &&
+      timingSafeEqual(Buffer.from(proof), Buffer.from(expected));
+  } catch { return false; }
 }
 
 function protect(file: string) {
@@ -24,6 +51,9 @@ function protect(file: string) {
 export async function acquire(directory: string) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const file = join(directory, 'dashboard.lock');
+  const started = identity(process.pid);
+  if (!started) throw new Error('Cannot determine dashboard process identity');
+  const owner = { pid: process.pid, started };
   async function writePrivate(path: string, value: Lock) {
     const handle = await open(path, 'wx', 0o600);
     try {
@@ -54,13 +84,13 @@ export async function acquire(directory: string) {
     }
   }
   for (;;) {
-    if (await claim(file, { pid: process.pid })) {
+    if (await claim(file, owner)) {
       return {
         existing: undefined,
         publish: async (port: number, token: string) => {
           const temporary = join(directory, `lock-${randomUUID()}.tmp`);
           try {
-            await writePrivate(temporary, { pid: process.pid, port, token });
+            await writePrivate(temporary, { ...owner, port, token });
             await rename(temporary, file);
           } finally { await unlink(temporary).catch(() => {}); }
         },
@@ -68,23 +98,25 @@ export async function acquire(directory: string) {
       };
     }
     const existing = await read(file);
-    if (existing && alive(existing.pid)) {
-      if (existing.port && existing.token) return { existing };
+    if (existing && current(existing)) {
+      if (existing.port && existing.token) {
+        if (await verify(existing)) return { existing };
+        throw new Error('The running dashboard did not confirm its identity');
+      }
     } else if (existing) {
       // Only one contender may remove a dead owner's lock. The guard is tied
       // to that owner, so a subsequent live owner has a different guard.
       const guard = join(directory, `reclaim-${existing.pid}.lock`);
-      if (await claim(guard, { pid: process.pid })) {
+      if (await claim(guard, owner)) {
         try {
-          const current = await read(file);
-          if (current?.pid === existing.pid && !alive(current.pid)) await unlink(file);
+          const latest = await read(file);
+          if (latest?.pid === existing.pid && latest.started === existing.started && !current(latest)) await unlink(file);
         } finally { await unlink(guard); }
       } else {
         const reclaimer = await read(guard);
-        if (reclaimer && !alive(reclaimer.pid)) await unlink(guard).catch(() => {});
+        if (reclaimer && !current(reclaimer)) await unlink(guard).catch(() => {});
       }
     }
     await setTimeout(200);
   }
 }
-

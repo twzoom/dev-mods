@@ -60,25 +60,28 @@ def capture(issue: int, steps: Path, out: Path) -> None:
                 msg = "Invalid screenshot name or dimensions"
                 raise ValueError(msg)
             target = (out / f"{index:02d}-{name}.png").resolve()
-            subprocess.run(
-                [
-                    executable,
-                    "--headless",
-                    "--disable-gpu",
-                    "--no-first-run",
-                    f"--user-data-dir={profile}",
-                    f"--window-size={width},{height}",
-                    "--virtual-time-budget=3000",
-                    f"--screenshot={target}",
-                    f"http://127.0.0.1:{port}/",
-                ],
-                check=True,
-                timeout=30,
-                capture_output=True,
-            )
-            if not target.is_file():
-                msg = f"Browser did not create {target.name}"
-                raise RuntimeError(msg)
+            with tempfile.TemporaryDirectory(dir=out) as scratch:
+                fresh = Path(scratch).resolve() / target.name
+                subprocess.run(
+                    [
+                        executable,
+                        "--headless",
+                        "--disable-gpu",
+                        "--no-first-run",
+                        f"--user-data-dir={profile}",
+                        f"--window-size={width},{height}",
+                        "--virtual-time-budget=3000",
+                        f"--screenshot={fresh}",
+                        f"http://127.0.0.1:{port}/",
+                    ],
+                    check=True,
+                    timeout=30,
+                    capture_output=True,
+                )
+                if not fresh.is_file():
+                    msg = f"Browser did not create {target.name}"
+                    raise RuntimeError(msg)
+                fresh.replace(target)
 
 
 def main() -> None:

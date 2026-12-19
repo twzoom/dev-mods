@@ -1,5 +1,5 @@
 import { createServer, type ServerResponse } from 'node:http';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
@@ -12,7 +12,7 @@ const types: Record<string, string> = {
 
 export async function serve(options: {
   port: number; fixed?: boolean; preview?: boolean; web: string;
-  sample: boolean; repos: () => Promise<Repo[]>;
+  sample: boolean; repos: () => Promise<Repo[]>; scanInterval?: number;
 }) {
   const token = randomBytes(32).toString('hex');
   let state: State = { sample: options.sample, repos: await options.repos() };
@@ -32,6 +32,15 @@ export async function serve(options: {
     let pathname: string;
     try { pathname = decodeURIComponent((request.url ?? '').split('?')[0]); }
     catch { response.writeHead(400).end(); return; }
+    if (request.method === 'GET' && pathname === '/api/instance') {
+      const challenge = new URL(request.url!, 'http://localhost').searchParams.get('challenge');
+      if (!challenge || !/^[a-f0-9]{64}$/.test(challenge)) {
+        response.writeHead(400).end(); return;
+      }
+      response.writeHead(200, { 'Content-Type': 'text/plain' })
+        .end(createHmac('sha256', token).update(challenge).digest('hex'));
+      return;
+    }
     if (request.method === 'POST' || pathname.startsWith('/api/')) {
       if (!authorized) { response.writeHead(403).end(); return; }
       if (request.method === 'GET' && pathname === '/api/state') {
@@ -88,9 +97,10 @@ export async function serve(options: {
       }
     } catch (error) { console.error('Dashboard rescan:', (error as Error).message); }
     finally { scanning = false; }
-  }, 3000);
+  }, options.scanInterval ?? 3000);
   return {
     port: (server.address() as { port: number }).port, token,
+    get subscribers() { return clients.size; },
     close: async () => {
       clearInterval(timer);
       for (const client of clients) client.end();
@@ -98,4 +108,3 @@ export async function serve(options: {
     },
   };
 }
-

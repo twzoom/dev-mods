@@ -44,4 +44,3 @@ export async function build(web: string, data: string, run = npm) {
   }
   await writeFile(marker, current, 'utf8');
 }
-

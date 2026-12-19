@@ -64,6 +64,11 @@ default_merge = "auto"
 # paths = ["src/<package>/ui/"]
 
 [[check.commands]]
+name = "dashboard dependencies"
+paths = ["dashboard/web/"]
+command = ["npm", "--prefix", "dashboard/web", "ci"]
+
+[[check.commands]]
 name = "dashboard type check"
 paths = ["dashboard/web/"]
 command = ["npm", "--prefix", "dashboard/web", "run", "typecheck"]

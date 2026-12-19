@@ -18,6 +18,7 @@ Future keys are `limits`, `cache`, `remote` and `voice`.
 Never store long-lived credentials. GitHub access goes through gh auth per host.
 The per-start token belongs only in the owner-only lock and opened URL fragment. API requests
 carry the token in a header. Bind to loopback, validate Host and send no CORS headers.
+Verify the lock's process start time and challenge response before reopening a running instance.
 
 Put each kind of persistent data in its own subfolder, such as `events/pr-flow/`,
 `events/sessions/`, `batches/`, `reviews/` and `builds/`. Every JSON line includes `"v": 1`.
@@ -37,4 +38,3 @@ From the repository root:
 The screenshot script reads py-flow's app record. Its step file is a JSON array of objects with
 `name`, `width` and `height`, for example `[{"name":"repositories","width":1024,"height":768}]`.
 It uses an installed Chrome or Edge with a disposable browser profile.
-

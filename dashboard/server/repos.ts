@@ -58,4 +58,3 @@ export async function discover(settings: Settings): Promise<Repo[]> {
   }
   return repos.sort((a, b) => a.folder.localeCompare(b.folder));
 }
-

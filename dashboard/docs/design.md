@@ -1,0 +1,64 @@
+# Dashboard design
+
+From the approved mockups for [#100](https://github.com/twzoom/dev-mods/issues/100). Every screen follows it.
+The values live in `../web/src/tokens.ts`; a test checks that this file lists each one.
+
+## Type
+
+Inter (bundled, never fetched from the network): 13px body, 12px secondary, 22px page title.
+Rows are 32px to 36px on a 4px grid, with 10px row padding.
+
+## Colors
+
+Dark is the default and only theme. Every text and control meets 4.5:1 contrast.
+
+| Use | Color |
+| --- | --- |
+| Page | #0f1011 |
+| Panels | #141518 |
+| Selected row | #1c1d21 |
+| Borders (hairlines, no shadows) | #232428 and #2a2b30 |
+| Primary text | #e7e7ea |
+| Secondary text | #b9bac0 |
+| Muted text | #9a9ba3 |
+| Links | #a5abff |
+| Accent: focus, primary button, counts | #5e6ad2 |
+| Text on the accent | #ffffff |
+
+The accent is below 4.5:1 on the dark surfaces, so it is only a fill, border or focus ring, never a text color.
+
+| Status | Color |
+| --- | --- |
+| Passing and ready | #7cc4f2 |
+| Running | #f0d36e |
+| Failing and conflict | #f07a6a |
+| Needs you or asking | #ff8ad8 |
+| Update ready and changes on main | #c9a7ff |
+
+| Tool | Color |
+| --- | --- |
+| Claude (orange is for Claude only) | #f0905a |
+| Codex | #6fd1b0 |
+| Antigravity | #7fb2ff |
+
+## Shell
+
+Sidebar: product name, then Home, Inbox (count badge in the accent), Repos (count), Agents (count), Usage, Tools
+("1 update" in violet), then a "Search or run a command" button with a Ctrl K hint. A count stays hidden until its
+data exists. Below 720px wide the sidebar stacks above the content.
+
+Home header: title, one line of totals and "updated N s ago", the List and Solar system switch, an Update tools
+button and a primary Start batch button.
+
+Every screen shows when it last refreshed and the last error, if any.
+
+## Shortcuts
+
+Single-key shortcuts show beside their actions. They are ignored while typing.
+
+| Key | Action |
+| --- | --- |
+| Ctrl K (Cmd K on macOS) | Open or close the command palette |
+| Esc | Close the palette |
+| h, i, r, a, u, t | Home, Inbox, Repos, Agents, Usage, Tools |
+| l, s | List view, Solar system view (on Home) |

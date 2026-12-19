@@ -4,11 +4,15 @@ import { Confirm } from './Confirm';
 import { Header, type Status } from './Header';
 import { ciSymbols } from './Repos';
 import { SetupPane } from './Setup';
-import type { MergeResult, Repo, WorkIssue } from './state';
+import { Choose } from './Choose';
+import { follow } from './follow';
+import { hostNames, saveHost, savedHost } from './host';
+import type { MergeResult, Repo, Session, SessionHost, StartAction, StartChoice, StartRequest, StartResult, WorkIssue } from './state';
 
 export type RepoActions = {
   merge: (folder: string, number: number, head: string) => Promise<MergeResult>;
   search: (folder: string, query: string) => Promise<WorkIssue[]>;
+  start: (request: StartRequest) => Promise<StartResult>;
 };
 
 type Pr = NonNullable<Repo['prs']>[number];
@@ -30,9 +34,21 @@ function Section({ title, count, recent, onSort, empty, children }: {
 
 const Link = ({ url }: { url: string }) => <a href={url} target="_blank" rel="noreferrer">Link</a>;
 
-function IssueRow({ issue }: { issue: WorkIssue }) {
+/** The session that already works on an issue. A Codex session from elsewhere never reports its end. */
+export const liveAgent = (sessions: Session[], folder: string, number: number) => sessions.find(session =>
+  session.repo === folder && session.issue === number && !session.limited && (session.group === 'working' || session.group === 'needs-input'));
+
+type Starts = { host: SessionHost; busy: boolean; agentsLink: (session: Session) => ReactNode; onStart: (issue: WorkIssue, action: StartAction) => void };
+
+function IssueRow({ issue, agent, host, busy, agentsLink, onStart }: { issue: WorkIssue; agent?: Session } & Starts) {
+  const button = (action: StartAction, label: string, what: string) =>
+    <button type="button" className="small" disabled={busy} onClick={() => onStart(issue, action)}
+      title={`${what} #${issue.number} with a background ${hostNames[host]} agent. This uses tokens.`}>{label} · tokens</button>;
   return <li>
-    <div><Link url={issue.url} /><span className="secondary">[{tierText(issue)}]</span><span>#{issue.number} · {issue.title}</span></div>
+    <div>{agent ? agentsLink(agent) : <>
+      {issue.inWork ? button('resume', 'Resume', 'Resume') : button('work', 'Work', 'Start work on')}
+      {button('plan', 'Plan', 'Plan')}</>}
+      <Link url={issue.url} /><span className="secondary">[{tierText(issue)}]</span><span>#{issue.number} · {issue.title}</span></div>
     <div className="details">
       {mergeFirst(issue.labels).map(label => <span key={label} className="muted">{label}</span>)}
       {issue.milestone && <span className="muted">⚑ {issue.milestone}</span>}
@@ -41,9 +57,14 @@ function IssueRow({ issue }: { issue: WorkIssue }) {
   </li>;
 }
 
-export function RepoDetail({ repo, status, actions, pane = false, onPane = () => {} }: {
+export function RepoDetail({ repo, status, actions, pane = false, onPane = () => {}, sessions = [], hosts = ['claude'], hash = '', onGo = () => {} }: {
   repo: Repo; status: Status; actions: RepoActions; pane?: boolean; onPane?: (open: boolean) => void;
+  sessions?: Session[]; hosts?: SessionHost[]; hash?: string; onGo?: (path: string) => void;
 }) {
+  const [preferred, setPreferred] = useState(savedHost);
+  const host = hosts.includes(preferred) ? preferred : hosts[0] ?? 'claude';
+  const [starting, setStarting] = useState(false);
+  const [choosing, setChoosing] = useState<{ request: StartRequest; question: string } & StartChoice>();
   const [recent, setRecent] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
   // A new object on every submit, so the same words search again.
@@ -101,6 +122,28 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
     }
   }
 
+  async function start(request: StartRequest) {
+    setStarting(true);
+    setNote(`Starting ${hostNames[request.host]} on #${request.number}…`);
+    setFailure('');
+    try {
+      const { message, key, choices } = await actions.start(request);
+      setNote(choices ? '' : message);
+      if (choices && key) setChoosing({ request, question: message, key, choices });
+    } catch (problem) {
+      setNote('');
+      setFailure((problem as Error).message);
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  const issueRow = (issue: WorkIssue) => <IssueRow key={issue.number} issue={issue} host={host} busy={starting}
+    agent={liveAgent(sessions, repo.folder, issue.number)}
+    agentsLink={session => <a href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>
+      {hostNames[session.host]} {session.group === 'working' ? 'is working' : 'needs you'}</a>}
+    onStart={(picked, action) => void start({ folder: repo.folder, number: picked.number, action, host })} />;
+
   function search() {
     const text = query.trim();
     if (text) setSearched({ query: text });
@@ -115,6 +158,9 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
 
   return <>
     <Header title={repo.folder} totals={totals} note={note} status={{ ...status, error }}>
+      {hosts.length > 1 && <fieldset className="switch" aria-label="Agent for Work, Resume and Plan">{hosts.map(id => <label key={id}>
+        <input type="radio" name="agent" checked={host === id} onChange={() => { setPreferred(id); saveHost(id); }} />{hostNames[id]}</label>)}
+      </fieldset>}
       <button type="button" aria-pressed={pane} onClick={() => onPane(!pane)}>
         Setup{repo.setup?.differences ? ` · ${repo.setup.differences} differ` : ''}
       </button>
@@ -143,7 +189,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
         })}
       </Section>
       <Section title="In work" count={inWork.length} empty="nothing in work" recent={recent.work} onSort={sort('work')}>
-        {sorted(inWork, 'work').map(issue => <IssueRow key={issue.number} issue={issue} />)}
+        {sorted(inWork, 'work').map(issueRow)}
       </Section>
       <form className="issue-search" onSubmit={event => { event.preventDefault(); search(); }}>
         <input value={query} maxLength={256} aria-label="Search all open issues" placeholder="Search all open issues"
@@ -153,10 +199,14 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
       </form>
       <Section title={found ? `Issues matching "${found.query}"` : 'Issues'} count={listed.length}
         empty={found ? 'no matches' : 'none waiting'} recent={recent.issues} onSort={sort('issues')}>
-        {sorted(listed, 'issues').map(issue => <IssueRow key={issue.number} issue={issue} />)}
+        {sorted(listed, 'issues').map(issueRow)}
       </Section>
     </>}
     </div>{pane && <SetupPane repo={repo} onClose={() => onPane(false)} />}</div>
+    {choosing && <Choose question={choosing.question} choices={choosing.choices} onAnswer={choice => {
+      setChoosing(undefined);
+      if (choice !== undefined) void start({ ...choosing.request, key: choosing.key, choice });
+    }} />}
     {asking && <Confirm question={asking.question} answer={asking.answer} onAnswer={confirmed => {
       setAsking(undefined);
       if (confirmed) void merge(asking.pr);

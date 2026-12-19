@@ -2,10 +2,11 @@ import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
 import { buildCommands } from './commands';
+import { Choose } from './Choose';
 import { Confirm } from './Confirm';
 import { Palette } from './Palette';
 import type { Route } from './routes';
-import type { State } from './state';
+import type { Session, State } from './state';
 
 const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas' };
 const state: State = { sample: true, repos: [repo], updated: 1000, error: '', homeView: 'list' };
@@ -146,4 +147,26 @@ it('opens the setup pane beside a repo', () => {
   expect(detail()).not.toContain('<aside class="pane"');
   expect(detail('setup')).toContain('aria-pressed="true"');
   expect(detail('setup')).toContain('<aside class="pane" aria-label="Setup">');
+});
+
+it('starts agents in one click, saying that it uses tokens', () => {
+  const tool = (id: 'claude' | 'codex', on = true) => ({ id, name: id, state: on ? 'on' as const : 'off' as const, plugins: { state: 'match' as const } });
+  const detail = (codex: boolean, sessions: Session[] = []) => renderToStaticMarkup(<Dashboard state={{ ...state, repos: [full], sessions,
+    tools: { rows: [tool('claude'), tool('codex', codex)] } }} route="repo" folder="atlas" error="" now={6000} hash="#secret" />).replaceAll('<!-- -->', '');
+  const page = detail(true);
+  expect([...page.matchAll(/>(Work|Resume|Plan)( · tokens)<\/button>/g)].map(match => match[1])).toEqual(['Resume', 'Plan', 'Work', 'Plan']);
+  expect(page).toContain('title="Start work on #9 with a background Claude agent. This uses tokens."');
+  expect(page).toContain('aria-label="Agent for Work, Resume and Plan"');
+  expect(detail(false)).not.toContain('aria-label="Agent for Work, Resume and Plan"');
+  const session: Session = { host: 'codex', id: 'a', state: 'waiting', group: 'needs-input', last: 'waiting', at: 0, repo: 'atlas', issue: 7, limited: false };
+  const live = detail(true, [session]);
+  expect(live).toContain('<a href="/agents#secret">Codex needs you</a>');
+  expect(live).not.toContain('Resume · tokens');
+  expect(detail(true, [{ ...session, limited: true }])).toContain('Resume · tokens');
+});
+
+it('asks for a model with the launcher\'s choices', () => {
+  const page = renderToStaticMarkup(<Choose question="#9 has no model label." onAnswer={() => {}}
+    choices={[{ model: 'sonnet', effort: 'medium' }, { model: 'opus', effort: 'high' }]} />).replaceAll('<!-- -->', '');
+  expect(page).toMatch(/role="alertdialog".*>Cancel<\/button>.*>sonnet \/ medium · tokens<\/button>.*>opus \/ high · tokens<\/button>/);
 });

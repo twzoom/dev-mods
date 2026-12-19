@@ -6,7 +6,7 @@ import type { Session } from './state';
 const session = (id: string, group: Session['group'], more: Partial<Session> = {}): Session => ({
   host: 'claude', id, group, state: 'working', last: 'working', at: 0, repo: 'atlas', limited: false, ...more,
 });
-const render = (sessions: Session[]) => renderToStaticMarkup(<Agents sessions={sessions} now={120000} />);
+const render = (sessions: Session[]) => renderToStaticMarkup(<Agents sessions={sessions} status={{ now: 120000, error: '' }} act={async () => ''} />);
 
 it('shows the groups in order with their rows', () => {
   const page = render([
@@ -39,4 +39,14 @@ it('names each kind of waiting and leaves out empty groups', () => {
 it('has an empty state and short ages', () => {
   expect(render([])).toContain('agent-events plugin');
   expect([ago(0, 5000), ago(0, 7200000), ago(0, 3 * 86400000)]).toEqual(['5 s ago', '2 h ago', '3 d ago']);
+});
+
+it('offers only the actions of each session', () => {
+  const buttons = (more: Partial<Session>) => [...render([session('a', 'working', more)])
+    .matchAll(/<button[^>]*?(?:title="([^"]*)")?>([^<]*)<\/button>/g)].map(([, title, text]) => [text, title]);
+  expect(buttons({})).toEqual([]);
+  expect(buttons({ actions: ['terminal', 'stop', 'transcript'] }))
+    .toEqual([['Open terminal', undefined], ['Stop', undefined], ['Open transcript folder', undefined]]);
+  expect(buttons({ host: 'codex', actions: ['terminal', 'stop'] })[0][1]).toContain('Stops the agent here');
+  expect(buttons({ host: 'codex', actions: ['terminal'] })[0][1]).toBeUndefined();
 });

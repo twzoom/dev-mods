@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Agents } from './Agents';
+import { Agents, type Act } from './Agents';
 import { buildCommands, shortcutFor } from './commands';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
@@ -12,15 +12,21 @@ import { RepoDetail, type RepoActions } from './RepoDetail';
 import { paneFrom, parseRoute, repoFolder, repoPath, screens, type Route } from './routes';
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
-import { merge, search, setHomeView, update, subscribe, type HomeView, type State } from './state';
+import { actOn, merge, search, setHomeView, startAgent, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
   search: () => Promise.reject(new Error('Could not search issues')),
+  start: ({ number }) => Promise.reject(new Error(`Could not start #${number}`)),
 };
+const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'));
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {} }: {
-  state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; notifications?: Notifications;
+/** The agent CLIs that are on and can be started from here. */
+const startable = (state: State) => (['claude', 'codex'] as SessionHost[]).filter(id =>
+  state.tools?.rows.some(tool => tool.id === id && tool.state === 'on'));
+
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {} }: {
+  state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; act?: Act; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
   note?: string; onUpdate?: (tool?: string) => void;
 }) {
@@ -37,6 +43,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       const repo = state?.repos.find(item => item.folder === folder);
       // Keyed, so one repo's search and messages never show on another.
       if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} pane={pane === 'setup'}
+        sessions={state!.sessions} hosts={startable(state!)} hash={hash} onGo={onGo}
         onPane={open => onGo(repoPath(repo.folder) + (open ? '?pane=setup' : '') + hash)} />;
       return <>
         <Header title={folder ?? title} status={status} />
@@ -48,14 +55,14 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       return <Inbox items={state && (state.inbox ?? [])} repos={state?.repos ?? []} status={status} hash={hash} onGo={onGo}
         merge={actions.merge} notifications={notifications} />;
     }
+    if (route === 'agents') return <Agents sessions={state && (state.sessions ?? [])} status={status} act={act} />;
     if (route === 'tools') return <Tools tools={state?.tools} status={status} note={note} onUpdate={onUpdate} />;
     return <>
       <Header title={title} status={status} />
       {route === 'notFound' ? <p className="empty">No screen at this address.{' '}
         <a href={'/' + hash} onClick={event => follow(event, '/' + hash, onGo)}>Go home</a></p>
         : route === 'repos' ? state && <Repos repos={state.repos} now={now} hash={hash} onGo={onGo} />
-          : route === 'agents' ? state && <Agents sessions={state.sessions ?? []} now={now} />
-            : <p className="empty">Nothing here yet. {title} arrives in a later issue.</p>}
+          : <p className="empty">Nothing here yet. {title} arrives in a later issue.</p>}
     </>;
   }
   return <div className="shell">
@@ -189,7 +196,9 @@ export function App() {
       actions={{
         merge: (name, number, head) => merge(location.hash.slice(1), name, number, head),
         search: (name, query) => search(location.hash.slice(1), name, query),
+        start: request => startAgent(location.hash.slice(1), request),
       }}
+      act={(session, action) => actOn(location.hash.slice(1), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={choose}
       note={note} onUpdate={startUpdate} />

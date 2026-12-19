@@ -30,6 +30,22 @@ API = "gh api --hostname github.com"
 ISSUE = '{"number": 7, "status": null}'  # a repository with issue statuses
 
 
+def test_dashboard_note(tmp_path: Path) -> None:
+    """Notes contain only versioned repository identity and change metadata."""
+    events = pr_flow.dashboard_events
+    events.notify("github.com/example/repo", 7, "in-work")
+    events.notify("github.com/example/repo", 8, "in-work")
+    events.pull_request(PR_URL, "pr-opened")
+    notes = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in (tmp_path / "events").glob("*.json")
+    ]
+    assert sorted(notes, key=lambda note: note["number"]) == [
+        {"v": 1, "repo": "github.com/example/repo", "number": 7, "kind": "pr-opened"},
+        {"v": 1, "repo": "github.com/example/repo", "number": 8, "kind": "in-work"},
+    ]
+
+
 def ci_view(conclusion: str = "SUCCESS", head: str = HEAD) -> str:
     """Return a current PR snapshot with one run or no registered checks."""
     checks = (

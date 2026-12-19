@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, TextIO
 # The tests load this file by path, so its folder is not on the path by itself.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import dashboard_events
 import github_repo
 import issue_models
 import launch
@@ -342,6 +343,8 @@ def set_status(
     if found.available:
         options = ("--method", "PATCH", "-f", f"status={STATUSES[status]}", "--silent")
         run("set status", remote.api(f"issues/{number}", *options), cwd=root)
+        if status in {"in-progress", "in-review"}:
+            dashboard_events.notify(remote.slug, number, "in-work")
     return remote, found
 
 
@@ -648,6 +651,7 @@ def cmd_open(
             cwd=root,
         )
         url = created.strip().splitlines()[-1]
+        dashboard_events.pull_request(url, "pr-opened")
     wait_for_pr_head(root, branch, head)
     # A `merge:auto` PR waits for nobody: it stays in progress until it merges.
     try_status(root, number, "in-review" if label == "merge:manual" else "in-progress")
@@ -891,6 +895,8 @@ def clean_up_merged(
     root: Path, number: int, pr: dict[str, Any], *, confirmed: bool
 ) -> str:
     """Clean up after the merge; unless GitHub `confirmed` it, a failure is the command's."""
+    if confirmed:
+        dashboard_events.pull_request(pr["url"], "pr-merged")
     try:
         cleaned = cmd_cleanup(root, number)
     except FlowError as error:
@@ -1344,6 +1350,7 @@ def merged_head(root: Path, branch: str, merged: list[str] | None) -> dict[str, 
         or pr.get("headRefName") != branch
     ):
         fail("cleanup", "merged PR changed or belongs to a fork")
+    dashboard_events.pull_request(pr["url"], "pr-merged")
     local = run("git rev-parse", ["git", "-C", str(root), "rev-parse", branch]).strip()
     if local != pr["headRefOid"]:
         fail("cleanup", f"{branch} has commits that were not pushed: skipped")

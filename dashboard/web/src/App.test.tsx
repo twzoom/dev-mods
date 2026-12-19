@@ -156,24 +156,37 @@ it('opens the setup pane beside a repo', () => {
   expect(detail('setup')).toContain('<aside class="pane" aria-label="Setup">');
 });
 
-it('starts agents in one click, saying that it uses tokens', () => {
+it('starts agents in one click and moves live issues into In work', () => {
   const tool = (id: 'claude' | 'codex', on = true) => ({ id, name: id, state: on ? 'on' as const : 'off' as const, plugins: { state: 'match' as const } });
   const detail = (codex: boolean, sessions: Session[] = []) => renderToStaticMarkup(<Dashboard state={{ ...state, repos: [full], sessions,
     tools: { rows: [tool('claude'), tool('codex', codex)] } }} route="repo" folder="atlas" error="" now={6000} hash="#secret" />).replaceAll('<!-- -->', '');
   const page = detail(true);
-  expect([...page.matchAll(/>(Work|Resume|Plan)( · tokens)<\/button>/g)].map(match => match[1])).toEqual(['Resume', 'Plan', 'Work', 'Plan']);
+  expect([...page.matchAll(/>(Work|Resume|Plan)<\/button>/g)].map(match => match[1])).toEqual(['Resume', 'Work']);
   expect(page).toContain('title="Start work on #9 with a background Claude agent. This uses tokens."');
-  expect(page).toContain('aria-label="Agent for Work, Resume and Plan"');
-  expect(detail(false)).not.toContain('aria-label="Agent for Work, Resume and Plan"');
+  expect(page).toContain('aria-label="Agent for Work and Resume"');
+  expect(detail(false)).not.toContain('aria-label="Agent for Work and Resume"');
   const session: Session = { host: 'codex', id: 'a', state: 'waiting', group: 'needs-input', last: 'waiting', at: 0, repo: 'atlas', issue: 7, limited: false };
   const live = detail(true, [session]);
   expect(live).toContain('<a href="/agents#secret">Codex needs you</a>');
-  expect(live).not.toContain('Resume · tokens');
-  expect(detail(true, [{ ...session, limited: true }])).toContain('Resume · tokens');
+  expect(live).not.toContain('>Resume</button>');
+  expect(detail(true, [{ ...session, limited: true }])).toContain('>Resume</button>');
+  for (const [group, label] of [['working', 'is working'], ['needs-input', 'needs you'], ['review', 'ready for review']] as const) {
+    const active = detail(true, [{ ...session, issue: 9, group }]);
+    expect(active).toContain('In work · 2');
+    expect(active).toContain('Issues · 0');
+    expect(active).toContain(`<a href="/agents#secret">Codex ${label}</a>`);
+    expect(active).not.toContain('>Work</button>');
+  }
+  for (const ended of [{ ...session, issue: 9, group: 'completed' as const }, { ...session, issue: 9, limited: true }, { ...session, issue: 9, repo: 'other' }]) {
+    const inactive = detail(true, [ended]);
+    expect(inactive).toContain('In work · 1');
+    expect(inactive).toContain('Issues · 1');
+    expect(inactive).toContain('>Work</button>');
+  }
 });
 
 it('asks for a model with the launcher\'s choices', () => {
   const page = renderToStaticMarkup(<Choose question="#9 has no model label." onAnswer={() => {}}
     choices={[{ model: 'sonnet', effort: 'medium' }, { model: 'opus', effort: 'high' }]} />).replaceAll('<!-- -->', '');
-  expect(page).toMatch(/role="alertdialog".*>Cancel<\/button>.*>sonnet \/ medium · tokens<\/button>.*>opus \/ high · tokens<\/button>/);
+  expect(page).toMatch(/role="alertdialog".*>Cancel<\/button>.*>sonnet \/ medium<\/button>.*>opus \/ high<\/button>/);
 });

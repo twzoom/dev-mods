@@ -53,7 +53,7 @@
 #   code     the session that writes the code (default "balanced")
 #   research the researcher subagent (default "fast")
 
-default_merge = "manual"
+default_merge = "auto"
 
 # [worktree]
 # sync = ["--all-extras"]

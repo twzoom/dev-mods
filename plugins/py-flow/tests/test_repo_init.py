@@ -166,8 +166,8 @@ def test_init_changes_no_file_when_github_cannot_be_reached(
 def test_starter_config_is_valid_and_documents_every_key() -> None:
     text = repo_init.STARTER.read_text(encoding="utf-8")
     loaded = pr_flow.workflow_config.parse(text)
-    assert loaded == pr_flow.workflow_config.Config(default_merge="manual")
-    assert tomllib.loads(text) == {"default_merge": "manual"}
+    assert loaded == pr_flow.workflow_config.Config(default_merge="auto")
+    assert tomllib.loads(text) == {"default_merge": "auto"}
     assert "pytest-xdist" in text
     for section, keys in pr_flow.workflow_config.SECTIONS.items():
         assert f"# [{section}]" in text

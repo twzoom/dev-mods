@@ -19,7 +19,7 @@ import session_settings
 import workflow_config
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 type Choice = dict[str, str | None]
 LIFETIME = 900
@@ -189,7 +189,12 @@ def agent_name(preview: Mapping[str, Any]) -> str:
 
 
 def dispatch(
-    root: Path, preview: Mapping[str, Any], action: str, index: int, extra: str
+    root: Path,
+    preview: Mapping[str, Any],
+    action: str,
+    index: int,
+    *,
+    mark_in_progress: Callable[[], str] = lambda: "",
 ) -> str:
     """Pass a one-time receipt only to the new session. Starting one proves nothing."""
     if action not in {"work", "resume", "plan"} or not 0 <= index < len(
@@ -198,6 +203,7 @@ def dispatch(
         msg = "Invalid action or choice. Preview the issue again."
         raise models.ModelError(msg)
     setting = preview["choices"][index]
+    extra = preview.get("context", "")
     number = preview["number"]
     host = preview["host"]
     background = preview.get("background")
@@ -212,10 +218,11 @@ def dispatch(
             raise models.ModelError(msg)
         args = command(host, setting, extra, session, name)
         started = start(root, preview, setting, args)
+        warning = mark_in_progress() if action != "plan" else ""
         return json.dumps(
             {
                 "pending": True,
-                "message": f"Check the {place} for #{number}. No model check: py-flow is off.",
+                "message": f"Check the {place} for #{number}. No model check: py-flow is off.{warning}",
                 **started,
             }
         )
@@ -276,10 +283,11 @@ def dispatch(
     except models.ModelError:
         path.unlink(missing_ok=True)
         raise
+    warning = mark_in_progress() if action != "plan" else ""
     return json.dumps(
         {
             "pending": True,
-            "message": f"Check the {place} for verification of #{number}. No start confirmed here.",
+            "message": f"Check the {place} for verification of #{number}. No start confirmed here.{warning}",
             **started,
         }
     )

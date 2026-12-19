@@ -1743,12 +1743,25 @@ def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
     if args["launch"]:
         if args["expect"] != data["key"]:
             fail("coding", "Issue or settings changed. Preview again.")
+
+        def mark_in_progress() -> str:
+            try:
+                set_status(root, number, "in-progress")
+            except FlowError as error:
+                return f" Status was not set: {error}"
+            return ""
+
         return launch.dispatch(
             root,
-            data | {"workflow": args["workflow"], "background": args["background"]},
+            data
+            | {
+                "workflow": args["workflow"],
+                "background": args["background"],
+                "context": args["context"],
+            },
             args["launch"],
             args["choice"],
-            args["context"],
+            mark_in_progress=mark_in_progress,
         )
     return json.dumps(data)
 

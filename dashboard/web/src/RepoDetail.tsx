@@ -38,18 +38,17 @@ const Link = ({ url }: { url: string }) => <a href={url} target="_blank" rel="no
 
 /** The session that already works on an issue. A Codex session from elsewhere never reports its end. */
 export const liveAgent = (sessions: Session[], folder: string, number: number) => sessions.find(session =>
-  session.repo === folder && session.issue === number && !session.limited && (session.group === 'working' || session.group === 'needs-input'));
+  session.repo === folder && session.issue === number && !session.limited && session.group !== 'completed');
 
 type Starts = { host: SessionHost; busy: boolean; agentsLink: (session: Session) => ReactNode; onStart: (issue: WorkIssue, action: StartAction) => void };
 
 function IssueRow({ issue, agent, host, busy, agentsLink, onStart }: { issue: WorkIssue; agent?: Session } & Starts) {
   const button = (action: StartAction, label: string, what: string) =>
     <button type="button" className="small" disabled={busy} onClick={() => onStart(issue, action)}
-      title={`${what} #${issue.number} with a background ${hostNames[host]} agent. This uses tokens.`}>{label} · tokens</button>;
+      title={`${what} #${issue.number} with a background ${hostNames[host]} agent. This uses tokens.`}>{label}</button>;
   return <li>
     <div>{agent ? agentsLink(agent) : <>
-      {issue.inWork ? button('resume', 'Resume', 'Resume') : button('work', 'Work', 'Start work on')}
-      {button('plan', 'Plan', 'Plan')}</>}
+      {issue.inWork ? button('resume', 'Resume', 'Resume') : button('work', 'Work', 'Start work on')}</>}
       <Link url={issue.url} /><span className="secondary">[{tierText(issue)}]</span><span>#{issue.number} · {issue.title}</span></div>
     <div className="details">
       {mergeFirst(issue.labels).map(label => <span key={label} className="muted">{label}</span>)}
@@ -89,8 +88,9 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
 
   const runs = repo.runs ?? [];
   const prs = repo.prs ?? [];
-  const inWork = (repo.issues ?? []).filter(issue => issue.inWork);
-  const listed = found ? found.issues : (repo.issues ?? []).filter(issue => !issue.inWork);
+  const isInWork = (issue: WorkIssue) => issue.inWork || !!liveAgent(sessions, repo.folder, issue.number);
+  const inWork = (repo.issues ?? []).filter(isInWork);
+  const listed = found ? found.issues : (repo.issues ?? []).filter(issue => !isInWork(issue));
 
   function ask(pr: Pr) {
     const asked = mergeQuestion(pr, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch);
@@ -144,7 +144,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
   const issueRow = (issue: WorkIssue) => <IssueRow key={issue.number} issue={issue} host={host} busy={starting}
     agent={liveAgent(sessions, repo.folder, issue.number)}
     agentsLink={session => <a href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>
-      {hostNames[session.host]} {session.group === 'working' ? 'is working' : 'needs you'}</a>}
+      {hostNames[session.host]} {session.group === 'working' ? 'is working' : session.group === 'review' ? 'ready for review' : 'needs you'}</a>}
     onStart={(picked, action) => void start({ folder: repo.folder, number: picked.number, action, host })} />;
 
   function search() {
@@ -161,7 +161,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
 
   return <>
     <Header title={repo.folder} totals={totals} note={note} status={{ ...status, error }}>
-      {hosts.length > 1 && <fieldset className="switch" aria-label="Agent for Work, Resume and Plan">{hosts.map(id => <label key={id}>
+      {hosts.length > 1 && <fieldset className="switch" aria-label="Agent for Work and Resume">{hosts.map(id => <label key={id}>
         <input type="radio" name="agent" checked={host === id} onChange={() => { setPreferred(id); saveHost(id); }} />{hostNames[id]}</label>)}
       </fieldset>}
       <button type="button" onClick={() => setCleaning(true)}>Clean up…</button>

@@ -102,7 +102,7 @@ test('changed requirements start only the reassessment, for every action', async
   const changed = { preview: { ready: false, status: 'changed' }, receipt: { assessment: true } };
   const { start } = await setup(t, changed);
   assert.match((await start()).body.message, /reassessing #7. Click Work again/);
-  assert.match((await (await setup(t, changed)).start({ action: 'plan' })).body.message, /reassessing #7. Click Plan again/);
+  assert.match((await (await setup(t, changed)).start({ action: 'resume' })).body.message, /reassessing #7. Click Resume again/);
 });
 
 test('own prompts and py-flow off are passed on as in gh-status', async t => {
@@ -127,7 +127,7 @@ test('own prompts and py-flow off are passed on as in gh-status', async t => {
 });
 
 test('Codex requests permission for verification in the original ticket-bound prompt for every action', async t => {
-  for (const action of ['work', 'resume', 'plan'] as const) {
+  for (const action of ['work', 'resume'] as const) {
     const { start, log, context, calls } = await setup(t);
     assert.equal((await start({ host: 'codex', action, context: 'Read the review' })).status, 200);
     assert.deepEqual(log, ['start orchard-7', 'changed']);
@@ -135,6 +135,11 @@ test('Codex requests permission for verification in the original ticket-bound pr
     assert.match(context(), /Context: Read the review$/);
     assert.ok(!calls.at(-1)!.includes('--workflow'));
   }
+});
+
+test('a status write failure is reported without failing the start', async t => {
+  const { start } = await setup(t, { receipt: { message: 'Check the agent. Status was not set: permission denied' } });
+  assert.deepEqual(await start(), { status: 200, body: { message: 'Claude started on #7 in the background. Status was not set: permission denied' } });
 });
 
 test('failures name their reason and can be tried again; a success can not', async t => {

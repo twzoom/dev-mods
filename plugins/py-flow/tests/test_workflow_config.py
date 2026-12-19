@@ -73,9 +73,9 @@ def test_review_command_is_review_app_else_app() -> None:
     assert config.Visible().review_command == ()
 
 
-def test_the_starter_file_gives_a_manual_default() -> None:
+def test_the_starter_file_gives_an_auto_default() -> None:
     text = SCRIPT.with_name("workflow.starter.toml").read_text(encoding="utf-8")
-    assert config.parse(text) == config.Config(default_merge="manual")
+    assert config.parse(text) == config.Config(default_merge="auto")
 
 
 def test_local_only() -> None:

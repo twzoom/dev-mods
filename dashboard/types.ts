@@ -2,7 +2,14 @@ import type { Issue, Pr, Run } from '../plugins/gh-status/types/index.d.ts';
 import type { MergeStatus } from '../plugins/gh-status/hooks/gh.ts';
 
 export type Repo = { folder: string; host: string; owner: string; name: string };
-export type WorkIssue = Issue & { inWork: boolean; notes: string[] };
+export type FileOverlap = { path: string; branches: string[] };
+export type BranchConflict = { branches: [string, string]; files: string[]; since: number };
+export type Flights = {
+  branches: { name: string; files: string[]; issue?: number }[];
+  shared: FileOverlap[];
+  conflicts: BranchConflict[];
+};
+export type WorkIssue = Issue & { inWork: boolean; notes: string[]; overlaps?: FileOverlap[] };
 export type MergePr = Pr & { merge: MergeStatus };
 export type MergeResult = { merged: boolean; message: string };
 /** `differs` says how the item differs from py-flow. */
@@ -13,6 +20,7 @@ export type RepoSnapshot = Repo & {
   branch?: string; ahead?: number; behind?: number; dirty?: number; branches?: string[]; revision?: string;
   worktrees?: { folder?: string; branch?: string; revision?: string }[];
   defaultBranch?: string; runs?: Run[]; prs?: MergePr[]; issues?: WorkIssue[];
+  flights?: Flights; flightError?: string; flightPending?: boolean;
   fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;
 };
 export type SessionHost = 'claude' | 'codex';
@@ -75,10 +83,11 @@ export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };
 export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string };
 /** `tokens` covers the last 7 days, as counted at `tokensAt`. */
 export type UsageState = { limits: ToolLimits[]; tokens: RepoTokens[]; tokensAt?: number };
-export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed';
+export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict';
 export type InboxAction =
   | { type: 'agents' }
   | { type: 'tools' }
+  | { type: 'conflict'; folder: string; conflict: BranchConflict; issues: number[] }
   | { type: 'merge'; folder: string; number: number; head: string }
   | { type: 'link'; url: string };
 /** Something that needs the owner. The id stays the same as long as its cause does. */

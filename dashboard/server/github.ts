@@ -155,7 +155,9 @@ export class GitHub {
     const parsedRuns = restRuns(runs);
     const parsedPrs = graphPrs(prs);
     const pending = dashboardPending(runs, prs);
-    return { defaultBranch, runs: parsedRuns, prs: parsedPrs, ...parseOpenIssues(issues.map(r => JSON.stringify(r)).join('\n')), pending };
+    const issueBodies = new Map<number, string>(issues.map(r => [r.number, r.body ?? '']));
+    return { defaultBranch, runs: parsedRuns, prs: parsedPrs, issueBodies,
+      ...parseOpenIssues(issues.map(r => JSON.stringify(r)).join('\n')), pending };
   }
 
   /** A file's text at a ref, read again only when it changed. */

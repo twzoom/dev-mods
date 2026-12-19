@@ -53,6 +53,12 @@ below 5%. Rate limits suspend GitHub reads for the affected host until the reset
 Failed refreshes retain the last successful snapshot and timestamp. Model comment pages use conditional GETs;
 unchanged issue timestamps reuse their cached model comments while local plan state is read independently.
 
+After a GitHub refresh, `server/flights.ts` lists origin heads and fetches missing commits by ID.
+Local ref changes reuse those heads. `server/conflicts.ts` compares committed changes with the default branch,
+using a temporary object directory for trial merges. Only pairs with shared files need a trial merge.
+Issue bodies stay on the server. Work warns on exact paths tracked on the default branch.
+Fix conflict uses the existing Resume action with quoted branch and file names in its context.
+
 Agent sessions come from the agent-events hook's files in `events/sessions/`, one per session, merged with
 `claude agents --json --all` (read at most every 15 seconds). A `finished` or `waiting` line refreshes that
 session's repository, coalescing GitHub reads within two minutes while updating local Git state immediately.

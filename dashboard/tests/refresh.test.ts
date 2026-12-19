@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { GitHub, slug } from '../server/github.ts';
 import { Refresh } from '../server/refresh.ts';
+import { repository, run } from './repository.ts';
 
 const repo = { folder: 'repo', host: 'github.com', owner: 'example', name: 'repo' };
 const initial = { runs: [], prs: [], issues: [], hasStatuses: false, pending: ['check'] };
@@ -382,4 +383,43 @@ test('a mockup on an old issue is read past the hint limit, retried, linked and 
   updatedAt = 'second';
   await app.refresh(slug(repo));
   assert.equal((await row()).phase, 'idle');
+});
+
+test('branch checks retain a good scan on error and clear resolved conflicts on local refresh', async t => {
+  t.after(() => refresh.close());
+  const { path, root } = await repository(t);
+  const checkout = { ...repo, folder: 'checkout' };
+  for (const name of ['issue/1-edit', 'issue/2-edit']) {
+    run(path, 'checkout', '-qb', name, 'main');
+    await writeFile(resolve(path, 'a.txt'), name);
+    run(path, 'commit', '-qam', 'edit');
+  }
+  const issue = { number: 3, title: 'Update', labels: [], assignees: [], status: '' };
+  class Fake extends GitHub {
+    override async snapshot() {
+      return { ...initial, defaultBranch: 'main', issues: [issue], issueBodies: new Map([[3, 'See a.txt']]), pending: [] } as never;
+    }
+    override async modelComments() { return []; }
+  }
+  const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }),
+    Date.now, undefined, async () => {});
+  const current = () => refresh.state([checkout]).repos[0];
+  await refresh.reconcile([checkout]);
+  await refresh.refresh(slug(checkout));
+  const checking = refresh.branches(checkout.folder);
+  assert.equal(current().flightPending, true);
+  await checking;
+  assert.equal(current().flightPending, false);
+  assert.equal(current().flights?.conflicts.length, 1, JSON.stringify(current()));
+  assert.equal(current().issues?.[0].overlaps?.[0].path, 'a.txt');
+  assert.ok(!JSON.stringify(current()).includes('See a.txt'));
+  run(path, 'remote', 'set-url', 'origin', resolve(root, 'missing.git'));
+  await refresh.branches(checkout.folder, true);
+  assert.match(current().flightError!, /last result/);
+  assert.equal(current().flights?.conflicts.length, 1);
+  run(path, 'branch', '-D', 'issue/1-edit');
+  await refresh.local(checkout.folder);
+  await refresh.branches(checkout.folder);
+  assert.deepEqual(current().flights?.conflicts, []);
+  assert.deepEqual(current().issues?.[0].overlaps?.[0].branches, ['issue/2-edit']);
 });

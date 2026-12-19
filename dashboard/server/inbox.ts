@@ -12,6 +12,15 @@ function agents(input: Input, include: (session: Session) => boolean, kind: Inbo
 
 /** One producer per kind. A new kind adds its producer here and its label on the screen. */
 const producers: ((input: Input) => InboxItem[])[] = [
+  ({ repos }) => repos.flatMap(({ folder, flights, issues }) => (flights?.conflicts ?? []).map(conflict => {
+    const targets = flights!.branches.filter(b => conflict.branches.includes(b.name)).flatMap(b =>
+      b.issue && issues?.some(issue => issue.number === b.issue) ? [b.issue] : []);
+    return {
+      id: 'conflict:' + JSON.stringify([folder, ...conflict.branches]), kind: 'conflict' as const, repo: folder,
+      title: conflict.branches.join(' and ') + ' conflict in ' + conflict.files.join(', '), since: conflict.since,
+      action: { type: 'conflict' as const, folder, conflict, issues: [...new Set(targets)] },
+    };
+  })),
   input => agents(input, session => session.group === 'needs-input' && session.state === 'waiting', 'agent-waiting', 'is waiting for your answer'),
   input => agents(input, session => session.resume === true, 'agent-resume', 'needs you to resume it'),
   input => [...new Map((input.sessions ?? []).flatMap(session => {

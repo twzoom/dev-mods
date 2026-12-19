@@ -7,10 +7,10 @@ import { Confirm } from './Confirm';
 import { Header, type Status } from './Header';
 import { ciSymbols } from './Repos';
 import { SetupPane } from './Setup';
-import { Choose } from './Choose';
+import { useStart, workWarning } from './Start';
 import { follow } from './follow';
 import { hostNames, saveHost, savedHost } from './host';
-import type { MergeResult, Repo, Session, SessionHost, StartAction, StartChoice, StartRequest, StartResult, WorkIssue } from './state';
+import type { MergeResult, Repo, Session, SessionHost, StartAction, StartRequest, StartResult, WorkIssue } from './state';
 
 export type RepoActions = ChangeActions & CleanupActions & {
   merge: (folder: string, number: number, head: string) => Promise<MergeResult>;
@@ -65,8 +65,6 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
 }) {
   const [preferred, setPreferred] = useState(savedHost);
   const host = hosts.includes(preferred) ? preferred : hosts[0] ?? 'claude';
-  const [starting, setStarting] = useState(false);
-  const [choosing, setChoosing] = useState<{ request: StartRequest; question: string } & StartChoice>();
   const [recent, setRecent] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
   // A new object on every submit, so the same words search again.
@@ -78,6 +76,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
   const [note, setNote] = useState('');
   const [cleaning, setCleaning] = useState(false);
   const [failure, setFailure] = useState('');
+  const launch = useStart(actions.start, setNote, setFailure);
   const sort = (section: string) => () => setRecent(current => ({ ...current, [section]: !current[section] }));
   const sorted = <T extends { number: number; updatedAt?: string }>(rows: T[], section: string) =>
     sortedRows(rows, recent[section]);
@@ -85,7 +84,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
   const counts = [repo.ahead && `↑${repo.ahead}`, repo.behind && `↓${repo.behind}`, repo.dirty && `~${repo.dirty}`];
   const totals = [`${repo.owner}/${repo.name}`, [repo.branch, ...counts].filter(Boolean).join(' '),
     repo.fetchedAt && `GitHub data ${ago(new Date(repo.fetchedAt).toISOString(), status.now)} ago`].filter(Boolean).join(' · ');
-  const error = [status.error, repo.stale && 'GitHub refresh failed; showing the last data', failure, searchFailure].filter(Boolean).join(' · ');
+  const error = [status.error, repo.flightError, repo.stale && 'GitHub refresh failed; showing the last data', failure, searchFailure].filter(Boolean).join(' · ');
 
   const runs = repo.runs ?? [];
   const prs = repo.prs ?? [];
@@ -126,27 +125,14 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
     }
   }
 
-  async function start(request: StartRequest) {
-    setStarting(true);
-    setNote(`Starting ${hostNames[request.host]} on #${request.number}…`);
-    setFailure('');
-    try {
-      const { message, key, choices } = await actions.start(request);
-      setNote(choices ? '' : message);
-      if (choices && key) setChoosing({ request, question: message, key, choices });
-    } catch (problem) {
-      setNote('');
-      setFailure((problem as Error).message);
-    } finally {
-      setStarting(false);
-    }
-  }
-
-  const issueRow = (issue: WorkIssue) => <IssueRow key={issue.number} issue={issue} host={host} busy={starting}
+  const issueRow = (issue: WorkIssue) => <IssueRow key={issue.number} issue={issue} host={host} busy={launch.busy}
     agent={liveAgent(sessions, repo.folder, issue.number)}
     agentsLink={session => <a className={sessionColor(session)} href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>
       {hostNames[session.host]} {session.phase ? stateName(session) : session.group === 'working' ? 'is working' : session.group === 'review' ? 'idle' : 'needs you'}</a>}
-    onStart={(picked, action) => void start({ folder: repo.folder, number: picked.number, action, host })} />;
+    onStart={(picked, action) => {
+      const current = repo.issues?.find(item => item.number === picked.number) ?? picked;
+      launch.start({ folder: repo.folder, number: picked.number, action, host }, action === 'work' ? workWarning(current, repo) : undefined);
+    }} />;
 
   function search() {
     const text = query.trim();
@@ -172,6 +158,22 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
     </Header>
     <div className={pane ? 'split' : undefined}><div>
     <ChangesSection repo={repo} actions={actions} onNote={setNote} onFailure={setFailure} />
+    {repo.flights && repo.flights.branches.length > 0 && <section className="section">
+      <div className="section-head"><h2>Files in flight · {repo.flights.branches.length} branches</h2></div>
+      <ul className="rows">
+        {repo.flights.conflicts.map(({ branches, files }) => <li key={JSON.stringify(branches)}>
+          <div className="failing">Conflict · {branches.join(' and ')} · {files.join(', ')}</div>
+        </li>)}
+        {repo.flights.shared.map(({ path, branches }) => <li key={path}>
+          <div><span className="running">Shared</span>{path}<span className="secondary">{branches.join(' · ')}</span></div>
+        </li>)}
+        {repo.flights.branches.map(({ name, files }) => <li key={name}>
+          <details><summary>{name} · {files.length} {files.length === 1 ? 'file' : 'files'}</summary>
+            {files.map(file => <div key={file} className="details secondary">{file}</div>)}
+          </details>
+        </li>)}
+      </ul>
+    </section>}
     {repo.fetchedAt === undefined ? <p className="empty">Waiting for GitHub…</p> : <>
       <Section title="CI" count={runs.length} empty="no runs">{runs.map(run => <li key={run.id}>
         <div><span className={runClass[run.state]}>{ciSymbols[runClass[run.state]]}</span>
@@ -209,10 +211,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
       </Section>
     </>}
     </div>{pane && <SetupPane repo={repo} onClose={() => onPane(false)} />}</div>
-    {choosing && <Choose question={choosing.question} choices={choosing.choices} onAnswer={choice => {
-      setChoosing(undefined);
-      if (choice !== undefined) void start({ ...choosing.request, key: choosing.key, choice });
-    }} />}
+    {launch.dialog}
     {cleaning && <CleanupDialog folder={repo.folder} actions={actions} onClose={() => setCleaning(false)} />}
     {asking && <Confirm question={asking.question} answer={asking.answer} onAnswer={confirmed => {
       setAsking(undefined);

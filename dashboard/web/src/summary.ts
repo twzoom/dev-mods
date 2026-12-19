@@ -16,7 +16,7 @@ export function lastActivity(repo: Repo): string {
 }
 
 export function needsAttention(repo: Repo): boolean {
-  return mainCi(repo) === 'failing' ||
+  return conflicted(repo) || mainCi(repo) === 'failing' ||
     (repo.prs ?? []).some(pr => pr.labels.some(label => label.toLowerCase() === 'merge:manual') && pr.merge.state === 'ready');
 }
 
@@ -26,5 +26,4 @@ export function sortRepos(repos: Repo[]): Repo[] {
     time(b) - time(a) || a.folder.localeCompare(b.folder));
 }
 
-/** Whether a planet shows the conflict crack. Nothing detects conflicts between branches yet; #108 will. */
-export const conflicted: (repo: Repo) => boolean = () => false;
+export const conflicted = (repo: Repo) => Boolean(repo.flights?.conflicts.length);

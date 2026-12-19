@@ -17,7 +17,7 @@ const usage: UsageState = { tokens: [], limits: [
   { id: 'claude', name: 'Claude', state: 'ok', windows: [{ id: '5h', label: '5-hour', remaining: 62, readAt: 0 }] },
   { id: 'codex', name: 'Codex', state: 'off', windows: [] },
 ] };
-const merger = { merging: false, ask: () => {} };
+const merger = { fix: () => {}, merging: false, ask: () => {} };
 
 const render = (more: Partial<Parameters<typeof Solar>[0]> = {}) => renderToStaticMarkup(
   <Solar repos={[repo('atlas', 'fail'), repo('garden', 'pass'), repo('quiet')]} inbox={[item]}
@@ -90,4 +90,17 @@ it('offers the resume and mockup actions of an item', () => {
   expect(panel({ kind: 'agent-resume', action: { type: 'agents' } })).toContain('>Resume agent</a>');
   expect(panel({ kind: 'mockups', action: { type: 'link', url: 'https://example.test/m' } }))
     .toContain('href="https://example.test/m" target="_blank" rel="noreferrer">Open mockups</a>');
+});
+
+it('only conflicts crack planets', () => {
+  const flights = { branches: [], shared: [{ path: 'map.py', branches: ['a', 'b'] }], conflicts: [] };
+  const atlas = { ...repo('atlas', 'pass'), flights };
+  expect(render({ repos: [atlas] })).not.toContain('conflict');
+  const conflict = { branches: ['a', 'b'] as [string, string], files: ['map.py'], since: 1 };
+  const page = render({ repos: [{ ...atlas, flights: { ...flights, conflicts: [conflict] } }],
+    inbox: [{ ...item, kind: 'conflict', action: { type: 'conflict', conflict, folder: 'atlas', issues: [2] } }],
+    initial: { planet: 'atlas' } });
+  expect(page).toContain('atlas PASS, needs you, conflict');
+  expect(page).toContain('<dt>Conflicts</dt><dd>yes</dd>');
+  expect(page).toContain('Fix conflict');
 });

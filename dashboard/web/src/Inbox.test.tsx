@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
+import { conflictContext, modelChoice, type ConflictAction, type Launch } from './Start';
 import { InboxList, useInboxMerge, type Merge } from './Inbox';
 import type { Route } from './routes';
 import type { InboxItem, State } from './state';
@@ -59,7 +60,7 @@ function click(merge: Merge, prs: typeof pr[]) {
   let clicked = false;
   let shown: ReturnType<typeof useInboxMerge> | undefined;
   function Harness() {
-    shown = useInboxMerge([{ ...repo, folder: 'garden', prs }], merge);
+    shown = useInboxMerge([{ ...repo, folder: 'garden', prs }], merge, { hosts: [], start: vi.fn() });
     if (!clicked) {
       clicked = true;
       shown.ask({ type: 'merge', folder: 'garden', number: 8, head: 'x' });
@@ -86,11 +87,40 @@ it('says so when the PR is gone', () => {
 });
 
 it('links resume and mockup items', () => {
-  const page = renderToStaticMarkup(<InboxList now={1000} hash="" onGo={() => {}} merging={false} onMerge={() => {}} items={[
+  const page = renderToStaticMarkup(<InboxList now={1000} hash="" onGo={() => {}} merging={false} onMerge={() => {}} fix={() => {}} items={[
     { id: 'r', kind: 'agent-resume', title: 'Claude needs you to resume it', since: 0, repo: 'atlas', action: { type: 'agents' } },
     { id: 'm', kind: 'mockups', title: 'Mockups to approve', since: 0, repo: 'atlas', action: { type: 'link', url: 'https://example.test/m' } },
   ]} />);
   expect(page).toContain('>RESUME</span>');
   expect(page).toContain('>Resume agent</a>');
   expect(page).toContain('href="https://example.test/m" target="_blank" rel="noreferrer">Open mockups</a>');
+});
+
+it('confirms conflict resume and keeps its context for model selection', () => {
+  const action: ConflictAction = { type: 'conflict', folder: 'atlas', issues: [2, 3],
+    conflict: { branches: ['issue/2-map', 'issue/3-navigation'], files: ['src/map.py'], since: 1 } };
+  const next = { ...state, inbox: [{ ...items[0], kind: 'conflict' as const, action }] };
+  for (const route of ['inbox', 'home'] as const) {
+    const page = render(next, route);
+    for (const label of ['CONFLICT', 'Fix conflict #2', 'Fix conflict #3']) expect(page).toContain(label);
+  }
+  const start = vi.fn<Launch>(async () => ({ message: 'started' }));
+  let clicked = false;
+  let shown: ReturnType<typeof useInboxMerge> | undefined;
+  function Harness() {
+    shown = useInboxMerge([repo], vi.fn(), { hosts: ['codex'], start });
+    if (!clicked) { clicked = true; shown.fix(action, 3); }
+    return shown.dialog ?? null;
+  }
+  const question = renderToStaticMarkup(<Harness />);
+  expect(question).toContain('Resume #3 in atlas with Codex? This uses tokens.');
+  shown!.dialog!.props.onAnswer(false);
+  expect(start).not.toHaveBeenCalled();
+  shown!.dialog!.props.onAnswer(true);
+  const context = 'Resolve the merge conflict between "issue/2-map" and "issue/3-navigation" in "src/map.py"';
+  const request = { folder: 'atlas', number: 3, action: 'resume', host: 'codex', context };
+  expect(start).toHaveBeenCalledExactlyOnceWith(request);
+  expect(modelChoice(start.mock.calls[0][0], 'key', 1)).toEqual({ ...request, key: 'key', choice: 1 });
+  action.conflict.files = ['a\nb\u2028c' + '"'.repeat(400)];
+  expect(conflictContext(action)).toMatch(/^[^\p{Cc}\u2028\u2029]{1,300}$/u);
 });

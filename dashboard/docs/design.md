@@ -91,7 +91,14 @@ On a repo's screen each issue has a Work button, or Resume for an issue in work.
 While an agent is working, needs you, idle or has a PR open, the issue appears under In work and a link to the Agents
 screen shows its state. The header has a Claude and Codex switch, kept in that browser, when both are
 on. The result shows in the header. Only an issue without a clear model label opens a dialog, with one button per
-model and effort.
+model and effort. Work asks first if branch checks are incomplete or the issue names files another branch
+changes, listing the known paths and branches.
+
+## Branches
+
+The Branches column counts open branches and shows conflicts in the failing color. Files in flight on the repo
+screen lists conflicts first, then shared paths with the branches that change them. Expand a branch to see its files.
+Shared paths alone do not trigger the red crack in Solar system.
 
 ## Inbox
 
@@ -112,6 +119,10 @@ Home's List view shows the same rows under "Needs you" above the repos, and leav
 | pr-ready | Manual merge PR ready to merge | No longer ready or PR closes | Yes |
 | ci-failing | Latest relevant main run failed | Passing or newer run | Yes |
 | update-failed | Latest attempted tool update failed | Successful update | Yes |
+| conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
+
+CONFLICT rows name both branches and the affected files. Fix conflict offers each linked open issue and asks
+before resuming its agent, naming the tool and the token cost. A conflict without a linked issue has no fix button.
 
 ## Tools
 

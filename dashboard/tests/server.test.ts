@@ -382,7 +382,7 @@ test('inbox follows each scan', async t => {
   const headers = { 'X-Dashboard-Token': app.token };
   const url = `http://127.0.0.1:${app.port}`;
   const first = await (await fetch(url + '/api/state', { headers })).json() as State;
-  assert.deepEqual(first.inbox.map(item => item.kind), ['pr-ready', 'ci-failing']);
+  assert.deepEqual(first.inbox.map(item => item.kind), ['conflict', 'pr-ready', 'ci-failing']);
   repos = [];
   const events = (await fetch(url + '/api/events', { headers })).body!.getReader();
   await until(events, state => state.inbox.length === 0);

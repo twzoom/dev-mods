@@ -3,12 +3,13 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
-import type { Budgets, MergeResult, RepoSnapshot, Session, WorkIssue } from '../types.ts';
+import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, WorkIssue } from '../types.ts';
+import { inboxItems } from './inbox.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
 
 type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; sessions?: Session[] };
-export type State = Snapshot & { sample: boolean; updated: number; error: string; homeView: HomeView };
+export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -43,9 +44,10 @@ export async function serve(options: {
   actions?: Actions;
 }) {
   const token = randomBytes(32).toString('hex');
-  const readSnapshot = async (): Promise<Snapshot> => {
+  const readSnapshot = async (): Promise<Snapshot & { inbox: InboxItem[] }> => {
     const repos = await options.repos();
-    return options.snapshot ? await options.snapshot(repos) : { repos };
+    const snapshot = options.snapshot ? await options.snapshot(repos) : { repos };
+    return { ...snapshot, inbox: inboxItems(snapshot) };
   };
   let state: State = {
     sample: options.sample, ...await readSnapshot(), updated: Date.now(), error: '',

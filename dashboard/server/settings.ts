@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join } from 'node:path';
-import type { Planets } from '../planets.ts';
+import { pickPlanet, type Planets } from '../planets.ts';
 
 export const homeViews = ['list', 'solar'] as const;
 export type HomeView = typeof homeViews[number];
@@ -76,4 +76,12 @@ export async function loadSettings(directory: string, checkout: string): Promise
   let value: unknown;
   try { value = JSON.parse(content); } catch { invalid('JSON'); }
   return validate(value, checkout);
+}
+
+/** Saves one repository's planet, with the sun swap, keeping every other setting. */
+export async function savePlanet(directory: string, checkout: string, folder: string, style: string) {
+  const current = await loadSettings(directory, checkout);
+  const planets = pickPlanet(current.planets, folder, style);
+  await saveSettings(directory, { ...current, planets }, checkout);
+  return planets;
 }

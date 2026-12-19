@@ -2,8 +2,7 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadSettings, saveSettings } from './settings.ts';
-import { pickPlanet } from '../planets.ts';
+import { loadSettings, savePlanet, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
   sampleAgents, sampleSetup, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
@@ -141,12 +140,7 @@ export async function launch(args: string[], options: Options = {
       agents: sample ? sampleAgents : live?.agents,
       homeView: settings?.homeView,
       planets: settings ? settings.planets : samplePlanets,
-      setPlanet: settings && (async (folder, style) => {
-        const current = await loadSettings(options.directory, options.checkout);
-        const planets = pickPlanet(current.planets, folder, style);
-        await saveSettings(options.directory, { ...current, planets }, options.checkout);
-        return planets;
-      }),
+      setPlanet: settings && ((folder, style) => savePlanet(options.directory, options.checkout, folder, style)),
       // Sample mode keeps the choice in memory: previews never write settings.json.
       setHomeView: settings && (async homeView => {
         const current = await loadSettings(options.directory, options.checkout);

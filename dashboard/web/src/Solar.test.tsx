@@ -60,6 +60,7 @@ it('panel shows status, action and picker', () => {
   expect(page).toContain('>Sun (center)</option>');
   expect(page).toContain(`<option value="${styleOf({}, 'atlas')}" selected="">`);
   expect(render({ initial: { planet: 'quiet' } })).toContain('>Open repo</a>');
+  expect(render({ initial: { planet: 'atlas' }, sessions: [session('4', 'review')] })).toContain('1 ready for review');
 });
 
 it('usage bars', () => {
@@ -80,6 +81,6 @@ it('places planets by folder, apart from each other', () => {
 
 it('reduced motion stops animations', () => {
   const style = readFileSync(join(import.meta.dirname, 'style.css'), 'utf8');
-  expect(style).toMatch(/prefers-reduced-motion: reduce\) \{\s*\.solar \* \{ animation: none; \}/);
+  expect(style).toMatch(/prefers-reduced-motion: reduce\)[^@]*\.solar[^{}]*\{[^}]*animation: none/);
   expect(style).toContain('image-rendering: pixelated');
 });

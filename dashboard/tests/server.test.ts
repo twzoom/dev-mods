@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defaults, loadSettings, saveSettings } from '../server/settings.ts';
+import { defaults, loadSettings, savePlanet, saveSettings } from '../server/settings.ts';
 import { discover, parseRepo } from '../server/repos.ts';
 import { sampleRepos, sampleSnapshot, sampleActions, sampleAgents, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
 import { inboxItems } from '../server/inbox.ts';
@@ -212,6 +212,15 @@ test('launcher reuses before building and previews leave live state alone', asyn
     ['needs-input', 'review', 'working', 'completed']);
   assert.deepEqual(state.usage?.limits.map(tool => tool.state), ['ok', 'ok', 'missing']);
   assert.equal(await readFile(join(directory, 'dashboard.lock'), 'utf8'), before);
+  const picked = await fetch(`http://127.0.0.1:${preview.port}/api/planet`, {
+    method: 'POST', body: '{"folder":"atlas","style":"sun"}',
+    headers: { 'X-Dashboard-Token': preview.token, 'Content-Type': 'application/json' },
+  });
+  assert.equal(picked.status, 204);
+  const { planets } = await (await fetch(`http://127.0.0.1:${preview.port}/api/state`,
+    { headers: { 'X-Dashboard-Token': preview.token } })).json() as State;
+  assert.equal(planets.atlas.style, 'sun');
+  assert.notEqual(planets.garden.style, 'sun');
   await assert.rejects(stat(join(directory, 'settings.json')), { code: 'ENOENT' });
   assert.equal(opened.length, 2);
   await preview.close();
@@ -559,4 +568,15 @@ test('planet choice saves, swaps the sun and reaches the page', async t => {
   assert.equal((await stored.post(choice)).status, 204);
   assert.deepEqual(saved, ['atlas:sun']);
   assert.deepEqual(await stored.planets(), { atlas: { style: 'sun' } });
+});
+
+test('a saved planet swaps the sun on disk and keeps other settings', async t => {
+  const checkout = await fixture(t);
+  const directory = join(checkout, 'data');
+  const planets = { atlas: { style: 'mars' }, garden: { style: 'sun' } };
+  await saveSettings(directory, { ...defaults(checkout), planets, future: 42 }, checkout);
+  await savePlanet(directory, checkout, 'atlas', 'sun');
+  const saved = await loadSettings(directory, checkout);
+  assert.deepEqual(saved.planets, { atlas: { style: 'sun' }, garden: { style: 'mars' } });
+  assert.equal(saved.future, 42);
 });

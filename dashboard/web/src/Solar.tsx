@@ -6,7 +6,7 @@ import { savedCraft, saveCraft } from './craft';
 import { follow } from './follow';
 import { Pixels } from './Pixels';
 import { repoPath } from './routes';
-import type { InboxItem, Repo, Session, ToolLimits, UsageState } from './state';
+import type { InboxItem, Repo, Session, SessionGroup, ToolLimits, UsageState } from './state';
 import { conflicted, lastActivity, mainCi } from './summary';
 import { colors } from './tokens';
 import { resets, unread } from './Usage';
@@ -15,6 +15,8 @@ const ciWords = { passing: 'PASS', running: 'RUN', failing: 'FAIL' } as const;
 /** Radii in percent of the scene, and the angle of each orbit's first planet. */
 const orbits = [{ x: 20, y: 19, from: 200 }, { x: 32, y: 30, from: 335 }, { x: 43, y: 40, from: 20 }];
 const shownAgents = 4;
+/** Drawn once, so the page's clock never repaints an agent. */
+const crafts = Object.fromEntries(craftKinds.map(({ id }) => [id, { calm: craft(id, false), asking: craft(id, true) }]));
 
 /** A repository's style: its choice, or its own default when there is none or the choice is not drawn here. */
 export function styleOf(planets: Planets, folder: string): PlanetId {
@@ -67,7 +69,7 @@ export function PlanetButton({ repo, style, cracked, needsYou, agents, kind, siz
         const waiting = session.group === 'needs-input';
         return <span key={`${session.host}-${session.id}`} className={`satellite ${kind}`} data-asking={waiting}
           style={vars({ '--angle': `${-20 + index * 360 / Math.min(agents.length, shownAgents)}deg` })}>
-          <Pixels picture={craft(kind, waiting)} />
+          <Pixels picture={crafts[kind][waiting ? 'asking' : 'calm']} />
         </span>;
       })}
       {agents.length > shownAgents && <span className="more" aria-hidden="true">+{agents.length - shownAgents}</span>}
@@ -112,7 +114,8 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
     }
     return link(repoPath(repo.folder), 'Open repo', 'button primary');
   }
-  const groups = [['needs-input', 'asking'], ['ready-for-review', 'ready for review'], ['working', 'working']] as const;
+  const groups: [SessionGroup, string][] = [['needs-input', 'asking'], ['review', 'ready for review'],
+    ['working', 'working']];
   const busy = groups.map(([group, word]) => [agents.filter(session => session.group === group).length, word] as const)
     .filter(([count]) => count > 0).map(([count, word]) => `${count} ${word}`).join(', ');
   return <aside className="planet-panel" aria-label="Planet">

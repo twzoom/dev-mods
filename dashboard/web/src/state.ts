@@ -1,7 +1,7 @@
-import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, WorkIssue } from '../../types';
-export type { Budgets, InboxItem, MergeResult, RepoSnapshot as Repo, Session, SessionGroup, WorkIssue } from '../../types';
+import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, ToolsState, WorkIssue } from '../../types';
+export type { ToolRow, ToolsState, Budgets, InboxItem, MergeResult, RepoSnapshot as Repo, Session, SessionGroup, WorkIssue } from '../../types';
 export type HomeView = 'list' | 'solar';
-export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets; sessions?: Session[]; inbox?: InboxItem[] };
+export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState };
 
 export async function streamStates(
   response: Response,
@@ -78,3 +78,8 @@ export const merge = (token: string, folder: string, number: number, head: strin
 export const search = (token: string, folder: string, query: string) =>
   post<{ issues: WorkIssue[] }>(token, '/api/search', { folder, query }, 'Could not search issues')
     .then(data => data.issues);
+
+/** Starts an update of one CLI, or of every one. */
+export const update = (token: string, tool?: string) =>
+  post<{ message: string }>(token, '/api/update', { tool }, 'Could not start the update')
+    .then(data => data.message);

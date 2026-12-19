@@ -12,6 +12,7 @@ type MergeAction = Extract<InboxItem['action'], { type: 'merge' }>;
 const labels: Record<string, [string, string]> = {
   'agent-waiting': ['ASKING', 'asking'], 'agent-review': ['READY', 'passing'],
   'pr-ready': ['READY', 'passing'], 'ci-failing': ['FAILING', 'failing'],
+  'update-failed': ['FAILED', 'failing'],
 };
 
 /** Merging from a list of items: asks first, then reports the result. */
@@ -61,6 +62,7 @@ export function InboxList({ items, now, hash, onGo, merging, onMerge }: Rows & {
     <a className={className} href={address + hash} onClick={event => follow(event, address + hash, onGo)}>{text}</a>;
   function action({ action }: InboxItem) {
     if (action.type === 'agents') return link('/agents', 'Open agent', 'button');
+    if (action.type === 'tools') return link('/tools', 'Open Tools', 'button');
     if (action.type === 'link') return <a className="button" href={action.url} target="_blank" rel="noreferrer">Open run</a>;
     if (action.type === 'merge') return <button type="button" disabled={merging} onClick={() => onMerge(action)}>Merge</button>;
     return null;

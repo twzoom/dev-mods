@@ -20,6 +20,14 @@ const render = (next: State, route: Route) =>
   renderToStaticMarkup(<Dashboard state={next} route={route} error="" now={121000} hash="#secret" />);
 const rows = (page: string) => /<ul class="rows inbox">.*?<\/ul>/.exec(page)?.[0];
 
+it('a failed update links to Tools', () => {
+  const failed: InboxItem = { id: 'u', kind: 'update-failed', place: 'Tools', title: 'Codex CLI update failed: offline',
+    since: 1000, action: { type: 'tools' } };
+  const page = render({ ...state, inbox: [failed] }, 'inbox');
+  expect(page).toContain('<span class="chip failing">FAILED</span>');
+  expect(page).toContain('href="/tools#secret">Open Tools');
+});
+
 it('lists every item with its label and action, unknown kinds included', () => {
   const page = render(state, 'inbox');
   for (const [label, color] of [['ASKING', 'asking'], ['READY', 'passing'], ['FAILING', 'failing'], ['LATER-KIND', 'muted']]) {

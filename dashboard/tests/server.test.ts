@@ -10,6 +10,7 @@ import { inboxItems } from '../server/inbox.ts';
 import { loadBaseline } from '../server/setup.ts';
 import { fileURLToPath } from 'node:url';
 import { serve, type State } from '../server/http.ts';
+import { Refused } from '../server/git.ts';
 import { acquire } from '../server/lock.ts';
 import { build } from '../server/build.ts';
 import { request } from 'node:http';
@@ -511,4 +512,49 @@ test('Ctrl+C names running Codex agents before it stops them', () => {
   names = [];
   interrupter(() => names, () => { stops++; }, text => said.push(text), () => now)();
   assert.deepEqual([said.length, stops], [2, 2]);
+});
+
+test('changes, commit, push and cleanup routes', async t => {
+  const web = await fixture(t);
+  const samples = sampleSnapshot(Date.now());
+  const committed: string[] = [];
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const app = await serve({
+    web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: samples }),
+    actions: { ...sampleActions,
+      commit: async (_repo, request) => { committed.push(request.message); return { ok: true, message: 'Committed' }; },
+      push: async () => { started.resolve(); await release.promise; throw new Refused('main moved'); } },
+  });
+  t.after(app.close);
+  const post = async (path: string, body: object, token = app.token) => {
+    const response = await fetch(`http://127.0.0.1:${app.port}${path}`, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : undefined };
+  };
+  const good = { folder: 'garden', head: 'sample-head', files: ['.env'], message: 'x', secrets: ['.env'] };
+  for (const path of ['/api/changes', '/api/commit', '/api/push', '/api/cleanup']) {
+    assert.equal((await post(path, good, '')).status, 403, path);
+    assert.equal((await post(path, {})).status, 400, path);
+    assert.equal((await post(path, { ...good, folder: 'none' })).status, 404, path);
+  }
+  assert.equal((await post('/api/changes', { folder: 'garden' })).body.files.length, 3);
+  assert.equal((await post('/api/commit', { ...good, files: 'all' })).status, 400);
+  const long = 'x'.repeat(40_000);
+  assert.equal((await post('/api/commit', { ...good, message: long })).status, 200);
+  assert.equal((await post('/api/commit', { ...good, message: long + long })).status, 400);
+  assert.deepEqual(committed, [long]);
+  assert.equal((await post('/api/cleanup', { folder: 'garden' })).body.items.length, 4);
+  assert.equal((await post('/api/cleanup', { folder: 'garden', ids: [] })).status, 400);
+
+  const pushing = post('/api/push', { folder: 'garden', head: 'sample-head' });
+  await started.promise;
+  assert.deepEqual(await post('/api/commit', good), { status: 409, body: { message: 'garden is busy' } });
+  release.resolve();
+  assert.deepEqual(await pushing, { status: 409, body: { message: 'main moved' } });
+  assert.deepEqual(await sampleActions.commit(samples[1], good), { ok: false, message: 'Sample data: nothing committed' });
+  assert.deepEqual(await sampleActions.push(samples[1], good), { ok: false, message: 'Sample data: nothing pushed' });
+  assert.deepEqual(await sampleActions.cleanupRun(samples[1], []), { lines: ['Sample data: nothing removed'] });
 });

@@ -136,6 +136,11 @@ export async function launch(args: string[], options: Options = {
       actions: refresh ? {
         merge: (repo, number) => refresh!.merge(repo, number),
         search: (repo, query) => refresh!.search(repo, query),
+        changes: repo => refresh!.changes(repo),
+        commit: (repo, request) => refresh!.commit(repo, request),
+        push: (repo, request) => refresh!.push(repo, request),
+        cleanupPlan: repo => refresh!.cleanupPlan(repo),
+        cleanupRun: (repo, ids) => refresh!.cleanupRun(repo, ids),
       } : sampleActions,
       agents: sample ? sampleAgents : live?.agents,
       homeView: settings?.homeView,

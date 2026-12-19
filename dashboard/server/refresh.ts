@@ -5,6 +5,8 @@ import { GitHub, slug, liveGitHub } from './github.ts';
 import { RefWatch, NotesWatch } from './watch.ts';
 import type { Issue } from '../../plugins/gh-status/types/index.d.ts';
 import { Sessions, claudeAgents, locate, type Place } from './sessions.ts';
+import { changes, commit, push, type CommitRequest } from './git.ts';
+import { cleanupPlan, cleanupRun, type CleanupContext } from './cleanup.ts';
 import type { LiveThread } from './threads.ts';
 import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
 import type { RepoSetup } from '../types.ts';
@@ -248,6 +250,35 @@ export class Refresh {
     const open = this.remotes.get(slug(repo))?.data?.issues ?? [];
     // Search results carry no status or tier notes: take the open list's entry.
     return this.work(repo, parseIssues(result.stdout).map(found => open.find(o => o.number === found.number) ?? found));
+  }
+
+  changes(repo: Repo) { return changes(join(this.root, repo.folder), repo.folder); }
+
+  commit(repo: Repo, request: CommitRequest) {
+    return this.action(repo, () => commit(join(this.root, repo.folder), repo.folder, request));
+  }
+
+  push(repo: Repo, request: { head: string }) {
+    return this.action(repo, () => push(join(this.root, repo.folder), repo.folder, request));
+  }
+
+  private cleaning(repo: Repo): CleanupContext {
+    const path = join(this.root, repo.folder);
+    return { path, folder: repo.folder, owner: repo.owner, name: repo.name,
+      open: this.remotes.get(slug(repo))?.data?.prs.map(pr => pr.branch) ?? [],
+      // py-flow's cleanup fetches, pushes and pulls, which takes longer than the default.
+      run: this.runner(path, undefined, 5 * 60_000),
+      sessions: async () => this.sessions?.presence(this.places([...this.locals.values()].map(local => local.repo)))
+        ?? { places: [], stopped: [] } };
+  }
+
+  cleanupPlan(repo: Repo) { return cleanupPlan(this.cleaning(repo)); }
+
+  cleanupRun(repo: Repo, ids: string[]) {
+    return this.action(repo, async () => {
+      try { return await cleanupRun(this.cleaning(repo), ids); }
+      finally { await this.agentsChanged(); }
+    });
   }
 
   state(repos: Repo[]) {

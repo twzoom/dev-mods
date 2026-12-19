@@ -1,0 +1,139 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { cleanupArgv, type Runner } from '../../plugins/gh-status/hooks/gh.ts';
+import { cleanupPlan, cleanupRun, type CleanupContext } from '../server/cleanup.ts';
+import { presence, type Agent, type HookSession, type Presence } from '../server/sessions.ts';
+import type { Session } from '../types.ts';
+import { repository } from './repository.ts';
+
+const git = (path: string, ...args: string[]) => execFileSync('git', args, { cwd: path, encoding: 'utf8', stdio: 'pipe' });
+const head = (path: string, branch: string) => git(path, 'rev-parse', `refs/heads/${branch}`).trim();
+const exists = (path: string, branch: string) => git(path, 'branch', '--list', branch).trim() !== '';
+
+/** A branch one commit ahead of main, squash-merged: its commit never reaches main. */
+function branch(path: string, name: string) {
+  git(path, 'checkout', '-q', '-b', name);
+  git(path, 'commit', '-q', '--allow-empty', '-m', name);
+  git(path, 'checkout', '-q', 'main');
+  return head(path, name);
+}
+
+/** gh answers with a merged pull request for each branch in `merged`; everything else is recorded. */
+function context(path: string, merged: Record<string, string>, more: Partial<CleanupContext> = {},
+  sessions: () => Presence = () => ({ places: [], stopped: [] })) {
+  const calls: string[][] = [];
+  const numbers = Object.keys(merged);
+  const run: Runner = async argv => {
+    if (argv[0] !== 'gh') { calls.push(argv); return { exitCode: 0, stdout: 'done', stderr: '' }; }
+    const name = argv[4], number = numbers.indexOf(name) + 1;
+    return { exitCode: 0, stderr: '', stdout: JSON.stringify(number ? [{ number, state: 'MERGED', isCrossRepository: false,
+      headRefName: name, headRefOid: merged[name], url: `https://github.com/o/r/pull/${number}` }] : []) };
+  };
+  const value: CleanupContext = { path, folder: 'checkout', owner: 'o', name: 'r', open: [], run,
+    sessions: async () => sessions(), ...more };
+  return { value, calls };
+}
+
+const removable = async (value: CleanupContext) =>
+  (await cleanupPlan(value)).items.filter(item => item.action === 'remove').map(item => item.id);
+const reasons = async (value: CleanupContext) =>
+  Object.fromEntries((await cleanupPlan(value)).items.map(item => [item.branch ?? item.session!.short, item.reason ?? 'remove']));
+
+test('removes squash-merged branch and keeps unmerged', async t => {
+  const { path } = await repository(t);
+  const merged = { squashed: branch(path, 'squashed'), ahead: branch(path, 'ahead') };
+  git(path, 'checkout', '-q', 'ahead');
+  git(path, 'commit', '-q', '--allow-empty', '-m', 'later');
+  git(path, 'checkout', '-q', 'main');
+  branch(path, 'never-merged');
+  const { value } = context(path, merged);
+  assert.deepEqual(await reasons(value), { squashed: 'remove', ahead: 'has commits that are not in PR #2' });
+  assert.deepEqual(await cleanupRun(value, await removable(value)), { lines: ['squashed: removed'] });
+  assert.equal(exists(path, 'squashed'), false);
+  assert.equal(exists(path, 'ahead'), true);
+  assert.equal(exists(path, 'never-merged'), true);
+});
+
+test('never touches busy or dirty worktrees', async t => {
+  const { root, path } = await repository(t);
+  const merged = { 'issue/3-dirty': branch(path, 'issue/3-dirty'), 'issue/4-busy': branch(path, 'issue/4-busy'),
+    'topic': branch(path, 'topic'), 'clean': branch(path, 'clean'), 'here': branch(path, 'here') };
+  const tree = (name: string) => join(root, name);
+  git(path, 'worktree', 'add', '-q', tree('three'), 'issue/3-dirty');
+  git(path, 'worktree', 'add', '-q', tree('topic-tree'), 'topic');
+  git(path, 'worktree', 'add', '-q', tree('clean-tree'), 'clean');
+  await writeFile(join(tree('three'), 'work.txt'), 'x\n');
+  await mkdir(join(tree('topic-tree'), 'deep'));
+  git(path, 'checkout', '-q', 'here');
+  let working = false;
+  const sessions = (): Presence => ({ stopped: [], places: [
+    { cwds: [path], repo: 'checkout', issue: 4, busy: true },
+    { cwds: [join(tree('topic-tree'), 'deep')], busy: true },
+    { cwds: [tree('clean-tree')], busy: working },
+  ] });
+  const { value, calls } = context(path, merged, {}, sessions);
+  const found = await reasons(value);
+  assert.match(found['issue/3-dirty'], /^uncommitted changes in /);
+  assert.equal(found['issue/4-busy'], 'an agent is running');
+  assert.equal(found.topic, 'an agent is running');
+  assert.equal(found.here, 'checked out in checkout');
+  assert.equal(found.clean, 'remove');
+  const ids = await removable(value);
+  // An agent that starts after the list was shown keeps the branch.
+  working = true;
+  assert.match((await cleanupRun(value, ids)).lines.join(), /changed since the list/);
+  assert.equal(exists(path, 'clean'), true);
+  working = false;
+  assert.match((await cleanupRun(value, ids)).lines[0], /^clean: removed with its worktree /);
+  assert.equal(existsSync(tree('clean-tree')), false);
+  assert.equal(exists(path, 'clean'), false);
+  assert.equal(existsSync(tree('three')), true);
+  assert.deepEqual(calls, []);
+});
+
+test('runs only confirmed items', async t => {
+  const { path } = await repository(t);
+  const merged = { one: branch(path, 'one'), two: branch(path, 'two') };
+  const { value } = context(path, merged);
+  const one = (await cleanupPlan(value)).items.find(item => item.branch === 'one')!.id;
+  assert.deepEqual((await cleanupRun(value, [one, 'stale'])).lines,
+    ['one: removed', '1 changed since the list and were kept']);
+  assert.equal(exists(path, 'one'), false);
+  assert.equal(exists(path, 'two'), true);
+});
+
+test('issue branches use py-flow cleanup', async t => {
+  const { path } = await repository(t);
+  const sha = branch(path, 'issue/6-done');
+  const { value, calls } = context(path, { 'issue/6-done': sha });
+  const lines = (await cleanupRun(value, await removable(value))).lines;
+  assert.deepEqual(calls, [cleanupArgv(6, 'https://github.com/o/r/pull/1', sha)]);
+  assert.deepEqual(lines, ['PR #1: done']);
+});
+
+test('removes only stopped main-checkout sessions', async t => {
+  const { path } = await repository(t);
+  const worktree = join(path, '.claude', 'worktrees', '5');
+  const agent = (short: string | undefined, status: string, cwd = path): Agent =>
+    ({ id: short ?? 'interactive', short, status, cwd, startedAt: 0 });
+  const agents = [agent('aaaaaaa1', 'done'), agent('aaaaaaa2', 'busy'), agent('aaaaaaa3', 'done', worktree),
+    agent('aaaaaaa4', 'done', join(worktree, 'deep')), agent(undefined, 'done'), agent('aaaaaaa5', 'busy'),
+    agent('aaaaaaa6', 'done'), agent('aaaaaaa7', 'blocked')];
+  const hook = (host: 'claude' | 'codex', id: string, event: HookSession['event'], more = {}): HookSession =>
+    ({ host, id, event, at: 0, cwd: path, ...more });
+  const hooks = [hook('claude', 'aaaaaaa1', 'ended'), hook('claude', 'aaaaaaa5', 'ended'),
+    hook('claude', 'aaaaaaa6', 'ended', { terminal: true }), hook('codex', 'codex-1', 'ended')];
+  const rows = hooks.map(item => ({ host: item.host, id: item.id, group: 'completed' }) as Session);
+  const found = presence(rows, hooks, agents, [], true);
+  // A hook that says ended does not make a busy row removable, and a terminal holds its session.
+  assert.deepEqual(found.places.map(place => place.busy), [false, true, true, false]);
+  assert.deepEqual(presence(rows, hooks, agents, [], false).stopped, []);
+  const { value, calls } = context(path, {}, {}, () => found);
+  assert.deepEqual((await cleanupPlan(value)).items.map(item => item.session!.short), ['aaaaaaa1']);
+  await cleanupRun(value, await removable(value));
+  assert.deepEqual(calls, [['claude', 'rm', 'aaaaaaa1']]);
+});

@@ -166,6 +166,14 @@ export function sampleUsage(now = Date.now()): UsageState {
       ] },
       { id: 'antigravity', name: 'Antigravity CLI', state: 'missing', windows: [] },
     ],
+    tokensAt: minutes(-6),
+    tokens: [
+      { folder: 'atlas', issues: [
+        { issue: '12', claude: { input: 12_300_000, output: 400_000 }, codex: { input: 2_100_000, output: 90_000 } },
+        { issue: '14', claude: { input: 3_800_000, output: 120_000 } },
+      ] },
+      { folder: 'garden', issues: [{ issue: '7', codex: { input: 640_000, output: 18_000 } }] },
+    ],
   };
 }
 

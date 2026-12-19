@@ -1,15 +1,51 @@
-/** Reads every CLI's usage limits for the Usage screen and, through `current`, for batch scheduling. */
-import type { Adapter, Context, Found } from './agents.ts';
-import type { LimitWindow, ToolId, ToolLimits, UsageState } from '../types.ts';
+/**
+ * Reads every CLI's usage limits for the Usage screen and, through `current`, for batch scheduling,
+ * and counts each repository's tokens per issue with py-flow's `usage.py`.
+ */
+import { join } from 'node:path';
+import { findExecutable, type Adapter, type Context, type Found, type Run, type System } from './agents.ts';
+import type { IssueTokens, LimitWindow, RepoTokens, SessionHost, ToolId, ToolLimits, UsageState } from '../types.ts';
 
 const MINUTE = 60_000;
 /** How often a CLI is asked for its limits. */
 const ASK = 5 * MINUTE;
+const COUNT = 15 * MINUTE;
+const SPAN = 7 * 24 * 60 * MINUTE;
+const HOSTS: SessionHost[] = ['claude', 'codex'];
+
+export type Folder = { folder: string; path: string };
+/** The output of `usage.py --json` for one repository and host. */
+export type CountTokens = (path: string, host: SessionHost, since: string) => Promise<string>;
+
+/** Runs this checkout's own `usage.py` in a repository. */
+export function tokenReader(checkout: string, system: System, run: (cwd: string) => Run): CountTokens {
+  return async (path, host, since) => {
+    const uv = findExecutable('uv', system);
+    if (!uv) throw new Error('uv was not found on PATH');
+    const script = join(checkout, 'plugins', 'py-flow', 'scripts', 'usage.py');
+    const result = await run(path)([uv, 'run', '--no-project', '--python', '>=3.14', script,
+      '--json', '--host', host, '--since', since]);
+    if (result.exitCode) {
+      throw new Error(result.stderr.trim().split(/\r?\n/).pop() || `usage.py exited ${result.exitCode}`);
+    }
+    return result.stdout;
+  };
+}
+
+type Report = { v: number; issues: { issue: string; input: number; output: number }[] };
+
+function parseReport(output: string): Report['issues'] {
+  const data = JSON.parse(output) as Report;
+  if (data?.v !== 1 || !Array.isArray(data.issues)) throw new Error('Unexpected usage.py output');
+  return data.issues;
+}
 
 export type UsageOptions = {
   adapters: Adapter[]; context: Context;
   /** What the update job knows: the CLIs, and whether it is running one now. */
   updates: { readonly busy: boolean; tool: (id: ToolId) => { found?: Found; on: boolean } | undefined };
+  /** Absent, no tokens are counted. */
+  tokens?: CountTokens;
   now?: () => number;
 };
 
@@ -21,6 +57,9 @@ export class UsageReader {
   private readonly readings = new Map<ToolId, Reading>();
   private readonly pending = new Map<ToolId, Promise<void>>();
   private closed = false;
+  private tokens: RepoTokens[] = [];
+  private tokensAt?: number;
+  private counting?: Promise<void>;
 
   constructor(options: UsageOptions) { this.options = options; this.now = options.now ?? Date.now; }
 
@@ -75,9 +114,48 @@ export class UsageReader {
     });
   }
 
-  async state(): Promise<UsageState> {
+  /** Counts the tokens again when due; the run goes on in the background. */
+  count(repos: Folder[]): Promise<void> {
+    const due = this.tokensAt === undefined || this.now() - this.tokensAt >= COUNT;
+    if (this.closed || !this.options.tokens || !repos.length || !due) return this.counting ?? Promise.resolve();
+    this.counting ??= this.countAll(repos, this.options.tokens).finally(() => { this.counting = undefined; });
+    return this.counting;
+  }
+
+  private async countAll(repos: Folder[], read: CountTokens) {
+    const since = new Date(this.now() - SPAN).toISOString();
+    const counted: RepoTokens[] = [];
+    // One at a time: each run reads every transcript of a project.
+    for (const { folder, path } of repos) {
+      const issues = new Map<string, IssueTokens>();
+      const last = this.tokens.find(item => item.folder === folder);
+      let error: string | undefined;
+      for (const host of HOSTS) {
+        if (this.closed) return;
+        let found: { issue: string; input: number; output: number }[];
+        try { found = parseReport(await read(path, host, since)); }
+        catch (problem) {
+          error = (problem as Error).message.slice(0, 200);
+          // Keep what this host reported before.
+          found = last?.issues.flatMap(item => item[host] ? [{ issue: item.issue, ...item[host] }] : []) ?? [];
+        }
+        for (const { issue, input, output } of found) {
+          issues.set(issue, { ...issues.get(issue) ?? { issue }, [host]: { input, output } });
+        }
+      }
+      if (issues.size || error) {
+        counted.push({ folder, ...error && { error },
+          issues: [...issues.values()].sort((a, b) => a.issue.localeCompare(b.issue, 'en', { numeric: true })) });
+      }
+    }
+    this.tokens = counted;
+    this.tokensAt = this.now();
+  }
+
+  async state(repos: Folder[] = []): Promise<UsageState> {
     await this.refresh();
-    return { limits: this.current() };
+    void this.count(repos).catch(error => console.error('Dashboard tokens:', (error as Error).message));
+    return { limits: this.current(), tokens: this.tokens, tokensAt: this.tokensAt };
   }
 
   async close() {

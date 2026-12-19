@@ -58,7 +58,12 @@ export type ToolLimits = {
   state: 'ok' | 'missing' | 'off' | 'none' | 'error';
   windows: LimitWindow[]; message?: string; note?: string;
 };
-export type UsageState = { limits: ToolLimits[] };
+export type Tokens = { input: number; output: number };
+/** `issue` is `?` for sessions that name none. */
+export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };
+export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string };
+/** `tokens` covers the last 7 days, as counted at `tokensAt`. */
+export type UsageState = { limits: ToolLimits[]; tokens: RepoTokens[]; tokensAt?: number };
 export type InboxKind = 'agent-waiting' | 'agent-review' | 'pr-ready' | 'ci-failing' | 'update-failed';
 export type InboxAction =
   | { type: 'agents' }

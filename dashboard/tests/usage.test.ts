@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Adapter, Context, Found } from '../server/agents.ts';
 import { agyLimits, claudeLimits, codexLimits, windowLabel } from '../server/limits.ts';
-import { UsageReader } from '../server/usage.ts';
+import { tokenReader, UsageReader } from '../server/usage.ts';
 import type { LimitWindow, ToolId } from '../types.ts';
 
 const NOW = Date.parse('2026-12-19T12:00:00Z');
@@ -109,4 +109,45 @@ test('reset since the last reading', async () => {
   const [claude] = await read();
   assert.equal(claude.windows[0].resetSinceReading, true);
   assert.equal(claude.windows[0].remaining, 40);
+});
+
+test('tokens per issue', async () => {
+  const state = { now: NOW, fail: false, calls: [] as string[] };
+  const usage = new UsageReader({
+    adapters: [], context, updates: { busy: false, tool: () => undefined }, now: () => state.now,
+    tokens: async (path, host, since) => {
+      state.calls.push(`${path} ${host} ${since}`);
+      if (path === 'empty') return '{"v":1,"issues":[]}';
+      if (state.fail && host === 'codex') throw new Error('offline');
+      const issues = host === 'claude' ? [{ issue: '104', input: 10, output: 2 }]
+        : [{ issue: '9', input: 5, output: 1 }, { issue: '104', input: 3, output: 1 }];
+      return JSON.stringify({ v: 1, host, issues });
+    },
+  });
+  const repos = [{ folder: 'atlas', path: 'atlas' }, { folder: 'empty', path: 'empty' }];
+  await usage.count(repos);
+  const issues = [
+    { issue: '9', codex: { input: 5, output: 1 } },
+    { issue: '104', claude: { input: 10, output: 2 }, codex: { input: 3, output: 1 } },
+  ];
+  assert.deepEqual((await usage.state(repos)).tokens, [{ folder: 'atlas', issues }]);
+  assert.equal(state.calls.length, 4);
+  assert.equal(state.calls[0], 'atlas claude 2026-12-12T12:00:00.000Z');
+  state.fail = true;
+  state.now += 15 * 60_000;
+  await usage.count(repos);
+  assert.deepEqual((await usage.state()).tokens, [{ folder: 'atlas', error: 'offline', issues }]);
+});
+
+test('runs this checkout\'s usage.py in the repository', async () => {
+  const calls: string[][] = [];
+  const system = { platform: 'darwin', env: { PATH: '/bin' }, exists: (path: string) => path === '/bin/uv',
+    realpath: (path: string) => path };
+  const read = tokenReader('checkout', system, cwd => async command => {
+    calls.push([cwd, ...command]);
+    return { stdout: '{}', stderr: '', exitCode: 0 };
+  });
+  assert.equal(await read('repo', 'codex', 'then'), '{}');
+  assert.deepEqual(calls, [['repo', '/bin/uv', 'run', '--no-project', '--python', '>=3.14',
+    join('checkout', 'plugins', 'py-flow', 'scripts', 'usage.py'), '--json', '--host', 'codex', '--since', 'then']]);
 });

@@ -13,7 +13,7 @@ import { build } from './build.ts';
 import { Refresh, setupReader } from './refresh.ts';
 import { adapters, liveSystem, updateRunner } from './agents.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
-import { UsageReader } from './usage.ts';
+import { tokenReader, UsageReader } from './usage.ts';
 
 const checkout = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const directory = join(homedir(), '.dev-mods');
@@ -41,6 +41,7 @@ function liveTools(refresh: Refresh) {
   });
   usage = new UsageReader({
     adapters: list, updates, context: { ...context, run: updateRunner(checkout, 60_000) },
+    tokens: tokenReader(checkout, context.system, cwd => updateRunner(cwd, 2 * 60_000)),
   });
   return { updates, usage };
 }
@@ -90,7 +91,8 @@ export async function launch(args: string[], options: Options = {
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
         return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos), tools: updates?.state(),
-          usage: await usage?.state() };
+          usage: await usage?.state(
+            repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) }))) };
       } : async () => ({ repos: samples, budgets: sampleBudgets, sessions: sampleSessions(), tools: sampleTools(),
         usage: sampleUsage() }),
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),

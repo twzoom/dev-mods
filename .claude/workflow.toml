@@ -62,3 +62,33 @@ default_merge = "auto"
 
 # [visible]
 # paths = ["src/<package>/ui/"]
+
+[[check.commands]]
+name = "dashboard dependencies"
+paths = ["dashboard/web/"]
+command = ["npm", "--prefix", "dashboard/web", "ci"]
+
+[[check.commands]]
+name = "dashboard type check"
+paths = ["dashboard/web/"]
+command = ["npm", "--prefix", "dashboard/web", "run", "typecheck"]
+
+[[check.commands]]
+name = "dashboard lint"
+paths = ["dashboard/web/"]
+command = ["npm", "--prefix", "dashboard/web", "run", "lint"]
+
+[[check.commands]]
+name = "dashboard unit tests"
+paths = ["dashboard/web/"]
+command = ["npm", "--prefix", "dashboard/web", "test"]
+
+[[check.commands]]
+name = "dashboard server tests"
+paths = ["dashboard/"]
+command = ["node", "--test", "dashboard/tests/*.test.ts"]
+
+[visible]
+paths = ["dashboard/web/"]
+app = ["node", "{worktree}/dashboard/server/start.ts", "--sample", "--port", "{port}"]
+screenshots = "dashboard/screenshots.py"

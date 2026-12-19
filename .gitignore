@@ -5,6 +5,8 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 tsconfig.json
+!dashboard/web/tsconfig.json
+dashboard/web/dist/
 
 # Issue workflow (local only)
 .agents/worktrees/

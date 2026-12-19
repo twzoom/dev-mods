@@ -28,3 +28,16 @@ update *args:
 [positional-arguments]
 bootstrap *args:
     @uv run --no-project --python ">=3.14" setup/bootstrap.py "$@"
+
+[windows]
+[positional-arguments]
+[extension(".ps1")]
+[script("powershell.exe", "-NoProfile", "-File")]
+dash *args:
+    node dashboard/server/start.ts @args
+    exit $LASTEXITCODE
+
+[unix]
+[positional-arguments]
+dash *args:
+    @node dashboard/server/start.ts "$@"

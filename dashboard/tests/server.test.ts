@@ -1,0 +1,218 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { defaults, loadSettings, saveSettings } from '../server/settings.ts';
+import { discover, parseRepo } from '../server/repos.ts';
+import { sampleRepos } from '../server/sample.ts';
+import { serve } from '../server/http.ts';
+import { acquire } from '../server/lock.ts';
+import { build } from '../server/build.ts';
+import { request } from 'node:http';
+import { spawnSync } from 'node:child_process';
+import { setTimeout } from 'node:timers/promises';
+import { launch } from '../server/start.ts';
+
+async function fixture(t: { after: (callback: () => Promise<void>) => void }) {
+  const path = await mkdtemp(join(tmpdir(), 'dashboard-'));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  return path;
+}
+
+test('settings preserve unknown keys and reject invalid input', async t => {
+  const root = await fixture(t);
+  const directory = join(root, 'data');
+  const checkout = join(root, 'dev-mods');
+  const settings = await loadSettings(directory, checkout);
+  assert.deepEqual(settings, {
+    root, ignore: [], enterpriseHosts: [], agents: {}, updates: {}, planets: {},
+  });
+  await saveSettings(directory, { ...settings, future: 42 }, checkout);
+  assert.equal((await loadSettings(directory, checkout)).future, 42);
+  await assert.rejects(saveSettings(directory, { ...settings, root: 'relative' }, checkout), /root/);
+  assert.equal((await loadSettings(directory, checkout)).future, 42);
+  const invalid = '{"ignore":false}';
+  await writeFile(join(directory, 'settings.json'), invalid, 'utf8');
+  await assert.rejects(loadSettings(directory, checkout), /ignore/);
+  assert.equal(await readFile(join(directory, 'settings.json'), 'utf8'), invalid);
+});
+
+test('discovery reads sibling origins, filtering ignored and unrelated repositories', async t => {
+  const root = await fixture(t);
+  const settings = { ...defaults(join(root, 'dev-mods')), ignore: ['ignored'], enterpriseHosts: ['GIT.EXAMPLE.ORG'] };
+  for (const [name, url] of [
+    ['dev-mods', 'git@github.com:example/dev-mods.git'],
+    ['other', 'https://git.example.org/example/other.git'],
+    ['ignored', 'https://github.com/example/ignored.git'],
+    ['unrelated', 'https://gitlab.com/example/unrelated.git'],
+    ['ssh', 'ssh://git@tenant.ghe.com/example/repo.git'],
+    ['lookalike', 'https://tenant.ghe.com.example.org/example/repo.git'],
+  ]) {
+    const git = join(root, name, '.git');
+    await mkdir(git, { recursive: true });
+    await writeFile(join(git, 'config'), `[remote "origin"]\n  url = ${url}\n`, 'utf8');
+  }
+  const linked = join(root, '日本語');
+  const gitdir = join(root, 'linked-metadata');
+  await mkdir(linked);
+  await mkdir(gitdir);
+  await writeFile(join(linked, '.git'), 'gitdir: ../linked-metadata\n', 'utf8');
+  await writeFile(join(gitdir, 'commondir'), '../dev-mods/.git\n', 'utf8');
+  await mkdir(join(root, 'missing'));
+  await mkdir(join(root, 'broken'));
+  await writeFile(join(root, 'broken', '.git'), 'not a gitdir', 'utf8');
+  const repos = await discover(settings);
+  assert.deepEqual(new Set(repos.map(repo => repo.folder)), new Set(['dev-mods', 'other', 'ssh', '日本語']));
+  assert.deepEqual(parseRepo('repo', 'https://user:secret@github.com/example/repo.git', []),
+    { folder: 'repo', host: 'github.com', owner: 'example', name: 'repo' });
+});
+
+test('HTTP requires Host and token, and streams state', async t => {
+  const web = await fixture(t);
+  await writeFile(join(web, 'index.html'), 'sample', 'utf8');
+  let repos = sampleRepos;
+  const app = await serve({ web, port: 0, sample: true, repos: async () => repos, scanInterval: 30 });
+  t.after(app.close);
+  const url = `http://127.0.0.1:${app.port}`;
+  const headers = { 'X-Dashboard-Token': app.token };
+  const status = await new Promise<number | undefined>((resolve, reject) => {
+    const req = request(url, { headers: { Host: 'example.org' } }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(status, 403);
+  const wrongPort = await new Promise<number | undefined>((resolve, reject) => {
+    const req = request(url, { headers: { Host: '127.0.0.1:1' } }, response => {
+      response.resume();
+      resolve(response.statusCode);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(wrongPort, 403);
+  assert.equal((await fetch(url + '/api/state')).status, 403);
+  assert.equal((await fetch(url + '/api/state', { method: 'POST' })).status, 403);
+  assert.equal((await fetch(url + '/api/state?token=' + app.token, { method: 'POST' })).status, 403);
+  assert.equal((await fetch(url + '/api/state', { method: 'POST', headers: { 'X-Dashboard-Token': 'wrong' } })).status, 403);
+  assert.equal((await fetch(url + '/api/state', { method: 'POST', headers })).status, 404);
+  assert.equal((await fetch(url + '/%2e%2e%2fsecret')).status, 403);
+  const response = await fetch(url + '/api/state', { headers });
+  assert.equal(response.headers.get('access-control-allow-origin'), null);
+  assert.deepEqual(await response.json(), { sample: true, repos: sampleRepos });
+  const stream = await fetch(url + '/api/events', { headers });
+  const reader = stream.body!.getReader();
+  const { value } = await reader.read();
+  assert.match(new TextDecoder().decode(value), /data: /);
+  assert.equal(app.subscribers, 1);
+  repos = sampleRepos.slice(1);
+  const changed = await reader.read();
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(changed.value).slice(6)), { sample: true, repos });
+  await reader.cancel();
+  for (let i = 0; i < 20 && app.subscribers; i++) await setTimeout(10);
+  assert.equal(app.subscribers, 0);
+  const next = await serve({ web, port: app.port, sample: true, repos: async () => repos });
+  t.after(next.close);
+  assert.ok(next.port > app.port);
+  assert.notEqual(next.token, app.token);
+});
+
+test('one lock is published to concurrent launchers and dead owners are replaced', async t => {
+  const directory = await fixture(t);
+  const lock = await acquire(directory);
+  assert.equal(lock.existing, undefined);
+  const app = await serve({ web: directory, port: 0, sample: true, repos: async () => sampleRepos });
+  t.after(app.close);
+  const contender = acquire(directory);
+  await lock.publish!(app.port, app.token);
+  const existing = (await contender).existing!;
+  assert.equal(existing.pid, process.pid);
+  assert.equal(existing.port, app.port);
+  assert.equal(existing.token, app.token);
+  const file = join(directory, 'dashboard.lock');
+  if (process.platform === 'win32') {
+    // Resolve the access rules to SIDs. SDDL may use an account alias
+    // (for example, for the local administrator on a hosted CI runner).
+    const command = [
+      '$ErrorActionPreference = "Stop"',
+      '$acl = [IO.File]::GetAccessControl($env:DASHBOARD_TEST_LOCK)',
+      '$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+      '$rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))',
+      'if (-not $acl.AreAccessRulesProtected -or $rules.Count -ne 1) { throw "Expected one protected access rule" }',
+      'if ($rules[0].IsInherited -or $rules[0].IdentityReference.Value -ne $sid) { throw "Expected the owner account only" }',
+      'if ($rules[0].AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or $rules[0].FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl) { throw "Expected owner full control" }',
+    ].join('; ');
+    const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], {
+      env: { ...process.env, DASHBOARD_TEST_LOCK: file }, encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(result.status, 0, result.stderr);
+  } else {
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+  }
+  await lock.publish!(app.port, 'wrong-token');
+  await assert.rejects(acquire(directory), /did not confirm its identity/);
+  await lock.release!();
+  for (const stale of [
+    { pid: 2147483647 },
+    { pid: process.pid, started: 'old process' },
+    { pid: process.pid, started: 'old process', port: app.port, token: 'old token' },
+  ]) {
+    await writeFile(file, JSON.stringify(stale), 'utf8');
+    const replacement = await acquire(directory);
+    assert.equal(replacement.existing, undefined);
+    await replacement.release!();
+  }
+});
+
+test('launcher reuses before building and previews leave live state alone', async t => {
+  const checkout = await fixture(t);
+  const directory = join(checkout, 'data');
+  let builds = 0;
+  const opened: number[] = [];
+  const options = {
+    checkout, directory,
+    build: async () => { builds++; },
+    browser: (port: number) => { opened.push(port); },
+  };
+  const first = await launch(['--sample'], options);
+  assert.ok(first);
+  assert.equal(await launch([], options), undefined);
+  assert.deepEqual(opened, [first.port, first.port]);
+  assert.equal(builds, 1);
+  const before = await readFile(join(directory, 'dashboard.lock'), 'utf8');
+  const preview = await launch(['--sample', '--port', String(first.port + 1)], options);
+  assert.ok(preview);
+  assert.equal(await readFile(join(directory, 'dashboard.lock'), 'utf8'), before);
+  await assert.rejects(stat(join(directory, 'settings.json')), { code: 'ENOENT' });
+  assert.equal(opened.length, 2);
+  await preview.close();
+  await first.close();
+});
+
+test('build cache detects changes, deletions, missing output and failures', async t => {
+  const root = await fixture(t);
+  const web = join(root, 'web');
+  const data = join(root, 'data');
+  await mkdir(join(web, 'dist'), { recursive: true });
+  await writeFile(join(web, 'dist', 'index.html'), '', 'utf8');
+  const source = join(web, 'index.html');
+  await writeFile(source, 'first', 'utf8');
+  const calls: string[][] = [];
+  const run = (_web: string, args: string[]) => { calls.push(args); };
+  await build(web, data, run);
+  await build(web, data, run);
+  assert.equal(calls.length, 2);
+  await writeFile(source, 'second', 'utf8');
+  await assert.rejects(build(web, data, () => { throw Error('build failed'); }), /build failed/);
+  await build(web, data, run);
+  assert.equal(calls.length, 4);
+  await rm(source);
+  await build(web, data, run);
+  assert.equal(calls.length, 6);
+  await rm(join(web, 'dist', 'index.html'));
+  await build(web, data, run);
+  assert.equal(calls.length, 8);
+});

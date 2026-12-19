@@ -131,7 +131,33 @@ def test_repository_os(
     systems: list[str],
 ) -> None:
     line = output(WORKFLOWS / "ci.yml", tmp_path / "repo", monkeypatch, changes)
-    assert json.loads(line.removeprefix("os=")) == systems
+    values = dict(item.split("=", 1) for item in line.splitlines())
+    assert json.loads(values["os"]) == systems
+
+
+@pytest.mark.parametrize(
+    ("changes", "renames", "expected"),
+    [
+        (["dashboard/AGENTS.md"], (), "true"),
+        (["README.md"], (), "false"),
+        ([], (("dashboard.py", "dashboard/main.py"),), "true"),
+        ([], (("dashboard/main.py", "main.py"),), "true"),
+    ],
+)
+def test_dashboard_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    changes: list[str],
+    renames: tuple[tuple[str, str], ...],
+    expected: str,
+) -> None:
+    for old, _ in renames:
+        (tmp_path / "repo" / old).parent.mkdir(parents=True, exist_ok=True)
+    line = output(
+        WORKFLOWS / "ci.yml", tmp_path / "repo", monkeypatch, changes, renames
+    )
+    values = dict(item.split("=", 1) for item in line.splitlines())
+    assert values["dashboard"] == expected
 
 
 @pytest.mark.parametrize(

@@ -6,7 +6,7 @@ export type { IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, Tool
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
-export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState };
+export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState };
 
 export async function streamStates(
   response: Response,

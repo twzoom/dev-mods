@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,7 +56,8 @@ function liveTools(refresh: Refresh, root: string): Live {
     directory, checkout, context, adapters: list,
     working: busyWith(refresh, threads),
     plugins: pluginStep(checkout, context.run, context.system),
-    published: publishedReader(checkout, async () => (await loadSettings(directory, checkout)).enterpriseHosts),
+    published: publishedReader(checkout, async () => (await loadSettings(directory, checkout)).enterpriseHosts,
+      refresh.github, () => commandRunner(checkout)),
     idle: async () => { await usage?.idle(); },
   });
   usage = new UsageReader({
@@ -63,7 +65,8 @@ function liveTools(refresh: Refresh, root: string): Live {
     tokens: tokenReader(checkout, context.system, cwd => updateRunner(cwd, 2 * 60_000)),
   });
   const agents = new Agents({ root, system: context.system, threads,
-    session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged() });
+    session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged(),
+    available: host => refresh.github.assertAvailable(host) });
   return { updates, usage, agents, threads };
 }
 
@@ -113,6 +116,7 @@ export async function launch(args: string[], options: Options = {
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
     const samples = sampleSnapshot(Date.now()).map(repo => ({ ...repo, ...baseline
       ? { setup: sampleSetup(repo, baseline) } : { setupError: 'py-flow templates not found' } }));
+    const samplePauses = { 'github.com': Date.now() + 15 * 60_000 };
     await options.build(web, options.directory);
     const settings = sample ? undefined : await loadSettings(options.directory, options.checkout);
     if (settings) {
@@ -130,7 +134,7 @@ export async function launch(args: string[], options: Options = {
         return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos), tools: updates?.state(),
           usage: await usage?.state(
             repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) }))) };
-      } : async () => ({ repos: samples, budgets: sampleBudgets, sessions: sampleSessions(), tools: sampleTools(),
+      } : async () => ({ repos: samples, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(),
         usage: sampleUsage() }),
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {

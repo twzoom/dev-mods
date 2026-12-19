@@ -26,6 +26,7 @@ function response(text: string) {
 export class GitHub {
   private pages = new Map<string, Page>();
   private quotas = new Map<string, Map<string, Quota>>();
+  private pauses = new Map<string, number>();
   private queues = new Map<string, Promise<unknown>>();
   private readonly runner: (repo: Repo) => Runner;
   private readonly now: () => number;
@@ -37,47 +38,79 @@ export class GitHub {
   }
 
   fraction(host: string) {
+    if (this.pausedUntil(host)) return 0;
     return Math.min(1, ...[...(this.quotas.get(host)?.values() ?? [])]
       .filter(q => q.reset > this.now()).map(q => q.remaining / q.limit));
   }
 
-  private async request(repo: Repo, endpoint: string, fields: string[], active: () => boolean): Promise<Page> {
+  pausedUntil(host: string) {
+    const reset = Math.max(this.pauses.get(host) ?? 0, ...[...(this.quotas.get(host)?.values() ?? [])]
+      .filter(q => q.remaining === 0).map(q => q.reset));
+    return reset > this.now() ? reset : undefined;
+  }
+
+  pausedHosts() {
+    return [...new Set([...this.quotas.keys(), ...this.pauses.keys()])].filter(host => this.pausedUntil(host));
+  }
+
+  assertAvailable(host: string) {
+    const until = this.pausedUntil(host);
+    if (until) throw Error(`GitHub limit reached, resumes at ${new Date(until).toLocaleTimeString()}`);
+  }
+
+  private async request(repo: Repo, endpoint: string, fields: string[], active: () => boolean, runner = this.runner): Promise<Page> {
     // Serialize calls sharing a host so each request sees the last quota headers.
     const previous = this.queues.get(repo.host) ?? Promise.resolve();
     const current = previous.catch(() => {}).then(() => {
       if (!active()) throw Error('Refresh cancelled');
-      return this.fetchPage(repo, endpoint, fields);
+      return this.fetchPage(repo, endpoint, fields, runner);
     });
     this.queues.set(repo.host, current);
     try { return await current; }
     finally { if (this.queues.get(repo.host) === current) this.queues.delete(repo.host); }
   }
 
-  private async fetchPage(repo: Repo, endpoint: string, fields: string[]): Promise<Page> {
-    if (this.fraction(repo.host) === 0) throw Error('GitHub budget exhausted');
+  private async fetchPage(repo: Repo, endpoint: string, fields: string[], runner: (repo: Repo) => Runner): Promise<Page> {
+    this.assertAvailable(repo.host);
     const key = `${slug(repo)}:${endpoint}`;
     const previous = fields.length ? undefined : this.pages.get(key);
     const args = githubApiArgv(repo.host, endpoint, fields, previous?.etag);
-    const result = await this.runner(repo)(args);
+    const result = await runner(repo)(args);
     const { status, headers, body } = response(result.stdout);
     const remaining = Number(headers.get('x-ratelimit-remaining'));
     const limit = Number(headers.get('x-ratelimit-limit'));
     const reset = Number(headers.get('x-ratelimit-reset')) * 1000;
+    if (status === 403 || status === 429) {
+      const retry = headers.get('retry-after');
+      const primary = headers.get('x-ratelimit-remaining') === '0' ? reset : 0;
+      const secondary = retry === undefined ? 0 : /^\d+$/.test(retry) ? this.now() + Number(retry) * 1000 : Date.parse(retry);
+      const until = Math.max(this.pauses.get(repo.host) ?? 0, primary || 0, secondary || 0);
+      if (until > this.now()) this.pauses.set(repo.host, until);
+    }
     if (headers.has('x-ratelimit-remaining') && Number.isFinite(remaining) && remaining >= 0 && limit > 0 && reset > 0) {
       const resources = this.quotas.get(repo.host) ?? new Map<string, Quota>();
       resources.set(headers.get('x-ratelimit-resource') ?? 'core', { remaining, limit, reset });
       this.quotas.set(repo.host, resources);
     }
     if (result.isStdoutTruncated) throw Error('GitHub response truncated');
-    if (status === 304 && previous) return previous;
-    if (status < 200 || status >= 300 || result.exitCode) throw Error('GitHub request failed');
-    const parsed = JSON.parse(body);
-    if (parsed.errors?.length) throw Error('GitHub GraphQL request failed');
-    if (endpoint.includes('/actions/runs?')) validateRestRuns(parsed);
-    if (endpoint.includes('/issues?')) validateRestIssues(parsed);
     const link = /<([^>]+)>;\s*rel="next"/.exec(headers.get('link') ?? '')?.[1];
     const next = link ? new URL(link).searchParams.get('page') : undefined;
     if (link && (!next || !/^\d+$/.test(next))) throw Error('Invalid pagination');
+    if (status === 304 && previous) {
+      if (headers.has('link')) previous.next = next ?? undefined;
+      return previous;
+    }
+    if (status < 200 || status >= 300 || result.exitCode) throw Error('GitHub request failed');
+    let parsed = JSON.parse(body);
+    if (parsed.errors?.length) throw Error('GitHub GraphQL request failed');
+    if (endpoint.includes('/actions/runs?')) validateRestRuns(parsed);
+    if (endpoint.includes('/issues?')) validateRestIssues(parsed);
+    if (endpoint.includes('/comments?')) {
+      if (!Array.isArray(parsed)) throw Error('Invalid comments');
+      parsed = parsed.filter(c => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association)
+        && typeof c.body === 'string' && c.body.startsWith('<!-- py-flow:model:v1 '))
+        .map(({ id, body, author_association }) => ({ id, body, author_association }));
+    }
     const page = { body: parsed, etag: headers.get('etag'), next: next ?? undefined };
     if (!fields.length) this.pages.set(key, page);
     return page;
@@ -117,9 +150,9 @@ export class GitHub {
   }
 
   /** A file's text at a ref, read again only when it changed. */
-  async file(repo: Repo, path: string, ref: string, active = () => true): Promise<string> {
+  async file(repo: Repo, path: string, ref: string, active = () => true, runner = this.runner): Promise<string> {
     const endpoint = `repos/${repo.owner}/${repo.name}/contents/${path}?ref=${ref}`;
-    const { body } = await this.request(repo, endpoint, [], active);
+    const { body } = await this.request(repo, endpoint, [], active, runner);
     if (typeof body.content !== 'string') throw Error('GitHub file unavailable');
     return Buffer.from(body.content, 'base64').toString('utf8');
   }
@@ -127,6 +160,29 @@ export class GitHub {
   async checks(repo: Repo, ids: string[], active = () => true) {
     const data = await this.graph(repo, dashboardCheckFields(ids), active);
     return dashboardChecksPending(data, ids);
+  }
+
+  /** Comment pages use the same quota and conditional requests as other REST reads. */
+  async modelComments(repo: Repo, number: number, active = () => true) {
+    const comments: { id: number; body: string; author_association: string }[] = [];
+    let page = '1';
+    do {
+      const result = await this.request(repo, `repos/${repo.owner}/${repo.name}/issues/${number}/comments?per_page=100&page=${page}`, [], active);
+      if (!Array.isArray(result.body)) throw Error('Invalid comments');
+      comments.push(...result.body);
+      if (result.next && Number(result.next) <= Number(page)) throw Error('Invalid pagination');
+      page = result.next ?? '';
+    } while (page);
+    return comments;
+  }
+
+  pruneModelComments(repo: Repo, open: Set<number>) {
+    const prefix = `${slug(repo)}:repos/${repo.owner}/${repo.name}/issues/`;
+    for (const key of this.pages.keys()) {
+      if (!key.startsWith(prefix)) continue;
+      const number = /^([0-9]+)\/comments\?/.exec(key.slice(prefix.length))?.[1];
+      if (number && !open.has(Number(number))) this.pages.delete(key);
+    }
   }
 }
 

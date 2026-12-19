@@ -92,6 +92,177 @@ test('a session folder refreshes the repository that holds it', async t => {
   assert.deepEqual([full, locals], [2, 2]);
 });
 
+test('turn bursts coalesce while an action refreshes immediately and satisfies pending turns', async t => {
+  let now = 1000000;
+  let full = 0;
+  class Fake extends GitHub {
+    override async snapshot() { full++; return { ...initial, pending: [] }; }
+  }
+  const root = resolve('dev');
+  const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }), () => now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }));
+  t.after(() => refresh.close());
+  const tick = async () => { await refresh.reconcile([repo]); await setImmediate(); };
+  const touched = async () => { refresh.touched(resolve(root, 'repo')); await setImmediate(); };
+  await tick(); await touched(); await touched();
+  assert.equal(full, 2);
+  now += 119999; await tick();
+  assert.equal(full, 2);
+  now++; await tick();
+  assert.equal(full, 3);
+  await touched();
+  await refresh.action(repo, async () => {}); await setImmediate();
+  assert.equal(full, 4);
+  now += 120000; await tick();
+  assert.equal(full, 4);
+});
+
+test('a busy turn retains pending work for its repo while notes refresh immediately', async t => {
+  const second = { ...repo, folder: 'second', name: 'second' };
+  let now = 1000000;
+  const calls: string[] = [];
+  let release!: () => void;
+  let blocked = false;
+  class Fake extends GitHub {
+    override async snapshot(r: typeof repo) {
+      calls.push(r.name);
+      if (blocked && r === repo) await new Promise<void>(done => { release = done; });
+      return { ...initial, pending: [] };
+    }
+  }
+  const root = resolve('dev');
+  const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }), () => now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }));
+  t.after(() => refresh.close());
+  const tick = async () => { await refresh.reconcile([repo, second]); await setImmediate(); };
+  await tick();
+  blocked = true;
+  refresh.touched(resolve(root, repo.folder)); await setImmediate();
+  refresh.touched(resolve(root, repo.folder));
+  refresh.touched(resolve(root, second.folder)); await setImmediate();
+  assert.deepEqual(calls, ['repo', 'second', 'repo', 'second']);
+  const note = refresh.refresh(slug(repo));
+  blocked = false; release(); await note;
+  assert.deepEqual(calls, ['repo', 'second', 'repo', 'second', 'repo']);
+  now += 120000; await tick();
+  assert.equal(calls.length, 5);
+});
+
+test('unchanged issue timestamps reuse model comments while local hints are refreshed', async t => {
+  let updatedAt = 'first';
+  const calls: number[] = [];
+  let enrichments = 0;
+  let failOnce = true;
+  class Fake extends GitHub {
+    override async snapshot() {
+      return { ...initial, pending: [], issues: [1, 2].map(number => ({ number, labels: [], assignees: [],
+        title: 'issue', url: '', updatedAt: number === 1 ? updatedAt : 'fixed' })) } as never;
+    }
+    override async modelComments(_repo: typeof repo, number: number) {
+      calls.push(number);
+      if (number === 2 && failOnce) { failOnce = false; throw Error('Unavailable'); }
+      return [];
+    }
+  }
+  const refresh = new Refresh('.', new Fake(() => async () => { throw Error('unexpected command'); }), Date.now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }),
+    async () => { enrichments++; });
+  t.after(() => refresh.close());
+  await refresh.reconcile([repo]); await setImmediate();
+  await refresh.refresh(slug(repo));
+  assert.deepEqual(calls, [1, 2, 2]);
+  await refresh.refresh(slug(repo));
+  assert.deepEqual(calls, [1, 2, 2]);
+  updatedAt = 'second';
+  await refresh.refresh(slug(repo));
+  assert.deepEqual(calls, [1, 2, 2, 1]);
+  assert.equal(enrichments, 4);
+});
+
+test('a comment limit keeps the previous snapshot and stops reads until expiry', async t => {
+  let now = 1000;
+  let updatedAt = 'first';
+  let limited = false;
+  const calls: string[] = [];
+  class Fake extends GitHub {
+    override async snapshot() {
+      return { ...initial, pending: [], issues: [1, 2].map(number => ({ number, labels: [], assignees: [],
+        title: updatedAt, url: '', updatedAt })) } as never;
+    }
+  }
+  const github = new Fake(() => async args => {
+    calls.push(args[5]);
+    return limited ? { stdout: 'HTTP/2 429 Limit\r\nRetry-After: 60\r\n\r\n{}', stderr: '', exitCode: 1 }
+      : { stdout: 'HTTP/2 200 OK\r\n\r\n[]', stderr: '', exitCode: 0 };
+  }, () => now);
+  const refresh = new Refresh('.', github, () => now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }), async () => {});
+  t.after(() => refresh.close());
+  await refresh.reconcile([repo]); await setImmediate();
+  assert.equal(calls.length, 2);
+  updatedAt = 'second'; limited = true; now += 1000;
+  await refresh.refresh(slug(repo));
+  assert.equal(calls.length, 3);
+  const stale = refresh.state([repo]);
+  assert.equal(stale.repos[0].issues![0].title, 'first');
+  assert.equal(stale.repos[0].fetchedAt, 1000);
+  assert.equal(stale.pauses[repo.host], 62000);
+  await refresh.refresh(slug(repo));
+  refresh.touched(resolve('repo'));
+  await refresh.action(repo, async () => {});
+  await assert.rejects(refresh.search(repo, 'issue'), /limit reached/);
+  assert.throws(() => refresh.merge(repo, 1), /limit reached/);
+  assert.throws(() => refresh.cleanupPlan(repo), /limit reached/);
+  assert.throws(() => refresh.cleanupRun(repo, []), /limit reached/);
+  now = 61999; await refresh.reconcile([repo]); await setImmediate();
+  assert.equal(calls.length, 3);
+  now++; limited = false; await refresh.reconcile([repo]); await setImmediate();
+  assert.equal(calls.length, 5);
+  assert.equal(refresh.state([repo]).repos[0].issues![0].title, 'second');
+});
+
+test('merge verification rechecks the host pause after the merge command', async t => {
+  let paused = false;
+  let calls = 0;
+  class Fake extends GitHub {
+    override pausedUntil() { return paused ? Date.now() + 60000 : undefined; }
+  }
+  const refresh = new Refresh('.', new Fake(() => async () => { throw Error('unexpected request'); }), Date.now,
+    undefined, undefined, (() => async () => {
+      calls++; paused = true;
+      return { stdout: '', stderr: '', exitCode: 0 };
+    }) as never);
+  t.after(() => refresh.close());
+  await assert.rejects(refresh.merge(repo, 1), /limit reached/);
+  assert.equal(calls, 1);
+});
+
+test('a check poll limit defers the snapshot until the host resumes', async t => {
+  let now = 1000;
+  let full = 0;
+  let checks = 0;
+  class Fake extends GitHub {
+    override async snapshot() { full++; return initial; }
+  }
+  const github = new Fake(() => async () => {
+    checks++;
+    return { stdout: 'HTTP/2 403 Limit\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 91\r\n\r\n{}', stderr: '', exitCode: 1 };
+  }, () => now);
+  const refresh = new Refresh('.', github, () => now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }));
+  t.after(() => refresh.close());
+  const tick = async () => { await refresh.reconcile([repo]); await setImmediate(); };
+  await tick();
+  now = 31000; await tick();
+  assert.equal(checks, 1);
+  assert.equal(refresh.state([repo]).repos[0].fetchedAt, 1000);
+  now = 90999; await tick();
+  assert.deepEqual([full, checks], [1, 1]);
+  now++; await tick();
+  assert.deepEqual([full, checks], [2, 1]);
+  assert.equal(refresh.state([repo]).repos[0].fetchedAt, now);
+});
+
 test('state adds merge status and tiers, and a failed tier load keeps issues', async t => {
   const pr = { number: 2, isDraft: true, checks: 'pass', conflicts: false, behind: false, mergeState: 'CLEAN',
     review: '', closes: [], title: 'x', branch: 'x' };

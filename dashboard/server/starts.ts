@@ -70,6 +70,7 @@ export type AgentsOptions = {
   home?: string; now?: () => number;
   invoke?: (file: string, args: string[], options: object) => Promise<unknown>; open?: (command: Open) => Promise<void>;
   terminal?: () => string | undefined;
+  available?: (host: string) => void;
 };
 
 export class Agents implements AgentRequests {
@@ -125,6 +126,7 @@ export class Agents implements AgentRequests {
     const { run, failure } = launcher(join(this.options.root, repo.folder), this.options.invoke);
     const slug = `${repo.owner}/${repo.name}`;
     try {
+      this.options.available?.(repo.host);
       let pick = { key: request.key ?? '', choice: request.choice ?? 0 };
       if (!request.key) {
         const preview = await coding(run, slug, issue.number, host);
@@ -137,6 +139,7 @@ export class Agents implements AgentRequests {
         pick = { key: preview.key, choice: 0 };
       }
       const confirm: Confirmation = { action, ...pick, context: text, workflow, background: true };
+      this.options.available?.(repo.host);
       const receipt = await coding(run, slug, issue.number, host, confirm);
       if (receipt.thread) {
         try { await this.options.threads.start(receipt.thread); }
@@ -148,6 +151,9 @@ export class Agents implements AgentRequests {
         : `${names[host]} started on #${issue.number} in the background` } };
     } catch (error) {
       console.error('Dashboard start:', failure.text || (error as Error).message);
+      if ((error as Error).message.startsWith('GitHub limit reached')) {
+        return { status: 409, body: { message: (error as Error).message } };
+      }
       if (failure.slow) {
         // The launcher's own process can outlive the wait.
         this.recent.set(`${repo.folder}#${issue.number}`, this.now());

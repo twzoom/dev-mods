@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
-import { parseGitStatus, workState, loadTiers, mergeStatus, mergePr, searchArgv, parseIssues, DEFAULTS } from '../../plugins/gh-status/hooks/gh.ts';
+import { parseGitStatus, workState, mergeStatus, mergePr, searchArgv, parseIssues, DEFAULTS } from '../../plugins/gh-status/hooks/gh.ts';
 import { GitHub, slug, liveGitHub } from './github.ts';
 import { RefWatch, NotesWatch } from './watch.ts';
 import type { Issue } from '../../plugins/gh-status/types/index.d.ts';
@@ -11,13 +11,16 @@ import type { LiveThread } from './threads.ts';
 import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
 import type { RepoSetup } from '../types.ts';
 import type { Repo } from './repos.ts';
+import { populateTiers, type ModelComments } from './tierNotes.ts';
 
 const CHECK = 30000;
 const BACKUP = 600000;
+const TURN_WINDOW = 120000;
 type RemoteData = Awaited<ReturnType<GitHub['snapshot']>>;
 type LocalData = Awaited<ReturnType<typeof localState>>;
 type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolean; attempted: number;
-  checking: number; busy?: Promise<void>; again: boolean; deferred: boolean };
+  checking: number; busy?: Promise<void>; again: boolean; deferred: boolean;
+  lastTurn?: number; turnPending: boolean; notes: Map<number, { updatedAt: string; comments: ModelComments }> };
 type Local = { repo: Repo; watch: RefWatch; data?: LocalData; busy?: Promise<void>; again: boolean;
   setup?: RepoSetup; setupKey?: string; setupError?: string; setupBusy?: Promise<void>; setupAgain?: boolean };
 type SetupReader = (root: string, repo: Repo, branch: string | undefined, previous?: string) => Promise<SetupRead>;
@@ -41,8 +44,7 @@ async function localState(root: string, repo: Repo) {
     }) };
 }
 
-const tierNotes = (root: string, repo: Repo, issues: Issue[]) =>
-  loadTiers(commandRunner(join(root, repo.folder)), { open: issues, repo: `${repo.owner}/${repo.name}` });
+type TierReader = (root: string, repo: Repo, issues: Issue[], comments: Record<number, ModelComments>) => Promise<void>;
 
 export class Refresh {
   private remotes = new Map<string, Remote>();
@@ -53,14 +55,14 @@ export class Refresh {
   /** The Codex threads of this dashboard, once there is something to start them. */
   threads: () => LiveThread[] = () => [];
   private readonly root: string;
-  private readonly github: GitHub;
+  readonly github: GitHub;
   private readonly now: () => number;
   private readonly readLocal: typeof localState;
-  private readonly readTiers: typeof tierNotes;
+  private readonly readTiers: TierReader;
   private readonly runner: typeof commandRunner;
   private readonly readSetup?: SetupReader;
   constructor(root: string, github = liveGitHub(root), now = Date.now, readLocal = localState,
-    readTiers = tierNotes, runner = commandRunner,
+    readTiers: TierReader = (root, repo, issues, comments) => populateTiers(join(root, repo.folder), issues, comments), runner = commandRunner,
     reader?: SetupReader) {
     this.root = root; this.github = github; this.now = now; this.readLocal = readLocal;
     this.readTiers = readTiers; this.runner = runner; this.readSetup = reader;
@@ -84,8 +86,20 @@ export class Refresh {
     const { repo: folder } = locate(cwd, this.places([...this.locals.values()].map(local => local.repo)));
     const entry = folder === undefined ? undefined : this.locals.get(folder);
     if (!entry) return;
-    void this.refresh(slug(entry.repo));
+    const key = slug(entry.repo);
+    const remote = this.remotes.get(key);
+    if (remote) {
+      remote.turnPending = true;
+      this.turn(key, remote);
+    }
     void this.local(entry.repo.folder);
+  }
+
+  private turn(key: string, entry: Remote) {
+    if (!entry.turnPending || entry.busy || (entry.lastTurn !== undefined && this.now() - entry.lastTurn < TURN_WINDOW)) return;
+    if (this.github.fraction(entry.repo.host) === 0) return;
+    entry.lastTurn = this.now();
+    void this.refresh(key);
   }
 
   async sessionList(repos: Repo[]) {
@@ -114,12 +128,16 @@ export class Refresh {
       if (!next || slug(next) !== slug(local.repo)) { local.watch.close(); this.locals.delete(folder); }
     }
     const keys = new Set(repos.map(slug));
-    for (const key of this.remotes.keys()) if (!keys.has(key)) this.remotes.delete(key);
+    for (const [key, remote] of this.remotes) if (!keys.has(key)) {
+      this.github.pruneModelComments(remote.repo, new Set());
+      this.remotes.delete(key);
+    }
     for (const repo of repos) {
       if (this.closed) return;
       const key = slug(repo);
       if (!this.remotes.has(key)) {
-        this.remotes.set(key, { repo, stale: false, attempted: 0, checking: 0, again: false, deferred: false });
+        this.remotes.set(key, { repo, stale: false, attempted: 0, checking: 0, again: false, deferred: false,
+          turnPending: false, notes: new Map() });
         void this.refresh(key);
       } else this.remotes.get(key)!.repo = repo;
       if (!this.locals.has(repo.folder)) {
@@ -134,6 +152,8 @@ export class Refresh {
       if (remote.busy) continue;
       const fraction = this.github.fraction(remote.repo.host);
       if (fraction === 0) continue;
+      this.turn(key, remote);
+      if (remote.busy) continue;
       const factor = fraction < .2 ? 2 : 1;
       if (remote.deferred || (fraction >= .05 && this.now() - remote.attempted >= BACKUP * factor)) {
         void this.refresh(key);
@@ -194,14 +214,21 @@ export class Refresh {
       do {
         entry.again = false;
         entry.deferred = false;
+        if (entry.turnPending) entry.lastTurn = this.now();
+        entry.turnPending = false;
         entry.attempted = this.now();
         try {
           const data = await this.github.snapshot(entry.repo, active);
           if (!active()) return;
+          if (data.issues.length || entry.notes.size) {
+            try {
+              await this.enrich(entry, data.issues, active);
+            } catch { /* Optional hints must not hide issues. */ }
+          }
+          if (!active()) return;
+          this.github.assertAvailable(entry.repo.host);
           entry.data = data;
           entry.fetchedAt = this.now(); entry.stale = false; entry.checking = this.now();
-          // Without the notes the rows still show what their labels say.
-          if (data.issues.length) await this.readTiers(this.root, entry.repo, data.issues).catch(() => {});
         } catch {
           entry.stale = true;
           if (this.github.fraction(entry.repo.host) === 0) { entry.deferred = true; return; }
@@ -214,13 +241,37 @@ export class Refresh {
     for (const local of this.locals.values()) if (slug(local.repo) === key) void this.setup(local.repo.folder);
   }
 
+  private async enrich(entry: Remote, issues: Issue[], active: () => boolean) {
+    const open = new Set(issues.map(issue => issue.number));
+    this.github.pruneModelComments(entry.repo, open);
+    for (const number of entry.notes.keys()) if (!open.has(number)) entry.notes.delete(number);
+    const candidates: Record<number, ModelComments> = {};
+    for (const issue of issues.slice(0, 1000)) {
+      if (!active()) return;
+      const cached = entry.notes.get(issue.number);
+      if (issue.updatedAt && cached?.updatedAt === issue.updatedAt) {
+        candidates[issue.number] = cached.comments;
+        continue;
+      }
+      try {
+        const comments = await this.github.modelComments(entry.repo, issue.number, active);
+        candidates[issue.number] = comments;
+        if (issue.updatedAt) entry.notes.set(issue.number, { updatedAt: issue.updatedAt, comments });
+      } catch {
+        this.github.assertAvailable(entry.repo.host);
+        candidates[issue.number] = [];
+      }
+    }
+    if (issues.length) await this.readTiers(this.root, entry.repo, issues, candidates);
+  }
+
   private async poll(key: string, entry: Remote) {
     entry.checking = this.now();
     let finished = false;
     const active = () => !this.closed && this.remotes.get(key) === entry;
     entry.busy = (async () => {
       try { finished = !await this.github.checks(entry.repo, entry.data!.pending, active); }
-      catch { entry.stale = true; }
+      catch { entry.stale = true; if (this.github.fraction(entry.repo.host) === 0) entry.deferred = true; }
     })();
     await entry.busy;
     entry.busy = undefined;
@@ -240,11 +291,16 @@ export class Refresh {
   }
 
   merge(repo: Repo, number: number) {
+    this.github.assertAvailable(repo.host);
     const run = this.runner(join(this.root, repo.folder));
-    return this.action(repo, () => mergePr(run, number, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch));
+    return this.action(repo, () => mergePr(args => {
+      this.github.assertAvailable(repo.host);
+      return run(args);
+    }, number, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch));
   }
 
   async search(repo: Repo, query: string) {
+    this.github.assertAvailable(repo.host);
     const result = await this.runner(join(this.root, repo.folder))(searchArgv(query));
     if (result.exitCode || result.isStdoutTruncated) throw Error('GitHub search failed');
     const open = this.remotes.get(slug(repo))?.data?.issues ?? [];
@@ -267,14 +323,21 @@ export class Refresh {
     return { path, folder: repo.folder, owner: repo.owner, name: repo.name,
       open: this.remotes.get(slug(repo))?.data?.prs.map(pr => pr.branch) ?? [],
       // py-flow's cleanup fetches, pushes and pulls, which takes longer than the default.
-      run: this.runner(path, undefined, 5 * 60_000),
+      run: args => {
+        if (args[0] === 'gh' || args[0] === 'uv') this.github.assertAvailable(repo.host);
+        return this.runner(path, undefined, 5 * 60_000)(args);
+      },
       sessions: async () => this.sessions?.presence(this.places([...this.locals.values()].map(local => local.repo)))
         ?? { places: [], stopped: [], fresh: false } };
   }
 
-  cleanupPlan(repo: Repo) { return cleanupPlan(this.cleaning(repo)); }
+  cleanupPlan(repo: Repo) {
+    this.github.assertAvailable(repo.host);
+    return cleanupPlan(this.cleaning(repo));
+  }
 
   cleanupRun(repo: Repo, ids: string[]) {
+    this.github.assertAvailable(repo.host);
     return this.action(repo, async () => {
       try { return await cleanupRun(this.cleaning(repo), ids); }
       finally { await this.agentsChanged(); }
@@ -282,7 +345,11 @@ export class Refresh {
   }
 
   state(repos: Repo[]) {
-    return { budgets: this.github.budgets([...new Set(repos.map(repo => repo.host))]), repos: repos.map(repo => {
+    const hosts = [...new Set([...repos.map(repo => repo.host), ...this.github.pausedHosts()])];
+    return { budgets: this.github.budgets(hosts), pauses: Object.fromEntries(hosts.flatMap(host => {
+      const until = this.github.pausedUntil(host);
+      return until ? [[host, until]] : [];
+    })), repos: repos.map(repo => {
       const remote = this.remotes.get(slug(repo));
       const entry = this.locals.get(repo.folder);
       const local = entry?.data;

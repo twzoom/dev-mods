@@ -12,7 +12,7 @@ import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
 import { isStyle, pickPlanet, type Planets } from '../planets.ts';
 
-type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; sessions?: Session[]; tools?: ToolsState; usage?: UsageState };
+type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; tools?: ToolsState; usage?: UsageState };
 export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView; planets: Planets };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

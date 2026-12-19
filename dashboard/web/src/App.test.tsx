@@ -81,6 +81,12 @@ it('shows calls left for each GitHub host', () => {
   expect(html).toContain('calls left unknown');
 });
 
+it('shows a host rate limit until its deadline', () => {
+  const html = render({ ...state, pauses: { 'github.com': 61000, 'expired.test': 5000 } });
+  expect(html).toContain(`github.com · GitHub limit reached, resumes at ${new Date(61000).toLocaleTimeString()}`);
+  expect(html).not.toContain('expired.test');
+});
+
 const at = '1970-01-01T00:00:01Z';
 const pr = { number: 8, title: 'Add watering', branch: 'x', url: 'https://example.test/pull/8', author: '', review: '',
   checks: 'pass' as const, isDraft: false, conflicts: false, behind: false, mergeState: 'CLEAN', closes: [],

@@ -19,8 +19,8 @@ after(() => rm(bin, { recursive: true, force: true }));
 await writeFile(join(bin, 'uv.exe'), '');
 process.env.PATH = bin;
 
-async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', killed = false, target, platform = 'win32' }: {
-  preview?: object; receipt?: object; fail?: string; killed?: boolean; target?: Target; platform?: string;
+async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', killed = false, target, platform = 'win32', available }: {
+  preview?: object; receipt?: object; fail?: string; killed?: boolean; target?: Target; platform?: string; available?: (host: string) => void;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'starts-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -32,7 +32,7 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
   const log: string[] = [];
   const clock = { now: 100_000 };
   const agents = new Agents({
-    root, home, now: () => clock.now, terminal: () => 'C:\\wt.exe',
+    root, home, now: () => clock.now, terminal: () => 'C:\\wt.exe', available,
     system: { platform, env: { PATH: platform === 'win32' ? 'C:\\bin' : '/bin' }, exists: () => true, realpath: path => path },
     threads: { start: async item => { log.push(`start ${item.name}`); return 'id'; },
       stop: async id => {
@@ -59,6 +59,18 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
   const context = () => calls.at(-1)!.find(word => word.startsWith('--context='))!.slice(10);
   return { agents, start, calls, opened, log, clock, root, home, local, save, context };
 }
+
+test('a paused GitHub host blocks launcher preview and confirmation', async t => {
+  let checks = 0;
+  const { start, calls } = await setup(t, { available: host => {
+    assert.equal(host, 'github.com');
+    if (++checks !== 2) throw Error('GitHub limit reached');
+  } });
+  assert.equal((await start()).status, 409);
+  assert.equal(calls.length, 0);
+  assert.equal((await start()).status, 409);
+  assert.equal(calls.length, 1);
+});
 
 test('one click previews and launches the recommendation in the background', async t => {
   const { start, calls, log } = await setup(t);

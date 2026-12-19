@@ -51,6 +51,7 @@ Home header: title, one line of totals and "updated N s ago", the List and Solar
 button and a primary Start batch button.
 
 Every screen shows when it last refreshed and the last error, if any.
+When a GitHub host is rate limited, the header names the host and displays "GitHub limit reached, resumes at <time>".
 
 ## Agents
 

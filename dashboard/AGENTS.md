@@ -49,11 +49,14 @@ completion and versioned pr-flow notes, with a ten-minute backup interval. Git r
 read local Git state only. Automatic local Git reads disable configured fsmonitor commands. Keep
 the discovery root limited to trusted Git checkouts. Active checks are polled at 30-second intervals. Conditional GETs
 reuse ETags in memory, and host quotas slow periodic reads below 20% and suspend backup polls
-below 5%. Failed refreshes retain the last successful snapshot and timestamp.
+below 5%. Rate limits suspend GitHub reads for the affected host until the reset or retry time.
+Failed refreshes retain the last successful snapshot and timestamp. Model comment pages use conditional GETs;
+unchanged issue timestamps reuse their cached model comments while local plan state is read independently.
 
 Agent sessions come from the agent-events hook's files in `events/sessions/`, one per session, merged with
 `claude agents --json --all` (read at most every 15 seconds). A `finished` or `waiting` line refreshes that
-session's repository. `Refresh.working({ repo, host })` says whether a repository or CLI has a session working,
+session's repository, coalescing GitHub reads within two minutes while updating local Git state immediately.
+`Refresh.working({ repo, host })` says whether a repository or CLI has a session working,
 as of the last scan.
 
 The setup pane (`server/setup.ts`) compares each repo with the templates in this checkout's

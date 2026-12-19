@@ -92,6 +92,55 @@ test('a session folder refreshes the repository that holds it', async t => {
   assert.deepEqual([full, locals], [2, 2]);
 });
 
+test('turn bursts coalesce while an action refreshes immediately and satisfies pending turns', async t => {
+  let now = 1000000;
+  let full = 0;
+  class Fake extends GitHub {
+    override async snapshot() { full++; return { ...initial, pending: [] }; }
+  }
+  const root = resolve('dev');
+  const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }), () => now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }));
+  t.after(() => refresh.close());
+  const tick = async () => { await refresh.reconcile([repo]); await setImmediate(); };
+  const touched = async () => { refresh.touched(resolve(root, 'repo')); await setImmediate(); };
+  await tick(); await touched(); await touched();
+  assert.equal(full, 2);
+  now += 119999; await tick();
+  assert.equal(full, 2);
+  now++; await tick();
+  assert.equal(full, 3);
+  await touched();
+  await refresh.action(repo, async () => {}); await setImmediate();
+  assert.equal(full, 4);
+  now += 120000; await tick();
+  assert.equal(full, 4);
+});
+
+test('unchanged issue timestamps reuse model comments while local hints are refreshed', async t => {
+  let updatedAt = 'first';
+  const calls: number[] = [];
+  let enrichments = 0;
+  class Fake extends GitHub {
+    override async snapshot() {
+      return { ...initial, pending: [], issues: [1, 2].map(number => ({ number, labels: [], assignees: [],
+        title: 'issue', url: '', updatedAt: number === 1 ? updatedAt : 'fixed' })) } as never;
+    }
+    override async modelComments(_repo: typeof repo, number: number) { calls.push(number); return []; }
+  }
+  const refresh = new Refresh('.', new Fake(() => async () => { throw Error('unexpected command'); }), Date.now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }),
+    async () => { enrichments++; });
+  t.after(() => refresh.close());
+  await refresh.reconcile([repo]); await setImmediate();
+  await refresh.refresh(slug(repo));
+  assert.deepEqual(calls, [1, 2]);
+  updatedAt = 'second';
+  await refresh.refresh(slug(repo));
+  assert.deepEqual(calls, [1, 2, 1]);
+  assert.equal(enrichments, 3);
+});
+
 test('state adds merge status and tiers, and a failed tier load keeps issues', async t => {
   const pr = { number: 2, isDraft: true, checks: 'pass', conflicts: false, behind: false, mergeState: 'CLEAN',
     review: '', closes: [], title: 'x', branch: 'x' };

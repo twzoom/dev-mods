@@ -63,3 +63,43 @@ test('snapshot carries the default branch', async () => {
   });
   assert.equal((await github.snapshot(repo)).defaultBranch, 'trunk');
 });
+
+test('primary and secondary limits pause queued reads only on the affected host', async () => {
+  for (const [status, headers] of [[403, 'X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 61'],
+    [429, 'X-RateLimit-Remaining: 42\r\nRetry-After: 60']] as const) {
+    let now = 1000;
+    let calls = 0;
+    const github = new GitHub(r => async () => {
+      calls++;
+      const limited = r.host === repo.host && now < 61000;
+      return { stdout: limited ? `HTTP/2 ${status} Limit\r\n${headers}\r\n\r\n{}`
+        : 'HTTP/2 200 OK\r\n\r\n[]', stderr: '', exitCode: limited ? 1 : 0 };
+    }, () => now);
+    await Promise.all([assert.rejects(github.modelComments(repo, 1)), assert.rejects(github.modelComments(repo, 2))]);
+    assert.equal(calls, 1);
+    assert.equal(github.pausedUntil(repo.host), 61000);
+    await github.modelComments({ ...repo, host: 'other.example' }, 1);
+    now = 60999;
+    await assert.rejects(github.modelComments(repo, 1));
+    assert.equal(calls, 2);
+    now++;
+    await github.modelComments(repo, 1);
+    assert.equal(calls, 3);
+  }
+});
+
+test('model comments are conditional and retain only trusted model candidates', async () => {
+  let count = 0;
+  const trusted = { id: 1, author_association: 'OWNER', body: '<!-- py-flow:model:v1 {} -->' };
+  const github = new GitHub(() => async args => {
+    count++;
+    if (count === 2) {
+      assert.ok(args.includes('If-None-Match: "comments"'));
+      return { stdout: 'HTTP/2 304 Not Modified\r\n\r\n', stderr: '', exitCode: 1 };
+    }
+    return { stdout: `HTTP/2 200 OK\r\nETag: "comments"\r\n\r\n${JSON.stringify([trusted,
+      { ...trusted, author_association: 'NONE' }, { ...trusted, body: 'ordinary comment' }])}`, stderr: '', exitCode: 0 };
+  });
+  assert.deepEqual(await github.modelComments(repo, 1), [trusted]);
+  assert.deepEqual(await github.modelComments(repo, 1), [trusted]);
+});

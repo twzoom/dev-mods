@@ -70,6 +70,7 @@ export type AgentsOptions = {
   home?: string; now?: () => number;
   invoke?: (file: string, args: string[], options: object) => Promise<unknown>; open?: (command: Open) => Promise<void>;
   terminal?: () => string | undefined;
+  available?: (host: string) => void;
 };
 
 export class Agents implements AgentRequests {
@@ -125,6 +126,7 @@ export class Agents implements AgentRequests {
     const { run, failure } = launcher(join(this.options.root, repo.folder), this.options.invoke);
     const slug = `${repo.owner}/${repo.name}`;
     try {
+      this.options.available?.(repo.host);
       let pick = { key: request.key ?? '', choice: request.choice ?? 0 };
       if (!request.key) {
         const preview = await coding(run, slug, issue.number, host);
@@ -137,6 +139,7 @@ export class Agents implements AgentRequests {
         pick = { key: preview.key, choice: 0 };
       }
       const confirm: Confirmation = { action, ...pick, context: text, workflow, background: true };
+      this.options.available?.(repo.host);
       const receipt = await coding(run, slug, issue.number, host, confirm);
       if (receipt.thread) {
         try { await this.options.threads.start(receipt.thread); }

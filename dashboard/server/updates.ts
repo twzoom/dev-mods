@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { compareVersions, detect, findExecutable, type Adapter, type Context, type Found, type Run, type System } from './agents.ts';
 import { gitDirectories, parseRepo } from './repos.ts';
 import { GitHub, liveGitHub } from './github.ts';
+import type { Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import { loadSettings, saveSettings, type Settings } from './settings.ts';
 import type { PluginState, ToolId, ToolRow, ToolsState, UpdateRecord } from '../types.ts';
 
@@ -42,18 +43,18 @@ export function pluginStep(checkout: string, run: Run, system: System) {
 
 /** The plugin versions on main of the checkout's own repository on GitHub. */
 export function publishedReader(checkout: string, enterpriseHosts: () => Promise<string[]>,
-  github: GitHub = liveGitHub(dirname(checkout))) {
+  github: GitHub = liveGitHub(dirname(checkout)), run?: () => Runner) {
   return async (): Promise<Record<string, string>> => {
     const config = await readFile(join((await gitDirectories(checkout)).common, 'config'), 'utf8');
     const url = /\[remote\s+"origin"\][^[]*?\burl\s*=\s*(\S+)/i.exec(config)?.[1];
     const repo = url && parseRepo(basename(checkout), url, await enterpriseHosts());
     if (!repo) throw new Error('The checkout has no GitHub origin');
-    const market = JSON.parse(await github.file(repo, '.claude-plugin/marketplace.json', 'main'));
+    const market = JSON.parse(await github.file(repo, '.claude-plugin/marketplace.json', 'main', undefined, run));
     const rows: [string, string][] = [];
     for (const plugin of market.plugins) {
       if (typeof plugin.source !== 'string') continue;
       const path = `${plugin.source.replace(/^\.\//, '')}/.claude-plugin/plugin.json`;
-      rows.push([plugin.name, JSON.parse(await github.file(repo, path, 'main')).version]);
+      rows.push([plugin.name, JSON.parse(await github.file(repo, path, 'main', undefined, run)).version]);
     }
     return Object.fromEntries(rows);
   };

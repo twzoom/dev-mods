@@ -9,9 +9,10 @@ import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, SessionAct
 import { inboxItems } from './inbox.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
+import { isStyle, pickPlanet, type Planets } from '../planets.ts';
 
 type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; sessions?: Session[]; tools?: ToolsState; usage?: UsageState };
-export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView };
+export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView; planets: Planets };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -52,6 +53,8 @@ export async function serve(options: {
   sample: boolean; repos: () => Promise<Repo[]>; scanInterval?: number;
   snapshot?: (repos: Repo[]) => Promise<Snapshot>;
   homeView?: HomeView; setHomeView?: (view: HomeView) => Promise<void>;
+  /** Without `setPlanet` the choice stays in memory. */
+  planets?: Planets; setPlanet?: (folder: string, style: string) => Promise<Planets>;
   actions?: Actions;
   update?: (tool?: string) => Promise<{ status: number; message: string }>;
   agents?: AgentRequests;
@@ -64,20 +67,16 @@ export async function serve(options: {
   };
   let state: State = {
     sample: options.sample, ...await readSnapshot(), updated: Date.now(), error: '',
-    homeView: options.homeView ?? 'list',
+    homeView: options.homeView ?? 'list', planets: options.planets ?? {},
   };
   const clients = new Set<ServerResponse>();
   const send = (response: ServerResponse) => response.write(`data: ${JSON.stringify(state)}\n\n`);
   const broadcast = () => { for (const client of clients) send(client); };
   let saving: Promise<unknown> = Promise.resolve();
-  async function saveHomeView(request: IncomingMessage, response: ServerResponse) {
-    const view = (await readJson(request))?.view;
-    const chosen = homeViews.find(item => item === view);
-    if (!chosen) { response.writeHead(400).end(); return; }
-    // One save at a time: each rewrites the whole settings file.
+  /** One save at a time: each rewrites the whole settings file. */
+  async function save(response: ServerResponse, change: () => Promise<Partial<State>>) {
     const saved = saving.then(async () => {
-      await options.setHomeView?.(chosen);
-      state = { ...state, homeView: chosen };
+      state = { ...state, ...await change() };
       broadcast();
     });
     saving = saved.catch(() => {});
@@ -87,6 +86,25 @@ export async function serve(options: {
       response.writeHead(500).end(); return;
     }
     response.writeHead(204).end();
+  }
+  async function saveHomeView(request: IncomingMessage, response: ServerResponse) {
+    const view = (await readJson(request))?.view;
+    const chosen = homeViews.find(item => item === view);
+    if (!chosen) { response.writeHead(400).end(); return; }
+    await save(response, async () => {
+      await options.setHomeView?.(chosen);
+      return { homeView: chosen };
+    });
+  }
+  async function savePlanet(request: IncomingMessage, response: ServerResponse) {
+    const { folder, style } = await readJson(request) ?? {};
+    if (typeof folder !== 'string' || typeof style !== 'string' || !isStyle(style)
+      || !state.repos.some(repo => repo.folder === folder)) {
+      response.writeHead(400).end(); return;
+    }
+    await save(response, async () => ({
+      planets: options.setPlanet ? await options.setPlanet(folder, style) : pickPlanet(state.planets, folder, style),
+    }));
   }
   const merging = new Set<string>();
   async function merge(request: IncomingMessage, response: ServerResponse) {
@@ -216,6 +234,9 @@ export async function serve(options: {
       }
       if (request.method === 'POST' && pathname === '/api/home-view') {
         await saveHomeView(request, response); return;
+      }
+      if (request.method === 'POST' && pathname === '/api/planet') {
+        await savePlanet(request, response); return;
       }
       if (request.method === 'POST' && pathname === '/api/merge') { await merge(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/search') { await search(request, response); return; }

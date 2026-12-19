@@ -25,3 +25,6 @@ export function sortRepos(repos: Repo[]): Repo[] {
   return [...repos].sort((a, b) => Number(needsAttention(b)) - Number(needsAttention(a)) ||
     time(b) - time(a) || a.folder.localeCompare(b.folder));
 }
+
+/** Whether a planet shows the conflict crack. Nothing detects conflicts between branches yet; #108 will. */
+export const conflicted: (repo: Repo) => boolean = () => false;

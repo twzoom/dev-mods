@@ -46,7 +46,8 @@ it('home header and both views', () => {
   }
   expect(list).toContain('href="/repos/atlas"');
   const solar = render({ ...state, homeView: 'solar' });
-  expect(solar).toContain('Solar system view arrives');
+  expect(solar).toContain('class="scene"');
+  expect(solar).toContain('aria-label="atlas no CI runs"');
   expect(solar).not.toContain('href="/repos/atlas"');
 });
 

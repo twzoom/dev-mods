@@ -14,6 +14,10 @@ a blocked or changed PR (409), and merges with gh-status's `mergePr` and default
 `/api/search` takes `folder` and `query` (GitHub issue search). In sample mode nothing runs `gh`: merge answers
 `Sample data: nothing merged` and search matches title words.
 
+`/api/planet` takes `folder` and `style` (an id from `planets.ts`, or `sun`). The settings key `planets` holds
+`{"<folder>": {"style": "<id>"}}`. Only one repo is the sun; picking it for another gives the old sun that repo's
+previous planet. Sample mode keeps the choice in memory.
+
 `/api/start` takes `folder`, `number`, `action` (`work`, `resume`, `plan`), `host` (`claude`, `codex`) and optionally
 `context` (one line, at most 300 characters, added to the prompt). It starts one agent without a window. Without a
 clear model label it starts nothing and answers 409 with `key` and `choices`; send the `key` and a `choice` index back.

@@ -12,6 +12,8 @@ export const sampleRepos: Repo[] = [
   { folder: 'workbench', host: 'github.com', owner: 'example', name: 'workbench' },
 ];
 
+export const samplePlanets = { garden: { style: 'sun' } };
+
 /** Made-up files of each repository, compared with the real templates. */
 function sampleFiles(folder: string, baseline: Baseline): Record<string, string> {
   const standard = {

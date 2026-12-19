@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaults, loadSettings, saveSettings } from '../server/settings.ts';
 import { discover, parseRepo } from '../server/repos.ts';
-import { sampleRepos, sampleSnapshot, sampleActions, sampleSetup } from '../server/sample.ts';
+import { sampleRepos, sampleSnapshot, sampleActions, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
+import { inboxItems } from '../server/inbox.ts';
 import { loadBaseline } from '../server/setup.ts';
 import { fileURLToPath } from 'node:url';
 import { serve, type State } from '../server/http.ts';
@@ -399,4 +400,36 @@ test('preview opens a screen address', async t => {
     assert.equal(await open(bad), `/index.html#${app.token}`, bad);
   }
   assert.equal(await location(''), `/index.html#${app.token}`);
+});
+
+test('update starts a run, refuses a second one and needs the token', async t => {
+  const web = await fixture(t);
+  const asked: (string | undefined)[] = [];
+  const app = await serve({ port: 0, fixed: true, web, sample: false, repos: async () => [],
+    update: async tool => {
+      asked.push(tool);
+      return tool === 'codex' ? { status: 409, message: 'An update is already running' } : { status: 202, message: 'Update started' };
+    } });
+  t.after(() => app.close());
+  const post = (body: string, token: string = app.token) => fetch(`http://127.0.0.1:${app.port}/api/update`, {
+    method: 'POST', body, headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
+  });
+  assert.equal((await post('{}', '')).status, 403);
+  for (const body of ['{', '{"tool":1}']) assert.equal((await post(body)).status, 400);
+  assert.equal((await post('{}')).status, 202);
+  assert.deepEqual(await (await post('{"tool":"codex"}')).json(), { message: 'An update is already running' });
+  assert.deepEqual(asked, [undefined, 'codex']);
+});
+
+test('sample tools update nothing and fill the Inbox', async () => {
+  assert.deepEqual(await sampleUpdate(), { status: 200, message: 'Sample data: nothing updated' });
+  assert.deepEqual(inboxItems({ repos: [], tools: sampleTools() }).map(item => item.kind), ['update-failed']);
+});
+
+test('settings reject an agents entry that is not an object', async t => {
+  const checkout = join(await fixture(t), 'dev-mods');
+  const settings = defaults(checkout);
+  for (const claude of [true, { enabled: 'yes' }]) {
+    await assert.rejects(saveSettings(join(checkout, 'data'), { ...settings, agents: { claude } }, checkout), /agents\.claude/);
+  }
 });

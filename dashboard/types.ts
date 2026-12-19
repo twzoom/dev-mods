@@ -25,9 +25,28 @@ export type Session = {
   /** The host reports only start and stop, so the session never shows as waiting. */
   limited: boolean;
 };
-export type InboxKind = 'agent-waiting' | 'agent-review' | 'pr-ready' | 'ci-failing';
+export type ToolId = 'claude' | 'codex' | 'antigravity';
+export type InstallMethod = 'native' | 'npm' | 'homebrew' | 'winget' | 'standalone' | 'unknown';
+/** One line of `updates.jsonl`: one CLI in one run. */
+export type UpdateRecord = {
+  v: 1; at: number; trigger: 'daily' | 'manual'; tool: ToolId; ok: boolean;
+  /** Part of a run of every CLI, which the daily schedule counts from. */
+  full?: boolean; before?: string; after?: string; error?: string; skipped?: string;
+};
+export type PluginState = 'match' | 'differs' | 'unknown';
+export type ToolRow = {
+  id: ToolId; name: string; state: 'on' | 'off' | 'missing'; version?: string; install?: InstallMethod;
+  /** `failure` is the latest run that was not skipped, when it failed. */
+  last?: UpdateRecord; failure?: UpdateRecord; retryAt?: number;
+  plugins: { state: PluginState; detail?: string };
+};
+export type ToolsState = {
+  rows: ToolRow[]; running?: { current?: ToolId; pending: ToolId[] }; nextRun?: number; error?: string;
+};
+export type InboxKind = 'agent-waiting' | 'agent-review' | 'pr-ready' | 'ci-failing' | 'update-failed';
 export type InboxAction =
   | { type: 'agents' }
+  | { type: 'tools' }
   | { type: 'merge'; folder: string; number: number; head: string }
   | { type: 'link'; url: string };
 /** Something that needs the owner. The id stays the same as long as its cause does. */

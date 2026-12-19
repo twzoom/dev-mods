@@ -1,0 +1,122 @@
+/** The one client for `codex app-server`: JSON-RPC over stdio, one message per line. */
+
+export type Child = {
+  stdin: { write(text: string): unknown; end(): unknown; on(event: 'error', listener: () => void): unknown };
+  stdout: { on(event: 'data', listener: (chunk: Buffer | string) => void): unknown };
+  on(event: 'exit' | 'error', listener: () => void): unknown;
+  kill(): unknown;
+};
+
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+type Connection = { child: Child; pending: Map<number, Pending>; ready: Promise<unknown>; exited: Promise<void> };
+type Message = { id?: number | string; method?: string; params?: unknown; result?: unknown; error?: { message?: string } };
+
+export class AppServer {
+  private connection?: Connection;
+  private nextId = 1;
+  private readonly listeners = new Map<string, ((params: unknown) => void)[]>();
+  private readonly spawn: () => Child | Promise<Child>;
+  private readonly timeout: number;
+  private starting?: Promise<Connection>;
+
+  constructor(spawn: () => Child | Promise<Child>, timeout = 30_000) { this.spawn = spawn; this.timeout = timeout; }
+
+  on(method: string, listener: (params: unknown) => void) {
+    this.listeners.set(method, [...this.listeners.get(method) ?? [], listener]);
+  }
+
+  async request(method: string, params?: unknown): Promise<unknown> {
+    const connection = await this.connect();
+    await connection.ready;
+    return this.send(connection, method, params);
+  }
+
+  /** Ends the process and waits for it, so an update can replace the executable. */
+  async close() {
+    await this.starting?.catch(() => {});
+    const connection = this.connection;
+    if (!connection) return;
+    this.connection = undefined;
+    connection.child.stdin.end();
+    connection.child.kill();
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([connection.exited, new Promise<void>(done => { timer = setTimeout(done, 5000); })]);
+    clearTimeout(timer);
+  }
+
+  private connect(): Promise<Connection> {
+    if (this.connection) return Promise.resolve(this.connection);
+    this.starting ??= this.open().finally(() => { this.starting = undefined; });
+    return this.starting;
+  }
+
+  private async open(): Promise<Connection> {
+    const child = await this.spawn();
+    let done = () => {};
+    const connection: Connection = {
+      child, pending: new Map(), ready: Promise.resolve(), exited: new Promise<void>(resolve => { done = resolve; }),
+    };
+    const gone = () => {
+      if (this.connection === connection) this.connection = undefined;
+      for (const request of connection.pending.values()) request.reject(new Error('codex app-server stopped'));
+      connection.pending.clear();
+      done();
+    };
+    child.on('exit', gone);
+    child.on('error', gone);
+    child.stdin.on('error', () => {});
+    let buffered = '';
+    child.stdout.on('data', chunk => {
+      buffered += chunk.toString();
+      let end: number;
+      while ((end = buffered.indexOf('\n')) >= 0) {
+        const line = buffered.slice(0, end);
+        buffered = buffered.slice(end + 1);
+        this.receive(connection, line);
+      }
+    });
+    this.connection = connection;
+    connection.ready = this.send(connection, 'initialize', {
+      clientInfo: { name: 'dev-mods-dashboard', title: 'dev-mods dashboard', version: '1' },
+    }).then(() => this.write(connection, { method: 'initialized' }));
+    // A failed handshake starts over on the next request.
+    connection.ready.catch(() => { if (this.connection === connection) void this.close(); });
+    return connection;
+  }
+
+  private write(connection: Connection, message: object) {
+    connection.child.stdin.write(JSON.stringify(message) + '\n');
+  }
+
+  private send(connection: Connection, method: string, params?: unknown): Promise<unknown> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        connection.pending.delete(id);
+        reject(new Error(`codex app-server did not answer ${method}`));
+      }, this.timeout);
+      connection.pending.set(id, {
+        resolve: value => { clearTimeout(timer); resolve(value); },
+        reject: error => { clearTimeout(timer); reject(error); },
+      });
+      this.write(connection, { id, method, params });
+    });
+  }
+
+  private receive(connection: Connection, line: string) {
+    let message: Message;
+    try { message = JSON.parse(line) ?? {}; } catch { return; }
+    if (message.method !== undefined) {
+      // A request from the server would wait forever without an answer.
+      if (message.id !== undefined) {
+        this.write(connection, { id: message.id, error: { code: -32601, message: 'Not supported' } });
+      } else for (const listener of this.listeners.get(message.method) ?? []) listener(message.params);
+      return;
+    }
+    const request = connection.pending.get(message.id as number);
+    if (!request) return;
+    connection.pending.delete(message.id as number);
+    if (message.error) request.reject(new Error(message.error.message ?? 'codex app-server request failed'));
+    else request.resolve(message.result);
+  }
+}

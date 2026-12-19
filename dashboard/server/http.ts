@@ -3,12 +3,12 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
-import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, WorkIssue } from '../types.ts';
+import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, ToolsState, WorkIssue } from '../types.ts';
 import { inboxItems } from './inbox.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
 
-type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; sessions?: Session[] };
+type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; sessions?: Session[]; tools?: ToolsState };
 export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -45,6 +45,7 @@ export async function serve(options: {
   snapshot?: (repos: Repo[]) => Promise<Snapshot>;
   homeView?: HomeView; setHomeView?: (view: HomeView) => Promise<void>;
   actions?: Actions;
+  update?: (tool?: string) => Promise<{ status: number; message: string }>;
 }) {
   const token = randomBytes(32).toString('hex');
   const readSnapshot = async (): Promise<Snapshot & { inbox: InboxItem[] }> => {
@@ -116,6 +117,20 @@ export async function serve(options: {
       answer(response, 502, { message: 'GitHub search failed' });
     }
   }
+  async function update(request: IncomingMessage, response: ServerResponse) {
+    const body = await readJson(request);
+    const tool = body?.tool;
+    if (!body || (tool !== undefined && typeof tool !== 'string') || !options.update) {
+      response.writeHead(400).end(); return;
+    }
+    try {
+      const result = await options.update(tool);
+      answer(response, result.status, { message: result.message });
+    } catch (error) {
+      console.error('Dashboard update:', (error as Error).message);
+      answer(response, 500, { message: 'The update did not start' });
+    }
+  }
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -156,6 +171,7 @@ export async function serve(options: {
       }
       if (request.method === 'POST' && pathname === '/api/merge') { await merge(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/search') { await search(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/update') { await update(request, response); return; }
       response.writeHead(404).end(); return;
     }
     if (request.method !== 'GET') { response.writeHead(405).end(); return; }

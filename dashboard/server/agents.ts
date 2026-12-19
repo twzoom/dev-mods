@@ -1,0 +1,199 @@
+/** One adapter per agent CLI: find it, its version and how it was installed, update it, read its usage. */
+import { execFile, spawn } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
+import { posix, win32 } from 'node:path';
+import { AppServer, type Child } from './codex.ts';
+import type { InstallMethod, SessionHost, ToolId } from '../types.ts';
+
+export type Result = { stdout: string; stderr: string; exitCode: number };
+export type Run = (command: string[]) => Promise<Result>;
+export type System = {
+  platform: string; env: Record<string, string | undefined>;
+  exists: (path: string) => boolean; realpath: (path: string) => string;
+};
+export type Found = { path: string; version: string; install: InstallMethod };
+export type Context = { run: Run; system: System };
+export type Adapter = {
+  id: ToolId; name: string; command: string;
+  /** The session host whose working sessions put an update off. */
+  host?: SessionHost;
+  installedPlugins: { args: string[]; parse: (output: string) => Record<string, string> };
+  /** Throws one line saying why the update did not happen. */
+  update: (found: Found, context: Context) => Promise<void>;
+  /** The CLI's limits as it reports them. */
+  usage?: (found: Found, context: Context) => Promise<unknown>;
+};
+
+export const liveSystem = (): System => ({
+  platform: process.platform, env: process.env, exists: existsSync,
+  realpath: path => { try { return realpathSync(path); } catch { return path; } },
+});
+
+export function findExecutable(name: string, system: System): string | undefined {
+  const windows = system.platform === 'win32';
+  const path = windows ? win32 : posix;
+  const extensions = windows ? ['.exe', '.cmd', '.bat'] : [''];
+  const directories = (system.env.PATH ?? system.env.Path ?? '').split(path.delimiter).filter(path.isAbsolute);
+  for (const directory of directories) {
+    for (const extension of extensions) {
+      const file = path.join(directory, name + extension);
+      if (system.exists(file)) return file;
+    }
+  }
+}
+
+export const parseVersion = (output: string) => /\d+\.\d+\.\d+(?:-[\w.]+)?/.exec(output)?.[0];
+
+/** Orders two versions; a prerelease comes before its release. */
+export function compareVersions(a: string, b: string): number {
+  const split = (version: string) => {
+    const dash = version.indexOf('-');
+    return dash < 0 ? [version, ''] : [version.slice(0, dash), version.slice(dash + 1)];
+  };
+  const [[first, firstTag], [second, secondTag]] = [split(a), split(b)];
+  const numbers = first.localeCompare(second, 'en', { numeric: true });
+  if (numbers || firstTag === secondTag) return numbers;
+  if (!firstTag || !secondTag) return firstTag ? -1 : 1;
+  return firstTag.localeCompare(secondTag, 'en', { numeric: true });
+}
+
+export function installMethod(id: ToolId, path: string, system: System): InstallMethod {
+  const real = system.realpath(path).replaceAll('\\', '/').toLowerCase();
+  if (real.includes('/node_modules/') || (/\.(cmd|bat)$/.test(real) && real.includes('/npm/'))) return 'npm';
+  if (real.includes('/cellar/') || real.includes('/caskroom/')) return 'homebrew';
+  if (real.includes('/microsoft/winget/')) return 'winget';
+  if (id !== 'codex') return 'native';
+  return real.includes('/programs/openai/codex/') || real.includes('/.codex/') ? 'standalone' : 'unknown';
+}
+
+/** The version and install method of a CLI, or nothing when it is not installed or does not answer. */
+export async function detect(adapter: Adapter, { run, system }: Context): Promise<Found | undefined> {
+  const path = findExecutable(adapter.command, system);
+  if (!path) return;
+  const result = await run([path, '--version']);
+  const version = result.exitCode ? undefined : parseVersion(result.stdout);
+  return version ? { path, version, install: installMethod(adapter.id, path, system) } : undefined;
+}
+
+const ELEVATION = /\b(EACCES|EPERM)\b|permission denied|access is denied|administrator|elevat/i;
+/** WinGet's exit code when there is nothing newer. */
+const NO_UPGRADE = 0x8A15002B;
+
+const shown = ([file, ...args]: string[]) =>
+  [file.split(/[\\/]/).pop()!.replace(/\.(exe|cmd|bat)$/i, ''), ...args].join(' ');
+
+/** Runs one update command; a failure becomes one line. */
+async function step(run: Run, command: string[]) {
+  const result = await run(command);
+  if (!result.exitCode || result.exitCode >>> 0 === NO_UPGRADE) return result;
+  if (ELEVATION.test(result.stdout + result.stderr)) {
+    throw new Error(`the update needs elevated rights; run \`${shown(command)}\` yourself`);
+  }
+  const last = (result.stderr.trim() || result.stdout.trim()).split(/\r?\n/).pop() ?? '';
+  throw new Error(`${shown(command)} exited ${result.exitCode}: ${last}`.slice(0, 300));
+}
+
+const manager = (name: string, system: System) => {
+  const path = findExecutable(name, system);
+  if (!path) throw new Error(`${name} was not found on PATH`);
+  return path;
+};
+
+async function updateCodex(found: Found, { run, system }: Context) {
+  if (found.install === 'standalone') await step(run, [found.path, 'update']);
+  else if (found.install === 'npm') {
+    const npm = manager('npm', system);
+    const latest = parseVersion((await step(run, [npm, 'view', '@openai/codex', 'version'])).stdout);
+    if (!latest) throw new Error('npm did not report the latest Codex version');
+    if (compareVersions(latest, found.version) > 0) await step(run, [npm, 'install', '-g', `@openai/codex@${latest}`]);
+  } else if (found.install === 'homebrew') {
+    const cask = system.realpath(found.path).toLowerCase().includes('/caskroom/');
+    await step(run, [manager('brew', system), 'upgrade', ...cask ? ['--cask'] : [], 'codex']);
+  } else if (found.install === 'winget') {
+    await step(run, [manager('winget', system), 'upgrade', '--id', 'OpenAI.Codex', '--exact', '--silent',
+      '--disable-interactivity', '--accept-source-agreements', '--accept-package-agreements']);
+  } else throw new Error(`installed in an unknown way at ${found.path}; update it yourself`);
+}
+
+const MARKET = '@claude-mods';
+
+/** The dev-mods plugins of a listing, by name. */
+function versions(rows: unknown, key: 'id' | 'pluginId' | 'name'): Record<string, string> {
+  if (!Array.isArray(rows)) throw new Error('Unexpected plugin list');
+  return Object.fromEntries(rows.flatMap(row => {
+    const id = String(row?.[key] ?? '');
+    if (row?.installed === false || (key !== 'name' && !id.endsWith(MARKET))) return [];
+    return [[id.replace(MARKET, ''), String(row.version)]];
+  }));
+}
+
+/** How a command is started: Windows runs `.cmd` shims only through its shell. */
+export function commandLine([file, ...args]: string[], platform = process.platform) {
+  if (platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return { file, args, verbatim: false };
+  // Every argument is fixed or a checked version, so quoting each one is enough.
+  const line = [file, ...args].map(part => `"${part}"`).join(' ');
+  return { file: process.env.ComSpec ?? 'cmd.exe', args: ['/d', '/s', '/c', `"${line}"`], verbatim: true };
+}
+
+const childEnv = () => ({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' });
+
+export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => command => new Promise(resolve => {
+  const { file, args, verbatim } = commandLine(command);
+  const child = execFile(file, args, {
+    cwd, timeout, env: childEnv(), windowsHide: true, maxBuffer: 8 * 1024 * 1024, windowsVerbatimArguments: verbatim,
+  }, (error, stdout, stderr) => {
+    const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
+    const detail = error?.killed ? 'timed out' : stderr || (typeof error?.code === 'string' ? error.message : '');
+    resolve({ stdout: String(stdout), stderr: String(detail), exitCode: code });
+  });
+  child.stdin?.end();
+});
+
+const spawnAppServer = (cwd: string) => (path: string): Child => {
+  const { file, args, verbatim } = commandLine([path, 'app-server']);
+  return spawn(file, args, {
+    cwd, env: childEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], windowsVerbatimArguments: verbatim,
+  });
+};
+
+export type CodexAdapter = Adapter & { appServer: (found: Found) => AppServer; close: () => Promise<void> };
+
+export function codexAdapter(start: (path: string) => Child): CodexAdapter {
+  let client: AppServer | undefined;
+  let path = '';
+  const adapter: CodexAdapter = {
+    id: 'codex', name: 'Codex CLI', command: 'codex', host: 'codex',
+    installedPlugins: {
+      args: ['plugin', 'list', '--json', '--marketplace', 'claude-mods'],
+      parse: output => versions(JSON.parse(output).installed, 'pluginId'),
+    },
+    appServer(found) {
+      path = found.path;
+      return client ??= new AppServer(() => start(path));
+    },
+    close: async () => { await client?.close(); },
+    async update(found, context) {
+      // Windows locks a running executable.
+      await adapter.close();
+      await updateCodex(found, context);
+    },
+    usage: found => adapter.appServer(found).request('account/rateLimits/read'),
+  };
+  return adapter;
+}
+
+export function adapters(cwd: string, start = spawnAppServer(cwd)): Adapter[] {
+  return [
+    {
+      id: 'claude', name: 'Claude Code', command: 'claude', host: 'claude',
+      installedPlugins: { args: ['plugin', 'list', '--json'], parse: output => versions(JSON.parse(output), 'id') },
+      update: async (found, { run }) => { await step(run, [found.path, 'update']); },
+    },
+    codexAdapter(start),
+    {
+      id: 'antigravity', name: 'Antigravity CLI', command: 'agy',
+      installedPlugins: { args: ['plugin', 'list', '--json'], parse: output => versions(JSON.parse(output), 'name') },
+      update: async (found, { run }) => { await step(run, [found.path, 'update']); },
+    },
+  ];
+}

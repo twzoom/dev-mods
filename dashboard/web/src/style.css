@@ -98,6 +98,22 @@ button[aria-pressed='true'] { background: var(--selected); }
 .empty { padding: 32px var(--row-padding); text-align: center; color: var(--text-muted); border: 1px solid var(--border); border-radius: 8px; overflow-wrap: anywhere; }
 .empty.failing, .pane-sub.failing { color: var(--status-failing); }
 
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 6px var(--row-padding); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.bar .grow { flex: 1; }
+.changed { color: var(--status-update); }
+.confirm.wide { width: min(640px, calc(100vw - 32px)); max-height: 80vh; margin-top: 8vh; overflow-y: auto; }
+.wide h2 { margin-bottom: 12px; font-size: var(--font-body); color: var(--text); }
+.wide h3 { margin: 12px 0 6px; font-size: var(--font-secondary); color: var(--text-muted); }
+.wide .note { margin: 0 0 12px; white-space: pre-line; }
+.files { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--border); border-radius: 8px; }
+.files li { padding: 6px var(--row-padding); overflow-wrap: anywhere; }
+.files li + li { border-top: 1px solid var(--border); }
+.files .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.files .path { flex: 1; min-width: 0; }
+.diff { max-height: 200px; margin: 6px 0 2px; padding: 8px; overflow: auto; font-size: var(--font-secondary); background: var(--page); border: 1px solid var(--border); border-radius: 6px; }
+.wide textarea { width: 100%; margin-bottom: 12px; padding: 8px var(--row-padding); font: inherit; color: inherit; background: var(--page); border: 1px solid var(--border-strong); border-radius: 6px; resize: vertical; }
+.actions.end { justify-content: flex-end; }
+
 .backdrop { position: fixed; inset: 0; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; background: color-mix(in srgb, var(--page) 70%, transparent); }
 .palette { width: 100%; max-width: 560px; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 10px; overflow: hidden; }
 .palette input { width: 100%; padding: 12px var(--row-padding); background: transparent; border: 0; border-bottom: 1px solid var(--border); }

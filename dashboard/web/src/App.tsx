@@ -13,12 +13,17 @@ import { paneFrom, parseRoute, repoFolder, repoPath, screens, type Route } from 
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
 import { Usage } from './Usage';
-import { actOn, merge, search, setHomeView, startAgent, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, changes, cleanupPlan, cleanupRun, commit, merge, push, search, setHomeView, startAgent, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
   search: () => Promise.reject(new Error('Could not search issues')),
   start: ({ number }) => Promise.reject(new Error(`Could not start #${number}`)),
+  changes: () => Promise.reject(new Error('Could not read the changes')),
+  commit: () => Promise.reject(new Error('Could not commit')),
+  push: () => Promise.reject(new Error('Could not push')),
+  cleanupPlan: () => Promise.reject(new Error('Could not look for leftovers')),
+  cleanupRun: () => Promise.reject(new Error('Could not clean up')),
 };
 const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'));
 
@@ -199,6 +204,11 @@ export function App() {
         merge: (name, number, head) => merge(location.hash.slice(1), name, number, head),
         search: (name, query) => search(location.hash.slice(1), name, query),
         start: request => startAgent(location.hash.slice(1), request),
+        changes: name => changes(location.hash.slice(1), name),
+        commit: (name, request) => commit(location.hash.slice(1), name, request),
+        push: (name, head) => push(location.hash.slice(1), name, head),
+        cleanupPlan: name => cleanupPlan(location.hash.slice(1), name),
+        cleanupRun: (name, ids) => cleanupRun(location.hash.slice(1), name, ids),
       }}
       act={(session, action) => actOn(location.hash.slice(1), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}

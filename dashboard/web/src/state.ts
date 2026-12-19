@@ -1,7 +1,9 @@
-import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
+import type { Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, WriteResult, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
   ToolsState, UsageState, WorkIssue } from '../../types';
 export type { IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartChoice, StartResult, WorkIssue } from '../../types';
+export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
+export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
 export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState };
 
@@ -97,3 +99,18 @@ export const startAgent = (token: string, request: StartRequest) =>
 export const actOn = (token: string, session: Session, action: SessionAction) =>
   post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action }, 'Could not reach that agent')
     .then(data => data.message);
+
+export const changes = (token: string, folder: string) =>
+  post<Changes>(token, '/api/changes', { folder }, 'Could not read the changes');
+
+export const commit = (token: string, folder: string, request: CommitRequest) =>
+  post<WriteResult>(token, '/api/commit', { folder, ...request }, 'Could not commit');
+
+export const push = (token: string, folder: string, head: string) =>
+  post<WriteResult>(token, '/api/push', { folder, head }, 'Could not push');
+
+export const cleanupPlan = (token: string, folder: string) =>
+  post<CleanupPlan>(token, '/api/cleanup', { folder }, 'Could not look for leftovers');
+
+export const cleanupRun = (token: string, folder: string, ids: string[]) =>
+  post<CleanupResult>(token, '/api/cleanup', { folder, ids }, 'Could not clean up');

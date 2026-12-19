@@ -111,6 +111,17 @@ color or the number that differ in the failing color, and the sections Hosting, 
 A differing row adds "✗ differs from py-flow:" and why, in the failing color. Before the first read it says it is
 reading; after a failed read it shows the error, keeping the last setup when there is one.
 
+## Changes and clean up
+
+From the approved mockups for [#107](https://github.com/twzoom/dev-mods/issues/107). A repo's screen starts with
+"Changes on main" when the main checkout has something to commit or push: the file count in the changes color, the
+commits to push, and Commit… and Push. Off main it only says which branch the repo is on. Commit… opens a wide dialog
+with one row per file (checkbox, path, state, Diff), a message box without a default, and Commit, disabled until a file
+is ticked and a message typed. Untracked files and files that may hold a secret start unticked; a secret one is marked
+in the failing color and asks a second time. Push asks first. The header's Clean up… button opens a dialog with what
+"Will be removed" and what is "Kept" with its reason; Remove N confirms, and the same dialog then shows one line per
+item. A refused push shows in the header, a refused commit in its dialog, which keeps the message.
+
 ## Shortcuts
 
 Single-key shortcuts show beside their actions. They are ignored while typing.

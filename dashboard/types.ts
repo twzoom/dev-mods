@@ -24,7 +24,14 @@ export type Session = {
   notification?: string; name?: string;
   /** The host reports only start and stop, so the session never shows as waiting. */
   limited: boolean;
+  /** What the owner can do with it here. */
+  actions?: SessionAction[];
 };
+export type SessionAction = 'terminal' | 'stop' | 'transcript';
+export type StartAction = 'work' | 'resume' | 'plan';
+/** A launch that needs the owner to pick a model first, bound to the preview it came from. */
+export type StartChoice = { key: string; choices: { model: string; effort: string }[] };
+export type StartResult = { message: string } & Partial<StartChoice>;
 export type ToolId = 'claude' | 'codex' | 'antigravity';
 export type InstallMethod = 'native' | 'npm' | 'homebrew' | 'winget' | 'standalone' | 'unknown';
 /** One line of `updates.jsonl`: one CLI in one run. */

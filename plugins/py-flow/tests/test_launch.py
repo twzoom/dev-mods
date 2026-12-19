@@ -437,7 +437,13 @@ def test_background_codex(
         launch.dispatch(tmp_path, preview | {"background": True}, "resume", 0, "")
     )
     thread = result["thread"]
-    assert thread.pop("prompt").startswith("Verify the checkout matches")
+    prompt = thread.pop("prompt")
+    assert prompt.startswith("Verify the checkout matches")
+    assert "bin/pr-flow.cmd" in prompt
+    assert "bin/pr-flow on macOS" in prompt
+    assert "same arguments and ticket" in prompt
+    assert "--verify --ticket" in prompt
+    assert "Stop on failure" in prompt
     assert thread == {
         "cwd": str(tmp_path),
         "model": preview["choices"][0]["model"],
@@ -455,6 +461,7 @@ def test_plan_action(
     assert "assessment" not in result
     prompt = calls[0][0][-1]
     assert "Plan GitHub issue #7 using py-flow:issue-plan" in prompt
+    assert "bin/pr-flow" not in prompt
     assert "Write the plan only" in prompt
     assert "Reuse the existing worktree" not in prompt
     assert "--verify --ticket" in prompt

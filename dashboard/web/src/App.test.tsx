@@ -128,3 +128,12 @@ it('confirmation shows the shared question', () => {
   expect(page).toContain('Squash merge #8?');
   expect(page).toMatch(/>Cancel<\/button>.*>Merge<\/button>/);
 });
+
+it('agents screen and its count of unfinished sessions', () => {
+  const session = { host: 'claude' as const, state: 'working' as const, last: 'working', at: 1000, repo: 'atlas', limited: false };
+  const sessions = [{ ...session, id: 'a', group: 'working' as const }, { ...session, id: 'b', group: 'completed' as const }];
+  const page = render({ ...state, sessions }, 'agents');
+  expect(page).toContain('<span>Agents</span><em class="count">1</em>');
+  expect(page).toContain('aria-label="Working"');
+  expect(render(state, 'agents')).toContain('No agent sessions yet');
+});

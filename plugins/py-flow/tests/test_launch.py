@@ -227,3 +227,55 @@ def test_stale_confirmation(
             expect=preview["key"],
         )
     assert not (tmp_path / ".git").exists()
+
+
+@pytest.mark.parametrize("action", ["work", "resume"])
+@pytest.mark.parametrize("workflow", ["skill", "prompt", "off"])
+def test_launch_workflow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    preview: dict[str, Any],
+    action: str,
+    workflow: str,
+) -> None:
+    commands = []
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
+    monkeypatch.setattr(
+        launch, "interactive", lambda _root, args: commands.append(args)
+    )
+    stale = preview | {"status": "changed"} if workflow == "off" else preview
+    chosen = stale | {"workflow": workflow}
+    launch.dispatch(tmp_path, chosen, action, 1, "/do-issue 7")
+    prompt = commands[0][-1]
+    assert "gpt-6.3-astra" in commands[0]
+    if workflow == "off":
+        assert prompt == "/do-issue 7"
+        assert not (tmp_path / ".git").exists()
+        return
+    assert ("py-flow:issue-work" in prompt) == (workflow == "skill")
+    assert ("workflow its prompt names" in prompt) == (workflow == "prompt")
+    assert "--verify --ticket" in prompt
+    assert prompt.endswith(": /do-issue 7")
+
+
+@pytest.mark.parametrize("text", [" ", "--dangerous"])
+def test_unwrapped_prompt_refused(
+    tmp_path: Path, preview: dict[str, Any], text: str
+) -> None:
+    with pytest.raises(error, match="prompt"):
+        launch.dispatch(tmp_path, preview | {"workflow": "off"}, "work", 0, text)
+
+
+def test_missing_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    session = "0" * 36
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
+    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
+    claude = pr_flow.coding_preview(tmp_path, remote, issue, "claude")
+    with pytest.raises(error, match=r"hook did not run.*plugin is likely off"):
+        launch.verify(tmp_path, claude, None)
+    record = launch.session_settings.record(session)
+    record.parent.mkdir(parents=True)
+    record.write_text("{}", encoding="utf-8")
+    with pytest.raises(error, match="observed unknown"):
+        launch.verify(tmp_path, claude, None)

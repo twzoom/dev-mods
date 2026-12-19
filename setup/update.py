@@ -1,4 +1,4 @@
-"""Refresh claude-mods plugins through the two CLIs, adding the required ones."""
+"""Refresh claude-mods plugins through the agent CLIs, adding the required ones."""
 
 import argparse
 import json
@@ -6,8 +6,12 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 MARKET = "claude-mods"
+MARKETPLACE = Path(__file__).parents[1] / ".claude-plugin" / "marketplace.json"
+# Each tool and its executable, Claude first: Antigravity copies what Claude has.
+TOOLS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}
 # Installed where missing; every other plugin is only updated.
 REQUIRED = ("agent-events",)
 type Inventory = dict[tuple[str, str], str]
@@ -54,8 +58,41 @@ def inventory(command: list[str], *, codex: bool) -> Inventory:
     return versions
 
 
+def antigravity_inventory(command: list[str]) -> Inventory:
+    """Index Antigravity's versions of the plugins this marketplace holds."""
+    names = {
+        plugin["name"]
+        for plugin in json.loads(MARKETPLACE.read_text(encoding="utf-8"))["plugins"]
+    }
+    rows = json.loads(run(command))
+    if not isinstance(rows, list):
+        message = "Expected a list of installed plugins"
+        raise TypeError(message)
+    return {
+        (row["name"], ""): row["version"] for row in rows if row["name"] in names
+    }
+
+
+def update_antigravity(path: str, *, dry_run: bool) -> None:
+    """Copy Claude's plugins into Antigravity, which has no marketplace of its own."""
+    base = ["agy" if dry_run else path, "plugin"]
+    listing = [*base, "list", "--json"]
+    refresh = [*base, "import", "claude"]
+    if dry_run:
+        for command in (listing, refresh, listing):
+            say(*command)
+        return
+    before = antigravity_inventory(listing)
+    run(refresh)
+    after = antigravity_inventory(listing)
+    report("antigravity", before, after, after.keys() - before.keys(), [])
+
+
 def update(tool: str, path: str, *, dry_run: bool) -> None:
     """Refresh one marketplace and compare installed versions."""
+    if tool == "antigravity":
+        update_antigravity(path, dry_run=dry_run)
+        return
     codex = tool == "codex"
     base = [tool if dry_run else path, "plugin"]
     listing = [*base, "list", "--json"]
@@ -144,13 +181,18 @@ def report(
 
 
 def main() -> int:
-    """Attempt both tools even when one fails."""
+    """Attempt every tool even when one fails."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="Print commands only")
+    parser.add_argument(
+        "--tool", action="append", choices=TOOLS, help="Only this tool (repeatable)"
+    )
     args = parser.parse_args()
     failed = False
-    for tool in ("claude", "codex"):
-        if not (path := shutil.which(tool)):
+    for tool, command in TOOLS.items():
+        if args.tool and tool not in args.tool:
+            continue
+        if not (path := shutil.which(command)):
             say(f"{tool}: skipped (not installed on PATH)")
             continue
         try:

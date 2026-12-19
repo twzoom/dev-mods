@@ -19,7 +19,16 @@ with Path("calls").open("a", encoding="utf-8") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
 state = Path(tool + ".updated")
 added = Path(tool + ".added")
-if args[1] == "list":
+if tool == "agy":
+    if args[1] == "list":
+        version = "2" if state.exists() else "1"
+        print(json.dumps([{"name": "py-flow", "version": version},
+                          {"name": "other", "version": "9"}]))
+    elif os.getenv("FAIL_TOOL") == tool:
+        sys.exit("offline")
+    else:
+        state.touch()
+elif args[1] == "list":
     row = {"version": "2" if state.exists() else "1", "enabled": False}
     if tool == "claude":
         rows = [dict(row, id="a@claude-mods", scope="user"),
@@ -55,7 +64,7 @@ def commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Install only test commands in the child process search path."""
     monkeypatch.setenv("PATH", str(tmp_path))
     (tmp_path / "fake.py").write_text(FAKE, encoding="utf-8")
-    for tool in ("claude", "codex"):
+    for tool in ("claude", "codex", "agy"):
         if sys.platform == "win32":
             path = tmp_path / f"{tool}.cmd"
             script = f'@"{sys.executable}" fake.py {tool} %*'
@@ -80,7 +89,7 @@ def invoke(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def test_update(commands: Path) -> None:
     result = invoke(commands)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.count("1 -> 2") == 2
+    assert result.stdout.count("1 -> 2") == 3
     assert (commands / "calls").read_text(encoding="utf-8").splitlines() == [
         "claude plugin list --json",
         "claude plugin marketplace update claude-mods",
@@ -91,8 +100,11 @@ def test_update(commands: Path) -> None:
         "codex plugin marketplace upgrade claude-mods --json",
         "codex plugin add agent-events@claude-mods",
         "codex plugin list --json --marketplace claude-mods",
+        "agy plugin list --json",
+        "agy plugin import claude",
+        "agy plugin list --json",
     ]
-    assert invoke(commands).stdout.count("nothing changed") == 2
+    assert invoke(commands).stdout.count("nothing changed") == 3
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex"])
@@ -162,7 +174,7 @@ def test_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     result = invoke(tmp_path)
     assert result.returncode == 0
-    assert result.stdout.count("skipped") == 2
+    assert result.stdout.count("skipped") == 3
 
 
 @pytest.mark.parametrize(
@@ -193,3 +205,21 @@ def test_recipe(tmp_path: Path, recipe: str, args: list[str]) -> None:
         check=True,
     )
     assert result.stdout.strip() == repr(args)
+
+
+def test_tool_option(commands: Path) -> None:
+    result = invoke(commands, "--tool", "codex")
+    assert result.returncode == 0, result.stderr
+    calls = (commands / "calls").read_text(encoding="utf-8").splitlines()
+    assert {call.split()[0] for call in calls} == {"codex"}
+
+
+def test_antigravity(commands: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = invoke(commands, "--tool", "antigravity")
+    assert result.returncode == 0, result.stderr
+    assert "antigravity py-flow: 1 -> 2" in result.stdout
+    assert "other" not in result.stdout
+    monkeypatch.setenv("FAIL_TOOL", "agy")
+    failed = invoke(commands, "--tool", "antigravity")
+    assert failed.returncode == 1
+    assert failed.stderr.startswith("antigravity: ")

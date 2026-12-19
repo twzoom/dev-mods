@@ -1735,6 +1735,8 @@ def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
                 "Read the latest issue and supply --planner and --expect with its snapshot.",
             )
         return issue_models.assess(remote, issue, args)
+    if args.get("background") and not args["launch"]:
+        fail("coding", "--background needs --launch.")
     data = coding_preview(root, remote, issue, host)
     if args["verify"]:
         return launch.verify(root, data, args["ticket"])
@@ -1743,7 +1745,7 @@ def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
             fail("coding", "Issue or settings changed. Preview again.")
         return launch.dispatch(
             root,
-            data | {"workflow": args["workflow"]},
+            data | {"workflow": args["workflow"], "background": args["background"]},
             args["launch"],
             args["choice"],
             args["context"],
@@ -1790,7 +1792,7 @@ def add_coding(sub: argparse._SubParsersAction) -> None:
     coding.add_argument("--repo")
     mode = coding.add_mutually_exclusive_group()
     mode.add_argument("--verify", action="store_true")
-    mode.add_argument("--launch", choices=("work", "resume"))
+    mode.add_argument("--launch", choices=("work", "resume", "plan"))
     mode.add_argument("--assess", choices=("balanced", "strongest"))
     coding.add_argument("--planner", choices=("yes", "no"))
     coding.add_argument("--created", action="store_true")
@@ -1798,6 +1800,11 @@ def add_coding(sub: argparse._SubParsersAction) -> None:
     coding.add_argument("--context", default="")
     coding.add_argument(
         "--workflow", choices=("skill", "prompt", "off"), default="skill"
+    )
+    coding.add_argument(
+        "--background",
+        action="store_true",
+        help="with --launch: start Claude without a window; for Codex, print the thread to start",
     )
     coding.add_argument("--expect")
     coding.add_argument("--choice", type=int, default=0)

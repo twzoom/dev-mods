@@ -1,0 +1,48 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { folderCommand, open, terminalCommand, windowsTerminal } from '../server/terminal.ts';
+
+const claude = 'C:\\Program Files\\claude.exe';
+const id = '6c509b42';
+
+test('Windows Terminal gets a new window in the folder, semicolons escaped', () => {
+  const command = terminalCommand('win32', 'C:\\dev\\a b;c', claude, ['attach', id], 'C:\\apps\\wt.exe');
+  assert.deepEqual(command, { file: 'C:\\apps\\wt.exe',
+    args: ['-w', 'new', 'new-tab', '-d', 'C:\\dev\\a b\\;c', claude, 'attach', id] });
+});
+
+test('PowerShell opens the window without reading the paths as code', () => {
+  const command = terminalCommand('win32', "C:\\dev\\it's $x", claude, ['resume', id]);
+  assert.equal(command.file, 'powershell.exe');
+  assert.equal(command.cwd, "C:\\dev\\it's $x");
+  assert.deepEqual(command.env, { DASHBOARD_PROGRAM: claude });
+  assert.equal(command.args.at(-1),
+    `Start-Process -FilePath $env:DASHBOARD_PROGRAM -ArgumentList 'resume','${id}' -ErrorAction Stop`);
+});
+
+test('macOS Terminal gets one quoted line', () => {
+  const command = terminalCommand('darwin', "/dev/it's a; b", '/opt/codex', ['resume', id]);
+  assert.equal(command.file, '/usr/bin/osascript');
+  assert.equal(command.args.at(-1), `cd '/dev/it'\\''s a; b' && exec '/opt/codex' 'resume' '${id}'`);
+});
+
+test('other words and systems are refused', () => {
+  assert.throws(() => terminalCommand('darwin', '/dev', '/opt/codex', ['resume', 'a b']), /session ID/);
+  assert.throws(() => terminalCommand('linux', '/dev', '/opt/codex', ['resume', id]), /Windows or macOS/);
+  assert.throws(() => folderCommand('linux', '/dev'), /Windows or macOS/);
+  assert.deepEqual(folderCommand('darwin', '/dev').args, ['/dev']);
+});
+
+test('finds the Windows Terminal alias on PATH', () => {
+  const exists = (path: string) => path === 'C:\\two\\wt.exe';
+  assert.equal(windowsTerminal({ PATH: 'C:\\one;relative;C:\\two' }, exists), 'C:\\two\\wt.exe');
+  assert.equal(windowsTerminal({ Path: 'C:\\one' }, exists), undefined);
+});
+
+test('a window that does not open is an error', async () => {
+  const node = (code: string) => ({ file: process.execPath, args: ['-e', code], hidden: true });
+  await open(node(''));
+  await assert.rejects(open(node('process.exit(3)')), /exit code 3/);
+  await open({ ...node('process.exit(1)'), unchecked: true });
+  await assert.rejects(open({ file: 'no-such-program', args: [] }), /Could not open a window/);
+});

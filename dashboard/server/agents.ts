@@ -143,6 +143,11 @@ export function commandLine([file, ...args]: string[], platform = process.platfo
 
 const childEnv = () => ({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0' });
 
+/** The environment without what ties a new agent to the session the dashboard was started from. */
+export const agentEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => Object.fromEntries(
+  Object.entries(env).filter(([name]) =>
+    !/^(CLAUDE_CODE_|CLAUDE_PROJECT_|CODEX_(THREAD|SESSION|TOOL))|^(CLAUDECODE|CLAUDE_EFFORT|GH_REPO)$/.test(name)));
+
 export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => command => new Promise(resolve => {
   const { file, args, verbatim } = commandLine(command);
   const child = execFile(file, args, {
@@ -158,7 +163,10 @@ export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => command
 const spawnAppServer = (cwd: string) => (path: string): Child => {
   const { file, args, verbatim } = commandLine([path, 'app-server']);
   return spawn(file, args, {
-    cwd, env: childEnv(), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], windowsVerbatimArguments: verbatim,
+    cwd, env: agentEnv(childEnv()), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], windowsVerbatimArguments: verbatim,
+    // Ctrl+C in the dashboard's terminal must not reach its agents: the dashboard asks first. Windows hides the
+    // process in a console of its own.
+    detached: process.platform !== 'win32',
   });
 };
 

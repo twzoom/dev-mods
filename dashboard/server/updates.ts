@@ -231,6 +231,9 @@ export class Updates {
     } finally { this.running = undefined; }
   }
 
+  /** Whether this CLI is being replaced right now. */
+  updating(id: ToolId): boolean { return this.running?.current === id; }
+
   /** Starts a run the owner asked for, without waiting for it. */
   async request(tool?: string): Promise<{ status: 202 | 400 | 409; message: string }> {
     const busy = { status: 409 as const, message: 'An update is already running' };

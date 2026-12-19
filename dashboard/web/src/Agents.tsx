@@ -1,4 +1,8 @@
-import type { Session, SessionGroup } from './state';
+import { useState } from 'react';
+import { Confirm } from './Confirm';
+import { Header, type Status } from './Header';
+import { hostNames } from './host';
+import type { Session, SessionAction, SessionGroup } from './state';
 
 const groups: { id: SessionGroup; title: string }[] = [
   { id: 'needs-input', title: 'Needs input' }, { id: 'review', title: 'Ready for review' },
@@ -24,9 +28,17 @@ export function ago(at: number, now: number) {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
-function Row({ session, now }: { session: Session; now: number }) {
-  const tool = session.host === 'codex' ? 'Codex' : 'Claude';
+const labels: Record<SessionAction, string> = { terminal: 'Open terminal', stop: 'Stop', transcript: 'Open transcript folder' };
+const place = (session: Session) => {
   const where = session.repo ?? session.folder ?? 'Unknown folder';
+  return session.issue ? `${where} · #${session.issue}` : where;
+};
+
+function Row({ session, now, busy, onAct }: {
+  session: Session; now: number; busy: boolean; onAct: (session: Session, action: SessionAction) => void;
+}) {
+  // Two programs can't drive one Codex session, so a terminal takes it over.
+  const takesOver = session.host === 'codex' && session.actions?.includes('stop');
   const details = [
     session.repo ? session.branch : 'not a discovered repository',
     session.worktree && `worktree ${session.worktree}`,
@@ -34,16 +46,48 @@ function Row({ session, now }: { session: Session; now: number }) {
   ].filter(Boolean).join(' · ');
   return <li>
     <div>
-      <span className={`tool ${session.host}`}>{tool}</span>
-      <strong>{session.issue ? `${where} · #${session.issue}` : where}</strong>
+      <span className={`tool ${session.host}`}>{hostNames[session.host]}</span>
+      <strong>{place(session)}</strong>
       <span className={`details ${colors[session.group]}`}>{stateName(session)}</span>
     </div>
     <div className="details muted">{details}</div>
     {session.limited && <div className="details muted">Codex reports only start and stop, so it never shows as waiting.</div>}
+    {!!session.actions?.length && <div>{session.actions.map(action =>
+      <button key={action} type="button" className="small" disabled={busy} onClick={() => onAct(session, action)}
+        title={action === 'terminal' && takesOver ? 'Stops the agent here, then continues it in the terminal' : undefined}>
+        {labels[action]}</button>)}</div>}
   </li>;
 }
 
-export function Agents({ sessions, now }: { sessions: Session[]; now: number }) {
+export type Act = (session: Session, action: SessionAction) => Promise<string>;
+
+export function Agents({ sessions, status, act }: { sessions?: Session[]; status: Status; act: Act }) {
+  const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState<Session>();
+  const [note, setNote] = useState('');
+  const [failure, setFailure] = useState('');
+
+  async function run(session: Session, action: SessionAction) {
+    setBusy(true);
+    setNote('');
+    setFailure('');
+    try { setNote(await act(session, action)); }
+    catch (problem) { setFailure((problem as Error).message); }
+    finally { setBusy(false); }
+  }
+
+  return <>
+    <Header title="Agents" note={note} status={{ ...status, error: [status.error, failure].filter(Boolean).join(' · ') }} />
+    {sessions && <List sessions={sessions} now={status.now} busy={busy}
+      onAct={(session, action) => action === 'stop' ? setStopping(session) : void run(session, action)} />}
+    {stopping && <Confirm question={`Stop ${hostNames[stopping.host]} on ${place(stopping)}? This interrupts its work.`} answer="Stop"
+      onAnswer={confirmed => { setStopping(undefined); if (confirmed) void run(stopping, 'stop'); }} />}
+  </>;
+}
+
+function List({ sessions, now, busy, onAct }: {
+  sessions: Session[]; now: number; busy: boolean; onAct: (session: Session, action: SessionAction) => void;
+}) {
   if (sessions.length === 0) {
     return <p className="empty">No agent sessions yet. Sessions appear once the agent-events plugin is installed (just update) and a Claude Code or Codex session starts.</p>;
   }
@@ -51,7 +95,7 @@ export function Agents({ sessions, now }: { sessions: Session[]; now: number }) 
     const rows = sessions.filter(session => session.group === group.id);
     return rows.length > 0 && <section key={group.id} className="section" aria-label={group.title}>
       <div className="section-head"><h2>{`${group.title} · ${rows.length}`}</h2></div>
-      <ul className="rows">{rows.map(session => <Row key={`${session.host}:${session.id}`} session={session} now={now} />)}</ul>
+      <ul className="rows">{rows.map(session => <Row key={`${session.host}:${session.id}`} session={session} now={now} busy={busy} onAct={onAct} />)}</ul>
     </section>;
   })}</>;
 }

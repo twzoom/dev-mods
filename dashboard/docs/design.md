@@ -58,8 +58,19 @@ From the approved mockups for [#105](https://github.com/twzoom/dev-mods/issues/1
 input, Ready for review, Working and Completed, in that order, with a count; an empty group is left out. A row shows
 the tool in its color, the repo and issue, and the state: asking pink for Needs input, the passing color for Ready for
 review, the running color for Working, muted for Completed. Below it, in muted text: branch, worktree, last event and
-its age. Codex rows add that Codex reports only start and stop, so it never shows as waiting. The sidebar count is the
-sessions not completed, hidden at zero.
+its age. Codex rows add that Codex reports only start and stop, so it never shows as waiting, except for agents this
+dashboard started. The sidebar count is the sessions not completed, hidden at zero.
+
+A last line has the small buttons that session offers: Open terminal, Stop (asks first) and Open transcript folder.
+The title of Open terminal says when it stops a Codex agent here first.
+
+## Starting agents
+
+On a repo's screen each issue starts with two small buttons: Work, or Resume for an issue in work, and Plan. One click
+starts a background agent, so the button's own text says "· tokens". While an agent works on the issue or needs you, a
+link to the Agents screen replaces them. The header has a Claude and Codex switch, kept in that browser, when both are
+on. The result shows in the header. Only an issue without a clear model label opens a dialog, with one button per
+model and effort.
 
 ## Inbox
 

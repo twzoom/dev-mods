@@ -1,5 +1,7 @@
-import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../../types';
-export type { IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult, RepoSnapshot as Repo, Session, SessionGroup, WorkIssue } from '../../types';
+import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
+  ToolsState, UsageState, WorkIssue } from '../../types';
+export type { IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
+  RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartChoice, StartResult, WorkIssue } from '../../types';
 export type HomeView = 'list' | 'solar';
 export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState };
 
@@ -60,15 +62,16 @@ export async function setHomeView(token: string, view: HomeView) {
   if (!response.ok) throw new Error('Could not save the home view');
 }
 
-/** Posts an action; a refusal carries the server's own message. */
-async function post<T>(token: string, path: string, body: object, fallback: string): Promise<T> {
+/** Posts an action; a refusal carries the server's own message, unless `accept` takes its answer. */
+async function post<T>(token: string, path: string, body: object, fallback: string,
+  accept: (data: Partial<T>) => boolean = () => false): Promise<T> {
   const response = await fetch(path, {
     method: 'POST',
     headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   const data = await response.json().catch(() => undefined);
-  if (!response.ok || !data) throw new Error(data?.message ?? fallback);
+  if (!data || (!response.ok && !accept(data))) throw new Error(data?.message ?? fallback);
   return data as T;
 }
 
@@ -82,4 +85,15 @@ export const search = (token: string, folder: string, query: string) =>
 /** Starts an update of one CLI, or of every one. */
 export const update = (token: string, tool?: string) =>
   post<{ message: string }>(token, '/api/update', { tool }, 'Could not start the update')
+    .then(data => data.message);
+
+export type StartRequest = { folder: string; number: number; action: StartAction; host: SessionHost; context?: string }
+  & Partial<{ key: string; choice: number }>;
+
+/** Starts an agent. An answer with `choices` started nothing: it needs a model first. */
+export const startAgent = (token: string, request: StartRequest) =>
+  post<StartResult>(token, '/api/start', request, `Could not start #${request.number}`, data => Boolean(data.choices));
+
+export const actOn = (token: string, session: Session, action: SessionAction) =>
+  post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action }, 'Could not reach that agent')
     .then(data => data.message);

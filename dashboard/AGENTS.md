@@ -14,6 +14,11 @@ a blocked or changed PR (409), and merges with gh-status's `mergePr` and default
 `/api/search` takes `folder` and `query` (GitHub issue search). In sample mode nothing runs `gh`: merge answers
 `Sample data: nothing merged` and search matches title words.
 
+`/api/start` takes `folder`, `number`, `action` (`work`, `resume`, `plan`), `host` (`claude`, `codex`) and optionally
+`context` (one line, at most 300 characters, added to the prompt). It starts one agent without a window. Without a
+clear model label it starts nothing and answers 409 with `key` and `choices`; send the `key` and a `choice` index back.
+`/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop` or `transcript`.
+
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
 `state.inbox` lists what needs the owner. `server/inbox.ts` derives it from each scan with one producer per kind;
@@ -53,6 +58,18 @@ The setup pane (`server/setup.ts`) compares each repo with the templates in this
 `settings.json`. It is kept in memory and read again when the commit, the templates or those settings change.
 Sample repos go through the same analyzer from in-memory files. A preview's `/?open=<path>` opens a screen
 address, which a screenshot step names as `path`.
+
+## Starting agents
+
+`server/starts.ts` calls py-flow's launcher through gh-status's `coding()`, with its preview, key and ticket checks.
+Never build an agent command here. Agents start in the main checkout, because verification needs it, and are named
+`<repo>-<issue>`, which tells the Agents screen their issue. Claude runs as a background session of its own
+service and outlives the dashboard. Codex runs as a thread of the one app-server (`server/threads.ts`) and ends
+with it: the first Ctrl+C names running Codex agents and a second one within 10 seconds stops them. The app-server's
+approval requests stay unanswered until Open terminal, which stops the thread before `codex resume`
+(`server/terminal.ts`). Threads append their own `started` and `ended` lines, with a `name`, to `events/sessions/`, as Codex has no
+hook for an end. `terminal: true` on the last one means a terminal has the session, so no second one opens. The next
+start ends named sessions that a closed or crashed dashboard left behind. Session paths never go to the page. Never call `claude rm`: it can delete a worktree.
 
 ## Agent CLIs
 

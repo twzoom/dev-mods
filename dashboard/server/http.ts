@@ -3,7 +3,9 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
-import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../types.ts';
+import type { AgentRequests } from './starts.ts';
+import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, ToolsState,
+  UsageState, WorkIssue } from '../types.ts';
 import { inboxItems } from './inbox.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
@@ -19,6 +21,12 @@ export type Actions = {
   merge: (repo: RepoSnapshot, number: number) => Promise<MergeResult>;
   search: (repo: RepoSnapshot, query: string) => Promise<WorkIssue[]>;
 };
+
+const hosts: SessionHost[] = ['claude', 'codex'];
+const startActions: StartAction[] = ['work', 'resume', 'plan'];
+const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript'];
+/** One line that becomes part of a prompt. */
+const CONTEXT = /^[^\p{Cc}\u2028\u2029]{1,300}$/u;
 
 /** A small JSON object from the page; anything else is undefined. */
 async function readJson(request: IncomingMessage): Promise<Record<string, unknown> | undefined> {
@@ -46,6 +54,7 @@ export async function serve(options: {
   homeView?: HomeView; setHomeView?: (view: HomeView) => Promise<void>;
   actions?: Actions;
   update?: (tool?: string) => Promise<{ status: number; message: string }>;
+  agents?: AgentRequests;
 }) {
   const token = randomBytes(32).toString('hex');
   const readSnapshot = async (): Promise<Snapshot & { inbox: InboxItem[] }> => {
@@ -131,6 +140,45 @@ export async function serve(options: {
       answer(response, 500, { message: 'The update did not start' });
     }
   }
+  async function start(request: IncomingMessage, response: ServerResponse) {
+    const { folder, number, context, key, choice, ...body } = await readJson(request) ?? {};
+    const action = startActions.find(item => item === body.action);
+    const host = hosts.find(item => item === body.host);
+    const picked = typeof key === 'string' && /^[a-f0-9]{64}$/.test(key) && Number.isSafeInteger(choice) && Number(choice) >= 0;
+    if (typeof folder !== 'string' || !Number.isSafeInteger(number) || !action || !host
+      || (context !== undefined && !(typeof context === 'string' && CONTEXT.test(context)))
+      || ((key !== undefined || choice !== undefined) && !picked)) {
+      response.writeHead(400).end(); return;
+    }
+    const repo = state.repos.find(item => item.folder === folder);
+    const issue = repo?.issues?.find(item => item.number === number);
+    if (!repo || !issue || !options.agents) { response.writeHead(404).end(); return; }
+    // A Codex session from elsewhere never reports its end, so it can't hold up a start.
+    if (state.sessions?.some(session => session.repo === folder && session.issue === number && !session.limited
+      && (session.group === 'working' || session.group === 'needs-input'))) {
+      answer(response, 409, { message: `An agent already works on #${number}. Open it on the Agents screen.` }); return;
+    }
+    const reply = await options.agents.start({ repo, issue, action, host, context: context as string | undefined,
+      ...picked && { key, choice: Number(choice) } });
+    answer(response, reply.status, reply.body);
+  }
+  async function act(request: IncomingMessage, response: ServerResponse) {
+    const { id, ...body } = await readJson(request) ?? {};
+    const host = hosts.find(item => item === body.host);
+    const action = sessionActions.find(item => item === body.action);
+    if (typeof id !== 'string' || !host || !action) { response.writeHead(400).end(); return; }
+    if (!options.agents) { response.writeHead(404).end(); return; }
+    const reply = await options.agents.act(host, id, action);
+    answer(response, reply.status, reply.body);
+  }
+  /** Runs an agent request; a bug in one must not end the server. */
+  async function guarded(run: typeof start, request: IncomingMessage, response: ServerResponse) {
+    try { await run(request, response); }
+    catch (error) {
+      console.error('Dashboard agents:', (error as Error).message);
+      if (!response.headersSent) answer(response, 500, { message: 'That did not work. See the dashboard\'s terminal.' });
+    }
+  }
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -172,6 +220,8 @@ export async function serve(options: {
       if (request.method === 'POST' && pathname === '/api/merge') { await merge(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/search') { await search(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/update') { await update(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/start') { await guarded(start, request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/agent') { await guarded(act, request, response); return; }
       response.writeHead(404).end(); return;
     }
     if (request.method !== 'GET') { response.writeHead(405).end(); return; }

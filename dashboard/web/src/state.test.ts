@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { merge, search, setHomeView, streamStates, subscribe, update, type State } from './state';
+import { merge, search, setHomeView, startAgent, streamStates, subscribe, update, type State } from './state';
 
 describe('streamStates', () => {
   it('reads snapshots split across network chunks', async () => {
@@ -119,5 +119,18 @@ it('asks for an update of one tool and reports a refusal', async () => {
   expect(await update('secret', 'codex')).toBe('Update started');
   await expect(update('secret')).rejects.toThrow('An update is already running');
   expect(request.mock.calls[0]).toEqual(['/api/update', expect.objectContaining({ method: 'POST', body: '{"tool":"codex"}' })]);
+  vi.unstubAllGlobals();
+});
+
+it('a start that needs a model is an answer, any other refusal an error', async () => {
+  const reply = (status: number, body: object) => vi.stubGlobal('fetch', async () => new Response(JSON.stringify(body), { status }));
+  const request = { folder: 'atlas', number: 9, action: 'work' as const, host: 'claude' as const };
+  const asked = { message: '#9 has no model label', key: 'k', choices: [{ model: 'opus', effort: 'high' }] };
+  reply(409, asked);
+  expect(await startAgent('t', request)).toEqual(asked);
+  reply(409, { message: 'Already started' });
+  await expect(startAgent('t', request)).rejects.toThrow('Already started');
+  reply(200, { message: 'Started' });
+  expect(await startAgent('t', request)).toEqual({ message: 'Started' });
   vi.unstubAllGlobals();
 });

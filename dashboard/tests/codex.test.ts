@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { AppServer } from '../server/codex.ts';
-import { codexAdapter } from '../server/agents.ts';
+import { agentEnv, codexAdapter } from '../server/agents.ts';
 
 /** An app-server that answers every request with its own method name. */
 function fake(sent: Record<string, unknown>[], silent = new Set<string>()) {
@@ -77,4 +77,25 @@ test('the Codex adapter owns one client and closes it before an update', async (
   assert.deepEqual(await adapter.limits!(found, context), []);
   assert.deepEqual(sent, ['account/rateLimits/read']);
   await adapter.update(found, context);
+});
+
+test('holds the requests a person must answer and reports an exit once', async () => {
+  const sent: Record<string, unknown>[] = [];
+  let child!: ReturnType<typeof fake>;
+  const server = new AppServer(() => child = fake(sent));
+  let exits = 0;
+  server.hold('approve');
+  server.onExit(() => exits++);
+  await server.request('one');
+  child.stdout.write('{"id":7,"method":"approve"}\n{"id":8,"method":"other"}\n');
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(sent.filter(message => message.error).map(message => message.id), [8]);
+  child.emit('error');
+  child.emit('exit');
+  assert.equal(exits, 1);
+});
+
+test('an agent does not inherit the session the dashboard was started from', () => {
+  assert.deepEqual(agentEnv({ PATH: 'p', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', CODEX_THREAD_ID: 't', GH_REPO: 'r',
+    CODEX_HOME: 'h', CLAUDE_CONFIG_DIR: 'c' }), { PATH: 'p', CODEX_HOME: 'h', CLAUDE_CONFIG_DIR: 'c' });
 });

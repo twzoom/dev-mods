@@ -284,6 +284,19 @@ test('terminal and desktop use an origin-pinned preview and no prompt fallback o
   for (const bad of [JSON.stringify(preview), '{"pending":true,"assessment":1}', '{"pending":true,"message":5}'])
     await assert.rejects(coding(answer(bad),preview.repo,42,'codex',confirm))
   await assert.rejects(coding(answer('{"pending":true}'),preview.repo,42,'codex'))
+  const hidden = {...confirm,action:'plan',background:true}
+  const thread = {cwd:'/orchard',model:'configured',effort:'medium',prompt:'Plan',name:'orchard-42'}
+  const started = []
+  const record = stdout => async argv => { started.push(argv.slice(argv.indexOf('coding'))); return {exitCode:0, stdout} }
+  assert.deepEqual(await coding(record(JSON.stringify({pending:true,thread})),preview.repo,42,'codex',hidden),
+    {pending:true,assessment:false,thread})
+  assert.deepEqual(started[0].slice(6),['--background','--launch','plan','--choice','0','--expect',p.key,'--context='])
+  assert.deepEqual(await coding(record('{"pending":true,"session":"6c509b42"}'),preview.repo,42,'claude',hidden),
+    {pending:true,assessment:false,session:'6c509b42'})
+  for (const bad of ['{"pending":true}', '{"pending":true,"session":"--all"}'])
+    await assert.rejects(coding(answer(bad),preview.repo,42,'claude',hidden))
+  await assert.rejects(coding(answer(JSON.stringify({pending:true,thread:{...thread,cwd:''}})),preview.repo,42,'codex',hidden))
+  assert.ok(!calls.flat().includes('--background'))
   assert.match(tierText({labels:[]}), /choose tier/)
   assert.match(tierText({labels:['model:balanced+plan']}), /balanced · planner/)
 })

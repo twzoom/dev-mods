@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { adapters, type System } from '../server/agents.ts';
 import { fillAgents, pluginState, pluginStep, publishedReader, Updates } from '../server/updates.ts';
 import { loadSettings, saveSettings } from '../server/settings.ts';
+import { busyWith } from '../server/start.ts';
+import { Threads } from '../server/threads.ts';
+import type { AppServer } from '../server/codex.ts';
 import { inboxItems } from '../server/inbox.ts';
 import type { GitHub } from '../server/github.ts';
 import type { ToolId, UpdateRecord } from '../types.ts';
@@ -208,4 +211,23 @@ test('reads the versions on main from the origin repository', async t => {
     return files[path];
   } } as unknown as GitHub;
   assert.deepEqual(await publishedReader(directory, async () => [], github)(), { 'py-flow': '0.3.0' });
+});
+
+test('an update waits for a Codex agent that waits for the owner', async t => {
+  const { directory } = await fixture(t);
+  const listeners = new Map<string, (params: unknown) => void>();
+  const server = { hold() {}, onExit() {}, on: (method: string, listener: (params: unknown) => void) => listeners.set(method, listener),
+    request: async (method: string) => method === 'thread/start' ? { thread: { id: 'one' } } : { turn: { id: 'turn' } } };
+  const threads = new Threads(async () => server as unknown as AppServer, directory);
+  const working = busyWith({ working: query => query?.host === 'claude' }, threads);
+  assert.deepEqual([working('claude'), working('codex')], [true, false]);
+  const starting = threads.start({ cwd: directory, model: 'm', effort: 'high', prompt: 'p', name: 'orchard-7' });
+  assert.equal(working('codex'), true);
+  await starting;
+  listeners.get('thread/status/changed')!({ threadId: 'one', status: { type: 'active', activeFlags: ['waitingOnApproval'] } });
+  assert.equal(threads.list()[0].state, 'waiting');
+  assert.equal(working('codex'), true);
+  listeners.get('turn/completed')!({ threadId: 'one', turn: { id: 'turn', status: 'completed' } });
+  assert.equal(working('codex'), false);
+  await threads.close();
 });

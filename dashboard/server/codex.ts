@@ -15,6 +15,8 @@ export class AppServer {
   private connection?: Connection;
   private nextId = 1;
   private readonly listeners = new Map<string, ((params: unknown) => void)[]>();
+  private readonly held = new Set<string>();
+  private readonly exits: (() => void)[] = [];
   private readonly spawn: () => Child | Promise<Child>;
   private readonly timeout: number;
   private starting?: Promise<Connection>;
@@ -24,6 +26,12 @@ export class AppServer {
   on(method: string, listener: (params: unknown) => void) {
     this.listeners.set(method, [...this.listeners.get(method) ?? [], listener]);
   }
+
+  /** Leaves these requests of the server open, as only a person can answer them. */
+  hold(...methods: string[]) { for (const method of methods) this.held.add(method); }
+
+  /** Called each time the process ends, for whatever reason. */
+  onExit(listener: () => void) { this.exits.push(listener); }
 
   async request(method: string, params?: unknown): Promise<unknown> {
     const connection = await this.connect();
@@ -56,10 +64,14 @@ export class AppServer {
     const connection: Connection = {
       child, pending: new Map(), ready: Promise.resolve(), exited: new Promise<void>(resolve => { done = resolve; }),
     };
+    let ended = false;
     const gone = () => {
+      if (ended) return;
+      ended = true;
       if (this.connection === connection) this.connection = undefined;
       for (const request of connection.pending.values()) request.reject(new Error('codex app-server stopped'));
       connection.pending.clear();
+      for (const listener of this.exits) listener();
       done();
     };
     child.on('exit', gone);
@@ -107,9 +119,9 @@ export class AppServer {
     let message: Message;
     try { message = JSON.parse(line) ?? {}; } catch { return; }
     if (message.method !== undefined) {
-      // A request from the server would wait forever without an answer.
+      // Any other request from the server would wait forever without an answer.
       if (message.id !== undefined) {
-        this.write(connection, { id: message.id, error: { code: -32601, message: 'Not supported' } });
+        if (!this.held.has(message.method)) this.write(connection, { id: message.id, error: { code: -32601, message: 'Not supported' } });
       } else for (const listener of this.listeners.get(message.method) ?? []) listener(message.params);
       return;
     }

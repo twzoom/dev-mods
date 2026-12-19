@@ -16,6 +16,9 @@ a blocked or changed PR (409), and merges with gh-status's `mergePr` and default
 
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
+`state.inbox` lists what needs the owner. `server/inbox.ts` derives it from each scan with one producer per kind;
+nothing is stored. A new kind adds a producer, its `InboxKind` in `types.ts` and its label in `web/src/Inbox.tsx`.
+
 ## Settings and state
 
 State belongs in `~/.dev-mods/`. The settings file contains `root` (absolute path, default

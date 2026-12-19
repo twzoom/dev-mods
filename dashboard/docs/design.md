@@ -61,6 +61,17 @@ review, the running color for Working, muted for Completed. Below it, in muted t
 its age. Codex rows add that Codex reports only start and stop, so it never shows as waiting. The sidebar count is the
 sessions not completed, hidden at zero.
 
+## Inbox
+
+From the approved mockups for [#111](https://github.com/twzoom/dev-mods/issues/111). One row per item, newest first:
+a label, the repo and issue or PR, what happened, its age and its main action. ASKING (asking pink) is a waiting agent,
+READY (the passing color) a finished agent or a merge:manual PR ready to merge, FAILING (the failing color) CI on main;
+a kind without a label shows its name, muted. The actions are Open agent (the Agents screen), Merge (asks first) and
+Open run. The empty screen says "Nothing needs you right now." The header's "Notifications: on/off" button asks the
+browser's permission the first time; the choice stays in that browser. The sidebar count is hidden at zero.
+
+Home's List view shows the same rows under "Needs you" above the repos, and leaves the section out when empty.
+
 ## Shortcuts
 
 Single-key shortcuts show beside their actions. They are ignored while typing.

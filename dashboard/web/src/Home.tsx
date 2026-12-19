@@ -1,15 +1,18 @@
 import { later, laterTitle, views } from './commands';
 import { Header, type Status } from './Header';
+import { InboxList, useInboxMerge, type Merge } from './Inbox';
 import { Repos } from './Repos';
-import type { HomeView, Repo } from './state';
+import type { HomeView, InboxItem, Repo } from './state';
 
-export function Home({ repos, view, status, hash, onGo, onView }: {
-  repos?: Repo[]; view: HomeView; status: Status; hash: string;
+export function Home({ repos, inbox = [], view, status, hash, merge, onGo, onView }: {
+  repos?: Repo[]; inbox?: InboxItem[]; view: HomeView; status: Status; hash: string; merge: Merge;
   onGo: (path: string) => void; onView: (view: HomeView) => void;
 }) {
   const totals = repos && `${repos.length} ${repos.length === 1 ? 'repo' : 'repos'}`;
+  const merger = useInboxMerge(repos ?? [], merge);
+  const error = [status.error, merger.failure].filter(Boolean).join(' · ');
   return <>
-    <Header title="Home" totals={totals} status={status}>
+    <Header title="Home" totals={totals} note={merger.note} status={{ ...status, error }}>
       <fieldset className="switch" aria-label="Home view" disabled={!repos}>
         {views.map(item => <label key={item.id}>
           <input type="radio" name="home-view" value={item.id} checked={view === item.id} onChange={() => onView(item.id)} />
@@ -19,7 +22,13 @@ export function Home({ repos, view, status, hash, onGo, onView }: {
       {later.map((label, index) => <button type="button" key={label} disabled title={laterTitle}
         className={index === later.length - 1 ? 'primary' : undefined}>{label}</button>)}
     </Header>
-    {repos && (view === 'list' ? <Repos repos={repos} now={status.now} hash={hash} onGo={onGo} />
-      : <p className="empty">Solar system view arrives in a later issue.</p>)}
+    {repos && (view === 'list' ? <>
+      {inbox.length > 0 && <section className="section" aria-label="Needs you">
+        <div className="section-head"><h2>{`Needs you · ${inbox.length}`}</h2></div>
+        <InboxList items={inbox} now={status.now} hash={hash} onGo={onGo} merging={merger.merging} onMerge={merger.ask} />
+      </section>}
+      <Repos repos={repos} now={status.now} hash={hash} onGo={onGo} />
+    </> : <p className="empty">Solar system view arrives in a later issue.</p>)}
+    {merger.dialog}
   </>;
 }

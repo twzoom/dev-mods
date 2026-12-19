@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import { trustHooks } from '../../setup/trust-hooks.ts';
 
@@ -14,7 +16,7 @@ const events = hook('agent-events', 'hooks/codex.json');
 const flow = hook('py-flow', 'hooks/hooks.json');
 const versions = { [events.pluginId]: '1.0.0', [flow.pluginId]: '1.0.0' };
 
-function fake(hooks: typeof flow[], reload = true) {
+function fake(hooks: typeof flow[], reload = true, after = hooks, errors: { path: string; message: string }[] = []) {
   const writes: unknown[] = [];
   let closed = 0;
   return {
@@ -22,8 +24,8 @@ function fake(hooks: typeof flow[], reload = true) {
     close: async () => { closed++; },
     request: async (method: string, params: unknown) => {
       if (method === 'hooks/list') {
-        const fresh = closed && reload ? hooks.map(h => ({ ...h, trustStatus: 'trusted' })) : hooks;
-        return { data: [{ hooks: fresh, errors: [] }] };
+        const fresh = closed && reload ? after.map(h => ({ ...h, trustStatus: 'trusted' })) : hooks;
+        return { data: [{ hooks: fresh, errors }] };
       }
       assert.equal(method, 'config/batchWrite');
       writes.push(params);
@@ -57,4 +59,22 @@ test('rejects missing hooks, other versions, sources, keys and failed verificati
     assert.equal(server.closes(), 1);
   }
   await assert.rejects(trustHooks(fake([events, flow], false), versions, '.'), /did not retain/);
+});
+
+test('a partial reload or changed content cannot confirm trust for the original hooks', async () => {
+  const second = { ...flow, key: flow.key.replace('stop', 'pre_tool_use') };
+  const original = [events, flow, second];
+  for (const after of [[events, flow], [events, flow, { ...second, currentHash: second.currentHash.replace('bbb', 'ccc') }]]) {
+    await assert.rejects(trustHooks(fake(original, true, after), versions, '.'), /did not retain/);
+  }
+  const broken = fake(original, true, original, [{ path: flow.sourcePath, message: 'invalid hook file' }]);
+  await assert.rejects(trustHooks(broken, versions, '.'), /invalid hook file/);
+  assert.deepEqual(broken.writes, []);
+});
+
+test('the Node CLI actually invokes the hook helper', () => {
+  const script = fileURLToPath(new URL('../../setup/trust-hooks.ts', import.meta.url));
+  const result = spawnSync(process.execPath, [script, 'unused', 'invalid JSON'], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Codex hook review failed/);
 });

@@ -21,6 +21,8 @@ if tool == "node":
     assert "a@claude-mods" not in args[-1]
     with Path("calls").open("a", encoding="utf-8") as log:
         log.write("node trust-hooks.ts\\n")
+    if not os.getenv("SILENT_HELPER"):
+        print("verified")
     sys.exit("hook failure" if os.getenv("FAIL_TOOL") == tool else 0)
 with Path("calls").open("a", encoding="utf-8") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
@@ -173,6 +175,11 @@ def test_codex_hook_update(commands: Path, monkeypatch: pytest.MonkeyPatch) -> N
     result = invoke(commands, "--tool", "codex")
     assert result.returncode == 1
     assert "hook failure" in result.stderr
+    monkeypatch.delenv("FAIL_TOOL")
+    monkeypatch.setenv("SILENT_HELPER", "1")
+    result = invoke(commands, "--tool", "codex")
+    assert result.returncode == 1
+    assert "did not confirm hook trust" in result.stderr
 
 
 def test_dry_run_lists_install(commands: Path) -> None:

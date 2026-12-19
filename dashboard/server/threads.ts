@@ -73,8 +73,8 @@ export class Threads {
       }) as { turn: { id: string } };
       if (!this.ended.has(turn.id)) this.change(thread.id, 'working', turn.id);
     } catch (error) {
-      await server.request('thread/unsubscribe', { threadId: thread.id }).catch(() => {});
-      await this.end(thread.id);
+      // Preserve the start error. The ended row can still be opened, so guard it like any other stop.
+      await this.stop(thread.id).catch(() => {});
       throw error;
     }
     return thread.id;

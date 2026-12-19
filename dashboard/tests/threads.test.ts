@@ -164,6 +164,16 @@ test('a failed start and an ended app-server leave no live thread', async () => 
   await clean();
 });
 
+test('a failed start preserves its error and still requires release before handoff', async t => {
+  const { threads, emit, line, clean } = await setup({ fail: 'turn/start', release: 'manual' });
+  t.after(clean);
+  await assert.rejects(threads.start(agent), /turn\/start failed/);
+  assert.equal((await line('thread-1')).event, 'ended');
+  await assert.rejects(threads.stop('thread-1'), /did not release/);
+  emit('thread/closed', { threadId: 'thread-1' });
+  await threads.stop('thread-1');
+});
+
 test('closing stops every agent', async () => {
   const { threads, sent, clean } = await setup();
   await Promise.all([threads.start(agent), threads.start({ ...agent, name: 'orchard-8' })]);

@@ -109,6 +109,18 @@ def preview(
         )
 
 
+def verify_hooks(path: str, hooks: dict[str, str]) -> None:
+    """Require a positive answer from the Codex helper."""
+    if not (node := shutil.which("node")):
+        message = "Install Node.js 24 or later to review Codex hooks"
+        raise RuntimeError(message)
+    result = run([node, str(HOOKS), path, json.dumps(hooks)])
+    if result.strip() != "verified":
+        message = "The Codex helper did not confirm hook trust"
+        raise RuntimeError(message)
+    say("codex: verified hook trust for", ", ".join(sorted(hooks)))
+
+
 def update(tool: str, path: str, *, dry_run: bool) -> None:
     """Refresh one marketplace and compare installed versions."""
     if tool == "antigravity":
@@ -146,11 +158,7 @@ def update(tool: str, path: str, *, dry_run: bool) -> None:
     hooks: dict[str, str] = {}
     after = inventory(listing, codex=codex, hooks=hooks if codex else None)
     if hooks:
-        if node := shutil.which("node"):
-            run([node, str(HOOKS), path, json.dumps(hooks)])
-            say("codex: verified hook trust for", ", ".join(sorted(hooks)))
-        else:
-            failures.append("Install Node.js 24 or later to review Codex hooks")
+        verify_hooks(path, hooks)
     report(tool, before, after, added, failures)
 
 

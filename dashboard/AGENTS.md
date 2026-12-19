@@ -9,6 +9,11 @@ The server uses Node 24 TypeScript and built-in modules only. npm is confined to
 React, TypeScript and Vite render the dashboard. Keep the lockfile committed and build output ignored.
 Do not use Git or GitHub commands for repository discovery or sample data.
 
+Writes and searches are token-protected JSON posts. `/api/merge` takes `folder`, `number` and the PR's `head`, refuses
+a blocked or changed PR (409), and merges with gh-status's `mergePr` and defaults in the repo's main checkout.
+`/api/search` takes `folder` and `query` (GitHub issue search). In sample mode nothing runs `gh`: merge answers
+`Sample data: nothing merged` and search matches title words.
+
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
 ## Settings and state

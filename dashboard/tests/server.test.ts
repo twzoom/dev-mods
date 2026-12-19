@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaults, loadSettings, saveSettings } from '../server/settings.ts';
 import { discover, parseRepo } from '../server/repos.ts';
-import { sampleRepos } from '../server/sample.ts';
+import { sampleRepos, sampleSnapshot, sampleActions } from '../server/sample.ts';
 import { serve, type State } from '../server/http.ts';
 import { acquire } from '../server/lock.ts';
 import { build } from '../server/build.ts';
@@ -297,4 +297,63 @@ test('client routes fall back to index', async t => {
   assert.equal(await (await fetch(url + '/repos')).text(), 'page');
   assert.equal((await fetch(url + '/missing.js')).status, 404);
   assert.equal((await fetch(url + '/%2e%2e%2fsecret')).status, 403);
+});
+
+test('merge asks the shared path and refuses blocked or changed PRs; search returns matching issues', async t => {
+  const web = await fixture(t);
+  const samples = sampleSnapshot(Date.now());
+  const merged: number[] = [];
+  const app = await serve({
+    web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: samples }),
+    actions: { ...sampleActions, merge: async (_repo, number) => { merged.push(number); return { merged: true, message: `Merged #${number}` }; } },
+  });
+  t.after(app.close);
+  const post = async (path: string, body: object, token = app.token) => {
+    const response = await fetch(`http://127.0.0.1:${app.port}${path}`, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : undefined };
+  };
+  const good = { folder: 'garden', number: 8, head: 'sample-8' };
+  assert.equal((await post('/api/merge', good, '')).status, 403);
+  assert.equal((await post('/api/merge', {})).status, 400);
+  assert.equal((await post('/api/merge', { ...good, folder: 'none' })).status, 404);
+  assert.equal((await post('/api/merge', { ...good, number: 99 })).status, 404);
+  assert.equal((await post('/api/merge', { ...good, number: 10, head: 'sample-10' })).status, 409);
+  assert.equal((await post('/api/merge', { ...good, head: 'old' })).status, 409);
+  assert.deepEqual(merged, []);
+  assert.deepEqual(await post('/api/merge', good), { status: 200, body: { merged: true, message: 'Merged #8' } });
+  assert.deepEqual(merged, [8]);
+  assert.deepEqual(await sampleActions.merge(samples[1], 8), { merged: false, message: 'Sample data: nothing merged' });
+
+  for (const query of ['', '  ', 'x'.repeat(257)]) {
+    assert.equal((await post('/api/search', { folder: 'garden', query })).status, 400);
+  }
+  assert.equal((await post('/api/search', { folder: 'none', query: 'season' })).status, 404);
+  const found = await post('/api/search', { folder: 'garden', query: 'season picker' });
+  assert.deepEqual(found.body.issues.map((issue: { number: number; inWork: boolean }) => [issue.number, issue.inWork]), [[9, false]]);
+});
+
+test('a PR being merged is not merged twice', async t => {
+  const web = await fixture(t);
+  const samples = sampleSnapshot(Date.now());
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let calls = 0;
+  const app = await serve({
+    web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: samples }),
+    actions: { ...sampleActions, merge: async () => { calls++; started.resolve(); await release.promise; return { merged: true, message: 'Merged #8' }; } },
+  });
+  t.after(app.close);
+  const post = () => fetch(`http://127.0.0.1:${app.port}/api/merge`, {
+    method: 'POST', body: JSON.stringify({ folder: 'garden', number: 8, head: 'sample-8' }),
+    headers: { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' },
+  }).then(async response => { await response.text(); return response.status; });
+  const first = post();
+  await started.promise;
+  assert.equal(await post(), 409);
+  release.resolve();
+  assert.equal(await first, 200);
+  assert.equal(calls, 1);
 });

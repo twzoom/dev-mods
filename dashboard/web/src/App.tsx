@@ -5,12 +5,18 @@ import { Header, type Status } from './Header';
 import { Home } from './Home';
 import { Palette } from './Palette';
 import { Repos } from './Repos';
-import { parseRoute, screens, type Route } from './routes';
+import { RepoDetail, type RepoActions } from './RepoDetail';
+import { parseRoute, repoFolder, repoPath, screens, type Route } from './routes';
 import { Sidebar } from './Sidebar';
-import { setHomeView, subscribe, type HomeView, type State } from './state';
+import { merge, search, setHomeView, subscribe, type HomeView, type State } from './state';
 
-export function Dashboard({ state, error, actionError, route, now, view, selected, hash = '', onGo = () => {}, onSearch = () => {}, onView = () => {} }: {
-  state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; selected?: string; hash?: string;
+const noActions: RepoActions = {
+  merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
+  search: () => Promise.reject(new Error('Could not search issues')),
+};
+
+export function Dashboard({ state, error, actionError, route, now, view, folder, hash = '', actions = noActions, onGo = () => {}, onSearch = () => {}, onView = () => {} }: {
+  state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; hash?: string; actions?: RepoActions;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
 }) {
   // A failed action never hides a connection or scan error.
@@ -19,13 +25,23 @@ export function Dashboard({ state, error, actionError, route, now, view, selecte
   const title = screens.find(screen => screen.id === route)?.label ?? 'Not found';
   function content() {
     if (route === 'home') {
-      return <Home repos={state?.repos} view={view ?? state?.homeView ?? 'list'} status={status} onView={onView} />;
+      return <Home repos={state?.repos} view={view ?? state?.homeView ?? 'list'} status={status} hash={hash} onGo={onGo} onView={onView} />;
+    }
+    if (route === 'repo') {
+      const repo = state?.repos.find(item => item.folder === folder);
+      // Keyed, so one repo's search and messages never show on another.
+      if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} />;
+      return <>
+        <Header title={folder ?? title} status={status} />
+        {state && <p className="empty">No repository named {folder}.{' '}
+          <a href={'/repos' + hash} onClick={event => follow(event, '/repos' + hash, onGo)}>Show all repos</a></p>}
+      </>;
     }
     return <>
       <Header title={title} status={status} />
       {route === 'notFound' ? <p className="empty">No screen at this address.{' '}
         <a href={'/' + hash} onClick={event => follow(event, '/' + hash, onGo)}>Go home</a></p>
-        : route === 'repos' ? state && <Repos repos={state.repos} selected={selected} />
+        : route === 'repos' ? state && <Repos repos={state.repos} now={now} hash={hash} onGo={onGo} />
           : <p className="empty">Nothing here yet. {title} arrives in a later issue.</p>}
     </>;
   }
@@ -44,7 +60,7 @@ export function App() {
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [route, setRoute] = useState(() => parseRoute(location.pathname));
-  const [selected, setSelected] = useState<string>();
+  const [folder, setFolder] = useState(() => repoFolder(location.pathname));
   const [palette, setPalette] = useState(false);
   const [pending, setPending] = useState<HomeView>();
   const [now, setNow] = useState(Date.now);
@@ -59,7 +75,7 @@ export function App() {
   }, []);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
-    const back = () => { setRoute(parseRoute(location.pathname)); setSelected(undefined); };
+    const back = () => { setRoute(parseRoute(location.pathname)); setFolder(repoFolder(location.pathname)); };
     addEventListener('popstate', back);
     return () => { clearInterval(timer); removeEventListener('popstate', back); };
   }, []);
@@ -73,7 +89,7 @@ export function App() {
   function go(address: string) {
     history.pushState(null, '', address);
     setRoute(parseRoute(location.pathname));
-    setSelected(undefined);
+    setFolder(repoFolder(location.pathname));
   }
 
   function choose(view: HomeView) {
@@ -88,12 +104,14 @@ export function App() {
 
   const commands = buildCommands(state?.repos ?? [], {
     go: path => go(path + location.hash),
-    openRepo: folder => { go('/repos' + location.hash); setSelected(folder); },
+    openRepo: name => go(repoPath(name) + location.hash),
     setView: view => { if (route !== 'home') go('/' + location.hash); choose(view); },
   });
 
   useEffect(() => {
     function press(event: KeyboardEvent) {
+      // An open confirmation owns the keyboard.
+      if (document.querySelector('dialog[open]')) return;
       const id = shortcutFor(event);
       if (!id || (event.repeat && id === 'palette')) return;
       if (id === 'palette' || id === 'close') {
@@ -112,7 +130,11 @@ export function App() {
   });
 
   return <>
-    <Dashboard state={state} error={error} actionError={actionError} route={route} now={now} view={pending} selected={selected}
+    <Dashboard state={state} error={error} actionError={actionError} route={route} now={now} view={pending} folder={folder}
+      actions={{
+        merge: (name, number, head) => merge(location.hash.slice(1), name, number, head),
+        search: (name, query) => search(location.hash.slice(1), name, query),
+      }}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={choose} />
     {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
   </>;

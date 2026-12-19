@@ -91,3 +91,30 @@ test('a session folder refreshes the repository that holds it', async t => {
   await setImmediate();
   assert.deepEqual([full, locals], [2, 2]);
 });
+
+test('state adds merge status and tiers, and a failed tier load keeps issues', async t => {
+  const pr = { number: 2, isDraft: true, checks: 'pass', conflicts: false, behind: false, mergeState: 'CLEAN',
+    review: '', closes: [], title: 'x', branch: 'x' };
+  const issue = { number: 1, url: 'u/1', title: 'One', labels: [], assignees: [], status: '' };
+  class Fake extends GitHub {
+    override async snapshot() {
+      return { ...initial, pending: [], defaultBranch: 'trunk', prs: [pr], issues: [{ ...issue }] } as never;
+    }
+  }
+  const local = async () => ({ branch: 'trunk', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] });
+  for (const fails of [false, true]) {
+    const refresh = new Refresh('.', new Fake(() => async () => { throw Error('unexpected command'); }), Date.now, local,
+      async (_root, _repo, issues) => {
+        if (fails) throw Error('py-flow is missing');
+        issues[0].coding = { tier: 'balanced' };
+      });
+    t.after(() => refresh.close());
+    await refresh.reconcile([repo]);
+    await setImmediate();
+    const [state] = refresh.state([repo]).repos;
+    assert.equal(state.defaultBranch, 'trunk');
+    assert.deepEqual(state.prs![0].merge, { state: 'blocked', reasons: ['draft'] });
+    assert.equal(state.issues!.length, 1);
+    assert.equal(state.issues![0].coding?.tier, fails ? undefined : 'balanced');
+  }
+});

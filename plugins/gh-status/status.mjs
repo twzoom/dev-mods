@@ -1,25 +1,19 @@
-import { execFile } from 'node:child_process'
-import { resolve } from 'node:path'
-import { promisify } from 'node:util'
 import { fetchSnapshot, workState, PR_ROWS_DRAWN } from './hooks/gh.ts'
-import { executable } from './terminal/executable.mjs'
+import { commandRunner } from './runner.mjs'
 
-const execute = promisify(execFile)
 const sections = { repo: 'repo', status: 'branch', branch: 'branches', run: 'runs', pr: 'prs', api: 'issues' }
 
-export async function repositoryStatus(directory = '.', invoke = execute) {
-  const env = { ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }
-  for (const key of Object.keys(env)) {
-    if (/^(GH_REPO|GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE|GIT_COMMON_DIR)$/i.test(key)) delete env[key]
-  }
-  const options = { cwd: resolve(directory), env, timeout: 30000, windowsHide: true, maxBuffer: 8388608 }
+export async function repositoryStatus(directory = '.', invoke) {
+  const execute = commandRunner(directory, invoke)
   const errors = []
   let repo
   async function run([command, ...args]) {
     const section = sections[args[0]]
     try {
       if (section === 'runs' || section === 'prs') args.push('--repo', 'github.com/' + repo)
-      const { stdout } = await invoke(executable(command), args, options)
+      const result = await execute([command, ...args])
+      if (result.exitCode) throw Error('Command failed')
+      const { stdout } = result
       if (section === 'repo') {
         const view = JSON.parse(stdout)
         repo = view.nameWithOwner

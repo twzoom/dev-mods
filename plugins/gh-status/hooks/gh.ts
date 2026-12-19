@@ -80,6 +80,23 @@ export function parseRuns(text: string): Run[] {
   })
 }
 
+/** Convert REST workflow runs to the shared CLI representation. */
+export function restRuns(rows: Raw[]): Run[] {
+  return parseRuns(JSON.stringify(rows.map(r => ({
+    databaseId: r.id, workflowName: r.name, displayTitle: r.display_title,
+    headBranch: r.head_branch, status: r.status, conclusion: r.conclusion,
+    createdAt: r.created_at, startedAt: r.run_started_at, updatedAt: r.updated_at, url: r.html_url,
+  }))))
+}
+
+/** Convert GraphQL connection nodes to the shared pull request representation. */
+export function graphPrs(rows: Raw[]): Pr[] {
+  return parsePrs(JSON.stringify(rows.map(r => ({
+    ...r, labels: r.labels.nodes, closingIssuesReferences: r.closingIssuesReferences.nodes,
+    statusCheckRollup: r.commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? [],
+  }))))
+}
+
 export function parsePrs(text: string): Pr[] {
   const rows = list(text)
   return rows.map(r => ({

@@ -23,6 +23,21 @@ test('launch installed py-flow with spaces', { skip: !process.env.GH_STATUS_TEST
   assert.match(invoke(), /^cleanup 7 --merged /)
 })
 import { repositoryStatus } from './status.mjs'
+import { resolveCommand } from './runner.mjs'
+
+test('Windows generated shims run their entrypoint without interpreting arguments', () => {
+  const dir = 'C:\\Path With Spaces'
+  const script = `${dir}\\node_modules\\npm\\bin\\npm-cli.js`
+  const args = ['run', 'build', '"& | %PATH% 日本語']
+  for (const extension of ['cmd', 'ps1']) {
+    const files = new Set([`${dir}\\npm.${extension}`, `${dir}\\node.exe`, script])
+    assert.deepEqual(resolveCommand('npm', args, { platform: 'win32', env: { PATH: dir },
+      exists: file => files.has(file), read: () => 'node_modules/npm/bin/npm-cli.js' }),
+    [`${dir}\\node.exe`, [script, ...args]])
+    assert.throws(() => resolveCommand('npm', args, { platform: 'win32', env: { PATH: dir },
+      exists: file => files.has(file), read: () => 'arbitrary wrapper' }))
+  }
+})
 
 const repo = 'example/orchard'
 const empty = {

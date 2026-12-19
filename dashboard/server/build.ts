@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { mkdir, readFile, readdir, writeFile, access, rm } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
@@ -22,11 +22,9 @@ async function fingerprint(root: string): Promise<string> {
   return hash.digest('hex');
 }
 
-function npm(web: string, args: string[]) {
-  const result = process.platform === 'win32'
-    ? spawnSync('cmd.exe', ['/d', '/s', '/c', 'npm', ...args], { cwd: web, stdio: 'inherit' })
-    : spawnSync('npm', args, { cwd: web, stdio: 'inherit' });
-  if (result.status !== 0) throw new Error(`npm ${args.join(' ')} failed`);
+async function npm(web: string, args: string[]) {
+  const result = await commandRunner(web, undefined, 600000)(['npm', ...args]);
+  if (result.exitCode !== 0) throw new Error(`npm ${args.join(' ')} failed`);
 }
 
 export async function build(web: string, data: string, run = npm) {

@@ -41,10 +41,18 @@ async function verify(lock: Lock): Promise<boolean> {
 
 function protect(file: string) {
   if (process.platform !== 'win32') return;
-  const identity = spawnSync('whoami.exe', ['/user'], { encoding: 'utf8' });
-  const sid = /S-1-\d+(?:-\d+)+/.exec(identity.stdout ?? '')?.[0];
-  if (identity.status !== 0 || !sid) throw new Error('Cannot determine lock owner');
-  const result = spawnSync('icacls.exe', [file, '/inheritance:r', '/grant:r', `*${sid}:(F)`], { encoding: 'utf8' });
+  // Replace the DACL entirely. Removing inheritance alone leaves any
+  // explicit rules supplied by the machine's default security descriptor.
+  const command = [
+    '$ErrorActionPreference = "Stop"',
+    '$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
+    '$acl = New-Object Security.AccessControl.FileSecurity',
+    '$acl.SetSecurityDescriptorSddlForm("D:P(A;;FA;;;$sid)", [Security.AccessControl.AccessControlSections]::Access)',
+    '[IO.File]::SetAccessControl($env:DASHBOARD_LOCK_FILE, $acl)',
+  ].join('; ');
+  const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], {
+    env: { ...process.env, DASHBOARD_LOCK_FILE: file }, encoding: 'utf8', windowsHide: true,
+  });
   if (result.status !== 0) throw new Error('Cannot protect dashboard lock');
 }
 

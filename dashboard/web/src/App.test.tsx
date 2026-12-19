@@ -4,6 +4,7 @@ import { Dashboard } from './App';
 import { buildCommands } from './commands';
 import { Choose } from './Choose';
 import { Confirm } from './Confirm';
+import { workWarning } from './Start';
 import { Palette } from './Palette';
 import type { Route } from './routes';
 import type { Session, State } from './state';
@@ -189,4 +190,18 @@ it('asks for a model with the launcher\'s choices', () => {
   const page = renderToStaticMarkup(<Choose question="#9 has no model label." onAnswer={() => {}}
     choices={[{ model: 'sonnet', effort: 'medium' }, { model: 'opus', effort: 'high' }]} />).replaceAll('<!-- -->', '');
   expect(page).toMatch(/role="alertdialog".*>Cancel<\/button>.*>sonnet \/ medium<\/button>.*>opus \/ high<\/button>/);
+});
+
+it('shows overlaps and warns before Work even if shared files merge cleanly', () => {
+  const shared = [{ path: 'map.py', branches: ['one', 'two'] }];
+  const flights = { branches: ['one', 'two'].map(name => ({ name, files: ['map.py'] })), shared, conflicts: [] };
+  const next = { ...state, repos: [{ ...full, flights }] };
+  const page = renderToStaticMarkup(<Dashboard state={next} route="repo" folder="atlas" error="" now={6000} />);
+  for (const text of ['Files in flight', 'Shared', 'map.py', 'one · two']) expect(page).toContain(text);
+  expect(render(next, 'repos')).not.toContain('conflict');
+  expect(workWarning(issue)).toBeUndefined();
+  expect(workWarning({ ...issue, overlaps: shared })).toContain('map.py (one, two)');
+  const conflict = { branches: ['one', 'two'] as [string, string], files: ['map.py'], since: 42 };
+  expect(render({ ...state, repos: [{ ...full, flights: { ...flights, conflicts: [conflict] } }] }, 'repos'))
+    .toContain('2 · 1 conflict');
 });

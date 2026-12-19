@@ -68,9 +68,7 @@ def antigravity_inventory(command: list[str]) -> Inventory:
     if not isinstance(rows, list):
         message = "Expected a list of installed plugins"
         raise TypeError(message)
-    return {
-        (row["name"], ""): row["version"] for row in rows if row["name"] in names
-    }
+    return {(row["name"], ""): row["version"] for row in rows if row["name"] in names}
 
 
 def update_antigravity(path: str, *, dry_run: bool) -> None:

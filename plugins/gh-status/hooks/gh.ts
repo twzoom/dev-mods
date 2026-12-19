@@ -170,6 +170,13 @@ export function ownOptions(pluginConfigs: unknown): Record<string, string> {
   return found
 }
 
+/** Whether the settings turn a plugin off: an entry set to false and none set to true. */
+export function isPluginOff(plugin: string, enabledPlugins: unknown): boolean {
+  if (!enabledPlugins || typeof enabledPlugins !== 'object') return false
+  const values = Object.entries(enabledPlugins).filter(([id]) => id.startsWith(`${plugin}@`)).map(([, isOn]) => isOn)
+  return values.includes(false) && !values.includes(true)
+}
+
 /** The plugin a `/plugin:skill` command name points at, or '' for a plain command. */
 export function commandPlugin(command: string): string {
   const at = command.indexOf(':')
@@ -481,7 +488,7 @@ export function optionsFor(p: Preview) {
 /** A confirmed launch is only pending: the new session verifies its settings before any work starts. */
 export type Receipt = { pending: true; assessment: boolean; message?: string }
 
-export type Confirmation = { action: 'work' | 'resume'; key: string; choice: number; context?: string }
+export type Confirmation = { action: 'work' | 'resume'; key: string; choice: number; context?: string; workflow?: 'prompt' | 'off' }
 
 /** A confirmation carries only an index and snapshot key. py-flow resolves both settings again. */
 export async function coding(run: Runner, repo: string, number: number, host: Preview['host']): Promise<Preview>
@@ -492,6 +499,7 @@ export async function coding(run: Runner, repo: string, number: number, host: Pr
   if (confirm) {
     if (!['work','resume'].includes(confirm.action) || !/^[a-f0-9]{64}$/.test(confirm.key) ||
       !Number.isSafeInteger(confirm.choice) || confirm.choice < 0) throw Error('Invalid selection')
+    if (confirm.workflow) args.push('--workflow', confirm.workflow)
     args.push('--launch', confirm.action, '--choice', String(confirm.choice), '--expect', confirm.key, '--context=' + (confirm.context ?? ''))
   }
   const result = await run(flow(...args))
@@ -504,5 +512,5 @@ export async function coding(run: Runner, repo: string, number: number, host: Pr
       /^[a-f0-9]{64}$/.test(data.key) && Array.isArray(data.choices) && data.choices.length &&
       data.choices.every((c: Raw) => typeof c.model === 'string' && typeof c.effort === 'string' && c.model && c.effort)) return data
   }
-  throw Error('Refresh the issue and retry. Check py-flow 0.24+, model settings and CLI installation.')
+  throw Error('Refresh the issue and retry. Check py-flow 0.24+ (0.24.2+ for your own prompts or with py-flow off), model settings and CLI installation.')
 }

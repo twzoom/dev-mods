@@ -577,3 +577,32 @@ test('truncated PR refresh retains the last good pane and its in-work rows', asy
   expect(await ui.find({ type: 'Text', text: /refresh output was truncated/ })).toBeDefined()
   await ui.unmount()
 })
+
+for (const [label, own, enabled, workflow] of [
+  ['py-flow off', 'Local #{number}', { 'py-flow@claude-mods': false }, 'off'],
+  ['py-flow on with its own prompt', 'Local #{number}', { 'py-flow@claude-mods': true }, 'prompt'],
+  ['py-flow on with the default prompt', undefined, { 'py-flow@claude-mods': true }, undefined],
+] as const) {
+  test(`Work with ${label}`, async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const launches: string[][] = []
+    repository(on, () => IDLE, [], launches)
+    const asked: string[] = []
+    on('tool.call', { tool: 'AskUserQuestion' }, (_, e) => {
+      const [question] = e.questions as { question: string; options: { label: string }[] }[]
+      asked.push(question!.question)
+      return { result: { questions: e.questions, answers: { [question!.question]: question!.options[0]!.label } } } as never
+    })
+    settings(on, { local: own ? OWN({ workPrompt: own }) : {}, merged: { enabledPlugins: enabled } })
+    recorder(on)
+    await $.command.run(REFRESH)
+    const ui = await $.ui.mount(PANE)
+
+    await ui.press({ key: 'issues-go-3' })
+    const at = launches[0]!.indexOf('--workflow')
+    expect(at < 0 ? undefined : launches[0]![at + 1]).toBe(workflow)
+    expect(asked[0]!.includes('model check is skipped')).toBe(workflow === 'off')
+    await ui.unmount()
+  })
+}

@@ -120,7 +120,7 @@ test('tokens per issue', async () => {
       if (path === 'empty') return '{"v":1,"issues":[]}';
       if (state.fail && host === 'codex') throw new Error('offline');
       const issues = host === 'claude' ? [{ issue: '104', input: 10, output: 2 }]
-        : [{ issue: '9', input: 5, output: 1 }, { issue: '104', input: 3, output: 1 }];
+        : [{ issue: '9', input: 5, output: 1 }, { issue: '104', input: 3, output: 1 }, { issue: '7', input: 0, output: 0 }];
       return JSON.stringify({ v: 1, host, issues });
     },
   });

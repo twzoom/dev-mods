@@ -140,6 +140,8 @@ export class UsageReader {
           found = last?.issues.flatMap(item => item[host] ? [{ issue: item.issue, ...item[host] }] : []) ?? [];
         }
         for (const { issue, input, output } of found) {
+          // A session that used nothing is not worth a row.
+          if (!input && !output) continue;
           issues.set(issue, { ...issues.get(issue) ?? { issue }, [host]: { input, output } });
         }
       }

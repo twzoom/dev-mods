@@ -3,6 +3,7 @@ import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
 import type { RepoSetup, RepoSnapshot, Session, ToolsState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import type { Actions } from './http.ts';
+import type { AgentRequests } from './starts.ts';
 import type { Repo } from './repos.ts';
 
 export const sampleRepos: Repo[] = [
@@ -110,6 +111,16 @@ export const sampleActions: Actions = {
   },
 };
 
+/** Sample mode starts, opens and stops nothing, but asks for a model like the real one. */
+export const sampleAgents: AgentRequests = {
+  start: async ({ issue, host, key }) => key || issue.labels.some(label => label.startsWith('model:'))
+    ? { status: 200, body: { message: 'Sample data: nothing started' } }
+    : { status: 409, body: { message: `#${issue.number} has no model label. Choose the model for this start.`, key: '0'.repeat(64),
+      choices: host === 'codex' ? [{ model: 'gpt-6.2-sol', effort: 'medium' }, { model: 'gpt-6.3-astra', effort: 'high' }]
+        : [{ model: 'sonnet', effort: 'medium' }, { model: 'opus', effort: 'high' }] } },
+  act: async () => ({ status: 200, body: { message: 'Sample data: nothing opened or stopped' } }),
+};
+
 export function sampleSessions(now = Date.now()): Session[] {
   const ago = (minutes: number) => now - minutes * 60000;
   // One agent starts waiting every other half minute, so a notification can be seen.
@@ -117,18 +128,22 @@ export function sampleSessions(now = Date.now()): Session[] {
   const asks = turn % 2 === 1;
   return [
     { host: 'claude', id: 'sample-1', state: 'waiting', group: 'needs-input', last: 'waiting', at: ago(2),
-      notification: 'permission_prompt', repo: 'atlas', issue: 12, worktree: '12', branch: 'issue/12-map-export', limited: false },
+      notification: 'permission_prompt', repo: 'atlas', issue: 12, worktree: '12', branch: 'issue/12-map-export', limited: false,
+      actions: ['terminal', 'stop', 'transcript'] },
     { host: 'claude', id: 'sample-2', state: 'finished', group: 'review', last: 'finished', at: ago(9),
       repo: 'garden', branch: 'main', limited: false },
     { host: 'codex', id: 'sample-3', state: 'finished', group: 'review', last: 'finished', at: ago(24),
-      repo: 'workbench', issue: 7, worktree: '7', branch: 'issue/7-faster-search', limited: true },
+      repo: 'workbench', issue: 7, worktree: '7', branch: 'issue/7-faster-search', limited: true, actions: ['transcript'] },
     { host: 'claude', id: 'sample-4', state: 'working', group: 'working', last: 'working', at: ago(1),
-      repo: 'atlas', issue: 15, worktree: '15', branch: 'issue/15-tile-cache', limited: false },
+      repo: 'atlas', issue: 15, worktree: '15', branch: 'issue/15-tile-cache', limited: false, actions: ['transcript'] },
+    { host: 'codex', id: 'sample-7', state: 'working', group: 'working', last: 'working', at: ago(3), name: 'workbench-5',
+      repo: 'workbench', issue: 5, limited: false, actions: ['terminal', 'stop', 'transcript'] },
     { host: 'claude', id: 'sample-5', state: 'ended', group: 'completed', last: 'ended', at: ago(190),
-      folder: 'notes', limited: false },
+      folder: 'notes', limited: false, actions: ['terminal', 'transcript'] },
     { host: 'claude', id: 'sample-6', state: asks ? 'waiting' : 'working', group: asks ? 'needs-input' : 'working',
       last: asks ? 'waiting' : 'working', at: asks ? turn * 30000 : ago(4), notification: asks ? 'permission_prompt' : undefined,
-      repo: 'garden', issue: 7, worktree: '7', branch: 'issue/7-seed-list', limited: false },
+      repo: 'garden', issue: 7, worktree: '7', branch: 'issue/7-seed-list', limited: false,
+      actions: ['terminal', 'stop', 'transcript'] },
   ];
 }
 

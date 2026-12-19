@@ -4,7 +4,8 @@ import { parseGitStatus, workState, loadTiers, mergeStatus, mergePr, searchArgv,
 import { GitHub, slug, liveGitHub } from './github.ts';
 import { RefWatch, NotesWatch } from './watch.ts';
 import type { Issue } from '../../plugins/gh-status/types/index.d.ts';
-import { Sessions, locate, type Place } from './sessions.ts';
+import { Sessions, claudeAgents, locate, type Place } from './sessions.ts';
+import type { LiveThread } from './threads.ts';
 import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
 import type { RepoSetup } from '../types.ts';
 import type { Repo } from './repos.ts';
@@ -47,6 +48,8 @@ export class Refresh {
   private notes?: NotesWatch;
   private sessions?: Sessions;
   private closed = false;
+  /** The Codex threads of this dashboard, once there is something to start them. */
+  threads: () => LiveThread[] = () => [];
   private readonly root: string;
   private readonly github: GitHub;
   private readonly now: () => number;
@@ -64,7 +67,8 @@ export class Refresh {
   async start(directory: string) {
     this.notes = new NotesWatch(join(directory, 'events', 'pr-flow'), key => { void this.refresh(key); });
     await this.notes.reconcile().catch(() => {});
-    this.sessions = new Sessions(directory, cwd => { this.touched(cwd); }, this.now);
+    this.sessions = new Sessions(directory, cwd => { this.touched(cwd); }, this.now,
+      claudeAgents(directory, this.now), () => this.threads());
     await this.sessions.start();
   }
 
@@ -85,6 +89,11 @@ export class Refresh {
   async sessionList(repos: Repo[]) {
     return this.sessions?.list(this.places(repos)) ?? [];
   }
+
+  session(...args: Parameters<Sessions['target']>) { return this.sessions?.target(...args); }
+
+  /** An agent was started or stopped, which `claude agents` shows before any hook does. */
+  async agentsChanged() { await this.sessions?.reread(); }
 
   /** Whether a repository folder or a CLI has a session working. */
   working(query: Parameters<Sessions['working']>[0]) {

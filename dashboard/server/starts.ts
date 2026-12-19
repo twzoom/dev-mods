@@ -1,0 +1,200 @@
+/** Starts, opens and stops agents. Starting goes through py-flow's launcher, as in gh-status. */
+import { execFile } from 'node:child_process';
+import { readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { commandRunner } from '../../plugins/gh-status/runner.mjs';
+import { coding, DEFAULTS, fillTemplate, isPluginOff, ownOptions, type CodexThread, type Confirmation,
+  type Runner } from '../../plugins/gh-status/hooks/gh.ts';
+import { findExecutable, type System } from './agents.ts';
+import { folderCommand, open, terminalCommand, windowsTerminal, type Open } from './terminal.ts';
+import type { Target } from './sessions.ts';
+import type { Repo, SessionAction, SessionHost, StartAction, StartResult, WorkIssue } from '../types.ts';
+
+export type StartRequest = {
+  repo: Repo; issue: Pick<WorkIssue, 'number' | 'title' | 'url'>; action: StartAction; host: SessionHost;
+  /** One line added to the prompt, such as where a new review is. */
+  context?: string;
+  /** The owner's pick from an earlier answer's choices. */
+  key?: string; choice?: number;
+};
+export type Reply<T = { message: string }> = { status: number; body: T };
+export type AgentRequests = {
+  start: (request: StartRequest) => Promise<Reply<StartResult>>;
+  act: (host: SessionHost, id: string, action: SessionAction) => Promise<Reply>;
+};
+
+const names = { claude: 'Claude', codex: 'Codex' } as const;
+const verbs = { work: 'Work', resume: 'Resume', plan: 'Plan' } as const;
+const unresolved: Record<string, string> = {
+  missing: 'has no model label', removed: 'lost its model label', conflict: 'has more than one model label',
+  legacy: 'has an old model label', interrupted: 'has an unfinished model label change',
+  changed: 'changed since its model was chosen',
+};
+/** `claude agents` takes a moment to list a new agent, so a second click could start another one. */
+const SETTLING = 30_000;
+const execute = promisify(execFile);
+
+type Settings = { pluginConfigs?: unknown; enabledPlugins?: Record<string, unknown> };
+async function readSettings(path: string): Promise<Settings> {
+  try { return JSON.parse(await readFile(path, 'utf8')) ?? {}; } catch { return {}; }
+}
+
+/** A runner that keeps the command's own last line of error for the page. */
+function launcher(folder: string, invoke: (file: string, args: string[], options: object) => Promise<unknown> = execute) {
+  const failure = { text: '' };
+  const run: Runner = commandRunner(folder, async (file: string, args: string[], options: object) => {
+    try { return await invoke(file, args, options); }
+    catch (error) {
+      const { stderr, killed } = error as { stderr?: string; killed?: boolean };
+      failure.text = killed ? 'it took too long' : String(stderr ?? '').trim().split(/\r?\n/).pop() ?? '';
+      throw error;
+    }
+  }, 60_000);
+  return { run, failure };
+}
+
+function explain(line: string, fallback: string) {
+  if (/unrecognized arguments|invalid choice/.test(line)) return 'Update py-flow from Tools: starting agents here needs version 0.26';
+  return line.replace(/^coding failed: /, '').slice(0, 300) || fallback;
+}
+
+export type AgentsOptions = {
+  root: string; system: System;
+  threads: { start: (thread: CodexThread) => Promise<string>; stop: (id: string) => Promise<void> };
+  session: (host: SessionHost, id: string) => Target | undefined;
+  changed: () => Promise<void>;
+  /** The folder of the user's Claude settings. */
+  home?: string; now?: () => number;
+  invoke?: (file: string, args: string[], options: object) => Promise<unknown>; open?: (command: Open) => Promise<void>;
+  terminal?: () => string | undefined;
+};
+
+export class Agents implements AgentRequests {
+  private readonly options: AgentsOptions;
+  private readonly now: () => number;
+  private readonly starting = new Set<string>();
+  private readonly recent = new Map<string, number>();
+  private readonly acting = new Set<string>();
+
+  constructor(options: AgentsOptions) { this.options = options; this.now = options.now ?? Date.now; }
+
+  async start(request: StartRequest): Promise<Reply<StartResult>> {
+    const { repo, issue } = request;
+    const key = `${repo.folder}#${issue.number}`;
+    if (this.starting.has(key) || this.now() - (this.recent.get(key) ?? -SETTLING) < SETTLING) {
+      return { status: 409, body: { message: `An agent for #${issue.number} was just started` } };
+    }
+    this.starting.add(key);
+    try {
+      const reply = await this.launch(request);
+      if (reply.status === 200) this.recent.set(key, this.now());
+      return reply;
+    } finally { this.starting.delete(key); }
+  }
+
+  /** The prompt and workflow of gh-status's buttons. A committed settings file can't set the prompt. */
+  private async prompt({ repo, issue, action, host, context }: StartRequest) {
+    const more = context ? `Context: ${context}` : '';
+    // The prompts name Claude's own commands. Codex gets the launcher's prompt alone, as in gh-status.
+    if (host === 'codex') return { text: more, workflow: undefined };
+    const folder = join(this.options.root, repo.folder, '.claude');
+    const home = this.options.home ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
+    const [user, project, local] = await Promise.all([join(home, 'settings.json'), join(folder, 'settings.json'),
+      join(folder, 'settings.local.json')].map(readSettings));
+    const option = `${action}Prompt` as const;
+    const own = ownOptions(local.pluginConfigs)[option];
+    const text = fillTemplate(own ?? ownOptions(user.pluginConfigs)[option] ?? DEFAULTS[option],
+      { number: issue.number, title: issue.title, url: issue.url, repo: `${repo.owner}/${repo.name}` });
+    const off = isPluginOff('py-flow', { ...user.enabledPlugins, ...project.enabledPlugins, ...local.enabledPlugins });
+    const workflow = off ? 'off' as const : own !== undefined ? 'prompt' as const : undefined;
+    return { text: text.trim() && [text, more].filter(Boolean).join(' '), workflow, empty: !text.trim() };
+  }
+
+  private async launch(request: StartRequest): Promise<Reply<StartResult>> {
+    const { repo, issue, action, host } = request;
+    const { text, workflow, empty } = await this.prompt(request);
+    if (empty) return { status: 409, body: { message: `The ${verbs[action]} prompt is empty: set ${action}Prompt for gh-status` } };
+    const { run, failure } = launcher(join(this.options.root, repo.folder), this.options.invoke);
+    const slug = `${repo.owner}/${repo.name}`;
+    try {
+      let pick = { key: request.key ?? '', choice: request.choice ?? 0 };
+      if (!request.key) {
+        const preview = await coding(run, slug, issue.number, host);
+        // Without py-flow in the repo there is no label to resolve. Changed requirements are reassessed by the launcher.
+        if (workflow !== 'off' && !preview.ready && (preview.status !== 'changed' || action === 'plan')) {
+          const why = unresolved[preview.status] ?? 'has no clear model';
+          return { status: 409, body: { message: `#${issue.number} ${why}. Choose the model for this start.`, key: preview.key,
+            choices: preview.choices.map(({ model, effort }) => ({ model, effort })) } };
+        }
+        pick = { key: preview.key, choice: 0 };
+      }
+      const confirm: Confirmation = { action, ...pick, context: text, workflow, background: true };
+      const receipt = await coding(run, slug, issue.number, host, confirm);
+      if (receipt.thread) {
+        try { await this.options.threads.start(receipt.thread); }
+        catch (error) { failure.text = (error as Error).message; throw error; }
+      }
+      void this.options.changed().catch(() => {});
+      return { status: 200, body: { message: receipt.assessment
+        ? `Requirements changed: an agent is reassessing #${issue.number}. Click ${verbs[action]} again when it finishes.`
+        : `${names[host]} started on #${issue.number} in the background` } };
+    } catch (error) {
+      console.error('Dashboard start:', failure.text || (error as Error).message);
+      return { status: 502, body: { message:
+        `#${issue.number} did not start: ${explain(failure.text, 'check gh, uv and the py-flow plugin')}` } };
+    }
+  }
+
+  async act(host: SessionHost, id: string, action: SessionAction): Promise<Reply> {
+    const target = this.options.session(host, id);
+    if (!target?.actions.includes(action)) return { status: 404, body: { message: 'That agent changed. Look at it again.' } };
+    const key = `${host}:${id}`;
+    if (this.acting.has(key)) return { status: 409, body: { message: 'Still busy with that agent' } };
+    this.acting.add(key);
+    try { return { status: 200, body: { message: await this[action](host, id, target) } }; }
+    catch (error) {
+      console.error('Dashboard agent:', (error as Error).message);
+      return { status: 502, body: { message: (error as Error).message.slice(0, 300) } };
+    } finally { this.acting.delete(key); }
+  }
+
+  private program(host: SessionHost) {
+    const path = findExecutable(host, this.options.system);
+    if (!path) throw new Error(`${names[host]} was not found on PATH`);
+    return path;
+  }
+
+  private show(command: Open) { return (this.options.open ?? open)(command); }
+
+  private async terminal(host: SessionHost, id: string, target: Target) {
+    if (!target.cwd) throw new Error('The folder of that agent is unknown');
+    const { platform } = this.options.system;
+    const wt = platform === 'win32' ? (this.options.terminal ?? windowsTerminal)() : undefined;
+    const command = terminalCommand(platform, target.cwd, this.program(host),
+      host === 'claude' ? ['attach', target.short!] : ['resume', id], wt);
+    // Two programs must never drive one Codex session.
+    if (host === 'codex') await this.options.threads.stop(id);
+    await this.show(command);
+    return `Opened ${names[host]} in a terminal`;
+  }
+
+  private async stop(host: SessionHost, id: string, target: Target) {
+    if (host === 'codex') await this.options.threads.stop(id);
+    else {
+      const { run, failure } = launcher(this.options.root, this.options.invoke);
+      const result = await run(['claude', 'stop', target.short!]);
+      if (result.exitCode) throw new Error(`Claude did not stop: ${failure.text || 'no answer'}`);
+      await this.options.changed().catch(() => {});
+    }
+    return `Stopped ${names[host]}`;
+  }
+
+  private async transcript(_host: SessionHost, _id: string, target: Target) {
+    const folder = dirname(target.transcript!);
+    if (!(await stat(folder).catch(() => undefined))?.isDirectory()) throw new Error('The transcript folder is gone');
+    await this.show(folderCommand(this.options.system.platform, folder));
+    return 'Opened the transcript folder';
+  }
+}

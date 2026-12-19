@@ -5,13 +5,15 @@ import { fileURLToPath } from 'node:url';
 import { loadSettings, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleSetup, sampleTools, sampleUpdate } from './sample.ts';
+  sampleAgents, sampleSetup, sampleTools, sampleUpdate } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
 import { build } from './build.ts';
 import { Refresh, setupReader } from './refresh.ts';
-import { adapters, liveSystem, updateRunner } from './agents.ts';
+import { adapters, detect, liveSystem, updateRunner, type CodexAdapter } from './agents.ts';
+import { Agents, type AgentRequests } from './starts.ts';
+import { Threads } from './threads.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
 
 const checkout = resolve(fileURLToPath(new URL('../../', import.meta.url)));
@@ -26,24 +28,52 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-/** The update job, which runs real commands: only the command line starts it. */
-function liveUpdates(refresh: Refresh) {
+type Live = { updates: Updates; agents?: AgentRequests; threads?: Threads };
+
+/** The update job and the agents, which run real commands: only the command line starts them. */
+function liveTools(refresh: Refresh, root: string): Live {
   const context = { run: updateRunner(checkout), system: liveSystem() };
-  return new Updates({
-    directory, checkout, context, adapters: adapters(checkout),
-    working: host => refresh.working({ host }),
+  const tools = adapters(checkout);
+  const codex = tools.find(adapter => adapter.id === 'codex') as CodexAdapter;
+  const threads = new Threads(async () => {
+    const found = await detect(codex, context);
+    if (!found) throw new Error('Codex was not found on PATH');
+    return codex.appServer(found);
+  }, directory);
+  refresh.threads = () => threads.list();
+  const updates = new Updates({
+    directory, checkout, context, adapters: tools,
+    // An update closes the app-server, and a thread that waits for the owner would end with it.
+    working: host => refresh.working({ host }) || (host === 'codex' && threads.running().length > 0),
     plugins: pluginStep(checkout, context.run, context.system),
     published: publishedReader(checkout, async () => (await loadSettings(directory, checkout)).enterpriseHosts),
   });
+  const agents = new Agents({ root, system: context.system, threads,
+    session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged() });
+  return { updates, agents, threads };
+}
+
+const ASK_AGAIN = 10_000;
+
+/** Ctrl+C stops at once, unless that ends Codex agents: then it names them and a second press stops. */
+export function interrupter(running: () => string[], stop: () => unknown, say: (text: string) => void, now = Date.now) {
+  let asked = -ASK_AGAIN;
+  return () => {
+    const names = running();
+    if (!names.length || now() - asked < ASK_AGAIN) return stop();
+    asked = now();
+    say(`Codex agents still running: ${names.join(', ')}. Press Ctrl+C again within 10 seconds to stop them. `
+      + 'Resume picks their issues up later.');
+  };
 }
 
 type Options = {
   checkout: string; directory: string; browser: (port: number, token: string) => void; build: typeof build;
-  updates?: (refresh: Refresh) => Updates;
+  live?: (refresh: Refresh, root: string) => Live;
 };
 
 export async function launch(args: string[], options: Options = {
-  checkout, directory, browser, build, updates: liveUpdates,
+  checkout, directory, browser, build, live: liveTools,
 }) {
   const web = join(options.checkout, 'dashboard', 'web');
   const sample = args.includes('--sample');
@@ -63,6 +93,7 @@ export async function launch(args: string[], options: Options = {
   }
   let refresh: Refresh | undefined;
   let updates: Updates | undefined;
+  let live: Live | undefined;
   try {
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
     const samples = sampleSnapshot(Date.now()).map(repo => ({ ...repo, ...baseline
@@ -73,7 +104,8 @@ export async function launch(args: string[], options: Options = {
       refresh = new Refresh(settings.root, undefined, undefined, undefined, undefined, undefined,
         setupReader(options.checkout));
       await refresh.start(options.directory);
-      updates = options.updates?.(refresh);
+      live = options.live?.(refresh, settings.root);
+      updates = live?.updates;
     }
     const running = await serve({
       port, fixed: preview, preview, web: join(web, 'dist'), sample,
@@ -87,6 +119,7 @@ export async function launch(args: string[], options: Options = {
         merge: (repo, number) => refresh!.merge(repo, number),
         search: (repo, query) => refresh!.search(repo, query),
       } : sampleActions,
+      agents: sample ? sampleAgents : live?.agents,
       homeView: settings?.homeView,
       // Sample mode keeps the choice in memory: previews never write settings.json.
       setHomeView: settings && (async homeView => {
@@ -105,13 +138,14 @@ export async function launch(args: string[], options: Options = {
     const stop = async () => {
       if (stopping) return;
       stopping = true;
+      await live?.threads?.close();
       await updates?.close();
       refresh?.close();
       await running.close();
       await lock?.release?.();
     };
     if (!preview) options.browser(running.port, running.token);
-    return { ...running, close: stop };
+    return { ...running, close: stop, agents: () => live?.threads?.running().map(thread => thread.name) ?? [] };
   } catch (error) {
     await updates?.close();
     refresh?.close();
@@ -123,7 +157,7 @@ export async function launch(args: string[], options: Options = {
 if (import.meta.main) {
   launch(process.argv.slice(2)).then(running => {
     if (!running) return;
-    process.on('SIGINT', running.close);
+    process.on('SIGINT', interrupter(running.agents, running.close, text => console.log(text)));
     process.on('SIGTERM', running.close);
     console.log(`Dashboard listening on http://127.0.0.1:${running.port}`);
   }).catch(error => {

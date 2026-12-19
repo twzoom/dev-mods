@@ -179,3 +179,51 @@ test('answers working queries', async t => {
   assert.equal(watcher.working({ host: 'claude' }), true);
   assert.equal(watcher.working({ host: 'codex' }), false);
 });
+
+test('agents started here name their issue and offer actions', async t => {
+  const { places, root } = await setup(t);
+  const atlas = join(root, 'atlas');
+  const rows = parseAgents(JSON.stringify([
+    { id: '6c509b42', sessionId: 'bg', kind: 'background', cwd: atlas, state: 'working', name: 'atlas-7', startedAt: 1 },
+    { id: '0a0a0a0a', sessionId: 'done', kind: 'background', cwd: atlas, state: 'done', name: 'atlas-x', startedAt: 1 },
+    { id: '--all', sessionId: 'window', kind: 'interactive', cwd: atlas, status: 'busy', startedAt: 1 },
+  ]));
+  assert.deepEqual(rows.map(row => row.short), ['6c509b42', '0a0a0a0a', undefined]);
+  const agents: Agents = { rows, readAt: 1, since: new Map(rows.map(row => [row.id, 1])) };
+  const hook = (id: string, event: 'working' | 'ended', more = {}) =>
+    ({ host: 'codex' as const, id, event, at: 1, cwd: atlas, transcript: '/rollout', ...more });
+  const thread = { id: 'mine', name: 'atlas-9', cwd: atlas, state: 'waiting' as const, at: 2 };
+  const merged = merge([hook('mine', 'working'), hook('elsewhere', 'working'), hook('over', 'ended', { name: 'atlas-8' })],
+    agents, places, 10, [thread]);
+  const found = Object.fromEntries(merged.map(row => [row.id, [row.group, row.issue, row.limited, row.actions]]));
+  assert.deepEqual(found, {
+    mine: ['needs-input', 9, false, ['terminal', 'stop']],
+    elsewhere: ['working', undefined, true, ['transcript']],
+    over: ['completed', 8, true, ['terminal', 'transcript']],
+    bg: ['working', 7, false, ['terminal', 'stop']],
+    done: ['completed', undefined, false, ['terminal']],
+    window: ['working', undefined, false, []],
+  });
+});
+
+test('an action finds its session, and a forced read does not wait', async t => {
+  const { directory, root, sessions: folder, places, open } = await setup(t);
+  await writeFile(join(folder, 'claude-bg.jsonl'), JSON.stringify({ v: 1, event: 'working', session: 'bg',
+    cwd: join(root, 'atlas'), transcript: '/transcripts/bg.jsonl', time: 1 }) + '\n');
+  let reads = 0;
+  const agents = claudeAgents(directory, () => 1, async () => {
+    reads++;
+    return { stdout: JSON.stringify([{ id: '6c509b42', sessionId: 'bg', kind: 'background', cwd: join(root, 'atlas'), status: 'busy', startedAt: 1 }]), stderr: '', exitCode: 0 };
+  });
+  const sessions = new Sessions(directory, () => {}, () => 1, agents);
+  open.push(sessions);
+  await agents.update();
+  await agents.update();
+  assert.equal(reads, 1);
+  await sessions.reread();
+  assert.equal(reads, 2);
+  await sessions.list(places);
+  assert.deepEqual(sessions.target('claude', 'bg'), { actions: ['terminal', 'stop', 'transcript'], short: '6c509b42',
+    cwd: join(root, 'atlas'), transcript: '/transcripts/bg.jsonl' });
+  assert.equal(sessions.target('codex', 'bg'), undefined);
+});

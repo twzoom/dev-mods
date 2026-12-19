@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaults, loadSettings, saveSettings } from '../server/settings.ts';
 import { discover, parseRepo } from '../server/repos.ts';
-import { sampleRepos, sampleSnapshot, sampleActions, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
+import { sampleRepos, sampleSnapshot, sampleActions, sampleAgents, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
 import { inboxItems } from '../server/inbox.ts';
 import { loadBaseline } from '../server/setup.ts';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,7 @@ import { build } from '../server/build.ts';
 import { request } from 'node:http';
 import { spawnSync } from 'node:child_process';
 import { setTimeout } from 'node:timers/promises';
-import { launch } from '../server/start.ts';
+import { interrupter, launch } from '../server/start.ts';
 
 async function fixture(t: { after: (callback: () => Promise<void>) => void }) {
   const path = await mkdtemp(join(tmpdir(), 'dashboard-'));
@@ -432,4 +432,82 @@ test('settings reject an agents entry that is not an object', async t => {
   for (const claude of [true, { enabled: 'yes' }]) {
     await assert.rejects(saveSettings(join(checkout, 'data'), { ...settings, agents: { claude } }, checkout), /agents\.claude/);
   }
+});
+
+test('starts and agent actions check the request, the issue and a live agent', async t => {
+  const web = await fixture(t);
+  const asked: unknown[] = [];
+  const session = { host: 'claude', id: 'one', state: 'working', group: 'working', last: 'working', at: 0, repo: 'garden',
+    issue: 7, limited: false } as const;
+  const app = await serve({
+    web, port: 0, sample: true, repos: async () => sampleRepos,
+    snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: [session, { ...session, id: 'two', issue: 9, limited: true }] }),
+    agents: {
+      start: async ({ repo, issue, ...request }) => {
+        if (request.context === 'break') throw new Error('bug');
+        asked.push([repo.folder, issue.number, request]);
+        return { status: 200, body: { message: 'Started' } };
+      },
+      act: async (...request) => { asked.push(request); return { status: 200, body: { message: 'Done' } }; },
+    },
+  });
+  t.after(app.close);
+  const post = async (path: string, body: object, token = app.token) => {
+    const response = await fetch(`http://127.0.0.1:${app.port}${path}`, { method: 'POST', body: JSON.stringify(body),
+      headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' } });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : undefined };
+  };
+  const good = { folder: 'garden', number: 9, action: 'work', host: 'claude' };
+  assert.equal((await post('/api/start', good, '')).status, 403);
+  for (const bad of [{ action: 'delete' }, { host: 'agy' }, { number: '9' }, { context: 'a\nb' }, { context: 'x'.repeat(301) },
+    { context: '' }, { key: 'x', choice: 0 }, { key: 'a'.repeat(64) }, { choice: 1 }]) {
+    assert.equal((await post('/api/start', { ...good, ...bad })).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await post('/api/start', { ...good, folder: 'none' })).status, 404);
+  assert.equal((await post('/api/start', { ...good, number: 99 })).status, 404);
+  const busy = await post('/api/start', { ...good, number: 7 });
+  assert.deepEqual([busy.status, busy.body.message], [409, 'An agent already works on #7. Open it on the Agents screen.']);
+  assert.deepEqual(asked, []);
+  assert.equal((await post('/api/start', { ...good, context: 'Read the review' })).status, 200);
+  const key = 'a'.repeat(64);
+  assert.equal((await post('/api/start', { ...good, action: 'plan', host: 'codex', key, choice: 1 })).status, 200);
+  assert.equal((await post('/api/start', { ...good, context: 'break' })).status, 500);
+  assert.equal((await post('/api/agent', { host: 'claude', id: 'one', action: 'rm' })).status, 400);
+  assert.equal((await post('/api/agent', { host: 'claude', id: 'one', action: 'stop' }, '')).status, 403);
+  assert.deepEqual(await post('/api/agent', { host: 'claude', id: 'one', action: 'stop' }), { status: 200, body: { message: 'Done' } });
+  assert.deepEqual(asked, [
+    ['garden', 9, { action: 'work', host: 'claude', context: 'Read the review' }],
+    ['garden', 9, { action: 'plan', host: 'codex', context: undefined, key, choice: 1 }],
+    ['claude', 'one', 'stop'],
+  ]);
+});
+
+test('sample mode starts nothing and asks for a missing model', async () => {
+  const [, garden] = sampleSnapshot(Date.now());
+  const start = (number: number, more = {}) => sampleAgents.start({ repo: garden, action: 'work', host: 'claude',
+    issue: garden.issues!.find(issue => issue.number === number)!, ...more });
+  assert.deepEqual(await start(4), { status: 200, body: { message: 'Sample data: nothing started' } });
+  const asked = await start(9);
+  assert.equal(asked.status, 409);
+  assert.equal((await start(9, { key: asked.body.key, choice: 0 })).status, 200);
+});
+
+test('Ctrl+C names running Codex agents before it stops them', () => {
+  let names = ['orchard-7', 'orchard-8'];
+  let now = 0;
+  const said: string[] = [];
+  let stops = 0;
+  const press = interrupter(() => names, () => { stops++; }, text => said.push(text), () => now);
+  press();
+  assert.match(said[0], /orchard-7, orchard-8.*Ctrl\+C again within 10 seconds/);
+  now = 10_000;
+  press();
+  assert.deepEqual([said.length, stops], [2, 0]);
+  now = 12_000;
+  press();
+  assert.equal(stops, 1);
+  names = [];
+  interrupter(() => names, () => { stops++; }, text => said.push(text), () => now)();
+  assert.deepEqual([said.length, stops], [2, 2]);
 });

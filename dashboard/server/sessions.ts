@@ -2,7 +2,8 @@ import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, open, readdir, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
-import type { Repo, Session, SessionGroup, SessionHost, SessionState } from '../types.ts';
+import type { LiveThread } from './threads.ts';
+import type { Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
 
 const AGENTS_EVERY = 15000;
 const HIDE_AFTER = 7 * 24 * 3600000;
@@ -12,9 +13,12 @@ const FILE = /^(claude|codex)-([\w-]{1,128})\.jsonl$/;
 
 export type HookSession = {
   host: SessionHost; id: string; event: SessionState; at: number;
-  cwd?: string; transcript?: string; notification?: string;
+  cwd?: string; transcript?: string; notification?: string; name?: string;
 };
-export type Agent = { id: string; cwd: string; status: string; startedAt: number; name?: string };
+/** `short` is the ID `claude attach` and `claude stop` take, which only background sessions have. */
+export type Agent = { id: string; cwd: string; status: string; startedAt: number; name?: string; short?: string };
+/** What an action on a listed session needs. The paths stay on the server. */
+export type Target = { actions: SessionAction[]; short?: string; cwd?: string; transcript?: string };
 /** `since` holds, per session, the earliest moment its current status can have begun. */
 export type Agents = { rows: Agent[]; readAt: number; since: Map<string, number> };
 /** A repository's checkout folder and the worktrees Git lists for it. */
@@ -28,7 +32,7 @@ export function parseLine(line: string, host: SessionHost, id: string): HookSess
   try { data = JSON.parse(line); } catch { return; }
   if (data?.v !== 1 || data.session !== id || !EVENTS.includes(data.event) || !Number.isSafeInteger(data.time)) return;
   return { host, id, event: data.event, at: data.time, cwd: text(data.cwd),
-    transcript: text(data.transcript), notification: text(data.notification) };
+    transcript: text(data.transcript), notification: text(data.notification), name: text(data.name) };
 }
 
 type Tail = { offset: number; identity: string; rest: Buffer; session?: HookSession };
@@ -105,7 +109,7 @@ export class SessionsWatch {
     for (const line of data.subarray(0, end).toString('utf8').split('\n')) {
       const next = parseLine(line, host as SessionHost, id);
       if (!next) continue;
-      tail.session = { ...next, cwd: next.cwd ?? tail.session?.cwd };
+      tail.session = { ...next, cwd: next.cwd ?? tail.session?.cwd, name: next.name ?? tail.session?.name };
       if (this.primed && !this.closed) this.changed(tail.session);
     }
   }
@@ -120,7 +124,8 @@ export function parseAgents(output: string): Agent[] {
     const id = text(row?.sessionId);
     if (!id || !/^[\w-]{1,128}$/.test(id)) return [];
     return [{ id, cwd: text(row.cwd) ?? '', status: text(row.status) ?? text(row.state) ?? 'done',
-      startedAt: Number.isSafeInteger(row.startedAt) ? row.startedAt : 0, name: text(row.name) }];
+      startedAt: Number.isSafeInteger(row.startedAt) ? row.startedAt : 0, name: text(row.name),
+      short: row.kind === 'background' && /^[a-f0-9]{8}$/.test(row.id) ? row.id : undefined }];
   });
 }
 
@@ -144,9 +149,11 @@ export function claudeAgents(directory: string, now = Date.now, run = commandRun
   };
   return {
     current: () => latest,
-    update(): Promise<void> {
+    /** `force` skips the wait between reads, for a session that was just started or stopped. */
+    async update(force = false): Promise<void> {
+      if (busy && force) await busy;
       if (busy) return busy;
-      if (attempted !== undefined && now() - attempted < AGENTS_EVERY) return Promise.resolve();
+      if (!force && attempted !== undefined && now() - attempted < AGENTS_EVERY) return Promise.resolve();
       attempted = now();
       busy = read().catch(() => {}).finally(() => { busy = undefined; });
       return busy;
@@ -186,18 +193,45 @@ const groupOf = (state: SessionState): SessionGroup =>
   state === 'waiting' ? 'needs-input' : state === 'finished' ? 'review' : state === 'ended' ? 'completed' : 'working';
 
 const stateOf = (status: string): SessionState =>
-  status === 'busy' ? 'working' : status === 'idle' ? 'finished' : status === 'waiting' ? 'waiting' : 'ended';
+  // A background session has only `state` until its process answers.
+  status === 'busy' || status === 'working' ? 'working' : status === 'idle' ? 'finished' : status === 'waiting' ? 'waiting' : 'ended';
 
-/** One row per session from the hook lines and `claude agents`, grouped and newest first. */
-export function merge(hooks: HookSession[], agents: Agents | undefined, places: Place[], now: number): Session[] {
+/** Agents start in the main checkout, so their name `<repo>-<issue>` tells the issue. */
+function issueOf(name: string | undefined, folder: string | undefined, places: Place[]) {
+  const repo = places.find(place => place.repo.folder === folder)?.repo.name;
+  const number = repo && name?.startsWith(repo + '-') ? name.slice(repo.length + 1) : '';
+  return /^[1-9]\d{0,8}$/.test(number) ? Number(number) : undefined;
+}
+
+function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short?: string; live: boolean; transcript?: string }) {
+  const ended = row.state === 'ended';
+  const actions: SessionAction[] = [];
+  // A Codex session that runs elsewhere must not get a second driver.
+  if (row.host === 'claude' ? has.short : has.live || ended) actions.push('terminal');
+  if (row.host === 'claude' ? has.short && !ended : has.live) actions.push('stop');
+  if (has.transcript) actions.push('transcript');
+  return actions;
+}
+
+/** One row per session from the hook lines, `claude agents` and this dashboard's Codex threads, grouped and newest first. */
+export function merge(hooks: HookSession[], agents: Agents | undefined, places: Place[], now: number,
+  threads: LiveThread[] = []): Session[] {
+  const live = new Map(threads.map(thread => [thread.id, thread]));
   const listed = new Map(agents?.rows.map(row => [row.id, row]));
   const rows: Session[] = [];
-  const add = (row: Omit<Session, 'group' | 'limited' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder'>, cwd?: string) => {
+  const add = (row: Omit<Session, 'group' | 'limited' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder' | 'actions'>,
+    cwd?: string, has: { short?: string; transcript?: string } = {}) => {
     const at = locate(cwd, places);
-    rows.push({ ...row, ...at, folder: cwd ? basename(cwd) : undefined,
-      group: groupOf(row.state), limited: row.host === 'codex' });
+    const own = row.host === 'codex' && live.has(row.id);
+    rows.push({ ...row, ...at, issue: at.issue ?? issueOf(row.name, at.repo, places), folder: cwd ? basename(cwd) : undefined,
+      group: groupOf(row.state), limited: row.host === 'codex' && !own, actions: actionsOf(row, { ...has, live: own }) });
   };
+  for (const thread of threads) {
+    add({ host: 'codex', id: thread.id, state: thread.state, last: thread.state, at: thread.at, name: thread.name },
+      thread.cwd, thread);
+  }
   for (const hook of hooks) {
+    if (hook.host === 'codex' && live.has(hook.id)) continue;
     const agent = hook.host === 'claude' ? listed.get(hook.id) : undefined;
     if (hook.host === 'claude') listed.delete(hook.id);
     let state = hook.event;
@@ -216,13 +250,14 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       state = 'ended'; notification = undefined;
     }
     if (now - at > HIDE_AFTER && !agent) continue;
-    add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name }, hook.cwd ?? agent?.cwd);
+    add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name ?? hook.name },
+      hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript });
   }
   for (const agent of listed.values()) {
     const state = stateOf(agent.status);
     const at = agents!.since.get(agent.id)!;
     if (state === 'ended' && now - at > HIDE_AFTER) continue;
-    add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd);
+    add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd, agent);
   }
   return rows.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || b.at - a.at);
 }
@@ -231,14 +266,16 @@ export class Sessions {
   private readonly watch: SessionsWatch;
   private readonly agents: ReturnType<typeof claudeAgents>;
   private readonly now: () => number;
+  private readonly threads: () => LiveThread[];
   private rows: Session[] = [];
 
   constructor(directory: string, announce: (cwd: string) => void, now = Date.now,
-    agents = claudeAgents(directory, now)) {
+    agents = claudeAgents(directory, now), threads: () => LiveThread[] = () => []) {
     this.watch = new SessionsWatch(join(directory, 'events', 'sessions'), session => {
       if (session.cwd && (session.event === 'finished' || session.event === 'waiting')) announce(session.cwd);
     });
     this.agents = agents;
+    this.threads = threads;
     this.now = now;
   }
 
@@ -251,8 +288,22 @@ export class Sessions {
     await this.watch.reconcile().catch(() => {});
     // The command can take seconds; this list uses the last answer and the next one the new.
     void this.agents.update();
-    this.rows = merge(this.watch.sessions(), this.agents.current(), places, this.now());
+    this.rows = merge(this.watch.sessions(), this.agents.current(), places, this.now(), this.threads());
     return this.rows;
+  }
+
+  /** Reads `claude agents` now, after an agent was started or stopped. */
+  reread() { return this.agents.update(true); }
+
+  /** What an action on a session of the last `list()` needs. */
+  target(host: SessionHost, id: string): Target | undefined {
+    const row = this.rows.find(item => item.host === host && item.id === id);
+    if (!row) return;
+    const hook = this.watch.sessions().find(item => item.host === host && item.id === id);
+    const agent = host === 'claude' ? this.agents.current()?.rows.find(item => item.id === id) : undefined;
+    const thread = host === 'codex' ? this.threads().find(item => item.id === id) : undefined;
+    return { actions: row.actions ?? [], short: agent?.short, cwd: thread?.cwd ?? hook?.cwd ?? agent?.cwd,
+      transcript: thread?.transcript ?? hook?.transcript };
   }
 
   /** Whether a repository folder or a CLI had a session working at the last `list()`, run on each scan. */

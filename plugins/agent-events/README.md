@@ -4,7 +4,7 @@ A hook for Claude Code and Codex that records session events for the [dashboard]
 
 Each event adds one JSON line to `~/.dev-mods/events/sessions/<host>-<session id>.jsonl`:
 
-    {"v": 1, "event": "waiting", "session": "…", "cwd": "…", "transcript": "…", "time": 0, "notification": "idle_prompt"}
+    {"v": 1, "event": "waiting", "session": "…", "cwd": "…", "transcript": "…", "time": 0, "notification": "permission_prompt"}
 
 `event` is `started`, `working`, `waiting`, `finished` or `ended`; `time` is in milliseconds since 1970;
 `notification` is present only on `waiting`. No prompt or message text is read or stored.

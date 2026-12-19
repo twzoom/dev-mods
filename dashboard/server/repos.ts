@@ -1,8 +1,9 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Settings } from './settings.ts';
+import type { Repo } from '../types.ts';
 
-export type Repo = { folder: string; host: string; owner: string; name: string };
+export type { Repo } from '../types.ts';
 
 function origin(config: string): string | undefined {
   let inOrigin = false;

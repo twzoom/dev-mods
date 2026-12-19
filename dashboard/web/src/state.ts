@@ -1,7 +1,7 @@
-export type Repo = { folder: string; host: string; owner: string; name: string };
+import type { Budgets, RepoSnapshot } from '../../types';
+export type { Budgets, RepoSnapshot as Repo } from '../../types';
 export type HomeView = 'list' | 'solar';
-export type Budgets = Record<string, Record<string, { remaining: number; limit: number; reset: number }>>;
-export type State = { sample: boolean; repos: Repo[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets };
+export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets };
 
 export async function streamStates(
   response: Response,

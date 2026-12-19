@@ -97,6 +97,86 @@ export function graphPrs(rows: Raw[]): Pr[] {
   }))))
 }
 
+const DASHBOARD_PRS = `query($owner:String!, $name:String!, $cursor:String) {
+  repository(owner:$owner,name:$name) { pullRequests(first:50,states:OPEN,after:$cursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes { id number title author { login } isDraft reviewDecision mergeStateStatus mergeable
+      isCrossRepository headRefName headRefOid url updatedAt labels(first:100) { nodes { name } }
+      closingIssuesReferences(first:100) { nodes { url } }
+      commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:100) { nodes {
+        ... on CheckRun { name status conclusion } ... on StatusContext { context state }
+      } } } } } }
+    }
+  } }
+}`
+const DASHBOARD_CHECKS = `query($ids:[ID!]!) { nodes(ids:$ids) { id __typename
+  ... on CheckSuite { status conclusion }
+  ... on PullRequest { commits(last:1) { nodes { commit { statusCheckRollup { state contexts(first:100) { nodes {
+    ... on CheckRun { status conclusion } ... on StatusContext { state }
+  } } } } } } }
+} }`
+
+export function githubApiArgv(host: string, endpoint: string, fields: string[] = [], etag?: string): string[] {
+  return ['gh', 'api', '--hostname', host, '--include', endpoint, ...fields,
+    ...(etag ? ['-H', `If-None-Match: ${etag}`] : [])]
+}
+
+export function dashboardPrFields(owner: string, name: string, cursor?: string): string[] {
+  return ['-f', `query=${DASHBOARD_PRS}`, '-f', `owner=${owner}`, '-f', `name=${name}`,
+    ...(cursor ? ['-f', `cursor=${cursor}`] : [])]
+}
+
+export function dashboardCheckFields(ids: string[]): string[] {
+  return ['-f', `query=${DASHBOARD_CHECKS}`, ...ids.flatMap(id => ['-f', `ids[]=${id}`])]
+}
+
+const runStatuses = ['queued', 'requested', 'waiting', 'pending', 'in_progress', 'completed']
+const nodeId = (id: unknown): id is string => typeof id === 'string' && /^[\w+/=-]+$/.test(id)
+const strings = (row: Raw, fields: string[]) => fields.every(key => typeof row[key] === 'string')
+
+export function validateRestRuns(body: Raw): void {
+  if (!Array.isArray(body?.workflow_runs) || body.workflow_runs.some(r => !r || !Number.isInteger(r.id) ||
+      !runStatuses.includes(r.status) || !strings(r, ['name', 'display_title', 'created_at', 'updated_at', 'html_url']) ||
+      (r.status === 'completed' ? typeof r.conclusion !== 'string' : !nodeId(r.check_suite_node_id))))
+    throw Error('Invalid runs')
+}
+
+export function validateRestIssues(body: unknown): void {
+  if (!Array.isArray(body) || body.some(r => !r || !Number.isInteger(r.number) ||
+      !strings(r, ['title', 'html_url', 'created_at', 'updated_at']) || !Array.isArray(r.labels) || !Array.isArray(r.assignees)))
+    throw Error('Invalid issues')
+}
+
+export function dashboardPrPage(data: Raw) {
+  const connection = data?.repository?.pullRequests
+  if (!Array.isArray(connection?.nodes) || typeof connection.pageInfo?.hasNextPage !== 'boolean' ||
+    connection.nodes.some((r: Raw) => !r || !Number.isInteger(r.number) || !nodeId(r.id) ||
+      !strings(r, ['title', 'headRefName', 'headRefOid', 'url', 'updatedAt', 'mergeStateStatus', 'mergeable']) ||
+      typeof r.isDraft !== 'boolean' || typeof r.isCrossRepository !== 'boolean' ||
+      !Array.isArray(r.labels?.nodes) || !Array.isArray(r.closingIssuesReferences?.nodes) || !Array.isArray(r.commits?.nodes)))
+    throw Error('Invalid PRs')
+  return connection as { nodes: Raw[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
+}
+
+function pendingContexts(row: Raw): boolean {
+  const checks = row.commits?.nodes[0]?.commit.statusCheckRollup
+  return checks != null && (['PENDING', 'EXPECTED'].includes(checks.state) ||
+    checks.contexts?.nodes.some((check: Raw) => rollup([check]) === 'pending'))
+}
+
+export function dashboardPending(runs: Raw[], prs: Raw[]): string[] {
+  return [...new Set([...runs.filter(r => r.status !== 'completed').map(r => r.check_suite_node_id),
+    ...prs.filter(pendingContexts).map(r => r.id)])]
+}
+
+export function dashboardChecksPending(data: Raw, ids: string[]): boolean {
+  if (!Array.isArray(data?.nodes) || data.nodes.length !== ids.length || data.nodes.some((node: Raw, i: number) =>
+    !node || node.id !== ids[i] || (node.__typename === 'CheckSuite' ? !runStatuses.includes(String(node.status).toLowerCase()) :
+      node.__typename !== 'PullRequest' || !Array.isArray(node.commits?.nodes) || !node.commits.nodes.length)))
+    throw Error('Invalid checks')
+  return data.nodes.some((node: Raw) => node.__typename === 'CheckSuite' ? node.status !== 'COMPLETED' : pendingContexts(node))
+}
+
 export function parsePrs(text: string): Pr[] {
   const rows = list(text)
   return rows.map(r => ({

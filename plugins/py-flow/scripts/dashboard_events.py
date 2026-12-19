@@ -24,16 +24,21 @@ def notify(repo: str, number: int, kind: str) -> None:
         directory = event_directory()
         directory.mkdir(parents=True, exist_ok=True)
         key = hashlib.sha256(f"{repo.lower()}:{kind}".encode()).hexdigest()
+        target = directory / f"{key}.json"
+        note = json.dumps({"v": 1, "repo": repo, "number": number, "kind": kind}) + "\n"
+        if (
+            kind == "pr-merged"
+            and target.is_file()
+            and target.read_text(encoding="utf-8") == note
+        ):
+            return
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", dir=directory, suffix=".tmp", delete=False
         ) as stream:
             temporary = Path(stream.name)
-            stream.write(
-                json.dumps({"v": 1, "repo": repo, "number": number, "kind": kind})
-                + "\n"
-            )
-        temporary.replace(directory / f"{key}.json")
-    except OSError:
+            stream.write(note)
+        temporary.replace(target)
+    except OSError, UnicodeError:
         pass
     finally:
         if temporary is not None:

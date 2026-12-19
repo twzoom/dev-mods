@@ -275,7 +275,7 @@ def test_merge_refuses_stale_base(
 
 
 def test_merge_squashes_then_cleans_up(
-    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]], tmp_path: Path
 ) -> None:
     fake.then("gh pr list", (0, pr_json(), ""), (0, pr_json("MERGED"), ""))
     code, message = run_cmd("merge", "7")
@@ -291,6 +291,13 @@ def test_merge_squashes_then_cleans_up(
     ]
     assert order == sorted(order)
     assert not list((root / ".claude" / "plans").glob("7-*.md"))
+    notes = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in (tmp_path / "events").glob("*.json")
+    ]
+    assert notes == [
+        {"v": 1, "repo": "github.com/example/repo", "number": 12, "kind": "pr-merged"}
+    ]
 
 
 def test_cleanup_deletes_only_this_issues_plans(
@@ -888,7 +895,7 @@ def test_failed_merge_that_is_no_refusal_keeps_the_status(
 
 
 def test_refused_merge_when_gh_only_queues_it(
-    fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+    fake: Fake, run_cmd: Callable[..., tuple[int, str]], tmp_path: Path
 ) -> None:
     fake.on(PR_VIEW, out=view_json())
     code, message = run_cmd("merge", "7")
@@ -898,6 +905,11 @@ def test_refused_merge_when_gh_only_queues_it(
     )
     assert fake.ran("--method PATCH -f status=In review")
     assert not fake.ran("branch -D")
+    notes = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in (tmp_path / "events").glob("*.json")
+    ]
+    assert all(note["kind"] != "pr-merged" for note in notes)
 
 
 def test_merge_trusts_the_pr_state_over_a_failing_gh(

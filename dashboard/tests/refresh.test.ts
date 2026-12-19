@@ -55,4 +55,17 @@ test('pending checks are polled once per interval, failures retain data, actions
   fail = false;
   await refresh.refresh(slug(repo));
   assert.equal(refresh.state([repo]).repos[0].stale, false);
+  fraction = 0;
+  await refresh.refresh(slug(repo));
+  assert.equal(full, 4);
+  fraction = 1;
+  await tick();
+  assert.equal(full, 5);
+  pending = true;
+  await refresh.refresh(slug(repo));
+  const previous = checks;
+  now += 600000;
+  await tick();
+  assert.equal(full, 7);
+  assert.equal(checks, previous);
 });

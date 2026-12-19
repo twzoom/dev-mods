@@ -305,7 +305,10 @@ def test_test_refuses_dirty_worktree(root: Path, install: Callable[..., Stub]) -
 
 
 def test_open_pushes_and_labels(
-    root: Path, install: Callable[..., Stub], capsys: pytest.CaptureFixture[str]
+    root: Path,
+    install: Callable[..., Stub],
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
     stub = install()
     assert pr_flow.main(["open", "7", "--body", "body.md"]) == 0
@@ -322,6 +325,11 @@ def test_open_pushes_and_labels(
         if c[0] == "gh"
     )
     assert create[create.index("--label") + 1] == "merge:auto"
+    notes = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in (tmp_path / "events").glob("*.json")
+    ]
+    assert {note["kind"] for note in notes} == {"pr-opened", "in-work"}
 
 
 @pytest.mark.parametrize(
@@ -385,13 +393,41 @@ def test_open_refuses_dirty_worktree(install: Callable[..., Stub]) -> None:
 
 
 def test_open_reuses_existing_pr(
-    install: Callable[..., Stub], capsys: pytest.CaptureFixture[str]
+    install: Callable[..., Stub], capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     stub = install(existing_pr=PR_URL + "\n")
     assert pr_flow.main(["open", "7", "--body", "body.md"]) == 0
     assert capsys.readouterr().out.strip() == PR_URL
     assert not any(c[:3] == ["gh", "pr", "create"] for c in stub.calls)
     assert ["gh", "pr", "edit", PR_URL, "--add-label", "merge:auto"] in stub.calls
+    notes = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in (tmp_path / "events").glob("*.json")
+    ]
+    assert [note["kind"] for note in notes] == ["in-work"]
+
+
+def test_status_notification_failure_is_best_effort(
+    install: Callable[..., Stub], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = install()
+
+    def reject_patch(
+        args: list[str],
+        env: dict[str, str] | None = None,
+        cwd: object = None,
+        **_kwargs: object,
+    ) -> subprocess.CompletedProcess[str]:
+        if "PATCH" in args:
+            return subprocess.CompletedProcess(args, 1, "", "failed")
+        return stub(args, env, cwd)
+
+    monkeypatch.setattr(pr_flow.subprocess, "run", reject_patch)
+    assert pr_flow.main(["status", "7", "in-progress"]) == 1
+    assert not (tmp_path / "events").exists()
+    monkeypatch.setattr(pr_flow.subprocess, "run", stub)
+    (tmp_path / "events").write_text("blocked", encoding="utf-8")
+    assert pr_flow.main(["status", "7", "in-progress"]) == 0
 
 
 @pytest.mark.parametrize("existing", ["", PR_URL])

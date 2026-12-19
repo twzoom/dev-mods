@@ -1,6 +1,6 @@
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
-import type { RepoSetup, RepoSnapshot, Session, ToolsState, WorkIssue } from '../types.ts';
+import type { RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import type { Actions } from './http.ts';
 import type { Repo } from './repos.ts';
@@ -146,6 +146,33 @@ export function sampleTools(now = Date.now()): ToolsState {
       { id: 'codex', name: 'Codex CLI', state: 'on', version: '0.89.0', install: 'winget',
         last: failure, failure, plugins: { state: 'differs', detail: 'py-flow 0.25.0, main has 0.26.0' } },
       { id: 'antigravity', name: 'Antigravity CLI', state: 'missing', plugins: { state: 'unknown' } },
+    ],
+  };
+}
+
+/** Made-up limits: a reading older than its reset, two full tools and one that is not installed. */
+export function sampleUsage(now = Date.now()): UsageState {
+  const minutes = (count: number) => now + count * 60_000;
+  return {
+    limits: [
+      { id: 'claude', name: 'Claude Code', state: 'ok', windows: [
+        { id: 'five_hour', label: '5-hour', minutes: 300, remaining: 100, resetsAt: minutes(-20), readAt: minutes(-95),
+          resetSinceReading: true },
+        { id: 'seven_day', label: 'Weekly', minutes: 10080, remaining: 71, resetsAt: minutes(3 * 1440), readAt: minutes(-95) },
+      ] },
+      { id: 'codex', name: 'Codex CLI', state: 'ok', windows: [
+        { id: 'codex-primary', label: '5-hour', minutes: 300, remaining: 64, resetsAt: minutes(130), readAt: minutes(-3) },
+        { id: 'codex-secondary', label: 'Weekly', minutes: 10080, remaining: 12, resetsAt: minutes(2 * 1440), readAt: minutes(-3) },
+      ] },
+      { id: 'antigravity', name: 'Antigravity CLI', state: 'missing', windows: [] },
+    ],
+    tokensAt: minutes(-6),
+    tokens: [
+      { folder: 'atlas', issues: [
+        { issue: '12', claude: { input: 12_300_000, output: 400_000 }, codex: { input: 2_100_000, output: 90_000 } },
+        { issue: '14', claude: { input: 3_800_000, output: 120_000 } },
+      ] },
+      { folder: 'garden', issues: [{ issue: '7', codex: { input: 640_000, output: 18_000 } }] },
     ],
   };
 }

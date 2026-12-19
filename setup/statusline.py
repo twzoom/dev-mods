@@ -12,14 +12,19 @@ macOS. Five lines::
 Claude Code pipes a JSON payload on stdin (see code.claude.com/docs/en/statusline). Many
 fields are optional or null (e.g. `rate_limits` only appears for subscribers after the first
 API response), so a line is dropped when its data is missing instead of failing.
+
+The payload's `rate_limits` are also saved to `~/.dev-mods/limits.json` for the dashboard: `{"v": 1, "at": <epoch
+seconds>, "five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}}`. Nothing is written without them.
 """
 
 import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import time
-from pathlib import PurePath
+from pathlib import Path, PurePath
 
 RESET = "\033[0m"
 CYAN = "38;2;0;247;255"
@@ -185,6 +190,39 @@ def render(data: object, now: float) -> str:
     return "\n".join(line for line in lines if line)
 
 
+def limits_file() -> Path:
+    """Return where the last rate-limit reading is kept."""
+    return Path.home() / ".dev-mods" / "limits.json"
+
+
+def write_limits(data: object, now: float, path: Path) -> None:
+    """Save the payload's rate limits, if any; a failure never costs the status line."""
+    reading: dict[str, object] = {}
+    for window in ("five_hour", "seven_day"):
+        used = number(get(data, "rate_limits", window, "used_percentage"))
+        if used is None:
+            continue
+        resets_at = number(get(data, "rate_limits", window, "resets_at"))
+        reading[window] = {"used_percentage": used, "resets_at": resets_at}
+    if not reading:
+        return
+    text = json.dumps({"v": 1, "at": now, **reading})
+    partial = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # A name of its own: several sessions can write at once.
+        handle, name = tempfile.mkstemp(
+            dir=path.parent, prefix="limits-", suffix=".tmp"
+        )
+        partial = Path(name)
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            file.write(text)
+        partial.replace(path)
+    except OSError:
+        if partial is not None:
+            partial.unlink(missing_ok=True)
+
+
 def main() -> None:
     """Read the payload from stdin and print the status line."""
     try:
@@ -196,7 +234,10 @@ def main() -> None:
     # Windows consoles default to cp1252, which cannot encode ▰, ✓ or ✗.
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")
-    sys.stdout.write(render(data, time.time()) + "\n")
+    now = time.time()
+    sys.stdout.write(render(data, now) + "\n")
+    sys.stdout.flush()
+    write_limits(data, now, limits_file())
 
 
 if __name__ == "__main__":

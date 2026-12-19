@@ -75,6 +75,8 @@ export type UpdatesOptions = {
   working: (host: 'claude' | 'codex') => boolean;
   plugins: (tools: ToolId[]) => Promise<Partial<Record<ToolId, string>>>;
   published: () => Promise<Record<string, string>>;
+  /** Resolves once nothing else is running a CLI. */
+  idle?: () => Promise<void>;
   now?: () => number;
 };
 
@@ -180,6 +182,7 @@ export class Updates {
     try {
       // A read runs the CLIs, and Windows cannot replace a running executable.
       await this.reading;
+      await this.options.idle?.();
       this.settings = await loadSettings(this.options.directory, this.options.checkout);
       const targets = this.options.adapters.filter(adapter =>
         enabled(this.settings!, adapter.id) && (!tools || tools.includes(adapter.id)));
@@ -244,6 +247,15 @@ export class Updates {
       console.error('Dashboard update:', this.error);
     });
     return { status: 202, message: 'Update started' };
+  }
+
+  /** Whether an update is running, so nothing else may start a CLI. */
+  get busy() { return Boolean(this.running); }
+
+  /** What the last read found of one CLI; nothing before it. */
+  tool(id: ToolId): { found?: Found; on: boolean } | undefined {
+    const seen = this.seen.get(id);
+    return seen && { found: seen.found, on: Boolean(this.settings && enabled(this.settings, id)) };
   }
 
   state(): ToolsState {

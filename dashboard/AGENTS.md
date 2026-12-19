@@ -57,8 +57,14 @@ address, which a screenshot step names as `path`.
 ## Agent CLIs
 
 `server/agents.ts` has one adapter per CLI (find it and its version and install method, update it, list its dev-mods
-plugins, read its usage). Adding a CLI is one adapter there, its `ToolId` in `types.ts`, and its plugin step in
+plugins, read its limits). Adding a CLI is one adapter there, its `ToolId` in `types.ts`, and its plugin step in
 `setup/update.py`. `server/codex.ts` is the only `codex app-server` client; reuse it through the Codex adapter.
+
+`server/usage.ts` asks each enabled CLI's adapter for its limits, as windows of percent left (`server/limits.ts`
+turns each CLI's report into them): Claude's from `~/.dev-mods/limits.json`, which `setup/statusline.py` writes, on
+every scan, the others every 5 minutes. It reads nothing while an update runs. `current()` is the in-process view.
+Every 15 minutes it also counts each repo's tokens per issue over the last 7 days, running this checkout's
+`plugins/py-flow/scripts/usage.py --json` in the repo, once per host.
 
 The settings key `agents` holds `{"<id>": {"enabled": true}}`; an absent CLI is off, and the first run turns on those
 found. `server/updates.ts` runs the daily job while the dashboard is open, 24 hours after the last full run, so a

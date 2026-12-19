@@ -321,3 +321,57 @@ def test_codex_issues(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
         "#17  20 in  4 out  main 1x 20",
         "#42  60 in  12 out  main 1x 20  nested 1x 20  review 1x 20",
     ]
+
+
+def _json(
+    capsys: pytest.CaptureFixture[str], host: str, project: Path
+) -> dict[str, object]:
+    assert usage.main(["--json", "--host", host, "--project", str(project)]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def test_json_claude(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write(
+        tmp_path / "s1.jsonl",
+        _command("py-flow:issue-work", "104"),
+        _assistant("m1", 100, 5),
+    )
+    assert _json(capsys, "claude", tmp_path) == {
+        "v": 1,
+        "host": "claude",
+        "since": "",
+        "issues": [
+            {
+                "issue": "104",
+                "input": 110,
+                "output": 5,
+                "agents": [{"agent": "main", "runs": 1, "input": 110, "output": 5}],
+            }
+        ],
+    }
+
+
+def test_json_codex(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    command = {
+        "type": "response_item",
+        "payload": {"type": "custom_tool_call", "input": "pr-flow paths 17"},
+    }
+    tokens = _tokens(input_tokens=20, cached_input_tokens=15, output_tokens=4)
+    _rollout(tmp_path, "a", usage.repo_root(), command, tokens)
+    result = _json(capsys, "codex", tmp_path)
+    assert result["host"] == "codex"
+    assert result["issues"] == [
+        {
+            "issue": "17",
+            "input": 20,
+            "output": 4,
+            "agents": [{"agent": "main", "runs": 1, "input": 20, "output": 4}],
+        }
+    ]
+
+
+@pytest.mark.parametrize("host", ["claude", "codex"])
+def test_json_empty(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], host: str
+) -> None:
+    assert _json(capsys, host, tmp_path)["issues"] == []

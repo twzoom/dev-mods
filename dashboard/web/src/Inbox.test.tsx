@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
 import { conflictContext, modelChoice, type ConflictAction, type Launch } from './Start';
-import { useInboxMerge, type Merge } from './Inbox';
+import { InboxList, useInboxMerge, type Merge } from './Inbox';
 import type { Route } from './routes';
 import type { InboxItem, State } from './state';
 
@@ -84,6 +84,16 @@ it('writes ask first', () => {
 
 it('says so when the PR is gone', () => {
   expect(click(vi.fn<Merge>(), []).shown.failure).toBe('#8 is no longer open');
+});
+
+it('links resume and mockup items', () => {
+  const page = renderToStaticMarkup(<InboxList now={1000} hash="" onGo={() => {}} merging={false} onMerge={() => {}} fix={() => {}} items={[
+    { id: 'r', kind: 'agent-resume', title: 'Claude needs you to resume it', since: 0, repo: 'atlas', action: { type: 'agents' } },
+    { id: 'm', kind: 'mockups', title: 'Mockups to approve', since: 0, repo: 'atlas', action: { type: 'link', url: 'https://example.test/m' } },
+  ]} />);
+  expect(page).toContain('>RESUME</span>');
+  expect(page).toContain('>Resume agent</a>');
+  expect(page).toContain('href="https://example.test/m" target="_blank" rel="noreferrer">Open mockups</a>');
 });
 
 it('confirms conflict resume and keeps its context for model selection', () => {

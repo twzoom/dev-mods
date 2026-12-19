@@ -26,10 +26,12 @@ export type RepoSnapshot = Repo & {
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';
 export type SessionGroup = 'needs-input' | 'review' | 'working' | 'completed';
+export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'pr-open' | 'done' | 'idle' | 'unknown';
 export type Session = {
   host: SessionHost; id: string; state: SessionState; group: SessionGroup; last: string; at: number;
   repo?: string; issue?: number; branch?: string; worktree?: string; folder?: string;
   notification?: string; name?: string;
+  phase?: SessionPhase; mockupsUrl?: string; resume?: boolean;
   /** The host reports only start and stop, so the session never shows as waiting. */
   limited: boolean;
   /** What the owner can do with it here. */
@@ -81,7 +83,7 @@ export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };
 export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string };
 /** `tokens` covers the last 7 days, as counted at `tokensAt`. */
 export type UsageState = { limits: ToolLimits[]; tokens: RepoTokens[]; tokensAt?: number };
-export type InboxKind = 'agent-waiting' | 'agent-review' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict';
+export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict';
 export type InboxAction =
   | { type: 'agents' }
   | { type: 'tools' }

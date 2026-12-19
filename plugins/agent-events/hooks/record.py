@@ -36,6 +36,8 @@ def record(host: str, payload: object) -> None:
     if host not in HOSTS or not isinstance(payload, dict):
         return
     event = EVENTS.get(str(payload.get("hook_event_name")))
+    if event == "waiting" and payload.get("notification_type") == "idle_prompt":
+        return
     session = text(payload.get("session_id"))
     if not event or not session or not re.fullmatch(r"[\w-]{1,128}", session, re.ASCII):
         return

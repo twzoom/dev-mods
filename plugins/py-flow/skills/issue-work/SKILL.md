@@ -48,7 +48,8 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    planner's included, in one comment headed "Decisions made".
    **Plan review** only when `workflow.md` "Plan review" calls for it (without it: a migration or anything that
    deletes data): a fresh `py-flow:reviewer` checks `<plan>` and writes `<plan_review>`. Fix BLOCKING and MINOR findings in the plan;
-   a `needs-owner` finding goes to the owner.
+   a `needs-owner` finding goes to the owner. Immediately before launching the reviewer run `pr-flow phase <n> plan-review`;
+   run `pr-flow phase <n> clear` when it returns, fails or is cancelled, before moving on.
    **Recheck before implementation.** After posting decisions and before creating a worktree or coding,
    read `pr-flow coding <n> --host <host>` again. Reassess changed requirements using
    `../issue-creation/tiers.md` and read the new preview. Preserve manual choices. Compare both new
@@ -69,7 +70,8 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    prose docs; a behavior change has a test; no change to public APIs, stored data, security or privacy, dependencies,
    CI, or the instructions agents follow (skills, agents, hooks, `AGENTS.md`, `CLAUDE.md`); `py-check` passes. When
    unsure, or the owner asks: review. Skipped: say so and why in the PR.
-   A fresh `py-flow:reviewer` gets the issue number, `<wt>`, the plan path (if any) and base `origin/main`, and writes
+   Run `pr-flow phase <n> code-review` immediately before launching the reviewer and `pr-flow phase <n> clear`
+   when it returns, fails or is cancelled. A fresh `py-flow:reviewer` gets the issue number, `<wt>`, the plan path (if any) and base `origin/main`, and writes
    `<review>`. Fix BLOCKING and MINOR findings (NITs optional) in one commit, with no verify pass. A finding you disagree with: ask the
    owner with both sides.
 6. **Ship.** Follow `/py-flow:pr-creation`. Don't wait for CI.

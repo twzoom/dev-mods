@@ -141,7 +141,7 @@ test('removes only stopped main-checkout sessions', async t => {
     ({ host, id, event, at: 0, cwd: path, ...more });
   const hooks = [hook('claude', 'aaaaaaa1', 'ended'), hook('claude', 'aaaaaaa5', 'ended'),
     hook('claude', 'aaaaaaa6', 'ended', { terminal: true }), hook('codex', 'codex-1', 'ended')];
-  const rows = hooks.map(item => ({ host: item.host, id: item.id, group: 'completed' }) as Session);
+  const rows = hooks.map(item => ({ host: item.host, id: item.id, state: item.event, group: 'completed' }) as Session);
   const found = presence(rows, hooks, agents, [], true);
   // A hook that says ended does not make a busy row removable, and a terminal holds its session.
   assert.deepEqual(found.places.map(place => place.busy), [false, true, true, false]);

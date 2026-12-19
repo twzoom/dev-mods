@@ -48,7 +48,7 @@ def payload(event: str, **extra: object) -> dict[str, object]:
 def test_claude_events_map_to_states(tmp_path: Path) -> None:
     events = ("SessionStart", "UserPromptSubmit", "Notification", "Stop", "SessionEnd")
     for event in events:
-        hook(tmp_path, payload(event, notification_type="idle_prompt"))
+        hook(tmp_path, payload(event, notification_type="permission_prompt"))
 
     written = lines(tmp_path, "claude-abc-123.jsonl")
     states = [line["event"] for line in written]
@@ -71,13 +71,19 @@ def test_prompt_text_is_never_written(tmp_path: Path) -> None:
     assert "secret" not in text
 
 
-@pytest.mark.parametrize(
-    "kind", ["permission_prompt", "idle_prompt", "elicitation_dialog"]
-)
+@pytest.mark.parametrize("kind", ["permission_prompt", "elicitation_dialog"])
 def test_waiting_keeps_notification_type(tmp_path: Path, kind: str) -> None:
     hook(tmp_path, payload("Notification", notification_type=kind))
 
     assert lines(tmp_path, "claude-abc-123.jsonl")[0]["notification"] == kind
+
+
+def test_ignore_idle_prompt(tmp_path: Path) -> None:
+    hook(tmp_path, payload("Stop"))
+    hook(tmp_path, payload("Notification", notification_type="idle_prompt"))
+    assert [line["event"] for line in lines(tmp_path, "claude-abc-123.jsonl")] == [
+        "finished"
+    ]
 
 
 def test_codex_lines_go_to_a_codex_file(tmp_path: Path) -> None:

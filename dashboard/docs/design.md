@@ -56,20 +56,39 @@ When a GitHub host is rate limited, the header names the host and displays "GitH
 ## Agents
 
 From the approved mockups for [#105](https://github.com/twzoom/dev-mods/issues/105). Sessions are grouped Needs
-input, Ready for review, Working and Ended sessions, in that order, with a count. Empty groups are hidden. A row shows
-the tool in its color, the repo and issue, and the state: asking pink for Needs input, the passing color for Ready for
-review, the running color for Working, muted for Ended sessions. An ended row says Session ended or Moved to
-terminal. Neither implies the issue is complete. Below it, muted text shows the branch, worktree, last event and
+input, Inactive, Working and Completed, in that order, with a count. Empty groups are hidden. A row shows
+the tool in its color, the repo and issue, and the status below. Below it, muted text shows the branch, worktree, last event and
 its age, omitting repeated events. Codex rows add that Codex reports only start and stop, so it never shows as
 waiting, except for agents this dashboard started. The sidebar count excludes ended sessions and hides at zero.
 
 A last line has the small buttons that session offers: Open terminal, Stop (asks first) and Open transcript folder.
 For a live Codex session, the title of Open terminal explains that joining keeps the current turn running.
 
+| Status | Group and color | When shown | Owner needed |
+|---|---|---|---|
+| Working | Working, running | Starting or running a turn | No |
+| Plan review | Working, running | Current turn's plan reviewer is active | No |
+| Code review | Working, running | Current turn's code reviewer is active | No |
+| Waiting for permission / Asking a question / Waiting for you | Needs input, asking | Actual approval or input request | Yes |
+| Mockup review | Needs input, asking | Current mockup post awaits an owner reply | Yes |
+| Idle | Needs input, asking | Confirmed idle, open issue, resumable session, no other phase | Yes, resume |
+| Idle | Inactive, muted | Finished or interrupted turn without a confirmed resume request | No |
+| PR open | Inactive, muted | Matched open PR, absent an explicit ask or active review | PR's own items |
+| Activity unknown | Inactive, muted | Limited Codex session without current turn evidence | No |
+| Done | Completed, muted | Issue closed or matched PR merged | No |
+| Session ended / Moved to terminal | Completed, muted | Host ended or handed off session | No |
+
+Open terminal, Stop and Open transcript folder depend on the host's actual session state and available controls.
+Done may retain those controls while the agent is alive. Cleanup continues to protect live sessions. A repo offers no Work or Resume
+button, and starts no second agent, while a session on the issue has not ended.
+
+Resume is asked once per issue, on its newest idle session, and not while another session on it works, waits or
+is in review.
+
 ## Starting agents
 
 On a repo's screen each issue has a Work button, or Resume for an issue in work. One click starts a background agent.
-While an agent is working, needs you or is ready for review, the issue appears under In work and a link to the Agents
+While an agent is working, needs you, idle or has a PR open, the issue appears under In work and a link to the Agents
 screen shows its state. The header has a Claude and Codex switch, kept in that browser, when both are
 on. The result shows in the header. Only an issue without a clear model label opens a dialog, with one button per
 model and effort. Work asks first if branch checks are incomplete or the issue names files another branch
@@ -84,13 +103,23 @@ Shared paths alone do not trigger the red crack in Solar system.
 ## Inbox
 
 From the approved mockups for [#111](https://github.com/twzoom/dev-mods/issues/111). One row per item, newest first:
-a label, the repo and issue or PR, what happened, its age and its main action. ASKING (asking pink) is a waiting agent,
-READY (the passing color) a finished agent or a merge:manual PR ready to merge, FAILING (the failing color) CI on main;
+a label, the repo and issue or PR, what happened, its age and its main action. ASKING, RESUME and MOCKUPS use asking pink,
+READY (the passing color) is a merge:manual PR ready to merge, FAILING (the failing color) is CI on main;
 a kind without a label shows its name, muted. The actions are Open agent (the Agents screen), Merge (asks first) and
-Open run. The empty screen says "Nothing needs you right now." The header's "Notifications: on/off" button asks the
+Open run, Resume agent and Open mockups. The empty screen says "Nothing needs you right now." The header's "Notifications: on/off" button asks the
 browser's permission the first time; the choice stays in that browser. The sidebar count is hidden at zero.
 
 Home's List view shows the same rows under "Needs you" above the repos, and leaves the section out when empty.
+
+| Inbox kind | When shown | Clears when | Owner needed |
+|---|---|---|---|
+| agent-waiting | Real permission or question wait | Answered or work ends | Yes |
+| agent-resume | Confirmed idle agent with open unfinished work and available terminal | New turn, review, PR open or completion | Yes |
+| mockups | Current mockup comment awaiting owner reply | Owner replies, next turn or phase clears | Yes |
+| pr-ready | Manual merge PR ready to merge | No longer ready or PR closes | Yes |
+| ci-failing | Latest relevant main run failed | Passing or newer run | Yes |
+| update-failed | Latest attempted tool update failed | Successful update | Yes |
+| conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
 
 CONFLICT rows name both branches and the affected files. Fix conflict offers each linked open issue and asks
 before resuming its agent, naming the tool and the token cost. A conflict without a linked issue has no fix button.

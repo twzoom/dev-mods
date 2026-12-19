@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ago, DEFAULTS, mergeFirst, mergeQuestion, runTiming, sortedRows, tierText } from '../../../plugins/gh-status/hooks/gh';
 import { ChangesSection, type ChangeActions } from './Changes';
+import { stateName, sessionColor } from './Agents';
 import { CleanupDialog, type CleanupActions } from './Cleanup';
 import { Confirm } from './Confirm';
 import { Header, type Status } from './Header';
@@ -38,7 +39,7 @@ const Link = ({ url }: { url: string }) => <a href={url} target="_blank" rel="no
 
 /** The session that already works on an issue. A Codex session from elsewhere never reports its end. */
 export const liveAgent = (sessions: Session[], folder: string, number: number) => sessions.find(session =>
-  session.repo === folder && session.issue === number && !session.limited && session.group !== 'completed');
+  session.repo === folder && session.issue === number && !session.limited && session.state !== 'ended');
 
 type Starts = { host: SessionHost; busy: boolean; agentsLink: (session: Session) => ReactNode; onStart: (issue: WorkIssue, action: StartAction) => void };
 
@@ -126,8 +127,8 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
 
   const issueRow = (issue: WorkIssue) => <IssueRow key={issue.number} issue={issue} host={host} busy={launch.busy}
     agent={liveAgent(sessions, repo.folder, issue.number)}
-    agentsLink={session => <a href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>
-      {hostNames[session.host]} {session.group === 'working' ? 'is working' : session.group === 'review' ? 'ready for review' : 'needs you'}</a>}
+    agentsLink={session => <a className={sessionColor(session)} href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>
+      {hostNames[session.host]} {session.phase ? stateName(session) : session.group === 'working' ? 'is working' : session.group === 'review' ? 'idle' : 'needs you'}</a>}
     onStart={(picked, action) => {
       const current = repo.issues?.find(item => item.number === picked.number) ?? picked;
       launch.start({ folder: repo.folder, number: picked.number, action, host }, action === 'work' ? workWarning(current, repo) : undefined);

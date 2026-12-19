@@ -46,6 +46,24 @@ def test_dashboard_note(tmp_path: Path) -> None:
     ]
 
 
+def test_phase_notes(tmp_path: Path) -> None:
+    events = pr_flow.dashboard_events
+    repo = "github.com/example/repo"
+    events.notify(repo, 7, "plan-review")
+    events.notify(repo, 8, "mockups")
+    events.notify(repo, 7, "code-review")
+    notes = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for path in (tmp_path / "events").glob("*.json")
+    ]
+    assert sorted(notes, key=lambda note: note["number"]) == [
+        {"v": 1, "repo": repo, "number": 7, "kind": "code-review"},
+        {"v": 1, "repo": repo, "number": 8, "kind": "mockups"},
+    ]
+    events.notify(repo, 7, "clear")
+    assert len(list((tmp_path / "events").glob("*.json"))) == 1
+
+
 def ci_view(conclusion: str = "SUCCESS", head: str = HEAD) -> str:
     """Return a current PR snapshot with one run or no registered checks."""
     checks = (
@@ -512,3 +530,25 @@ def test_pr_flow_runs_from_outside_the_project(
         "config failed: .claude/workflow.toml: worktree.synk: unknown key",
     )
     assert not (repo / ".claude" / "worktrees").exists()
+
+
+def test_phase_command(
+    tmp_path: Path, install: Callable[..., Stub], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The command records and clears a phase, rejects bad input and never fails."""
+    install()
+    events = tmp_path / "events"
+    assert pr_flow.main(["phase", "7", "plan-review"]) == 0
+    assert [
+        json.loads(path.read_text(encoding="utf-8"))["kind"]
+        for path in events.glob("*.json")
+    ] == ["plan-review"]
+    assert pr_flow.main(["phase", "7", "clear"]) == 0
+    assert not list(events.glob("*.json"))
+    assert pr_flow.main(["phase", "0", "mockups"]) == 1
+    with pytest.raises(SystemExit):
+        pr_flow.main(["phase", "7", "approved"])
+    blocked = tmp_path / "blocked"
+    blocked.write_text("", encoding="utf-8")
+    monkeypatch.setattr(pr_flow.dashboard_events, "event_directory", lambda: blocked)
+    assert pr_flow.main(["phase", "7", "code-review"]) == 0

@@ -22,7 +22,8 @@ type RemoteData = Awaited<ReturnType<GitHub['snapshot']>>;
 type LocalData = Awaited<ReturnType<typeof localState>>;
 type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolean; attempted: number;
   checking: number; busy?: Promise<void>; again: boolean; deferred: boolean;
-  lastTurn?: number; turnPending: boolean; notes: Map<number, { updatedAt: string; comments: ModelComments }> };
+  lastTurn?: number; turnPending: boolean; notes: Map<number, { updatedAt: string; comments: ModelComments }>;
+  merged?: Map<number, number>; resolvedMerges?: Set<number> };
 type Local = { repo: Repo; watch: RefWatch; data?: LocalData; busy?: Promise<void>; again: boolean;
   scan?: Awaited<ReturnType<typeof scan>>; scanning?: Promise<void>; rescan?: boolean; fetch?: boolean;
   fetchFailed?: boolean; flightError?: string;
@@ -73,16 +74,32 @@ export class Refresh {
   }
 
   async start(directory: string) {
-    this.notes = new NotesWatch(join(directory, 'events', 'pr-flow'), key => { void this.refresh(key); });
+    this.notes = new NotesWatch(join(directory, 'events', 'pr-flow'), key => {
+      const remote = this.remotes.get(key);
+      if (remote) for (const note of this.notes?.notes() ?? []) {
+        if (note.repo === key && note.kind === 'mockups') remote.notes.delete(note.number);
+      }
+      void this.refresh(key);
+    });
     await this.notes.reconcile().catch(() => {});
     this.sessions = new Sessions(directory, cwd => { this.touched(cwd); }, this.now,
-      claudeAgents(directory, this.now), () => this.threads());
+      claudeAgents(directory, this.now, this.runner(directory)), () => this.threads());
     await this.sessions.start();
   }
 
   private places(repos: Repo[]): Place[] {
-    return repos.map(repo => ({ repo, path: join(this.root, repo.folder),
-      worktrees: this.locals.get(repo.folder)?.data?.worktrees ?? [] }));
+    return repos.map(repo => {
+      const remote = this.remotes.get(slug(repo));
+      const mockups = new Map<number, NonNullable<ReturnType<GitHub['mockup']>>>();
+      for (const note of this.notes?.notes() ?? []) {
+        if (note.repo !== slug(repo) || note.kind !== 'mockups' || (remote?.fetchedAt ?? 0) < note.at) continue;
+        const post = this.github.mockup(repo, note.number);
+        if (post) mockups.set(note.number, post);
+      }
+      return { repo, path: join(this.root, repo.folder), worktrees: this.locals.get(repo.folder)?.data?.worktrees ?? [],
+        issues: remote?.data?.issues, prs: remote?.data?.prs, fetchedAt: remote?.fetchedAt,
+        stale: remote?.stale, merged: remote?.merged, mockups };
+    });
   }
 
   /** A session finished or waits in `cwd`: a push or pull request is likely. */
@@ -107,7 +124,7 @@ export class Refresh {
   }
 
   async sessionList(repos: Repo[]) {
-    return this.sessions?.list(this.places(repos)) ?? [];
+    return this.sessions?.list(this.places(repos), this.notes?.notes()) ?? [];
   }
 
   session(...args: Parameters<Sessions['target']>) { return this.sessions?.target(...args); }
@@ -263,6 +280,15 @@ export class Refresh {
         try {
           const data = await this.github.snapshot(entry.repo, active);
           if (!active()) return;
+          for (const note of this.notes?.notes() ?? []) {
+            if (note.repo !== key || note.kind !== 'pr-merged' || entry.resolvedMerges?.has(note.number)) continue;
+            try {
+              const merged = await this.github.mergedIssues(entry.repo, note.number, active);
+              entry.merged ??= new Map();
+              for (const issue of merged) entry.merged.set(issue.number, Math.max(entry.merged.get(issue.number) ?? 0, issue.at));
+              if (merged.length) (entry.resolvedMerges ??= new Set()).add(note.number);
+            } catch { /* Retry on the next refresh. */ }
+          }
           if (data.issues.length || entry.notes.size) {
             try {
               await this.enrich(entry, data.issues, active);
@@ -292,7 +318,10 @@ export class Refresh {
     this.github.pruneModelComments(entry.repo, open);
     for (const number of entry.notes.keys()) if (!open.has(number)) entry.notes.delete(number);
     const candidates: Record<number, ModelComments> = {};
-    for (const issue of issues.slice(0, 1000)) {
+    // A pending mockup needs its comments however old its issue is; a failed read is tried again next time.
+    const mockups = new Set((this.notes?.notes() ?? [])
+      .filter(note => note.repo === slug(entry.repo) && note.kind === 'mockups').map(note => note.number));
+    for (const issue of issues.filter((item, index) => index < 1000 || mockups.has(item.number))) {
       if (!active()) return;
       const cached = entry.notes.get(issue.number);
       if (issue.updatedAt && cached?.updatedAt === issue.updatedAt) {

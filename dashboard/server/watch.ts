@@ -60,16 +60,21 @@ export class RefWatch {
   close() { this.closed = true; for (const entry of this.watchers.values()) entry.watcher.close(); this.watchers.clear(); }
 }
 
+export type FlowNote = { repo: string; number: number; kind: string; at: number };
+
 export class NotesWatch {
   private watcher?: FSWatcher;
   private identity?: string;
   private seen = new Map<string, string>();
+  private latest = new Map<string, FlowNote>();
   private closed = false;
   private scanning = false;
   private again = false;
   private directory: string;
   private changed: (repo: string) => void;
   constructor(directory: string, changed: (repo: string) => void) { this.directory = directory; this.changed = changed; }
+
+  notes() { return [...this.latest.values()]; }
 
   async reconcile() {
     if (this.closed) return;
@@ -89,7 +94,14 @@ export class NotesWatch {
           this.watcher = watcher;
           this.identity = identity;
         }
-        for (const name of await readdir(this.directory)) {
+        const names = new Set(await readdir(this.directory));
+        for (const name of this.seen.keys()) if (!names.has(name)) {
+          const old = this.latest.get(name);
+          this.latest.delete(name);
+          this.seen.delete(name);
+          if (old) this.changed(old.repo);
+        }
+        for (const name of names) {
           if (this.closed) return;
           if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
           try {
@@ -100,9 +112,12 @@ export class NotesWatch {
             const note = JSON.parse(await readFile(path, 'utf8'));
             if (this.closed) return;
             this.seen.set(name, version);
+            this.latest.delete(name);
             if (note.v === 1 && typeof note.repo === 'string' && /^[\w.-]+\/[\w.-]+\/[\w.-]+$/.test(note.repo) &&
-              Number.isSafeInteger(note.number) && note.number > 0 && ['pr-opened', 'pr-merged', 'in-work'].includes(note.kind))
+              Number.isSafeInteger(note.number) && note.number > 0 && ['pr-opened', 'pr-merged', 'in-work', 'plan-review', 'code-review', 'mockups'].includes(note.kind)) {
+              this.latest.set(name, { repo: note.repo.toLowerCase(), number: note.number, kind: note.kind, at: file.mtimeMs });
               this.changed(note.repo.toLowerCase());
+            }
           } catch { /* Atomic writes may race with replacement. */ }
         }
       } while (this.again && !this.closed);

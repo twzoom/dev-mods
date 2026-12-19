@@ -60,7 +60,7 @@ it('panel shows status, action and picker', () => {
   expect(page).toContain('>Sun (center)</option>');
   expect(page).toContain(`<option value="${styleOf({}, 'atlas')}" selected="">`);
   expect(render({ initial: { planet: 'quiet' } })).toContain('>Open repo</a>');
-  expect(render({ initial: { planet: 'atlas' }, sessions: [session('4', 'review')] })).toContain('1 ready for review');
+  expect(render({ initial: { planet: 'atlas' }, sessions: [session('4', 'review')] })).toContain('1 inactive');
 });
 
 it('usage bars', () => {
@@ -83,6 +83,13 @@ it('reduced motion stops animations', () => {
   const style = readFileSync(join(import.meta.dirname, 'style.css'), 'utf8');
   expect(style).toMatch(/prefers-reduced-motion: reduce\)[^@]*\.solar[^{}]*\{[^}]*animation: none/);
   expect(style).toContain('image-rendering: pixelated');
+});
+
+it('offers the resume and mockup actions of an item', () => {
+  const panel = (more: Partial<InboxItem>) => render({ initial: { planet: 'atlas' }, inbox: [{ ...item, ...more }] });
+  expect(panel({ kind: 'agent-resume', action: { type: 'agents' } })).toContain('>Resume agent</a>');
+  expect(panel({ kind: 'mockups', action: { type: 'link', url: 'https://example.test/m' } }))
+    .toContain('href="https://example.test/m" target="_blank" rel="noreferrer">Open mockups</a>');
 });
 
 it('only conflicts crack planets', () => {

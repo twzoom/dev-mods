@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inboxItems } from '../server/inbox.ts';
 import { sampleSessions, sampleSnapshot } from '../server/sample.ts';
+import { merge, type Place } from '../server/sessions.ts';
+import { join } from 'node:path';
 
 const now = Date.UTC(2030, 0, 1);
 
@@ -9,7 +11,7 @@ test('producers build each kind and drop gone causes', () => {
   const repos = sampleSnapshot(now);
   const items = inboxItems({ repos, sessions: sampleSessions(now) });
   assert.deepEqual(items.map(item => item.kind),
-    ['conflict', 'agent-waiting', 'agent-review', 'agent-review', 'pr-ready', 'ci-failing']);
+    ['conflict', 'agent-waiting', 'agent-resume', 'mockups', 'pr-ready', 'ci-failing']);
   assert.deepEqual(items.map(item => item.since), [...items.map(item => item.since)].sort((a, b) => b - a));
   const [, , , , pr, ci] = items;
   assert.deepEqual(pr.action, { type: 'merge', folder: 'garden', number: 8, head: 'sample-8' });
@@ -26,6 +28,27 @@ test('a sample agent starts waiting every other half minute', () => {
   const waiting = (at: number) => inboxItems({ repos: [], sessions: sampleSessions(at) })
     .filter(item => item.id === 'agent-waiting:claude:sample-6').length;
   assert.deepEqual([waiting(now), waiting(now + 30000), waiting(now + 60000)], [0, 1, 0]);
+});
+
+test('merged sessions give one ask per cause beside manual merge and CI, and the next turn clears it', () => {
+  const root = join(import.meta.dirname, 'atlas');
+  const url = 'https://github.com/example/atlas/issues/12';
+  const post = `${url}#issuecomment-1`;
+  const place: Place = { repo: { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas' }, path: root,
+    worktrees: [], issues: [{ number: 12, url, title: 'Map', labels: [], assignees: [], milestone: '', status: '' }],
+    fetchedAt: 500, mockups: new Map([[12, { url: post, at: 150, answered: false }]]) };
+  const thread = { id: 'one', name: 'atlas-12', cwd: root, state: 'finished' as const, at: 300, turnAt: 100 };
+  const notes = [{ repo: 'github.com/example/atlas', number: 12, kind: 'mockups', at: 200 }];
+  const [atlas, garden] = sampleSnapshot(now);
+  atlas.flights = undefined;
+  garden.flights = undefined;
+  const kinds = (current: import('../server/threads.ts').LiveThread, flow = notes) => inboxItems({ repos: [atlas, garden],
+    sessions: merge([], undefined, [place], 600, [current, { ...current, id: 'two' }], flow) }).map(item => item.kind).sort();
+  assert.deepEqual(kinds(thread), ['ci-failing', 'mockups', 'pr-ready']);
+  assert.deepEqual(kinds({ ...thread, state: 'working' as never, turnAt: 400 }), ['ci-failing', 'pr-ready']);
+  assert.deepEqual(kinds(thread, []), ['agent-resume', 'ci-failing', 'pr-ready']);
+  place.prs = [{ ...garden.prs![0], closes: [url] }];
+  assert.deepEqual(kinds(thread, []), ['ci-failing', 'pr-ready']);
 });
 
 test('conflict appears once and clears, with one fix for each applicable open issue', () => {

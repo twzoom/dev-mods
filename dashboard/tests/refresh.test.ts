@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { GitHub, slug } from '../server/github.ts';
 import { Refresh } from '../server/refresh.ts';
-import { writeFile } from 'node:fs/promises';
 import { repository, run } from './repository.ts';
 
 const repo = { folder: 'repo', host: 'github.com', owner: 'example', name: 'repo' };
@@ -331,6 +332,57 @@ test('setup is cached per main revision', async t => {
   fail = false;
   await refresh.setup('repo');
   assert.equal(state().setupError, undefined);
+});
+
+test('a mockup on an old issue is read past the hint limit, retried, linked and cleared by a reply', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dashboard-mockups-'));
+  const notes = join(directory, 'events', 'pr-flow');
+  await mkdir(notes, { recursive: true });
+  await writeFile(join(notes, 'a'.repeat(64) + '.json'),
+    JSON.stringify({ v: 1, repo: slug(repo), number: 1001, kind: 'mockups' }));
+  const start = Date.now();
+  const comment = (id: number, body: string, at: number) =>
+    ({ id, body, author_association: 'OWNER', created_at: new Date(at).toISOString() });
+  const second = [comment(2, '## Mockups', start)];
+  let failures = 2;
+  let updatedAt = 'first';
+  const runner = () => async (args: string[]) => {
+    const endpoint = args.find(arg => arg.includes('/comments?'));
+    if (!endpoint) return { stdout: '[]', stderr: '', exitCode: 0 };
+    const first = endpoint.endsWith('page=1');
+    if (!first && failures-- > 0) return { stdout: 'HTTP/2 502\r\n\r\n', stderr: '', exitCode: 1 };
+    const link = first ? '\r\nLink: <https://api.github.com/next?page=2>; rel="next"' : '';
+    const body = JSON.stringify(first ? [comment(1, 'Plan', start - 1000)] : second);
+    return { stdout: `HTTP/2 200 OK${link}\r\n\r\n${body}`, stderr: '', exitCode: 0 };
+  };
+  class Fake extends GitHub {
+    override async snapshot() {
+      return { ...initial, pending: [], issues: Array.from({ length: 1001 }, (_, index) => ({ number: index + 1,
+        labels: [], assignees: [], title: 'issue', url: '', updatedAt: index === 1000 ? updatedAt : undefined })) } as never;
+    }
+    override async modelComments(...args: Parameters<GitHub['modelComments']>) {
+      return args[1] === 1001 ? super.modelComments(...args) : [];
+    }
+  }
+  const root = resolve('.');
+  const app = new Refresh(root, new Fake(runner), () => Date.now() + 5000,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }),
+    async () => {}, runner);
+  t.after(async () => { app.close(); await rm(directory, { recursive: true, force: true }); });
+  app.threads = () => [{ id: 'one', name: 'repo-1001', cwd: join(root, 'repo'), state: 'finished', at: start + 100,
+    turnAt: start - 500 }];
+  await app.start(directory);
+  await app.reconcile([repo]);
+  await app.refresh(slug(repo));
+  const row = async () => (await app.sessionList([repo]))[0];
+  assert.equal((await row()).phase, 'mockups');
+  assert.equal((await row()).mockupsUrl, undefined);
+  await app.refresh(slug(repo));
+  assert.equal((await row()).mockupsUrl, 'https://github.com/example/repo/issues/1001#issuecomment-2');
+  second.push(comment(3, 'Approved', start + 1000));
+  updatedAt = 'second';
+  await app.refresh(slug(repo));
+  assert.equal((await row()).phase, 'idle');
 });
 
 test('branch checks retain a good scan on error and clear resolved conflicts on local refresh', async t => {

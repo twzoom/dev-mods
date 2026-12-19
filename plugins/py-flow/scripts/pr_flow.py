@@ -365,6 +365,15 @@ def cmd_status(root: Path, number: int, status: str) -> str:
     return f"#{number}: issue statuses are not available on {remote.host}: open/closed only"
 
 
+def cmd_phase(root: Path, number: int, phase: str) -> str:
+    """Record or clear the issue's local dashboard review phase."""
+    if number < 1:
+        fail("phase", "issue number must be positive")
+    remote = github_repo.origin(root)
+    dashboard_events.notify(remote.slug, number, phase)
+    return f"#{number}: phase {phase}"
+
+
 def try_status(root: Path, number: int, status: str) -> None:
     """Set the status as a side step of another command: a failure only warns."""
     try:
@@ -1889,6 +1898,11 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument(
                 "--head", help="sha (7+ characters) that was looked at; must be HEAD"
             )
+    phase = sub.add_parser(
+        "phase", help="record or clear the local dashboard review phase"
+    )
+    phase.add_argument("number", type=int)
+    phase.add_argument("phase", choices=sorted(dashboard_events.PHASES | {"clear"}))
     roles = sub.add_parser("profiles", help="check or install Codex roles")
     actions = roles.add_subparsers(required=True)
     actions.add_parser("check", help="inspect project and user profiles")
@@ -1927,6 +1941,7 @@ def main(argv: list[str] | None = None) -> int:
         "check": cmd_check,
         "checked": cmd_checked,
         "status": cmd_status,
+        "phase": cmd_phase,
         "relabel": cmd_relabel,
         "open": cmd_open,
         "ship": cmd_ship,

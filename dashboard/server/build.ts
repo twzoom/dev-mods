@@ -3,7 +3,7 @@ import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { mkdir, readFile, readdir, writeFile, access, rm } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
-async function fingerprint(root: string): Promise<string> {
+async function fingerprint(root: string, shared: string): Promise<string> {
   const hash = createHash('sha256');
   async function visit(directory: string) {
     const entries = await readdir(directory, { withFileTypes: true });
@@ -19,6 +19,8 @@ async function fingerprint(root: string): Promise<string> {
     }
   }
   await visit(root);
+  // The pages import gh-status's pure helpers.
+  hash.update(await readFile(shared).catch(() => ''));
   return hash.digest('hex');
 }
 
@@ -31,7 +33,7 @@ export async function build(web: string, data: string, run = npm) {
   const directory = join(data, 'builds');
   await mkdir(directory, { recursive: true });
   const marker = join(directory, createHash('sha256').update(web).digest('hex') + '.txt');
-  const current = await fingerprint(web);
+  const current = await fingerprint(web, join(web, '..', '..', 'plugins', 'gh-status', 'hooks', 'gh.ts'));
   try {
     await access(join(web, 'dist', 'index.html'));
     if ((await readFile(marker, 'utf8')) === current) return;

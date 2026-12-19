@@ -4,8 +4,8 @@ import type { Budgets } from './state';
 export type Status = { updated?: number; now: number; error: string; budgets?: Budgets };
 
 /** Every screen's header: title, when it last refreshed and the last error. */
-export function Header({ title, totals, status, children }: {
-  title: string; totals?: string; status: Status; children?: ReactNode;
+export function Header({ title, totals, note, status, children }: {
+  title: string; totals?: string; note?: string; status: Status; children?: ReactNode;
 }) {
   const age = status.updated === undefined ? undefined
     : `updated ${Math.max(0, Math.floor((status.now - status.updated) / 1000))} s ago`;
@@ -17,6 +17,7 @@ export function Header({ title, totals, status, children }: {
         {host} · {Object.keys(resources).length ? Object.entries(resources).map(([name, quota]) =>
           `${name}: ${quota.remaining.toLocaleString()} / ${quota.limit.toLocaleString()}`).join(' · ') + ' calls left' : 'calls left unknown'}
       </p>)}
+      {note && <p role="status">{note}</p>}
       {status.error && <p className="error" role="alert">{status.error}</p>}
     </div>
     {children && <div className="actions">{children}</div>}

@@ -8,10 +8,20 @@ export const screens = [
 ] as const;
 
 export type ScreenId = typeof screens[number]['id'];
-export type Route = ScreenId | 'notFound';
+export type Route = ScreenId | 'repo' | 'notFound';
+
+export const repoPath = (folder: string) => `/repos/${encodeURIComponent(folder)}`;
+
+/** The folder a `/repos/<folder>` address names. */
+export function repoFolder(pathname: string): string | undefined {
+  const segment = /^\/repos\/([^/]+)\/*$/.exec(pathname)?.[1];
+  try { return segment && decodeURIComponent(segment); }
+  catch { return undefined; }
+}
 
 export function parseRoute(pathname: string): Route {
   // The review preview opens /index.html.
   const path = pathname === '/index.html' ? '/' : pathname.replace(/(.)\/+$/, '$1');
+  if (repoFolder(path)) return 'repo';
   return screens.find(screen => screen.path === path)?.id ?? 'notFound';
 }

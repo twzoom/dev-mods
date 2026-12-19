@@ -1,12 +1,34 @@
+import { ago } from '../../../plugins/gh-status/hooks/gh';
+import { follow } from './follow';
+import { repoPath } from './routes';
 import type { Repo } from './state';
+import { changes, lastActivity, mainCi, sortRepos } from './summary';
 
-export function Repos({ repos, selected }: { repos: Repo[]; selected?: string }) {
+export const ciSymbols = { passing: '✓', running: '●', failing: '✗' };
+
+export function Repos({ repos, now, hash, onGo }: {
+  repos: Repo[]; now: number; hash: string; onGo: (path: string) => void;
+}) {
   if (repos.length === 0) {
     return <p className="empty">No repositories found. Put GitHub checkouts in the root folder named in ~/.dev-mods/settings.json.</p>;
   }
-  return <ul className="rows">{repos.map(repo => <li key={repo.folder} aria-current={repo.folder === selected || undefined}
-    ref={repo.folder === selected ? row => row?.scrollIntoView({ block: 'nearest' }) : undefined}>
-    <strong>{repo.folder}</strong>
-    <span>{repo.host}/{repo.owner}/{repo.name}</span>
-  </li>)}</ul>;
+  return <div className="table-scroll"><table>
+    <thead><tr>{['Repo', 'Main CI', 'Open PRs', 'Agents', 'Branches', 'Last activity'].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
+    <tbody>{sortRepos(repos).map(repo => {
+      const address = repoPath(repo.folder) + hash;
+      const ci = mainCi(repo);
+      const count = changes(repo);
+      const active = lastActivity(repo);
+      // The whole row opens the repo; the name stays a real link for keyboards and new tabs.
+      return <tr key={repo.folder} onClick={event => { if (!(event.target as Element).closest('a')) follow(event, address, onGo); }}>
+        <td><a href={address} onClick={event => follow(event, address, onGo)}>{repo.folder}</a>
+          {count > 0 && <span className="changes">{repo.branch}: {count} {count === 1 ? 'change' : 'changes'}</span>}</td>
+        <td className={ci ?? 'muted'}>{ci ? `${ciSymbols[ci]} ${ci}` : '— no runs'}</td>
+        <td>{repo.prs?.length ?? '—'}</td>
+        <td className="muted">—</td>
+        <td className="muted">—</td>
+        <td className="muted">{active ? `${ago(active, now)} ago` : '—'}</td>
+      </tr>;
+    })}</tbody>
+  </table></div>;
 }

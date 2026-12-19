@@ -158,7 +158,8 @@ export async function serve(options: {
     let file = resolve(join(root, pathname === '/' ? 'index.html' : pathname));
     if (!file.startsWith(root + sep)) { response.writeHead(403).end(); return; }
     // Screen addresses such as /repos have no extension; the page routes them itself.
-    if (!extname(file)) file = join(root, 'index.html');
+    // A repository folder may hold a dot, so its address counts too.
+    if (!extname(file) || /^\/repos\/[^/]+$/.test(pathname)) file = join(root, 'index.html');
     try {
       const data = await readFile(file);
       response.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });

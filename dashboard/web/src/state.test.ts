@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { setHomeView, streamStates, subscribe, type State } from './state';
+import { merge, search, setHomeView, streamStates, subscribe, type State } from './state';
 
 describe('streamStates', () => {
   it('reads snapshots split across network chunks', async () => {
@@ -85,6 +85,27 @@ it('posts the home view', async () => {
       headers: { 'X-Dashboard-Token': 'secret', 'Content-Type': 'application/json' },
     });
     await expect(setHomeView('secret', 'list')).rejects.toThrow('Could not save');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('posts merge and search', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ merged: true, message: 'Merged #8' }))
+    .mockResolvedValueOnce(Response.json({ message: '#8 is blocked: draft' }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ issues: [] }))
+    .mockResolvedValueOnce(new Response('', { status: 500 }));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    expect(await merge('secret', 'garden', 8, 'abc')).toEqual({ merged: true, message: 'Merged #8' });
+    expect(fetch).toHaveBeenCalledWith('/api/merge', {
+      method: 'POST', body: '{"folder":"garden","number":8,"head":"abc"}',
+      headers: { 'X-Dashboard-Token': 'secret', 'Content-Type': 'application/json' },
+    });
+    await expect(merge('secret', 'garden', 8, 'abc')).rejects.toThrow('#8 is blocked: draft');
+    expect(await search('secret', 'garden', 'season')).toEqual([]);
+    await expect(search('secret', 'garden', 'season')).rejects.toThrow('Could not search issues');
   } finally {
     vi.unstubAllGlobals();
   }

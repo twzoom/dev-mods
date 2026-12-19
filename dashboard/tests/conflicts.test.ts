@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compare, localGit } from '../server/conflicts.ts';
 import { overlaps, scan } from '../server/flights.ts';
-import { parseIssues } from '../../plugins/gh-status/hooks/gh.ts';
+import { parseIssues, parsePrs } from '../../plugins/gh-status/hooks/gh.ts';
 import { identify, repository, run } from './repository.ts';
 
 const tip = (path: string, name: string) => ({ name, oid: run(path, 'rev-parse', name).trim() });
@@ -87,7 +87,8 @@ test('fetch missing heads only on remote refresh, keep fork names separate and l
   const fork = await branch(other, 'fork', { 'a.txt': 'fork' });
   run(other, 'push', '-q', 'origin', 'HEAD:refs/pull/8/head');
   const issues = parseIssues(JSON.stringify([{ number: 1, url: 'one' }, { number: 2, url: 'two' }]));
-  const data = { issues, prs: [{ fork: true, branch: 'issue/1-map', head: fork.oid, number: 8, closes: ['two'] }] } as never;
+  const data = { issues, prs: parsePrs(JSON.stringify([{ isCrossRepository: true, headRefName: 'issue/1-map',
+    headRefOid: fork.oid, number: 8, closingIssuesReferences: [{ url: 'two' }] }])) };
   const before = run(path, 'show-ref');
   const local = localGit(path);
   const result = await scan(local, data, undefined, 1000, undefined, () => {});
@@ -99,4 +100,27 @@ test('fetch missing heads only on remote refresh, keep fork names separate and l
     return local(args, objects);
   }, data, result.remote, 2000, result.flights);
   assert.deepEqual(again.flights, result.flights);
+});
+
+test('an unpushed resolution cannot clear the conflict on a published PR', async t => {
+  const { path } = await repository(t);
+  const name = 'issue/1-map';
+  const published = await branch(path, name, { 'a.txt': 'pr' });
+  run(path, 'push', '-q', 'origin', name);
+  run(path, 'checkout', '-q', 'main');
+  await writeFile(join(path, 'a.txt'), 'main');
+  run(path, 'commit', '-qam', 'main moves');
+  run(path, 'checkout', '-q', name);
+  run(path, 'merge', '-q', '-X', 'ours', 'main', '-m', 'resolve locally');
+  const check = (headRefOid: string) => scan(localGit(path), {
+    issues: parseIssues('[{"number":1}]'),
+    prs: parsePrs(JSON.stringify([{ number: 2, headRefName: name, headRefOid }])),
+  }, undefined, 1000, undefined, () => {});
+  const before = (await check(published.oid)).flights;
+  assert.deepEqual(before.conflicts, [{ branches: ['main', 'origin/' + name], files: ['a.txt'], since: 1000 }]);
+  assert.equal(before.branches.length, 2);
+  run(path, 'push', '-q', 'origin', name);
+  const after = (await check(tip(path, name).oid)).flights;
+  assert.deepEqual(after.conflicts, []);
+  assert.deepEqual(after.branches.map(b => b.name), [name]);
 });

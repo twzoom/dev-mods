@@ -130,7 +130,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
       {hostNames[session.host]} {session.group === 'working' ? 'is working' : session.group === 'review' ? 'ready for review' : 'needs you'}</a>}
     onStart={(picked, action) => {
       const current = repo.issues?.find(item => item.number === picked.number) ?? picked;
-      launch.start({ folder: repo.folder, number: picked.number, action, host }, action === 'work' ? workWarning(current) : undefined);
+      launch.start({ folder: repo.folder, number: picked.number, action, host }, action === 'work' ? workWarning(current, repo) : undefined);
     }} />;
 
   function search() {

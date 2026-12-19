@@ -354,7 +354,10 @@ test('branch checks retain a good scan on error and clear resolved conflicts on 
   const current = () => refresh.state([checkout]).repos[0];
   await refresh.reconcile([checkout]);
   await refresh.refresh(slug(checkout));
-  await refresh.branches(checkout.folder);
+  const checking = refresh.branches(checkout.folder);
+  assert.equal(current().flightPending, true);
+  await checking;
+  assert.equal(current().flightPending, false);
   assert.equal(current().flights?.conflicts.length, 1, JSON.stringify(current()));
   assert.equal(current().issues?.[0].overlaps?.[0].path, 'a.txt');
   assert.ok(!JSON.stringify(current()).includes('See a.txt'));

@@ -2,15 +2,16 @@ import { useState } from 'react';
 import { Choose } from './Choose';
 import { Confirm } from './Confirm';
 import { hostNames } from './host';
-import type { InboxItem, StartChoice, StartRequest, StartResult, WorkIssue } from './state';
+import type { InboxItem, Repo, StartChoice, StartRequest, StartResult, WorkIssue } from './state';
 
 export type Launch = (request: StartRequest) => Promise<StartResult>;
 export type ConflictAction = Extract<InboxItem['action'], { type: 'conflict' }>;
 
-export function workWarning(issue: WorkIssue) {
-  if (!issue.overlaps?.length) return;
-  const files = issue.overlaps.map(({ path, branches }) => `${path} (${branches.join(', ')})`);
-  return `#${issue.number} names files already being changed on other branches. ${files.join(' · ')}. Start work anyway?`;
+export function workWarning(issue: WorkIssue, repo: Repo) {
+  const incomplete = repo.flightPending ? 'Branch checks are still running.' : repo.flightError;
+  const files = issue.overlaps?.map(({ path, branches }) => `${path} (${branches.join(', ')})`);
+  const warning = files?.length && `#${issue.number} names files already being changed on other branches. ${files.join(' · ')}.`;
+  if (incomplete || warning) return [incomplete, warning, 'Start work anyway?'].filter(Boolean).join(' ');
 }
 
 /** Branch and path names are data. Quote them, keeping the launcher's single-line limit. */

@@ -72,7 +72,8 @@ On a repo's screen each issue has a Work button, or Resume for an issue in work.
 While an agent is working, needs you or is ready for review, the issue appears under In work and a link to the Agents
 screen shows its state. The header has a Claude and Codex switch, kept in that browser, when both are
 on. The result shows in the header. Only an issue without a clear model label opens a dialog, with one button per
-model and effort. Work asks first if the issue names files another branch changes, listing the paths and branches.
+model and effort. Work asks first if branch checks are incomplete or the issue names files another branch
+changes, listing the known paths and branches.
 
 ## Branches
 

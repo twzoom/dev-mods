@@ -405,6 +405,7 @@ export class Refresh {
       return { ...repo, ...local, defaultBranch: data?.defaultBranch, runs: data?.runs, prs,
         issues: data && this.work(repo, data.issues),
         flights: entry?.scan?.flights, flightError: entry?.flightError,
+        flightPending: Boolean(entry?.scanning || (data && !entry?.scan && !entry?.flightError)),
         fetchedAt: remote?.fetchedAt, stale: remote?.stale ?? false,
         setup: entry?.setup, setupError: entry?.setupError };
     }) };

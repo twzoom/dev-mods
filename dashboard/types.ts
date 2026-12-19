@@ -20,7 +20,7 @@ export type RepoSnapshot = Repo & {
   branch?: string; ahead?: number; behind?: number; dirty?: number; branches?: string[]; revision?: string;
   worktrees?: { folder?: string; branch?: string; revision?: string }[];
   defaultBranch?: string; runs?: Run[]; prs?: MergePr[]; issues?: WorkIssue[];
-  flights?: Flights; flightError?: string;
+  flights?: Flights; flightError?: string; flightPending?: boolean;
   fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;
 };
 export type SessionHost = 'claude' | 'codex';

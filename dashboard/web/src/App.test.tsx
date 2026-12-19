@@ -1,10 +1,10 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
 import { buildCommands } from './commands';
 import { Choose } from './Choose';
 import { Confirm } from './Confirm';
-import { workWarning } from './Start';
+import { useStart, workWarning, type Launch } from './Start';
 import { Palette } from './Palette';
 import type { Route } from './routes';
 import type { Session, State } from './state';
@@ -199,9 +199,33 @@ it('shows overlaps and warns before Work even if shared files merge cleanly', ()
   const page = renderToStaticMarkup(<Dashboard state={next} route="repo" folder="atlas" error="" now={6000} />);
   for (const text of ['Files in flight', 'Shared', 'map.py', 'one · two']) expect(page).toContain(text);
   expect(render(next, 'repos')).not.toContain('conflict');
-  expect(workWarning(issue)).toBeUndefined();
-  expect(workWarning({ ...issue, overlaps: shared })).toContain('map.py (one, two)');
+  expect(workWarning(issue, full)).toBeUndefined();
+  expect(workWarning({ ...issue, overlaps: shared }, full)).toContain('map.py (one, two)');
   const conflict = { branches: ['one', 'two'] as [string, string], files: ['map.py'], since: 42 };
   expect(render({ ...state, repos: [{ ...full, flights: { ...flights, conflicts: [conflict] } }] }, 'repos'))
     .toContain('2 · 1 conflict');
+});
+
+it('asks before Work during a delayed scan and confirms the named paths when it finishes', () => {
+  for (const pending of [true, false]) {
+    const start = vi.fn<Launch>(async () => ({ message: 'started' }));
+    let clicked = false;
+    let shown: ReturnType<typeof useStart> | undefined;
+    const request = { action: 'work' as const, folder: 'atlas', host: 'codex' as const, number: 9 };
+    function Harness() {
+      shown = useStart(start, vi.fn(), vi.fn());
+      if (!clicked) {
+        clicked = true;
+        const overlaps = pending ? undefined : [{ path: 'map.py', branches: ['issue/2-map'] }];
+        shown.start(request, workWarning({ ...issue, number: 9, overlaps }, { ...repo, flightPending: pending }));
+      }
+      return shown.dialog ?? null;
+    }
+    const page = renderToStaticMarkup(<Harness />);
+    expect(page).toContain(pending ? 'Branch checks are still running' : 'map.py (issue/2-map)');
+    shown!.dialog!.props.onAnswer(false);
+    expect(start).not.toHaveBeenCalled();
+    shown!.dialog!.props.onAnswer(true);
+    expect(start).toHaveBeenCalledExactlyOnceWith(request);
+  }
 });

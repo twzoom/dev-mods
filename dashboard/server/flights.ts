@@ -41,7 +41,7 @@ function issueFor(data: Snapshot, name: string, pr?: Pr) {
   return matches.length === 1 ? matches[0].number : undefined;
 }
 
-/** Keep the newer tip of a local/remote pair, and both if they have diverged. */
+/** Preserve published PRs even while an unpushed local fix is ahead of them. */
 async function resolveTips(run: Run, data: Snapshot, local: Heads, remote: Heads) {
   const base = data.defaultBranch || 'main';
   const tips: Tip[] = [];
@@ -60,10 +60,9 @@ async function resolveTips(run: Run, data: Snapshot, local: Heads, remote: Heads
     if (here && there && here !== there) {
       const ancestor = await run(['merge-base', here, there]);
       const common = ancestor.code === 1 && !ancestor.stderr ? '' : output(ancestor).trim();
-      if (common === there) oid = here;
-      else if (common !== here && name !== base) {
+      if (common === there || (common !== here && name !== base)) oid = here;
+      if (name !== base && oid === here && (pr || common !== there)) {
         tips.push({ name: 'origin/' + name, oid: there, issue });
-        oid = here;
       }
     }
     if (name === base) main = { name, oid };

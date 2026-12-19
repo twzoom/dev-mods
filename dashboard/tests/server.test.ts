@@ -20,7 +20,8 @@ import { interrupter, launch } from '../server/start.ts';
 
 async function fixture(t: { after: (callback: () => Promise<void>) => void }) {
   const path = await mkdtemp(join(tmpdir(), 'dashboard-'));
-  t.after(() => rm(path, { recursive: true, force: true }));
+  // Windows can briefly hold the directory after the last filesystem watcher closes.
+  t.after(() => rm(path, { recursive: true, force: true, maxRetries: 3 }));
   return path;
 }
 

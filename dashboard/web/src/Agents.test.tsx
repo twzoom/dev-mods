@@ -58,6 +58,6 @@ it('offers only the actions of each session', () => {
   expect(buttons({})).toEqual([]);
   expect(buttons({ actions: ['terminal', 'stop', 'transcript'] }))
     .toEqual([['Open terminal', undefined], ['Stop', undefined], ['Open transcript folder', undefined]]);
-  expect(buttons({ host: 'codex', actions: ['terminal', 'stop'] })[0][1]).toContain('Stops the agent here');
+  expect(buttons({ host: 'codex', actions: ['terminal', 'stop'] })[0][1]).toContain('without interrupting');
   expect(buttons({ host: 'codex', actions: ['terminal'] })[0][1]).toBeUndefined();
 });

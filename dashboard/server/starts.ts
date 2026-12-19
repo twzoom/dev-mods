@@ -31,8 +31,14 @@ const unresolved: Record<string, string> = {
   missing: 'has no model label', removed: 'lost its model label', conflict: 'has more than one model label',
   legacy: 'has an old model label', interrupted: 'has an unfinished model label change',
 };
+// Pass this through the launcher so the ticket-bound first prompt includes the permission request.
+const VERIFY = 'For ticket verification, request approval up front for the exact pr-flow verification command '
+  + 'with sandbox_permissions=require_escalated. It needs uv and Python, authenticated GitHub access and a write '
+  + 'under .git/py-flow-launches. If permission is denied or verification fails, stop.';
+
 /** `claude agents` takes a moment to list a new agent, so a second click could start another one. */
 const SETTLING = 30_000;
+const OPENING = 5000;
 const execute = promisify(execFile);
 
 type Settings = { pluginConfigs?: unknown; enabledPlugins?: Record<string, unknown> };
@@ -77,8 +83,8 @@ export class Agents implements AgentRequests {
   private readonly options: AgentsOptions;
   private readonly now: () => number;
   private readonly starting = new Map<string, string | undefined>();
-  /** Codex sessions a terminal has. Two programs must never drive one, also before the page shows the change. */
-  private readonly handed = new Set<string>();
+  /** Allow reopening a closed terminal, but debounce double clicks while its window starts. */
+  private readonly opened = new Map<string, number>();
   private readonly recent = new Map<string, number>();
   private readonly acting = new Set<string>();
 
@@ -104,8 +110,8 @@ export class Agents implements AgentRequests {
   /** The prompt and workflow of gh-status's buttons. A committed settings file can't set the prompt. */
   private async prompt({ repo, issue, action, host, context }: StartRequest) {
     const more = context ? `Context: ${context}` : '';
-    // The prompts name Claude's own commands. Codex gets the launcher's prompt alone, as in gh-status.
-    if (host === 'codex') return { text: more, workflow: undefined };
+    // The other prompts name Claude's own commands.
+    if (host === 'codex') return { text: [VERIFY, more].filter(Boolean).join(' '), workflow: undefined };
     const folder = join(this.options.root, repo.folder, '.claude');
     const home = this.options.home ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
     const [user, project, local] = await Promise.all([join(home, 'settings.json'), join(folder, 'settings.json'),
@@ -190,14 +196,13 @@ export class Agents implements AgentRequests {
     const { platform } = this.options.system;
     const wt = platform === 'win32' ? (this.options.terminal ?? windowsTerminal)() : undefined;
     const command = terminalCommand(platform, target.cwd, this.program(host),
-      host === 'claude' ? ['attach', target.short!] : ['resume', id], wt);
-    if (host === 'codex') {
-      if (this.handed.has(id)) throw new Error('A terminal already has that Codex session');
-      await this.options.threads.stop(id);
+      host === 'claude' ? ['attach', target.short!] : ['resume', '--remote', 'unix://', id], wt);
+    if (host === 'codex' && this.now() - (this.opened.get(id) ?? -OPENING) < OPENING) {
+      throw new Error('A terminal just opened for that Codex session');
     }
     await this.show(command);
     if (host === 'codex') {
-      this.handed.add(id);
+      this.opened.set(id, this.now());
       await this.options.threads.handOver({ id, ...target });
     }
     return `Opened ${names[host]} in a terminal`;

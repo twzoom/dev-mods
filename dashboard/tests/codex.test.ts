@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
 import { PassThrough } from 'node:stream';
-import { AppServer } from '../server/codex.ts';
+import { AppServer, daemonSocket } from '../server/codex.ts';
 import { agentEnv, codexAdapter } from '../server/agents.ts';
 
 /** An app-server that answers every request with its own method name. */
@@ -97,5 +98,50 @@ test('holds the requests a person must answer and reports an exit once', async (
 
 test('an agent does not inherit the session the dashboard was started from', () => {
   assert.deepEqual(agentEnv({ PATH: 'p', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 's', CODEX_THREAD_ID: 't', GH_REPO: 'r',
-    CODEX_HOME: 'h', CLAUDE_CONFIG_DIR: 'c' }), { PATH: 'p', CODEX_HOME: 'h', CLAUDE_CONFIG_DIR: 'c' });
+    TERM: 'dumb', CODEX_HOME: 'h', CLAUDE_CONFIG_DIR: 'c' }), { PATH: 'p', CODEX_HOME: 'h', CLAUDE_CONFIG_DIR: 'c' });
+  assert.equal(agentEnv({ TERM: 'xterm' }).TERM, 'xterm');
+});
+
+test('daemon proxy carries WebSocket RPC and closes just the dashboard connection', async t => {
+  const proxy = fakeProxy();
+  const server = new AppServer(() => daemonSocket(proxy), 2000);
+  t.after(() => server.close());
+  proxy.stdin.once('data', request => {
+    const key = /Sec-WebSocket-Key: (.*)\r/.exec(request.toString())![1];
+    const accept = createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    proxy.stdout.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n'
+      + `Sec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    // Small unfragmented server frames for initialize and the request that follows.
+    const reply = (id: number) => {
+      const message = Buffer.from(JSON.stringify({ id, result: 'joined' }));
+      proxy.stdout.write(Buffer.concat([Buffer.from([0x81, message.length]), message]));
+    };
+    proxy.stdin.once('data', () => {
+      reply(1);
+      proxy.stdin.once('data', () => reply(2));
+    });
+  });
+  assert.equal(await server.request('thread/loaded/list', {}), 'joined');
+  await server.close();
+  assert.equal(proxy.killed, true);
+});
+
+function fakeProxy() {
+  const proxy = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(), stdout: new PassThrough(), killed: false,
+    kill() {
+      if (this.killed) return;
+      this.killed = true;
+      setImmediate(() => proxy.emit('exit'));
+    },
+  });
+  return proxy as typeof proxy & Parameters<typeof daemonSocket>[0];
+}
+
+test('a broken daemon proxy fails promptly before the handshake', async () => {
+  const proxy = fakeProxy();
+  const opening = daemonSocket(proxy);
+  setImmediate(() => proxy.emit('error', new Error('proxy unavailable')));
+  await assert.rejects(opening, /local Codex daemon/);
+  assert.equal(proxy.killed, true);
 });

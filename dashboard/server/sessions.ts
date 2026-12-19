@@ -244,9 +244,10 @@ function issueOf(name: string | undefined, folder: string | undefined, places: P
 function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short?: string; live: boolean; transcript?: string; terminal?: boolean }) {
   const ended = row.state === 'ended';
   const actions: SessionAction[] = [];
-  // A Codex session that runs elsewhere must not get a second driver.
-  if (row.host === 'claude' ? has.short : has.live || (ended && !has.terminal)) actions.push('terminal');
-  if (row.host === 'claude' ? has.short && !ended : has.live) actions.push('stop');
+  // Codex cannot resume a fresh thread until the first turn creates its rollout.
+  const ready = has.live && row.state !== 'started';
+  if (row.host === 'claude' ? has.short : ready || (ended && !has.terminal)) actions.push('terminal');
+  if (row.host === 'claude' ? has.short && !ended : ready) actions.push('stop');
   if (has.transcript) actions.push('transcript');
   return actions;
 }

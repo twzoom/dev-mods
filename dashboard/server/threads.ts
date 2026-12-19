@@ -1,4 +1,4 @@
-/** The Codex agents this dashboard started: threads of its app-server, which end when the dashboard stops. */
+/** The dashboard's subscriptions to threads of the local Codex daemon. */
 import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CodexThread } from '../../plugins/gh-status/hooks/gh.ts';
@@ -10,6 +10,8 @@ export type LiveThread = {
   id: string; name: string; cwd: string; transcript?: string; state: SessionState; at: number;
   /** The turn that runs now. */
   turn?: string;
+  /** A terminal joined this thread. Closing the dashboard must leave its turns alone. */
+  terminal?: boolean;
   /** How the last turn ended, when it did not complete. */
   last?: string;
 };
@@ -22,12 +24,9 @@ const ASKS = ['item/commandExecution/requestApproval', 'item/fileChange/requestA
 export class Threads {
   private readonly live = new Map<string, LiveThread>();
   private readonly waiting = new Map<string, () => void>();
-  /** A stopped thread can still belong to Codex. Keep it guarded even after a timeout. */
-  private readonly releasing = new Map<string, () => void>();
   private readonly attached = new WeakSet<AppServer>();
-  /** Turns that ended, maybe before the answer to their start was read. */
-  private readonly ended = new Set<string>();
   private readonly starting = new Set<Promise<string>>();
+  private recovering = 0;
   private closed = false;
   private writing: Promise<unknown> = Promise.resolve();
   private readonly server: () => Promise<AppServer>;
@@ -43,10 +42,10 @@ export class Threads {
   list(): LiveThread[] { return [...this.live.values()]; }
 
   /** The agents a stop would interrupt. */
-  running(): LiveThread[] { return this.list().filter(thread => thread.turn); }
+  running(): LiveThread[] { return this.list().filter(thread => thread.turn && !thread.terminal); }
 
   /** Whether an update of Codex would end an agent: one that works, waits or is being started. */
-  busy(): boolean { return this.starting.size > 0 || this.running().length > 0; }
+  busy(): boolean { return this.recovering > 0 || this.starting.size > 0 || this.list().some(thread => thread.turn); }
 
   start(thread: CodexThread): Promise<string> {
     const started = this.begin(thread).finally(() => { this.starting.delete(started); });
@@ -71,9 +70,10 @@ export class Threads {
       const { turn } = await server.request('turn/start', {
         threadId: thread.id, model, effort, input: [{ type: 'text', text: prompt, text_elements: [] }],
       }) as { turn: { id: string } };
-      if (!this.ended.has(turn.id)) this.change(thread.id, 'working', turn.id);
+      // A notification can precede the reply, even one for a waiting or completed turn.
+      if (this.live.get(thread.id)?.state === 'started') this.change(thread.id, 'working', turn.id);
     } catch (error) {
-      // Preserve the start error. The ended row can still be opened, so guard it like any other stop.
+      // Preserve the start error.
       await this.stop(thread.id).catch(() => {});
       throw error;
     }
@@ -83,9 +83,10 @@ export class Threads {
   /** Interrupts the agent and lets go of it. Rejects when it keeps working, so nothing else may take it over. */
   async stop(id: string) {
     const thread = this.live.get(id);
-    if (!thread && !this.releasing.has(id)) return;
+    if (!thread) return;
     const server = await this.server();
-    if (thread?.turn) {
+    if (this.live.get(id) !== thread) throw new Error('The Codex session changed. Check it again.');
+    if (thread.turn) {
       let timer: NodeJS.Timeout | undefined;
       const stopped = new Promise<boolean>(done => {
         this.waiting.set(id, () => done(true));
@@ -99,48 +100,65 @@ export class Threads {
         if (this.live.get(id)?.turn) throw error;
       } finally { clearTimeout(timer); this.waiting.delete(id); }
     }
-    if (!this.live.has(id) && !this.releasing.has(id)) return;
-    const closed = Promise.withResolvers<void>();
-    this.releasing.set(id, closed.resolve);
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      const reply = await server.request('thread/unsubscribe', { threadId: id }) as { status: string };
-      if (reply.status === 'notLoaded') this.released(id);
-      // Even 'unsubscribed' leaves the thread loaded until the grace period expires.
-      await Promise.race([closed.promise, new Promise<void>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('Timed out waiting for thread/closed')), this.patience);
-      })]);
-    } catch (error) {
-      if (this.releasing.has(id)) {
-        throw new Error(`The agent stopped, but Codex did not release the session. Try again shortly. ${(error as Error).message}`);
-      }
-    } finally {
-      clearTimeout(timer);
-      await this.end(id);
+    if (this.live.get(id) !== thread) { await this.writing; return; }
+    if (thread.turn) throw new Error('Another turn started. Check the session before stopping it.');
+    // Other clients may still be subscribed, so the daemon need not unload this thread.
+    try { await server.request('thread/unsubscribe', { threadId: id }); }
+    finally {
+      // thread/closed may have arrived before the reply and already queued the final event.
+      if (this.live.get(id) === thread) await this.end(id);
+      else await this.writing;
     }
   }
 
-  private released(id: string) {
-    this.releasing.get(id)?.();
-    this.releasing.delete(id);
+  /** Stay subscribed so Stop, approvals, usage and the current turn still track the same agent. */
+  handOver(session: Line) {
+    const thread = this.live.get(session.id);
+    if (thread) thread.terminal = true;
+    return this.write(thread?.state ?? 'ended', session, { terminal: true });
   }
 
-  /** A terminal drives the session now. Until Codex says more, this keeps a second one from opening. */
-  handOver(session: Line) { return this.write('ended', session, { terminal: true }); }
-
-  /** Ends what an earlier dashboard could not: its agents went with it, and only this class writes names. */
+  /** The daemon can outlive the dashboard. Only rejoin named threads still loaded there. */
   async recover(sessions: HookSession[]) {
-    for (const session of sessions) {
-      if (session.host === 'codex' && session.name && !session.terminal && session.event !== 'ended') void this.write('ended', session);
-    }
+    const candidates = sessions.filter(s => s.host === 'codex' && s.name && s.event !== 'ended');
+    if (!candidates.length || this.closed) return;
+    this.recovering++;
+    try {
+      const server = await this.connect();
+      if (this.closed) return;
+      const { data } = await server.request('thread/loaded/list', {}) as { data: string[] };
+      for (const session of candidates) {
+        if (this.closed) return;
+        if (!data.includes(session.id)) {
+          if (!session.terminal) void this.write('ended', session);
+          continue;
+        }
+        await this.rejoin(server, session).catch(error => console.error('Dashboard Codex rejoin:', error.message));
+      }
+    } catch (error) {
+      // Losing the connection is not evidence that any agent has stopped.
+      console.error('Dashboard Codex recovery:', (error as Error).message);
+    } finally { this.recovering--; }
     await this.writing;
   }
 
-  /** Stops every agent; one that does not answer ends with the app-server. */
+  private async rejoin(server: AppServer, session: HookSession) {
+    const { thread } = await server.request('thread/resume', { threadId: session.id }) as {
+      thread: { id: string; cwd: string; path?: string; turns: { id: string; status: string }[];
+        status: { type: string; activeFlags?: string[] } };
+    };
+    if (this.closed || thread.id !== session.id || !session.name) return;
+    const turn = thread.turns.findLast(item => item.status === 'inProgress')?.id;
+    this.live.set(thread.id, { id: thread.id, name: session.name, cwd: thread.cwd, transcript: thread.path,
+      at: session.at, terminal: session.terminal, turn,
+      state: turn ? (thread.status.activeFlags?.length ? 'waiting' : 'working') : 'finished' });
+  }
+
+  /** Only stop work that has no terminal. Closing the client releases the other subscriptions. */
   async close() {
     this.closed = true;
     await Promise.allSettled([...this.starting]);
-    await Promise.allSettled(this.list().map(thread => this.stop(thread.id)));
+    await Promise.allSettled(this.list().filter(thread => !thread.terminal).map(thread => this.stop(thread.id)));
     await this.writing;
   }
 
@@ -149,17 +167,21 @@ export class Threads {
     if (this.attached.has(server)) return server;
     this.attached.add(server);
     server.hold(...ASKS);
-    server.on('thread/closed', params => this.released((params as { threadId: string }).threadId));
+    server.on('thread/closed', params => {
+      const { threadId } = params as { threadId: string };
+      this.waiting.get(threadId)?.();
+      void this.end(threadId);
+    });
     server.on('turn/started', params => {
       const { threadId, turn } = params as { threadId: string; turn: { id: string } };
       this.change(threadId, 'working', turn.id);
     });
     server.on('turn/completed', params => {
       const { threadId, turn } = params as { threadId: string; turn: { id: string; status?: string } };
-      this.ended.add(turn.id);
-      this.change(threadId, 'finished');
       const thread = this.live.get(threadId);
-      if (thread && turn.status !== 'completed') thread.last = turn.status;
+      if (!thread || (thread.turn && thread.turn !== turn.id)) return;
+      this.change(threadId, 'finished');
+      if (turn.status !== 'completed') thread.last = turn.status;
       this.waiting.get(threadId)?.();
     });
     server.on('thread/status/changed', params => {
@@ -170,8 +192,10 @@ export class Threads {
       }
     });
     server.onExit(() => {
-      for (const id of this.releasing.keys()) this.released(id);
-      for (const { id } of this.list()) { void this.end(id); this.waiting.get(id)?.(); }
+      const lost = this.list();
+      this.live.clear();
+      for (const { id } of lost) this.waiting.get(id)?.();
+      if (!this.closed) void this.recover(lost.map(thread => ({ ...thread, host: 'codex', event: thread.state })));
     });
     return server;
   }
@@ -189,11 +213,11 @@ export class Threads {
     const thread = this.live.get(id);
     if (!thread) return this.writing;
     this.live.delete(id);
-    return this.write('ended', thread);
+    return this.write('ended', thread, thread.terminal ? { terminal: true } : {});
   }
 
   /** Codex has no hook for the end of a session, so its event file gets lines from here too. */
-  private write(event: 'started' | 'ended', { id, cwd, transcript, name }: Line, more: { terminal?: true } = {}): Promise<unknown> {
+  private write(event: SessionState, { id, cwd, transcript, name }: Line, more: { terminal?: true } = {}): Promise<unknown> {
     const line = JSON.stringify({ v: 1, event, session: id, cwd: cwd ?? null, transcript: transcript ?? null,
       time: this.now(), name, ...more }) + '\n';
     this.writing = this.writing.then(async () => {

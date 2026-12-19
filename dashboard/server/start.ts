@@ -33,7 +33,7 @@ function browser(port: number, token: string) {
 
 type Live = { updates: Updates; usage: UsageReader; agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
 
-/** Whether an update must wait. It closes the app-server, and a Codex agent that waits for the owner would end with it. */
+/** Defer updates during a live turn, including when Codex is waiting for an approval. */
 export const busyWith = (refresh: Pick<Refresh, 'working'>, threads: Pick<Threads, 'busy'>) => (host: SessionHost) =>
   refresh.working({ host }) || (host === 'codex' && threads.busy());
 
@@ -50,7 +50,6 @@ function liveTools(refresh: Refresh, root: string): Live {
     return codex.appServer(found);
   }, directory);
   refresh.threads = () => threads.list();
-  void threads.recover(refresh.recordedSessions());
   let usage: UsageReader | undefined;
   const updates = new Updates({
     directory, checkout, context, adapters: list,
@@ -64,6 +63,7 @@ function liveTools(refresh: Refresh, root: string): Live {
     adapters: list, updates, context: { ...context, run: updateRunner(checkout, 60_000) },
     tokens: tokenReader(checkout, context.system, cwd => updateRunner(cwd, 2 * 60_000)),
   });
+  void threads.recover(refresh.recordedSessions());
   const agents = new Agents({ root, system: context.system, threads,
     session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged(),
     available: host => refresh.github.assertAvailable(host) });

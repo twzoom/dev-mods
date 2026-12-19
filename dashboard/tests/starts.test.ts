@@ -37,12 +37,14 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
     threads: { start: async item => { log.push(`start ${item.name}`); return 'id'; },
       stop: async id => {
         if (fail === 'stop') throw new Error('Codex did not stop');
-        if (fail === 'release') throw new Error('Codex did not release the session');
         log.push(`stop ${id}`);
       },
       handOver: async ({ id }) => { log.push(`hand over ${id}`); } },
     session: () => target, changed: async () => { log.push('changed'); },
-    open: async command => { log.push('open'); opened.push(command); },
+    open: async command => {
+      if (fail === 'open') throw new Error('Could not open a window');
+      log.push('open'); opened.push(command);
+    },
     invoke: async (_file, args) => {
       const at = args.indexOf('coding');
       calls.push(at < 0 ? args : args.slice(at));
@@ -124,12 +126,15 @@ test('own prompts and py-flow off are passed on as in gh-status', async t => {
   assert.match((await start({ context: 'x' })).body.message, /set workPrompt/);
 });
 
-test('a Codex launch starts the thread the launcher checked', async t => {
-  const { start, log, context, calls } = await setup(t);
-  assert.equal((await start({ host: 'codex' })).body.message, 'Codex started on #7 in the background');
-  assert.deepEqual(log, ['start orchard-7', 'changed']);
-  assert.equal(context(), '');
-  assert.ok(!calls.at(-1)!.includes('--workflow'));
+test('Codex requests permission for verification in the original ticket-bound prompt for every action', async t => {
+  for (const action of ['work', 'resume', 'plan'] as const) {
+    const { start, log, context, calls } = await setup(t);
+    assert.equal((await start({ host: 'codex', action, context: 'Read the review' })).status, 200);
+    assert.deepEqual(log, ['start orchard-7', 'changed']);
+    assert.match(context(), /exact pr-flow verification command with sandbox_permissions=require_escalated/);
+    assert.match(context(), /Context: Read the review$/);
+    assert.ok(!calls.at(-1)!.includes('--workflow'));
+  }
 });
 
 test('failures name their reason and can be tried again; a success can not', async t => {
@@ -158,22 +163,31 @@ test('opens, stops and shows only what a session offers', async t => {
   assert.equal((await (await setup(t)).agents.act('claude', 'one', 'stop')).status, 404);
 });
 
-test('Codex stops here before its terminal opens', async t => {
+test('Open terminal joins the same Codex daemon without stopping the turn and can reopen later', async t => {
   const target: Target = { actions: ['terminal', 'stop'], cwd: 'C:\\grove' };
-  const { agents, log, opened } = await setup(t, { target });
+  const { agents, log, opened, clock } = await setup(t, { target });
   assert.equal((await agents.act('codex', 'one', 'terminal')).status, 200);
-  assert.deepEqual(log, ['stop one', 'open', 'hand over one']);
-  assert.deepEqual(opened[0].args.slice(-2), ['resume', 'one']);
-  assert.match((await agents.act('codex', 'one', 'terminal')).body.message, /already has/);
+  assert.deepEqual(log, ['open', 'hand over one']);
+  assert.deepEqual(opened[0].args.slice(-4), ['resume', '--remote', 'unix://', 'one']);
+  assert.match((await agents.act('codex', 'one', 'terminal')).body.message, /just opened/);
   assert.equal(opened.length, 1);
+  clock.now += 6000;
+  assert.equal((await agents.act('codex', 'one', 'terminal')).status, 200);
+  assert.equal((await agents.act('codex', 'one', 'stop')).status, 200);
+  assert.deepEqual(log, ['open', 'hand over one', 'open', 'hand over one', 'stop one']);
+  const mac = await setup(t, { target: { ...target, cwd: '/grove' }, platform: 'darwin' });
+  await mac.agents.act('codex', 'two', 'terminal');
+  assert.match(mac.opened[0].args.at(-1)!, /'resume' '--remote' 'unix:\/\/' 'two'$/);
+});
+
+test('a failed window leaves the running turn and its approvals alone', async t => {
+  const target: Target = { actions: ['terminal', 'stop'], cwd: 'C:\\grove' };
+  const { agents, log } = await setup(t, { target, fail: 'open' });
+  assert.equal((await agents.act('codex', 'one', 'terminal')).status, 502);
+  assert.deepEqual(log, []);
   const stuck = await setup(t, { target, fail: 'stop' });
-  assert.deepEqual(await stuck.agents.act('codex', 'one', 'terminal'), { status: 502, body: { message: 'Codex did not stop' } });
+  assert.equal((await stuck.agents.act('codex', 'one', 'stop')).status, 502);
   assert.deepEqual(stuck.opened, []);
-  const held = await setup(t, { target, fail: 'release' });
-  assert.deepEqual(await held.agents.act('codex', 'one', 'terminal'),
-    { status: 502, body: { message: 'Codex did not release the session' } });
-  assert.deepEqual(held.log, []);
-  assert.deepEqual(held.opened, []);
 });
 
 test('the transcript folder opens only while it exists', async t => {

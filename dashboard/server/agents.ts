@@ -3,7 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
-import { AppServer, type Child } from './codex.ts';
+import { AppServer, daemonSocket, type Child } from './codex.ts';
 import { agyLimits, claudeLimits, codexLimits } from './limits.ts';
 import type { InstallMethod, LimitWindow, SessionHost, ToolId } from '../types.ts';
 
@@ -145,7 +145,8 @@ const childEnv = () => ({ ...process.env, GH_PROMPT_DISABLED: '1', GIT_TERMINAL_
 
 /** The environment without what ties a new agent to the session the dashboard was started from. */
 export const agentEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => Object.fromEntries(
-  Object.entries(env).filter(([name]) =>
+  Object.entries(env).filter(([name, value]) =>
+    !(name === 'TERM' && value === 'dumb') &&
     !/^(CLAUDE_CODE_|CLAUDE_PROJECT_|CODEX_(THREAD|SESSION|TOOL))|^(CLAUDECODE|CLAUDE_EFFORT|GH_REPO)$/.test(name)));
 
 export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => command => new Promise(resolve => {
@@ -161,19 +162,37 @@ export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => command
 });
 
 const spawnAppServer = (cwd: string) => (path: string): Child => {
-  // Unsubscribe starts an idle grace period. Keep terminal handoffs short without changing the user's config.
-  const { file, args, verbatim } = commandLine([path, 'app-server', '-c', 'thread_unload_delay_secs=1']);
+  const { file, args, verbatim } = commandLine([path, 'app-server']);
   return spawn(file, args, {
     cwd, env: agentEnv(childEnv()), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], windowsVerbatimArguments: verbatim,
-    // Ctrl+C in the dashboard's terminal must not reach its agents: the dashboard asks first. Windows hides the
-    // process in a console of its own.
     detached: process.platform !== 'win32',
   });
 };
 
+/** The dashboard and `codex resume --remote unix://` must use the same server.
+ * Standalone callers such as hook trust still get a fresh stdio process. */
+const connectDaemon = (cwd: string) => async (path: string) => {
+  const env = agentEnv(childEnv());
+  const start = commandLine([path, 'app-server', 'daemon', 'start']);
+  await new Promise<void>((resolve, reject) => {
+    execFile(start.file, start.args, { cwd, env, windowsHide: true, timeout: 30_000,
+      windowsVerbatimArguments: start.verbatim }, error => {
+      if (error) reject(new Error('Could not start the local Codex daemon. Check `codex app-server daemon start`.'));
+      else resolve();
+    }).stdin?.end();
+  });
+  const { file, args, verbatim } = commandLine([path, 'app-server', 'proxy']);
+  return daemonSocket(spawn(file, args, {
+    cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], windowsVerbatimArguments: verbatim,
+    detached: process.platform !== 'win32',
+  }));
+};
+
 export type CodexAdapter = Adapter & { appServer: (found: Pick<Found, 'path'>) => AppServer; close: () => Promise<void> };
 
-export function codexAdapter(start: (path: string) => Child = spawnAppServer(process.cwd())): CodexAdapter {
+type StartServer = (path: string) => Child | ReturnType<typeof daemonSocket>;
+
+export function codexAdapter(start: StartServer = spawnAppServer(process.cwd())): CodexAdapter {
   let client: AppServer | undefined;
   let path = '';
   const adapter: CodexAdapter = {
@@ -198,7 +217,7 @@ export function codexAdapter(start: (path: string) => Child = spawnAppServer(pro
 }
 
 /** `directory` holds what the status line saves. */
-export function adapters(cwd: string, start = spawnAppServer(cwd),
+export function adapters(cwd: string, start: StartServer = connectDaemon(cwd),
   directory = join(homedir(), '.dev-mods')): Adapter[] {
   return [
     {

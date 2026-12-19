@@ -9,7 +9,7 @@ import type { AppServer } from '../server/codex.ts';
 const agent = { cwd: '/orchard', model: 'configured', effort: 'high', prompt: 'Work #7', name: 'orchard-7' };
 
 /** An app-server that records requests and lets a test send its notifications. */
-function fake({ stuck = false, fail = '', late = false, release = 'immediate' } = {}) {
+function fake({ stuck = false, fail = '', late = false, release = 'immediate', loaded = [] as string[] } = {}) {
   const sent: [string, any][] = [];
   const listeners = new Map<string, (params: unknown) => void>();
   let exit = () => {};
@@ -22,6 +22,9 @@ function fake({ stuck = false, fail = '', late = false, release = 'immediate' } 
     async request(method: string, params: any) {
       sent.push([method, params]);
       if (method === fail) throw new Error(`${method} failed`);
+      if (method === 'thread/loaded/list') return { data: loaded };
+      if (method === 'thread/resume') return { thread: { id: params.threadId, cwd: agent.cwd, path: '/sessions/one.jsonl',
+        status: { type: 'active', activeFlags: ['waitingOnApproval'] }, turns: [{ id: 'continuing', status: 'inProgress' }] } };
       if (method === 'thread/start') return { thread: { id: `thread-${++threads}`, path: '/rollouts/one.jsonl' } };
       if (method === 'turn/start') return { turn: { id: `turn-${params.threadId}` } };
       if (method === 'turn/interrupt' && late) {
@@ -104,50 +107,47 @@ test('a turn that does not end keeps its thread', async () => {
   await clean();
 });
 
-test('only the matching close releases a stopped thread, even with another agent running', async t => {
+test('opening a terminal leaves the pending approval and turn intact, even on dashboard exit', async t => {
+  const { threads, emit, sent, line, clean } = await setup();
+  t.after(clean);
+  const id = await threads.start(agent);
+  emit('thread/status/changed', { threadId: id, status: { type: 'active', activeFlags: ['waitingOnApproval'] } });
+  await threads.handOver(threads.list()[0]);
+  assert.equal((await line(id)).terminal, true);
+  assert.equal(threads.list()[0].state, 'waiting');
+  assert.equal(threads.busy(), true);
+  assert.deepEqual(threads.running(), []);
+  emit('thread/status/changed', { threadId: id, status: { type: 'active', activeFlags: [] } });
+  assert.equal(threads.list()[0].state, 'working');
+  await threads.close();
+  assert.deepEqual(sent.map(([method]) => method), ['thread/start', 'thread/name/set', 'turn/start']);
+});
+
+test('Stop interrupts only the current turn and does not wait for other subscribers to exit', async t => {
   const { threads, emit, sent, clean } = await setup({ release: 'manual' });
   t.after(clean);
   const id = await threads.start(agent);
   const other = await threads.start(agent);
-  let released = false;
-  const stopping = threads.stop(id).then(() => { released = true; });
-  while (!sent.some(([method]) => method === 'thread/unsubscribe')) await new Promise(done => setImmediate(done));
-  emit('thread/closed', { threadId: 'unrelated' });
-  await new Promise(done => setImmediate(done));
-  assert.equal(released, false);
-  emit('thread/closed', { threadId: id });
-  await stopping;
+  await threads.handOver(threads.list()[0]);
+  emit('turn/started', { threadId: id, turn: { id: 'next' } });
+  emit('turn/completed', { threadId: id, turn: { id: 'turn-' + id } });
+  await threads.stop(id);
+  assert.deepEqual(sent.slice(-2), [
+    ['turn/interrupt', { threadId: id, turnId: 'next' }],
+    ['thread/unsubscribe', { threadId: id }],
+  ]);
   assert.deepEqual(threads.running().map(row => row.id), [other]);
+  emit('thread/closed', { threadId: other });
+  assert.equal(threads.busy(), false);
 });
 
-test('release failures leave a stopped session and cannot be bypassed by retrying', async t => {
-  for (const options of [{ release: 'manual' }, { fail: 'thread/unsubscribe' }]) {
-    const { threads, line, emit, clean } = await setup(options);
-    t.after(clean);
-    const id = await threads.start(agent);
-    await assert.rejects(threads.stop(id), /agent stopped, but Codex did not release/);
-    assert.deepEqual(threads.list(), []);
-    assert.equal((await line(id)).event, 'ended');
-    assert.equal((await line(id)).terminal, undefined);
-    await assert.rejects(threads.stop(id), /did not release/);
-    emit('thread/closed', { threadId: id });
-    await threads.stop(id);
-  }
-});
-
-test('an already unloaded thread or server exit confirms release', async t => {
-  for (const release of ['gone', 'manual']) {
-    const { threads, exit, sent, clean } = await setup({ release });
-    t.after(clean);
-    const id = await threads.start(agent);
-    const stopping = threads.stop(id);
-    if (release === 'manual') {
-      while (!sent.some(([method]) => method === 'thread/unsubscribe')) await new Promise(done => setImmediate(done));
-      exit();
-    }
-    await stopping;
-    assert.deepEqual(threads.list(), []);
-  }
+test('a subscription failure is reported after the turn has stopped', async t => {
+  const { threads, line, clean } = await setup({ fail: 'thread/unsubscribe' });
+  t.after(clean);
+  const id = await threads.start(agent);
+  await assert.rejects(threads.stop(id), /unsubscribe failed/);
+  assert.deepEqual(threads.list(), []);
+  assert.equal((await line(id)).event, 'ended');
 });
 
 test('a failed start and an ended app-server leave no live thread', async () => {
@@ -159,19 +159,28 @@ test('a failed start and an ended app-server leave no live thread', async () => 
   await threads.start(agent);
   exit();
   assert.deepEqual(threads.list(), []);
+  await new Promise(done => setImmediate(done));
   await threads.close();
   assert.equal((await line('thread-1')).event, 'ended');
   await clean();
 });
 
-test('a failed start preserves its error and still requires release before handoff', async t => {
-  const { threads, emit, line, clean } = await setup({ fail: 'turn/start', release: 'manual' });
+test('rejoins only still-loaded dashboard threads and keeps terminal turns alive on exit', async t => {
+  const { threads, sent, clean } = await setup({ loaded: ['mine', 'theirs'] });
+  t.after(clean);
+  const left = { host: 'codex' as const, event: 'working' as const, at: 1, cwd: '/orchard' };
+  await threads.recover([{ ...left, id: 'mine', name: agent.name, terminal: true }, { ...left, id: 'theirs' }]);
+  assert.deepEqual(threads.list().map(row => [row.id, row.state, row.turn]), [['mine', 'waiting', 'continuing']]);
+  assert.equal(threads.busy(), true);
+  await threads.close();
+  assert.deepEqual(sent, [['thread/loaded/list', {}], ['thread/resume', { threadId: 'mine' }]]);
+});
+
+test('a failed start preserves its original error without waiting for thread unload', async t => {
+  const { threads, line, clean } = await setup({ fail: 'turn/start', release: 'manual' });
   t.after(clean);
   await assert.rejects(threads.start(agent), /turn\/start failed/);
   assert.equal((await line('thread-1')).event, 'ended');
-  await assert.rejects(threads.stop('thread-1'), /did not release/);
-  emit('thread/closed', { threadId: 'thread-1' });
-  await threads.stop('thread-1');
 });
 
 test('closing stops every agent', async () => {

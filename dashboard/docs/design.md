@@ -64,7 +64,7 @@ its age, omitting repeated events. Codex rows add that Codex reports only start 
 waiting, except for agents this dashboard started. The sidebar count excludes ended sessions and hides at zero.
 
 A last line has the small buttons that session offers: Open terminal, Stop (asks first) and Open transcript folder.
-The title of Open terminal says when it stops a Codex agent here first.
+For a live Codex session, the title of Open terminal explains that joining keeps the current turn running.
 
 ## Starting agents
 

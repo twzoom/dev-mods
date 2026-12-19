@@ -193,6 +193,7 @@ test('agents started here name their issue and offer actions', async t => {
   const hook = (id: string, event: 'working' | 'ended', more = {}) =>
     ({ host: 'codex' as const, id, event, at: 1, cwd: atlas, transcript: '/rollout', ...more });
   const thread = { id: 'mine', name: 'atlas-9', cwd: atlas, state: 'waiting' as const, at: 2 };
+  assert.deepEqual(merge([], undefined, places, 10, [{ ...thread, state: 'started' }])[0].actions, []);
   const merged = merge([hook('mine', 'working'), hook('elsewhere', 'working'), hook('over', 'ended', { name: 'atlas-8' }),
     hook('moved', 'ended', { name: 'atlas-8', terminal: true })],
     agents, places, 10, [thread]);

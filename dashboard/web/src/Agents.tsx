@@ -38,8 +38,7 @@ const place = (session: Session) => {
 function Row({ session, now, busy, onAct }: {
   session: Session; now: number; busy: boolean; onAct: (session: Session, action: SessionAction) => void;
 }) {
-  // Two programs can't drive one Codex session, so a terminal takes it over.
-  const takesOver = session.host === 'codex' && session.actions?.includes('stop');
+  const joinsThread = session.host === 'codex' && session.actions?.includes('stop');
   const details = [
     session.repo ? session.branch : 'not a discovered repository',
     session.worktree && `worktree ${session.worktree}`,
@@ -56,7 +55,7 @@ function Row({ session, now, busy, onAct }: {
     {session.limited && <div className="details muted">Codex reports only start and stop, so it never shows as waiting.</div>}
     {!!session.actions?.length && <div>{session.actions.map(action =>
       <button key={action} type="button" className="small" disabled={busy} onClick={() => onAct(session, action)}
-        title={action === 'terminal' && takesOver ? 'Stops the agent here, then continues it in the terminal' : undefined}>
+        title={action === 'terminal' && joinsThread ? 'Joins the same Codex session without interrupting its work' : undefined}>
         {labels[action]}</button>)}</div>}
   </li>;
 }

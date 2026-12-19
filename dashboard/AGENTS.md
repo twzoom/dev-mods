@@ -71,20 +71,25 @@ address, which a screenshot step names as `path`.
 `server/starts.ts` calls py-flow's launcher through gh-status's `coding()`, with its preview, key and ticket checks.
 Never build an agent command here. Agents start in the main checkout, because verification needs it, and are named
 `<repo>-<issue>`, which tells the Agents screen their issue. Claude runs as a background session of its own
-service and outlives the dashboard. Codex runs as a thread of the one app-server (`server/threads.ts`) and ends
-with it: the first Ctrl+C names running Codex agents and a second one within 10 seconds stops them. The app-server's
-approval requests stay unanswered until Open terminal. It interrupts the turn and unsubscribes. The server
-uses `thread_unload_delay_secs=1`. Wait for the matching `thread/closed` or confirmation that the thread
-is unloaded before `codex resume` (`server/terminal.ts`). A failed release blocks handoff until confirmed.
+service and outlives the dashboard. Codex runs on the local Codex daemon. Start it with
+`codex app-server daemon start` and connect via `codex app-server proxy`. The dashboard bridges one private
+WebSocket handshake on loopback to the proxy, then closes the listener. Open terminal uses
+`codex resume --remote unix:// <id>` to join that same thread. Keep the current turn, subscriptions and
+pending approvals intact. Only Stop or confirmed shutdown interrupts work. The first Ctrl+C names running
+Codex agents without terminals and a second one within 10 seconds stops them. Joined threads stay with the daemon.
+
+Include the permission request for the exact verification command in the launcher context, before py-flow
+binds the ticket to the first prompt. Verification needs uv, Python, authenticated GitHub and a write under
+`.git/py-flow-launches`. Leave sandbox settings and approval decisions to Codex and the owner.
 
 App-server threads run trusted plugin hooks. On Windows, Codex 0.179 reported the agent-events SessionStart
 and Stop hooks and all three py-flow PreToolUse hooks completing during a shell command. Codex skips
 untrusted hooks. After each Codex plugin update, `setup/update.py` runs `setup/trust-hooks.ts` through the
 same client to review the installed versions and verify new trust entries from a fresh server.
 
-Threads append their own `started` and `ended` lines, with a `name`, to `events/sessions/`, as Codex has no
-hook for an end. `terminal: true` on the last one means a terminal has the session, so no second one opens. The next
-start ends named sessions that a closed or crashed dashboard left behind. Session paths never go to the page. Never call `claude rm`: it can delete a worktree. The one
+Threads append named lines to `events/sessions/`, as Codex has no hook for an end.
+`terminal: true` records a terminal joining. On reconnection, rejoin named sessions still loaded by the daemon.
+Session paths never go to the page. Never call `claude rm`: it can delete a worktree. The one
 exception is Clean up (below).
 
 ## Changes on main and Clean up

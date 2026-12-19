@@ -20,7 +20,8 @@ const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** The command that opens a window in `folder` running `program` with `args`, which are plain words. */
 export function terminalCommand(platform: string, folder: string, program: string, args: string[], wt?: string): Open {
-  if (!args.every(word => /^[\w-]+$/.test(word))) throw new Error('Unexpected session ID');
+  if (!args.every((word, index) => /^[\w-]+$/.test(word) ||
+    (index === 2 && args[1] === '--remote' && word === 'unix://'))) throw new Error('Unexpected session ID');
   if (platform === 'darwin') {
     const script = 'on run argv\ntell application "Terminal"\nactivate\ndo script (item 1 of argv)\nend tell\nend run';
     const line = `cd ${quoted(folder)} && exec ${[program, ...args].map(quoted).join(' ')}`;

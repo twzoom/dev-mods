@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { coding, isPluginOff, optionsFor, tierText, DEFAULTS, EMPTY, ago, runTiming, canRun, commandPlugin, drawnRows, sortedRows, PR_ROWS_DRAWN, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
+import { coding, isPluginOff, optionsFor, tierText, DEFAULTS, EMPTY, ago, runTiming, canRun, commandPlugin, drawnRows, sortedRows, PR_ROWS_DRAWN, failedIssue, fetchSnapshot, fillTemplate, mergeFirst, mergePr, mergeQuestion, mergeStatus, ownOptions, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -178,21 +178,15 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
 }
 
 async function merge($: Api, pr: Snapshot['prs'][number]) {
-  const { state: readiness, reasons: warnings } = mergeStatus(pr)
-  if (readiness === 'blocked') return flash($, `#${pr.number} is blocked: ${warnings.join(', ')}`)
-  const what = `${cfg.mergeMethod} merge #${pr.number} "${pr.title}"${cfg.deleteBranch ? ' and delete its branch' : ''}`
-  const question = warnings.length
-    ? `Warning: ${warnings.join(', ')}. Really ${what}?`
-    : `${what[0]!.toUpperCase()}${what.slice(1)}?`
-  const answer = await $.ui.ask(question, [warnings.length ? 'Merge anyway' : 'Merge', 'Cancel'])
+  // What can't be sent is said before any question.
+  const asked = mergeQuestion(pr, cfg.mergeMethod, cfg.deleteBranch)
+  if ('blocked' in asked) return flash($, asked.blocked)
+  const answer = await $.ui.ask(asked.question, [asked.answer, 'Cancel'])
   if (!answer.startsWith('Merge')) return
 
   await flash($, `Merging #${pr.number}…`)
-  const result = await run($)(mergeArgv(pr.number, cfg.mergeMethod, cfg.deleteBranch))
-  // gh can merge remotely and still fail to tidy a local branch: ask GitHub.
-  const state = await run($)(['gh', 'pr', 'view', String(pr.number), '--json', 'state', '-q', '.state'])
-  if (state.stdout.trim() === 'MERGED') await flash($, `Merged #${pr.number}`)
-  else await flash($, `Merge of #${pr.number} failed: ${(result.stderr || result.stdout).trim().split('\n')[0]}`)
+  const result = await mergePr(run($), pr.number, cfg.mergeMethod, cfg.deleteBranch)
+  await flash($, result.message)
   await refresh($)
 }
 

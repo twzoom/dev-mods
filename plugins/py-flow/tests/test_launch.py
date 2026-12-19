@@ -1,8 +1,9 @@
 """Test the complete preview, confirmation, dispatch and session gate without a live write."""
 
 import json
+import subprocess
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, cast
 
 import pytest
 
@@ -301,3 +302,186 @@ def test_workflow_option(
     del options["cmd"]
     pr_flow.cmd_coding(tmp_path, **options)
     assert commands[0][-1] == "/do-issue 7"
+
+
+def started(
+    monkeypatch: pytest.MonkeyPatch, text: str, code: int = 0
+) -> list[tuple[list[str], dict[str, Any]]]:
+    """Stand in for `claude --bg`, writing what it prints to the launcher's file."""
+    calls = []
+
+    def run(args: list[str], **options: object) -> object:
+        calls.append((args, options))
+        cast("IO[bytes]", options["stdout"]).write(text.encode())
+        return subprocess.CompletedProcess(args, code)
+
+    monkeypatch.setattr(launch.subprocess, "run", run)
+    return calls
+
+
+@pytest.fixture
+def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "claude.exe"))
+    monkeypatch.setattr(launch, "interactive", lambda *_: pytest.fail("window opened"))
+    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
+    data = pr_flow.coding_preview(tmp_path, remote, issue, "claude")
+    return data | {"background": True}
+
+
+def receipts(root: Path) -> list[Path]:
+    return list((root / ".git/py-flow-launches").glob("*"))
+
+
+def test_background_claude(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any]
+) -> None:
+    calls = started(
+        monkeypatch,
+        "Starting background service…\nbackgrounded · 6c509b42 · orchard-7\n",
+    )
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "outer")
+    result = json.loads(launch.dispatch(tmp_path, claude, "work", 0, "note"))
+    assert result["session"] == "6c509b42"
+    assert "orchard-7" in result["message"]
+    ((args, options),) = calls
+    assert args[1:-1] == [
+        "--model",
+        "sonnet",
+        "--effort",
+        "medium",
+        "--bg",
+        "--name",
+        "orchard-7",
+        "--settings",
+        '{"worktree": {"bgIsolation": "none"}}',
+    ]
+    assert args[-1].endswith("Additional context: note")
+    assert options["cwd"] == tmp_path
+    assert not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID"} & options["env"].keys()
+    assert len(receipts(tmp_path)) == 1
+
+
+@pytest.mark.parametrize(
+    ("output", "reason"),
+    [
+        (("Workspace not trusted. Run `claude` in C:\\x once.\n", 1), "not trusted"),
+        (("something else\n", 0), "no session ID"),
+    ],
+)
+def test_background_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    claude: dict[str, Any],
+    output: tuple[str, int],
+    reason: str,
+) -> None:
+    started(monkeypatch, *output)
+    with pytest.raises(error, match=reason):
+        launch.dispatch(tmp_path, claude, "work", 0, "")
+    assert not receipts(tmp_path)
+
+
+def test_background_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any]
+) -> None:
+    def hang(args: list[str], **_options: object) -> None:
+        raise subprocess.TimeoutExpired(args, 60)
+
+    monkeypatch.setattr(launch.subprocess, "run", hang)
+    with pytest.raises(error, match="Could not start"):
+        launch.dispatch(tmp_path, claude, "work", 0, "")
+    assert not receipts(tmp_path)
+
+
+def test_background_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any]
+) -> None:
+    calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
+    launch.dispatch(tmp_path, claude, "work", 0, "")
+    prompt = calls[0][0][-1]
+    token = prompt.split("--ticket ")[1].split(".")[0]
+    seen = []
+
+    def observe(_host: str, _root: Path, expected: str | None) -> tuple[str, str]:
+        seen.append(expected)
+        return ("claude-sonnet-5-5", "medium")
+
+    monkeypatch.setattr(launch.session_settings, "actual", observe)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", "other-host")
+    with pytest.raises(error, match="Expired, used"):
+        launch.verify(tmp_path, claude, token)
+    launch.receipt(tmp_path, token).with_suffix(".session").write_text("first")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "second")
+    with pytest.raises(error, match="another session"):
+        launch.verify(tmp_path, claude, token)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "first")
+    assert json.loads(launch.verify(tmp_path, claude, token))["verified"]
+    assert seen == [launch.session_settings.prompt_hash(prompt)]
+    assert not receipts(tmp_path)
+    with pytest.raises(error, match="used"):
+        launch.verify(tmp_path, claude, token)
+
+
+def test_background_codex(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
+    monkeypatch.setattr(launch, "interactive", lambda *_: pytest.fail("window opened"))
+    monkeypatch.setattr(
+        launch.subprocess, "run", lambda *_, **__: pytest.fail("process started")
+    )
+    result = json.loads(
+        launch.dispatch(tmp_path, preview | {"background": True}, "resume", 0, "")
+    )
+    thread = result["thread"]
+    assert thread.pop("prompt").startswith("Verify the checkout matches")
+    assert thread == {
+        "cwd": str(tmp_path),
+        "model": preview["choices"][0]["model"],
+        "effort": "medium",
+        "name": "orchard-7",
+    }
+    assert len(receipts(tmp_path)) == 1
+
+
+@pytest.mark.parametrize("status", ["ready", "changed"])
+def test_plan_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any], status: str
+) -> None:
+    calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
+    result = json.loads(
+        launch.dispatch(tmp_path, claude | {"status": status}, "plan", 0, "")
+    )
+    assert "assessment" not in result
+    prompt = calls[0][0][-1]
+    assert "Plan GitHub issue #7 using py-flow:issue-plan" in prompt
+    assert "Write the plan only" in prompt
+    assert "Reuse the existing worktree" not in prompt
+    assert "--verify --ticket" in prompt
+
+
+def test_background_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any]
+) -> None:
+    calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
+    stale = claude | {"status": "changed", "ready": False}
+    result = json.loads(launch.dispatch(tmp_path, stale, "work", 0, ""))
+    assert result == {"pending": True, "assessment": True, "session": "6c509b42"}
+    assert "Assessment only" in calls[0][0][-1]
+    assert not receipts(tmp_path)
+
+
+def test_background_needs_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
+    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
+    monkeypatch.setattr(im, "read", lambda *_: issue)
+    argv = ["coding", "7", "--host", "claude", "--background"]
+    options = vars(pr_flow.build_parser().parse_args(argv))
+    del options["cmd"]
+    with pytest.raises(pr_flow.FlowError, match="--launch"):
+        pr_flow.cmd_coding(tmp_path, **options)

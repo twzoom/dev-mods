@@ -242,6 +242,12 @@ consumes it. Direct invocations use no ticket. Reopen Work or Resume after chang
 or labels. A new session recovers issue context from GitHub, the worktree and the plan, without
 copying chat history.
 
+`--launch` takes `work`, `resume` or `plan`. With `--background` no window opens. Claude starts as a
+background session named `<repo>-<issue>`, and the result's `session` is the ID for `claude attach`,
+`claude stop` and `claude logs`. Codex has no background mode of its own: the result's `thread` holds the
+checked folder, model, effort, prompt and name for the caller's app-server to start. Both are verified like
+a launched window. Claude needs the main checkout to be trusted: run `claude` there once.
+
 ## Set up a project
 
 For an existing project, use `/py-flow:init upgrade` or run `pr-flow upgrade` in the main

@@ -8,6 +8,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -22,6 +23,10 @@ if TYPE_CHECKING:
 
 type Choice = dict[str, str | None]
 LIFETIME = 900
+START_TIMEOUT = 40  # Below the 60 seconds a calling pane or dashboard waits
+# The agent writes its plan in the main checkout and `pr-flow start` makes its worktree. Without this, Claude refuses
+# a background session's edits there and has it create a second worktree.
+BACKGROUND = json.dumps({"worktree": {"bgIsolation": "none"}})
 
 
 def choices(
@@ -41,8 +46,13 @@ def choices(
     return options
 
 
-def command(host: str, setting: Choice, prompt: str, session: str) -> list[str]:
-    """Only an installed executable with explicit, well-formed settings may receive the prompt."""
+def command(
+    host: str, setting: Choice, prompt: str, session: str, background: str = ""
+) -> list[str]:
+    """Only an installed executable with explicit, well-formed settings may receive the prompt.
+
+    `background` names a Claude session without a window, which picks its own session ID.
+    """
     model = setting["model"] or ""
     effort = setting["effort"] or ""
     if not re.fullmatch(r"[a-zA-Z0-9][\w./:\[\]-]*", model) or not re.fullmatch(
@@ -60,15 +70,20 @@ def command(host: str, setting: Choice, prompt: str, session: str) -> list[str]:
         raise models.ModelError(msg)
     args = [program, "--model", model]
     if host == "claude":
-        args.extend(["--effort", effort, "--session-id", session])
+        args.extend(["--effort", effort])
+        args.extend(
+            ["--bg", "--name", background, "--settings", BACKGROUND]
+            if background
+            else ["--session-id", session]
+        )
     else:
         args.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
     return [*args, prompt]
 
 
-def interactive(root: Path, args: list[str]) -> None:
-    """Open a separate terminal with normal interactive permissions and no inherited thread."""
-    env = {
+def environment() -> dict[str, str]:
+    """Drop what ties a new agent to the session this command runs in."""
+    return {
         k: v
         for k, v in os.environ.items()
         if not k.startswith(
@@ -82,6 +97,11 @@ def interactive(root: Path, args: list[str]) -> None:
         )
         and k not in {"CLAUDECODE", "CLAUDE_EFFORT", "GH_REPO"}
     }
+
+
+def interactive(root: Path, args: list[str]) -> None:
+    """Open a separate terminal with normal interactive permissions and no inherited thread."""
+    env = environment()
     if sys.platform == "win32":
         subprocess.Popen(
             args,
@@ -106,28 +126,97 @@ def interactive(root: Path, args: list[str]) -> None:
         raise models.ModelError(msg)
 
 
+def hidden(root: Path, args: list[str]) -> str:
+    """Start a Claude session without a window and return the short ID `claude attach` takes."""
+    # A file, not a pipe: the background service may inherit the output and keep a pipe open.
+    with tempfile.TemporaryFile() as output:
+        try:
+            result = subprocess.run(
+                args,
+                cwd=root,
+                env=environment(),
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                timeout=START_TIMEOUT,
+                check=False,
+                creationflags=subprocess.CREATE_NO_WINDOW
+                if sys.platform == "win32"
+                else 0,
+            )
+        except (OSError, subprocess.SubprocessError) as error:
+            msg = "Could not start claude in the background. Check `claude agents` and try again."
+            raise models.ModelError(msg) from error
+        output.seek(0)
+        text = output.read().decode("utf-8", "replace")
+    started = re.search(r"^backgrounded\W+([0-9a-f]{8})\b", text, re.MULTILINE)
+    if result.returncode or not started:
+        lines = text.strip().splitlines()
+        reason = lines[-1] if result.returncode and lines else "no session ID"
+        msg = f"Claude did not start in the background: {reason}"
+        raise models.ModelError(msg)
+    return started[1]
+
+
+def start(
+    root: Path,
+    preview: Mapping[str, Any],
+    setting: Choice,
+    args: list[str],
+) -> dict[str, Any]:
+    """Open a window, or start without one and say which agent it is."""
+    host = preview["host"]
+    if not preview.get("background"):
+        open_window(root, host, args)
+        return {}
+    if host == "claude":
+        return {"session": hidden(root, args)}
+    # Only the caller's app-server can hold a Codex thread. It gets exactly what was checked here.
+    return {
+        "thread": {
+            "cwd": str(root),
+            "model": setting["model"],
+            "effort": setting["effort"],
+            "prompt": args[-1],
+            "name": agent_name(preview),
+        }
+    }
+
+
+def agent_name(preview: Mapping[str, Any]) -> str:
+    """Name an agent after its repository and issue."""
+    return f"{preview['repo'].rpartition('/')[2]}-{preview['number']}"
+
+
 def dispatch(
     root: Path, preview: Mapping[str, Any], action: str, index: int, extra: str
 ) -> str:
-    """Pass a one-time receipt only to the new interactive session. Opening a window proves nothing."""
-    if action not in {"work", "resume"} or not 0 <= index < len(preview["choices"]):
+    """Pass a one-time receipt only to the new session. Starting one proves nothing."""
+    if action not in {"work", "resume", "plan"} or not 0 <= index < len(
+        preview["choices"]
+    ):
         msg = "Invalid action or choice. Preview the issue again."
         raise models.ModelError(msg)
     setting = preview["choices"][index]
     number = preview["number"]
     host = preview["host"]
-    session = str(uuid.uuid4()) if host == "claude" else ""
+    background = preview.get("background")
+    session = str(uuid.uuid4()) if host == "claude" and not background else ""
+    name = agent_name(preview) if background else ""
+    place = f"agent {name}" if background else f"new {host} terminal"
     workflow = preview.get("workflow", "skill")
     if workflow == "off":
         # The repo's own prompt, alone: without py-flow there is no skill or hook.
         if not extra.strip() or extra.lstrip().startswith("-"):
             msg = "The prompt is empty or starts with '-'. Change workPrompt or resumePrompt."
             raise models.ModelError(msg)
-        open_window(root, host, command(host, setting, extra, session))
+        args = command(host, setting, extra, session, name)
+        started = start(root, preview, setting, args)
         return json.dumps(
             {
                 "pending": True,
-                "message": f"Check the new {host} terminal for #{number}. No model check: py-flow is off.",
+                "message": f"Check the {place} for #{number}. No model check: py-flow is off.",
+                **started,
             }
         )
     token = secrets.token_hex(24)
@@ -135,31 +224,40 @@ def dispatch(
     using = (
         "the workflow its prompt names, given at the end"
         if named
+        else "py-flow:issue-plan"
+        if action == "plan"
         else "py-flow:issue-work"
+    )
+    scope = (
+        "Write the plan only. Create no worktree and start no work. "
+        if action == "plan"
+        else "Reuse the existing worktree and approved plan if present. "
     )
     prompt = (
         f"Verify the checkout matches {preview['repo']} and stop on mismatch. "
         f"{action.capitalize()} GitHub issue #{number} using {using}. "
         f"First run pr-flow coding {number} --host {host} --verify --ticket {token}. "
         "Stop on failure. Use that verification for this invocation only. "
-        "Reuse the existing worktree and approved plan if present. "
-        f"{'Prompt' if named else 'Additional context'}: {extra}"
+        f"{scope}{'Prompt' if named else 'Additional context'}: {extra}"
     )
-    if preview["status"] == "changed":
+    # Planning reassesses changed requirements itself.
+    if preview["status"] == "changed" and action != "plan":
         prompt = (
             f"Verify the checkout matches {preview['repo']} and stop on mismatch. "
             f"Assessment only for GitHub issue #{number}. Use py-flow:issue-work's assessment-only path "
             "to reassess the model label and planner need with the current requirements. "
             "Do not start work. Ask the owner to reopen Work or Resume for a fresh preview."
         )
-        interactive(root, command(host, setting, prompt, session))
-        return json.dumps({"pending": True, "assessment": True})
-    args = command(host, setting, prompt, session)
+        args = command(host, setting, prompt, session, name)
+        started = start(root, preview, setting, args)
+        return json.dumps({"pending": True, "assessment": True, **started})
+    args = command(host, setting, prompt, session, name)
     path = receipt(root, token)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {
         "key": preview["key"],
         "index": index,
+        "host": host,
         "session": session,
         "prompt": session_settings.prompt_hash(prompt),
         "expires": time.time() + LIFETIME,
@@ -167,14 +265,15 @@ def dispatch(
     with path.open("x", encoding="utf-8") as stream:
         json.dump(data, stream)
     try:
-        open_window(root, host, args)
+        started = start(root, preview, setting, args)
     except models.ModelError:
         path.unlink(missing_ok=True)
         raise
     return json.dumps(
         {
             "pending": True,
-            "message": f"Check the new {host} terminal for verification of #{number}. No start confirmed here.",
+            "message": f"Check the {place} for verification of #{number}. No start confirmed here.",
+            **started,
         }
     )
 
@@ -209,8 +308,11 @@ def claim(root: Path, token: str, key: str) -> tuple[int, str]:
                 or data["session"] == os.getenv("CLAUDE_CODE_SESSION_ID")
             )
         ):
+            # A background Claude session picks its own ID, so its receipt names only the host. The first session
+            # to claim it is bound below, and the prompt's hash must match.
+            host = data.get("host") or ("claude" if data["session"] else "codex")
             session = os.getenv(
-                "CLAUDE_CODE_SESSION_ID" if data["session"] else "CODEX_THREAD_ID"
+                "CLAUDE_CODE_SESSION_ID" if host == "claude" else "CODEX_THREAD_ID"
             )
             if session:
                 binding = path.with_suffix(".session")

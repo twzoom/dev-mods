@@ -15,7 +15,8 @@ UI changes follow [the design](docs/design.md); colors and sizes come from `web/
 
 State belongs in `~/.dev-mods/`. The settings file contains `root` (absolute path, default
 the checkout's parent), `ignore` (folder names), `enterpriseHosts` (custom GitHub Enterprise
-hostnames), `homeView` (`list`, the default, or `solar`), and objects `agents`, `updates` and `planets`. Unknown keys are preserved.
+hostnames), `homeView` (`list`, the default, or `solar`), and objects `agents`, `updates` and
+`planets`. Unknown keys are preserved.
 Future keys are `limits`, `cache`, `remote` and `voice`.
 Never store long-lived credentials. GitHub access goes through gh auth per host.
 The per-start token belongs only in the owner-only lock and opened URL fragment. API requests

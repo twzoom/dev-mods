@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { buildCommands, shortcutFor } from './commands';
+import { follow } from './follow';
 import { Header, type Status } from './Header';
 import { Home } from './Home';
 import { Palette } from './Palette';
@@ -8,11 +9,13 @@ import { parseRoute, screens, type Route } from './routes';
 import { Sidebar } from './Sidebar';
 import { setHomeView, subscribe, type HomeView, type State } from './state';
 
-export function Dashboard({ state, error, route, now, view, selected, hash = '', onGo = () => {}, onSearch = () => {}, onView = () => {} }: {
-  state?: State; error: string; route: Route; now: number; view?: HomeView; selected?: string; hash?: string;
+export function Dashboard({ state, error, actionError, route, now, view, selected, hash = '', onGo = () => {}, onSearch = () => {}, onView = () => {} }: {
+  state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; selected?: string; hash?: string;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
 }) {
-  const status: Status = { updated: state?.updated, now, error: error || state?.error || '' };
+  // A failed action never hides a connection or scan error.
+  const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
+  const status: Status = { updated: state?.updated, now, error: errors };
   const title = screens.find(screen => screen.id === route)?.label ?? 'Not found';
   function content() {
     if (route === 'home') {
@@ -21,7 +24,7 @@ export function Dashboard({ state, error, route, now, view, selected, hash = '',
     return <>
       <Header title={title} status={status} />
       {route === 'notFound' ? <p className="empty">No screen at this address.{' '}
-        <a href="/" onClick={event => { event.preventDefault(); onGo('/' + hash); }}>Go home</a></p>
+        <a href={'/' + hash} onClick={event => follow(event, '/' + hash, onGo)}>Go home</a></p>
         : route === 'repos' ? state && <Repos repos={state.repos} selected={selected} />
           : <p className="empty">Nothing here yet. {title} arrives in a later issue.</p>}
     </>;
@@ -60,6 +63,12 @@ export function App() {
     addEventListener('popstate', back);
     return () => { clearInterval(timer); removeEventListener('popstate', back); };
   }, []);
+
+  useEffect(() => {
+    if (!actionError) return;
+    const timer = setTimeout(() => setActionError(''), 10_000);
+    return () => clearTimeout(timer);
+  }, [actionError]);
 
   function go(address: string) {
     history.pushState(null, '', address);
@@ -103,7 +112,7 @@ export function App() {
   });
 
   return <>
-    <Dashboard state={state} error={actionError || error} route={route} now={now} view={pending} selected={selected}
+    <Dashboard state={state} error={error} actionError={actionError} route={route} now={now} view={pending} selected={selected}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={choose} />
     {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
   </>;

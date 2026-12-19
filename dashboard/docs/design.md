@@ -10,7 +10,7 @@ Rows are 32px to 36px on a 4px grid, with 10px row padding.
 
 ## Colors
 
-Dark is the default and only theme. Every text and control meets 4.5:1 contrast.
+Dark is the default and only theme. All text, in controls too, meets 4.5:1 contrast.
 
 | Use | Color |
 | --- | --- |

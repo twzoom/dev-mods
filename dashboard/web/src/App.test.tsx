@@ -29,6 +29,10 @@ it('shell states and status line', () => {
   for (const route of ['home', 'inbox', 'repos'] as const) expect(render(state, route)).toContain('updated 5 s ago');
   expect(render({ ...state, error: 'root is gone' }, 'usage')).toContain('role="alert">root is gone');
   expect(render(state, 'repos')).toContain('github.com/example/atlas');
+  const both = renderToStaticMarkup(<Dashboard state={{ ...state, error: 'root is gone' }} route="home" error=""
+    actionError="Could not save the home view" now={6000} hash="#secret" />);
+  expect(both).toContain('Could not save the home view · root is gone');
+  expect(both).toContain('href="/repos#secret"');
   expect(render(state, 'tools')).toContain('Tools arrives in a later issue');
   expect(render(state, 'notFound')).toContain('Not found');
 });

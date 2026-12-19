@@ -13,7 +13,7 @@ import type { Target } from './sessions.ts';
 import type { Repo, SessionAction, SessionHost, StartAction, StartResult, WorkIssue } from '../types.ts';
 
 export type StartRequest = {
-  repo: Repo; issue: Pick<WorkIssue, 'number' | 'title' | 'url'>; action: StartAction; host: SessionHost;
+  repo: Repo; issue: Pick<WorkIssue, 'number' | 'title' | 'url' | 'labels'>; action: StartAction; host: SessionHost;
   /** One line added to the prompt, such as where a new review is. */
   context?: string;
   /** The owner's pick from an earlier answer's choices. */

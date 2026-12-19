@@ -8,7 +8,7 @@ import type { Open } from '../server/terminal.ts';
 import type { Target } from '../server/sessions.ts';
 
 const repo = { folder: 'grove', host: 'github.com', owner: 'example', name: 'orchard' };
-const issue = { number: 7, title: 'Prune', url: 'https://github.com/example/orchard/issues/7' };
+const issue = { number: 7, title: 'Prune', url: 'https://github.com/example/orchard/issues/7', labels: [] };
 const key = 'e'.repeat(64);
 const choices = [{ model: 'opus', effort: 'high', tier: 'strongest' }, { model: 'sonnet', effort: 'medium', tier: 'balanced' }];
 const thread = { cwd: '/grove', model: 'm', effort: 'high', prompt: 'Work', name: 'orchard-7' };

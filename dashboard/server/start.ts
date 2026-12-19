@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadSettings } from './settings.ts';
+import { loadSettings, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
 import { sampleRepos } from './sample.ts';
 import { serve } from './http.ts';
@@ -46,6 +46,12 @@ export async function launch(args: string[], options = {
     const running = await serve({
       port, fixed: preview, preview, web: join(web, 'dist'), sample,
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
+      homeView: settings?.homeView,
+      // Sample mode keeps the choice in memory: previews never write settings.json.
+      setHomeView: settings && (async homeView => {
+        const current = await loadSettings(options.directory, options.checkout);
+        await saveSettings(options.directory, { ...current, homeView }, options.checkout);
+      }),
     });
     try {
       await lock?.publish?.(running.port, running.token);

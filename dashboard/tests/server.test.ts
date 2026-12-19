@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { defaults, loadSettings, saveSettings } from '../server/settings.ts';
 import { discover, parseRepo } from '../server/repos.ts';
 import { sampleRepos } from '../server/sample.ts';
-import { serve } from '../server/http.ts';
+import { serve, type State } from '../server/http.ts';
 import { acquire } from '../server/lock.ts';
 import { build } from '../server/build.ts';
 import { request } from 'node:http';
@@ -20,13 +20,30 @@ async function fixture(t: { after: (callback: () => Promise<void>) => void }) {
   return path;
 }
 
+/** Read the event stream until a state matches. */
+async function until(reader: ReadableStreamDefaultReader<Uint8Array>, matches: (state: State) => boolean) {
+  const decoder = new TextDecoder();
+  let pending = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    assert.equal(done, false);
+    pending += decoder.decode(value, { stream: true });
+    let end: number;
+    while ((end = pending.indexOf('\n\n')) >= 0) {
+      const state = JSON.parse(pending.slice(6, end)) as State;
+      pending = pending.slice(end + 2);
+      if (matches(state)) return state;
+    }
+  }
+}
+
 test('settings preserve unknown keys and reject invalid input', async t => {
   const root = await fixture(t);
   const directory = join(root, 'data');
   const checkout = join(root, 'dev-mods');
   const settings = await loadSettings(directory, checkout);
   assert.deepEqual(settings, {
-    root, ignore: [], enterpriseHosts: [], agents: {}, updates: {}, planets: {},
+    root, ignore: [], enterpriseHosts: [], agents: {}, updates: {}, planets: {}, homeView: 'list',
   });
   await saveSettings(directory, { ...settings, future: 42 }, checkout);
   assert.equal((await loadSettings(directory, checkout)).future, 42);
@@ -102,15 +119,16 @@ test('HTTP requires Host and token, and streams state', async t => {
   assert.equal((await fetch(url + '/%2e%2e%2fsecret')).status, 403);
   const response = await fetch(url + '/api/state', { headers });
   assert.equal(response.headers.get('access-control-allow-origin'), null);
-  assert.deepEqual(await response.json(), { sample: true, repos: sampleRepos });
+  const { updated, ...first } = await response.json();
+  assert.equal(typeof updated, 'number');
+  assert.deepEqual(first, { sample: true, repos: sampleRepos, error: '', homeView: 'list' });
   const stream = await fetch(url + '/api/events', { headers });
   const reader = stream.body!.getReader();
   const { value } = await reader.read();
   assert.match(new TextDecoder().decode(value), /data: /);
   assert.equal(app.subscribers, 1);
   repos = sampleRepos.slice(1);
-  const changed = await reader.read();
-  assert.deepEqual(JSON.parse(new TextDecoder().decode(changed.value).slice(6)), { sample: true, repos });
+  assert.deepEqual((await until(reader, state => state.repos.length === repos.length)).repos, repos);
   await reader.cancel();
   for (let i = 0; i < 20 && app.subscribers; i++) await setTimeout(10);
   assert.equal(app.subscribers, 0);
@@ -215,4 +233,64 @@ test('build cache detects changes, deletions, missing output and failures', asyn
   await rm(join(web, 'dist', 'index.html'));
   await build(web, data, run);
   assert.equal(calls.length, 8);
+});
+
+test('scan errors and refresh time are streamed', async t => {
+  const web = await fixture(t);
+  let failing = false;
+  const app = await serve({
+    web, port: 0, sample: true, scanInterval: 20,
+    repos: async () => { if (failing) throw Error('root is gone'); return sampleRepos; },
+  });
+  t.after(app.close);
+  const stream = await fetch(`http://127.0.0.1:${app.port}/api/events`, { headers: { 'X-Dashboard-Token': app.token } });
+  const reader = stream.body!.getReader();
+  const first = await until(reader, () => true);
+  await until(reader, state => state.updated > first.updated);
+  failing = true;
+  const failed = await until(reader, state => state.error !== '');
+  assert.equal(failed.error, 'root is gone');
+  assert.deepEqual(failed.repos, sampleRepos);
+  failing = false;
+  await until(reader, state => state.error === '' && state.updated > failed.updated);
+  await reader.cancel();
+});
+
+test('home view is saved per machine', async t => {
+  const checkout = await fixture(t);
+  const directory = join(checkout, 'data');
+  const settings = await loadSettings(directory, checkout);
+  await saveSettings(directory, { ...settings, future: 42 }, checkout);
+  const app = await launch([], { checkout, directory, build: async () => {}, browser: () => {} });
+  assert.ok(app);
+  // The fixture's own hook may already have removed the lock file.
+  t.after(() => app.close().catch(() => {}));
+  const url = `http://127.0.0.1:${app.port}`;
+  const post = (body: string, token: string = app.token, type = 'application/json') => fetch(url + '/api/home-view', {
+    method: 'POST', body, headers: { 'X-Dashboard-Token': token, 'Content-Type': type },
+  }).then(response => response.status);
+  assert.equal(await post('{"view":"solar"}', ''), 403);
+  for (const body of ['{', 'null', '{"view":"grid"}', `{"view":"solar","pad":"${'x'.repeat(2000)}"}`]) {
+    assert.equal(await post(body), 400);
+  }
+  assert.equal(await post('{"view":"solar"}', app.token, 'text/plain'), 400);
+  assert.equal((await loadSettings(directory, checkout)).homeView, 'list');
+  assert.equal(await post('{"view":"solar"}'), 204);
+  const saved = await loadSettings(directory, checkout);
+  assert.equal(saved.homeView, 'solar');
+  assert.equal(saved.future, 42);
+  const state = await (await fetch(url + '/api/state', { headers: { 'X-Dashboard-Token': app.token } })).json();
+  assert.equal(state.homeView, 'solar');
+  await app.close();
+});
+
+test('client routes fall back to index', async t => {
+  const web = await fixture(t);
+  await writeFile(join(web, 'index.html'), 'page', 'utf8');
+  const app = await serve({ web, port: 0, sample: true, repos: async () => sampleRepos });
+  t.after(app.close);
+  const url = `http://127.0.0.1:${app.port}`;
+  assert.equal(await (await fetch(url + '/repos')).text(), 'page');
+  assert.equal((await fetch(url + '/missing.js')).status, 404);
+  assert.equal((await fetch(url + '/%2e%2e%2fsecret')).status, 403);
 });

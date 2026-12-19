@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { streamStates, subscribe, type State } from './state';
+import { setHomeView, streamStates, subscribe, type State } from './state';
 
 describe('streamStates', () => {
   it('reads snapshots split across network chunks', async () => {
-    const sample = { sample: true, repos: [] };
+    const sample: State = { sample: true, repos: [], updated: 1, error: '', homeView: 'list' };
     const text = 'data: ' + JSON.stringify(sample) + '\n\n';
     const body = new ReadableStream({
       start(controller) {
@@ -22,8 +22,8 @@ describe('streamStates', () => {
 it('authenticates the initial state and reconnecting event stream', async () => {
   vi.useFakeTimers();
   const controller = new AbortController();
-  const initial: State = { sample: true, repos: [] };
-  const next: State = { sample: true, repos: [{ folder: 'new', host: 'github.com', owner: 'example', name: 'new' }] };
+  const initial: State = { sample: true, repos: [], updated: 1, error: '', homeView: 'list' };
+  const next: State = { ...initial, repos: [{ folder: 'new', host: 'github.com', owner: 'example', name: 'new' }] };
   const event = (state: State) => new Response('data: ' + JSON.stringify(state) + '\n\n');
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json(initial))
@@ -51,5 +51,41 @@ it('authenticates the initial state and reconnecting event stream', async () => 
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  }
+});
+
+it('retries until the first state loads', async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const initial: State = { sample: true, repos: [], updated: 1, error: '', homeView: 'list' };
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(new Response('', { status: 500 }))
+    .mockResolvedValueOnce(Response.json(initial)));
+  const errors: string[] = [];
+  try {
+    const finished = subscribe('secret', controller.signal, () => controller.abort(), error => errors.push(error));
+    await vi.runAllTimersAsync();
+    await finished;
+    expect(errors).toEqual(['Could not load repositories']);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it('posts the home view', async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(new Response(null, { status: 500 }));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    await setHomeView('secret', 'solar');
+    expect(fetch).toHaveBeenCalledWith('/api/home-view', {
+      method: 'POST', body: '{"view":"solar"}',
+      headers: { 'X-Dashboard-Token': 'secret', 'Content-Type': 'application/json' },
+    });
+    await expect(setHomeView('secret', 'list')).rejects.toThrow('Could not save');
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

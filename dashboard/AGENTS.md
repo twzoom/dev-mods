@@ -9,11 +9,14 @@ The server uses Node 24 TypeScript and built-in modules only. npm is confined to
 React, TypeScript and Vite render the dashboard. Keep the lockfile committed and build output ignored.
 Do not use Git or GitHub commands for repository discovery or sample data.
 
+UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
+
 ## Settings and state
 
 State belongs in `~/.dev-mods/`. The settings file contains `root` (absolute path, default
 the checkout's parent), `ignore` (folder names), `enterpriseHosts` (custom GitHub Enterprise
-hostnames), and objects `agents`, `updates` and `planets`. Unknown keys are preserved.
+hostnames), `homeView` (`list`, the default, or `solar`), and objects `agents`, `updates` and
+`planets`. Unknown keys are preserved.
 Future keys are `limits`, `cache`, `remote` and `voice`.
 Never store long-lived credentials. GitHub access goes through gh auth per host.
 The per-start token belongs only in the owner-only lock and opened URL fragment. API requests

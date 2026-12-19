@@ -9,7 +9,7 @@ test('conditional results retain data and update independent host budgets', asyn
     calls.push(args);
     const endpoint = args[5];
     const response = endpoint.includes('actions/runs') ? { workflow_runs: [] }
-      : endpoint.includes('/issues?') ? [{ number: endpoint.endsWith('page=1') ? 1 : 2, title: 'Example',
+      : endpoint.includes('/issues?') ? [{ number: endpoint.endsWith('page=1') ? 1 : 2, title: 'Example', body: 'See a.txt',
         html_url: 'https://github.com/example/repo/issues/1', created_at: '', updated_at: '', labels: [], assignees: [] }]
         : { data: { repository: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false } } } } };
     const cached = args.some(a => a === 'If-None-Match: "test"');
@@ -20,6 +20,8 @@ test('conditional results retain data and update independent host budgets', asyn
   }, () => 0);
   const first = await github.snapshot(repo);
   assert.equal(first.issues.length, 2);
+  assert.equal(first.issueBodies.get(2), 'See a.txt');
+  assert.ok(!('body' in first.issues[0]));
   assert.deepEqual(await github.snapshot(repo), first);
   assert.equal(calls.filter(args => args.includes('If-None-Match: "test"')).length, 3);
   await github.snapshot({ ...repo, host: 'example.test' });

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compare, localGit } from '../server/conflicts.ts';
-import { repository, run } from './repository.ts';
+import { overlaps, scan } from '../server/flights.ts';
+import { parseIssues } from '../../plugins/gh-status/hooks/gh.ts';
+import { identify, repository, run } from './repository.ts';
 
 const tip = (path: string, name: string) => ({ name, oid: run(path, 'rev-parse', name).trim() });
 
@@ -59,4 +61,42 @@ test('pair and main conflicts leave refs, objects, index and dirty files alone',
   assert.deepEqual(before(), saved);
   assert.equal(await readFile(join(path, 'half.txt'), 'utf8'), 'unstaged');
   await assert.rejects(compare(localGit(path), main, [{ ...one, oid: '0'.repeat(40) }], 3000));
+});
+
+test('issue paths in flight are exact, exist in the repo and exclude the issue’s own branch', async t => {
+  const { path } = await repository(t);
+  await writeFile(join(path, 'café map.txt'), 'before');
+  run(path, 'add', '.');
+  run(path, 'commit', '-qm', 'base');
+  await branch(path, 'issue/1-map', { 'a.txt': 'one', 'café map.txt': 'after', 'new.txt': 'draft' });
+  const issues = parseIssues(JSON.stringify([{ number: 1, title: 'a.txt' }, { number: 2, title: 'Fix a.txt.' },
+    { number: 3, title: 'dir/a.txt and a.txt.bak, new.txt, extra.txt' }]));
+  const data = { issues, prs: [], issueBodies: new Map([[2, 'Open `café map.txt` and (./a.txt).']]) };
+  const result = await scan(localGit(path), data, undefined, 2000);
+  assert.deepEqual([...result.warnings], [[2, ['a.txt', 'café map.txt'].map(path => ({ path, branches: ['issue/1-map'] }))]]);
+  assert.equal(overlaps(data, result.flights, new Set()).size, 0);
+});
+
+test('fetch missing heads only on remote refresh, keep fork names separate and leave refs unchanged', async t => {
+  const { root, path, remote } = await repository(t);
+  const other = join(root, 'publisher');
+  run(root, 'clone', '-q', remote, other);
+  await identify(other);
+  await branch(other, 'issue/1-map', { 'a.txt': 'remote' });
+  run(other, 'push', '-q', 'origin', 'HEAD');
+  const fork = await branch(other, 'fork', { 'a.txt': 'fork' });
+  run(other, 'push', '-q', 'origin', 'HEAD:refs/pull/8/head');
+  const issues = parseIssues(JSON.stringify([{ number: 1, url: 'one' }, { number: 2, url: 'two' }]));
+  const data = { issues, prs: [{ fork: true, branch: 'issue/1-map', head: fork.oid, number: 8, closes: ['two'] }] } as never;
+  const before = run(path, 'show-ref');
+  const local = localGit(path);
+  const result = await scan(local, data, undefined, 1000, undefined, () => {});
+  assert.equal(run(path, 'show-ref'), before);
+  assert.deepEqual(result.flights.branches.map(b => b.issue), [1, 2]);
+  assert.deepEqual(result.flights.conflicts[0].files, ['a.txt']);
+  const again = await scan((args, objects) => {
+    assert.ok(!['fetch', 'ls-remote'].includes(args[0]));
+    return local(args, objects);
+  }, data, result.remote, 2000, result.flights);
+  assert.deepEqual(again.flights, result.flights);
 });

@@ -6,6 +6,8 @@ import { RefWatch, NotesWatch } from './watch.ts';
 import type { Issue } from '../../plugins/gh-status/types/index.d.ts';
 import { Sessions, claudeAgents, locate, type Place } from './sessions.ts';
 import { changes, commit, push, type CommitRequest } from './git.ts';
+import { localGit } from './conflicts.ts';
+import { scan } from './flights.ts';
 import { cleanupPlan, cleanupRun, type CleanupContext } from './cleanup.ts';
 import type { LiveThread } from './threads.ts';
 import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
@@ -22,6 +24,8 @@ type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolea
   checking: number; busy?: Promise<void>; again: boolean; deferred: boolean;
   lastTurn?: number; turnPending: boolean; notes: Map<number, { updatedAt: string; comments: ModelComments }> };
 type Local = { repo: Repo; watch: RefWatch; data?: LocalData; busy?: Promise<void>; again: boolean;
+  scan?: Awaited<ReturnType<typeof scan>>; scanning?: Promise<void>; rescan?: boolean; fetch?: boolean;
+  fetchFailed?: boolean; flightError?: string;
   setup?: RepoSetup; setupKey?: string; setupError?: string; setupBusy?: Promise<void>; setupAgain?: boolean };
 type SetupReader = (root: string, repo: Repo, branch: string | undefined, previous?: string) => Promise<SetupRead>;
 
@@ -176,6 +180,45 @@ export class Refresh {
     await entry.busy;
     entry.busy = undefined;
     void this.setup(folder);
+    void this.branches(folder);
+  }
+
+  /** A ref notification can supersede a slow scan, but must never initiate a fetch. */
+  async branches(folder: string, fetch = false) {
+    const entry = this.locals.get(folder);
+    if (!entry || this.closed) return;
+    const key = slug(entry.repo);
+    const active = () => !this.closed && this.locals.get(folder) === entry;
+    entry.fetch ||= fetch;
+    if (entry.scanning) { entry.rescan = true; return entry.scanning; }
+    const run = localGit(join(this.root, folder));
+    entry.scanning = (async () => {
+      let remote = entry.scan?.remote;
+      do {
+        entry.rescan = false;
+        const data = this.remotes.get(key)?.data;
+        if (!data) return;
+        const available = entry.fetch ? () => {
+          if (!active()) throw Error('Checkout removed');
+          this.github.assertAvailable(entry.repo.host);
+        } : undefined;
+        entry.fetch = false;
+        try {
+          const result = await scan(run, data, remote, this.now(), entry.scan?.flights, available);
+          remote = result.remote;
+          if (available) entry.fetchFailed = false;
+          if (!entry.rescan) {
+            entry.scan = result;
+            if (!entry.fetchFailed) entry.flightError = undefined;
+          }
+        } catch {
+          if (available) entry.fetchFailed = true;
+          entry.flightError = 'Could not check branch conflicts' + (entry.scan ? ' · showing the last result' : '');
+        }
+      } while (entry.rescan && active());
+    })();
+    await entry.scanning;
+    entry.scanning = undefined;
   }
 
   /** Read the setup again when the main branch or what it is compared with has changed. */
@@ -238,7 +281,10 @@ export class Refresh {
     await entry.busy;
     entry.busy = undefined;
     // The default branch may be known only now.
-    for (const local of this.locals.values()) if (slug(local.repo) === key) void this.setup(local.repo.folder);
+    for (const local of this.locals.values()) if (slug(local.repo) === key) {
+      void this.setup(local.repo.folder);
+      if (!entry.stale) void this.branches(local.repo.folder, true);
+    }
   }
 
   private async enrich(entry: Remote, issues: Issue[], active: () => boolean) {
@@ -287,7 +333,8 @@ export class Refresh {
     const data = this.remotes.get(slug(repo))?.data;
     const snap = { prs: data?.prs ?? [], branches: this.locals.get(repo.folder)?.data?.branches ?? [],
       hasStatuses: data?.hasStatuses ?? false };
-    return issues.map(issue => ({ ...issue, ...workState(issue, snap) }));
+    const warnings = this.locals.get(repo.folder)?.scan?.warnings;
+    return issues.map(issue => ({ ...issue, ...workState(issue, snap), overlaps: warnings?.get(issue.number) }));
   }
 
   merge(repo: Repo, number: number) {
@@ -357,6 +404,7 @@ export class Refresh {
       const prs = data?.prs.map(pr => ({ ...pr, merge: mergeStatus(pr) }));
       return { ...repo, ...local, defaultBranch: data?.defaultBranch, runs: data?.runs, prs,
         issues: data && this.work(repo, data.issues),
+        flights: entry?.scan?.flights, flightError: entry?.flightError,
         fetchedAt: remote?.fetchedAt, stale: remote?.stale ?? false,
         setup: entry?.setup, setupError: entry?.setupError };
     }) };

@@ -274,8 +274,30 @@ def test_missing_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     claude = pr_flow.coding_preview(tmp_path, remote, issue, "claude")
     with pytest.raises(error, match=r"hook did not run.*plugin is likely off"):
         launch.verify(tmp_path, claude, None)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    with pytest.raises(error, match="observed unknown"):
+        launch.verify(tmp_path, claude, None)
     record = launch.session_settings.record(session)
     record.parent.mkdir(parents=True)
     record.write_text("{}", encoding="utf-8")
     with pytest.raises(error, match="observed unknown"):
         launch.verify(tmp_path, claude, None)
+
+
+def test_workflow_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
+    issue = im.Issue(7, ["model:balanced+plan"], [], "digest", {})
+    monkeypatch.setattr(im, "read", lambda *_: issue)
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
+    commands = []
+    monkeypatch.setattr(
+        launch, "interactive", lambda _root, args: commands.append(args)
+    )
+    argv = ["coding", "7", "--host", "codex", "--launch", "work", "--workflow", "off"]
+    argv += ["--expect", preview["key"], "--context=/do-issue 7"]
+    options = vars(pr_flow.build_parser().parse_args(argv))
+    del options["cmd"]
+    pr_flow.cmd_coding(tmp_path, **options)
+    assert commands[0][-1] == "/do-issue 7"

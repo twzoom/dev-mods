@@ -158,11 +158,12 @@ def record(session: str) -> Path:
     return Path.home() / ".py-flow" / "verification" / session
 
 
-def recorded() -> bool:
-    """Whether the hook ran for the current Claude session."""
+def unrecorded() -> bool:
+    """Whether the current Claude session is known and the hook left no record for it."""
     session = os.getenv("CLAUDE_CODE_SESSION_ID", "")
     return (
-        bool(re.fullmatch(r"[a-fA-F0-9-]{36}", session)) and record(session).is_file()
+        bool(re.fullmatch(r"[a-fA-F0-9-]{36}", session))
+        and not record(session).is_file()
     )
 
 

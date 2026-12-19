@@ -212,9 +212,11 @@ whoever wrote the repository would choose what a press sends as your own words.
 
 Work and Resume prompts are additional context after verification. A `workPrompt` or `resumePrompt` set in
 `.claude/settings.local.json` names the workflow to follow in place of py-flow's `issue-work`; the model check still
-runs. In a repository that turns py-flow off (`"py-flow@claude-mods": false`), the new session still gets the chosen model
-and effort, but its first prompt is yours alone, with no skill and no model check; the question says so. Both need
-py-flow 0.24.2 installed. A Plan prompt starting with `/` runs as that command. A `/plugin:skill` prompt whose plugin isn't enabled in the session
+runs. In a repository that turns py-flow off (`"py-flow@claude-mods": false`), the new session still gets the chosen
+model and effort, but its first prompt is yours alone, with no skill and no model check; the question says so. Both
+need py-flow 0.24.2 installed.
+
+A Plan prompt starting with `/` runs as that command. A `/plugin:skill` prompt whose plugin isn't enabled in the session
 (the session doesn't list the command and `enabledPlugins` doesn't turn the plugin on) is not sent: the pane says why.
 
 The pane also refreshes after Bash calls that run `git push`, `gh` or `pr-flow`.

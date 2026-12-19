@@ -238,7 +238,7 @@ def verify(root: Path, preview: Mapping[str, Any], ticket: str | None) -> str:
         raise models.ModelError(msg)
     index, expected = claim(root, ticket, preview["key"]) if ticket else (0, None)
     # Reading the settings consumes the hook's record, so look for it first.
-    unrecorded = host == "claude" and not session_settings.recorded()
+    unrecorded = host == "claude" and session_settings.unrecorded()
     model, effort = session_settings.actual(host, root, expected)
     chosen = preview["choices"][index]
     if not (

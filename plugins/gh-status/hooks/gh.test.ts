@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { optionsFor, tierText, cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, drawnRows, sortedRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, rollup, searchArgv, workState } from './gh'
+import { optionsFor, tierText, cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, isPluginOff, drawnRows, sortedRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -181,6 +181,15 @@ test('canRun: listed or enabled plugin commands, any plain command', () => {
   expect(canRun('py-flow:issue-plan', [], { 'py-flow@claude-mods': true })).toBe(true)
   expect(canRun('py-flow:issue-plan', [], { 'py-flow@claude-mods': false, 'py-flowx@m': true })).toBe(false)
   expect(canRun('py-flow:issue-plan', [], undefined)).toBe(false)
+})
+
+test('isPluginOff: only an explicit false with no true turns a plugin off', () => {
+  expect(isPluginOff('py-flow', undefined)).toBe(false)
+  expect(isPluginOff('py-flow', 'off')).toBe(false)
+  expect(isPluginOff('py-flow', {})).toBe(false)
+  expect(isPluginOff('py-flow', { 'py-flow@claude-mods': false })).toBe(true)
+  expect(isPluginOff('py-flow', { 'py-flow@a': false, 'py-flow@b': true })).toBe(false)
+  expect(isPluginOff('py-flow', { 'py-flowx@m': false })).toBe(false)
 })
 
 test('failed auto PR resumes only an unambiguous open issue', () => {

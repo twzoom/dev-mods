@@ -45,7 +45,9 @@ To update installed `claude-mods` plugins in Claude Code, the Codex CLI and the 
 [just](https://just.systems/) with `brew install just` on macOS or
 `winget install Casey.Just` on Windows. From the repository root, run `just update`,
 then restart open sessions. This uses the CLIs on PATH and leaves the checkout alone. It also installs
-`agent-events` where it is missing; in Codex, trust its hooks in `/hooks`. Antigravity has no marketplace of its own,
+`agent-events` where it is missing. For Codex, install Node.js 24 or later. Each update automatically trusts
+the hooks of the enabled, installed versions of `agent-events` and `py-flow` from `claude-mods`. It preserves
+disabled hooks and leaves other plugins alone. Antigravity has no marketplace of its own,
 so this runs `agy plugin import claude`, which also copies your other user-level Claude plugins into it.
 `--tool claude`, `codex` or `antigravity` limits the run. The dashboard runs the same update daily and updates the
 CLIs themselves.

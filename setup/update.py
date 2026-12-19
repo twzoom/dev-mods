@@ -14,6 +14,8 @@ MARKETPLACE = Path(__file__).parents[1] / ".claude-plugin" / "marketplace.json"
 TOOLS = {"claude": "claude", "codex": "codex", "antigravity": "agy"}
 # Installed where missing; every other plugin is only updated.
 REQUIRED = ("agent-events",)
+HOOKS = Path(__file__).with_name("trust-hooks.ts")
+HOOK_PLUGINS = {"agent-events@claude-mods", "py-flow@claude-mods"}
 type Inventory = dict[tuple[str, str], str]
 
 
@@ -32,7 +34,9 @@ def run(command: list[str]) -> str:
     return result.stdout
 
 
-def inventory(command: list[str], *, codex: bool) -> Inventory:
+def inventory(
+    command: list[str], *, codex: bool, hooks: dict[str, str] | None = None
+) -> Inventory:
     """Index installed versions by qualified ID and Claude installation scope."""
     data = json.loads(run(command))
     rows = data["installed"] if codex else data
@@ -55,6 +59,8 @@ def inventory(command: list[str], *, codex: bool) -> Inventory:
             message = f"Unexpected plugin ID or scope: {plugin!r} {scope!r}"
             raise ValueError(message)
         versions[plugin, scope] = row["version"]
+        if hooks is not None and plugin in HOOK_PLUGINS and row.get("enabled", True):
+            hooks[plugin] = row["version"]
     return versions
 
 
@@ -86,6 +92,35 @@ def update_antigravity(path: str, *, dry_run: bool) -> None:
     report("antigravity", before, after, after.keys() - before.keys(), [])
 
 
+def preview(
+    base: list[str], listing: list[str], refresh: list[str], *, codex: bool
+) -> None:
+    """Show the update sequence without querying installed plugins."""
+    say(*listing)
+    say(*refresh)
+    if not codex:
+        say(*base, "update <installed-plugin>@claude-mods --scope <scope>")
+    for name in REQUIRED:
+        say(*install(base, f"{name}@{MARKET}", codex=codex), "(if missing)")
+    say(*listing)
+    if codex:
+        say(
+            "node", str(HOOKS), "codex", "(installed agent-events and py-flow versions)"
+        )
+
+
+def verify_hooks(path: str, hooks: dict[str, str]) -> None:
+    """Require a positive answer from the Codex helper."""
+    if not (node := shutil.which("node")):
+        message = "Install Node.js 24 or later to review Codex hooks"
+        raise RuntimeError(message)
+    result = run([node, str(HOOKS), path, json.dumps(hooks)])
+    if result.strip() != "verified":
+        message = "The Codex helper did not confirm hook trust"
+        raise RuntimeError(message)
+    say("codex: verified hook trust for", ", ".join(sorted(hooks)))
+
+
 def update(tool: str, path: str, *, dry_run: bool) -> None:
     """Refresh one marketplace and compare installed versions."""
     if tool == "antigravity":
@@ -99,13 +134,7 @@ def update(tool: str, path: str, *, dry_run: bool) -> None:
         listing.extend(["--marketplace", MARKET])
         refresh.append("--json")
     if dry_run:
-        say(*listing)
-        say(*refresh)
-        if not codex:
-            say(*base, "update <installed-plugin>@claude-mods --scope <scope>")
-        for name in REQUIRED:
-            say(*install(base, f"{name}@{MARKET}", codex=codex), "(if missing)")
-        say(*listing)
+        preview(base, listing, refresh, codex=codex)
         return
 
     before = inventory(listing, codex=codex)
@@ -126,7 +155,10 @@ def update(tool: str, path: str, *, dry_run: bool) -> None:
 
     added = add_required(base, before, failures, codex=codex)
 
-    after = inventory(listing, codex=codex)
+    hooks: dict[str, str] = {}
+    after = inventory(listing, codex=codex, hooks=hooks if codex else None)
+    if hooks:
+        verify_hooks(path, hooks)
     report(tool, before, after, added, failures)
 
 

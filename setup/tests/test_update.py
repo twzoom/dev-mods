@@ -15,6 +15,15 @@ import sys
 from pathlib import Path
 
 tool, *args = sys.argv[1:]
+if tool == "node":
+    assert Path(args[0]).name == "trust-hooks.ts"
+    assert "agent-events@claude-mods" in args[-1] and "0.1.0" in args[-1]
+    assert "a@claude-mods" not in args[-1]
+    with Path("calls").open("a", encoding="utf-8") as log:
+        log.write("node trust-hooks.ts\\n")
+    if not os.getenv("SILENT_HELPER"):
+        print("verified")
+    sys.exit("hook failure" if os.getenv("FAIL_TOOL") == tool else 0)
 with Path("calls").open("a", encoding="utf-8") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
 state = Path(tool + ".updated")
@@ -64,7 +73,7 @@ def commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Install only test commands in the child process search path."""
     monkeypatch.setenv("PATH", str(tmp_path))
     (tmp_path / "fake.py").write_text(FAKE, encoding="utf-8")
-    for tool in ("claude", "codex", "agy"):
+    for tool in ("claude", "codex", "agy", "node"):
         if sys.platform == "win32":
             path = tmp_path / f"{tool}.cmd"
             script = f'@"{sys.executable}" fake.py {tool} %*'
@@ -100,6 +109,7 @@ def test_update(commands: Path) -> None:
         "codex plugin marketplace upgrade claude-mods --json",
         "codex plugin add agent-events@claude-mods",
         "codex plugin list --json --marketplace claude-mods",
+        "node trust-hooks.ts",
         "agy plugin list --json",
         "agy plugin import claude",
         "agy plugin list --json",
@@ -152,6 +162,24 @@ def test_disabled_required_plugin_stays_off(
     assert "plugin install" not in calls
     assert "plugin add" not in calls
     assert "plugin enable" not in calls
+    assert "trust-hooks.ts" not in calls
+
+
+def test_codex_hook_update(commands: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for _ in range(2):
+        assert invoke(commands, "--tool", "codex").returncode == 0
+    assert (commands / "calls").read_text(encoding="utf-8").count(
+        "node trust-hooks.ts"
+    ) == 2
+    monkeypatch.setenv("FAIL_TOOL", "node")
+    result = invoke(commands, "--tool", "codex")
+    assert result.returncode == 1
+    assert "hook failure" in result.stderr
+    monkeypatch.delenv("FAIL_TOOL")
+    monkeypatch.setenv("SILENT_HELPER", "1")
+    result = invoke(commands, "--tool", "codex")
+    assert result.returncode == 1
+    assert "did not confirm hook trust" in result.stderr
 
 
 def test_dry_run_lists_install(commands: Path) -> None:
@@ -159,6 +187,7 @@ def test_dry_run_lists_install(commands: Path) -> None:
 
     assert "claude plugin install agent-events@claude-mods --scope user" in output
     assert "codex plugin add agent-events@claude-mods" in output
+    assert "trust-hooks.ts" in output
     assert not (commands / "calls").exists()
 
 
@@ -211,7 +240,7 @@ def test_tool_option(commands: Path) -> None:
     result = invoke(commands, "--tool", "codex")
     assert result.returncode == 0, result.stderr
     calls = (commands / "calls").read_text(encoding="utf-8").splitlines()
-    assert {call.split()[0] for call in calls} == {"codex"}
+    assert {call.split()[0] for call in calls} == {"codex", "node"}
 
 
 def test_antigravity(commands: Path, monkeypatch: pytest.MonkeyPatch) -> None:

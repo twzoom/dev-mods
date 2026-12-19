@@ -233,9 +233,17 @@ def dispatch(
         if action == "plan"
         else "Reuse the existing worktree and approved plan if present. "
     )
+    wrapper = (
+        "If pr-flow is missing from PATH, use the installed py-flow plugin's "
+        "bin/pr-flow.cmd on Windows or bin/pr-flow on macOS by absolute path "
+        "as described in PORTABILITY.md, with the same arguments and ticket. "
+        if host == "codex"
+        else ""
+    )
     prompt = (
         f"Verify the checkout matches {preview['repo']} and stop on mismatch. "
         f"{action.capitalize()} GitHub issue #{number} using {using}. "
+        f"{wrapper}"
         f"First run pr-flow coding {number} --host {host} --verify --ticket {token}. "
         "Stop on failure. Use that verification for this invocation only. "
         f"{scope}{'Prompt' if named else 'Additional context'}: {extra}"

@@ -161,7 +161,8 @@ export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => command
 });
 
 const spawnAppServer = (cwd: string) => (path: string): Child => {
-  const { file, args, verbatim } = commandLine([path, 'app-server']);
+  // Unsubscribe starts an idle grace period. Keep terminal handoffs short without changing the user's config.
+  const { file, args, verbatim } = commandLine([path, 'app-server', '-c', 'thread_unload_delay_secs=1']);
   return spawn(file, args, {
     cwd, env: agentEnv(childEnv()), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], windowsVerbatimArguments: verbatim,
     // Ctrl+C in the dashboard's terminal must not reach its agents: the dashboard asks first. Windows hides the
@@ -170,9 +171,9 @@ const spawnAppServer = (cwd: string) => (path: string): Child => {
   });
 };
 
-export type CodexAdapter = Adapter & { appServer: (found: Found) => AppServer; close: () => Promise<void> };
+export type CodexAdapter = Adapter & { appServer: (found: Pick<Found, 'path'>) => AppServer; close: () => Promise<void> };
 
-export function codexAdapter(start: (path: string) => Child): CodexAdapter {
+export function codexAdapter(start: (path: string) => Child = spawnAppServer(process.cwd())): CodexAdapter {
   let client: AppServer | undefined;
   let path = '';
   const adapter: CodexAdapter = {

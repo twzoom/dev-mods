@@ -15,7 +15,7 @@ it('shows the groups in order with their rows', () => {
     session('b', 'review', { host: 'codex', limited: true }),
     session('a', 'needs-input', { notification: 'permission_prompt', last: 'waiting' }),
   ]);
-  const titles = ['Needs input · 1', 'Ready for review · 1', 'Working · 1', 'Completed · 1'];
+  const titles = ['Needs input · 1', 'Ready for review · 1', 'Working · 1', 'Ended sessions · 1'];
   const places = titles.map(title => page.indexOf(`>${title}</h2>`));
   expect(places).toEqual([...places].sort((a, b) => a - b));
   expect(places[0]).toBeGreaterThan(0);
@@ -24,6 +24,17 @@ it('shows the groups in order with their rows', () => {
   expect(page).toContain('issue/15-tiles · worktree 15 · working · 2 min ago');
   expect(page).toContain('not a discovered repository');
   expect(page.match(/Codex reports only start and stop/g)).toHaveLength(1);
+});
+
+it('distinguishes handoffs and ended sessions from completed issue work', () => {
+  const page = render([
+    session('a', 'completed', { host: 'codex', issue: 7, state: 'ended', last: 'moved to a terminal' }),
+    session('b', 'completed', { state: 'ended', last: 'ended' }),
+  ]);
+  expect(page).toContain('Ended sessions · 2');
+  expect(page).toContain('Moved to terminal');
+  expect(page).toContain('Session ended');
+  expect(page).not.toContain('Completed');
 });
 
 it('names each kind of waiting and leaves out empty groups', () => {

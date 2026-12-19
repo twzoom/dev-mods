@@ -35,7 +35,11 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
     root, home, now: () => clock.now, terminal: () => 'C:\\wt.exe',
     system: { platform, env: { PATH: platform === 'win32' ? 'C:\\bin' : '/bin' }, exists: () => true, realpath: path => path },
     threads: { start: async item => { log.push(`start ${item.name}`); return 'id'; },
-      stop: async id => { if (fail === 'stop') throw new Error('Codex did not stop'); log.push(`stop ${id}`); },
+      stop: async id => {
+        if (fail === 'stop') throw new Error('Codex did not stop');
+        if (fail === 'release') throw new Error('Codex did not release the session');
+        log.push(`stop ${id}`);
+      },
       handOver: async ({ id }) => { log.push(`hand over ${id}`); } },
     session: () => target, changed: async () => { log.push('changed'); },
     open: async command => { log.push('open'); opened.push(command); },
@@ -153,6 +157,11 @@ test('Codex stops here before its terminal opens', async t => {
   const stuck = await setup(t, { target, fail: 'stop' });
   assert.deepEqual(await stuck.agents.act('codex', 'one', 'terminal'), { status: 502, body: { message: 'Codex did not stop' } });
   assert.deepEqual(stuck.opened, []);
+  const held = await setup(t, { target, fail: 'release' });
+  assert.deepEqual(await held.agents.act('codex', 'one', 'terminal'),
+    { status: 502, body: { message: 'Codex did not release the session' } });
+  assert.deepEqual(held.log, []);
+  assert.deepEqual(held.opened, []);
 });
 
 test('the transcript folder opens only while it exists', async t => {

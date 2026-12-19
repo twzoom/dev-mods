@@ -9,7 +9,7 @@ import type { AppServer } from '../server/codex.ts';
 const agent = { cwd: '/orchard', model: 'configured', effort: 'high', prompt: 'Work #7', name: 'orchard-7' };
 
 /** An app-server that records requests and lets a test send its notifications. */
-function fake({ stuck = false, fail = '', late = false } = {}) {
+function fake({ stuck = false, fail = '', late = false, release = 'immediate' } = {}) {
   const sent: [string, any][] = [];
   const listeners = new Map<string, (params: unknown) => void>();
   let exit = () => {};
@@ -30,6 +30,10 @@ function fake({ stuck = false, fail = '', late = false } = {}) {
       }
       if (method === 'turn/interrupt' && !stuck) {
         setImmediate(() => emit('turn/completed', { threadId: params.threadId, turn: { id: params.turnId } }));
+      }
+      if (method === 'thread/unsubscribe') {
+        if (release === 'immediate') emit('thread/closed', params);
+        return { status: release === 'gone' ? 'notLoaded' : 'unsubscribed' };
       }
       return {};
     },
@@ -98,6 +102,52 @@ test('a turn that does not end keeps its thread', async () => {
   assert.equal(threads.running().length, 1);
   assert.ok(!sent.some(([method]) => method === 'thread/unsubscribe'));
   await clean();
+});
+
+test('only the matching close releases a stopped thread, even with another agent running', async t => {
+  const { threads, emit, sent, clean } = await setup({ release: 'manual' });
+  t.after(clean);
+  const id = await threads.start(agent);
+  const other = await threads.start(agent);
+  let released = false;
+  const stopping = threads.stop(id).then(() => { released = true; });
+  while (!sent.some(([method]) => method === 'thread/unsubscribe')) await new Promise(done => setImmediate(done));
+  emit('thread/closed', { threadId: 'unrelated' });
+  await new Promise(done => setImmediate(done));
+  assert.equal(released, false);
+  emit('thread/closed', { threadId: id });
+  await stopping;
+  assert.deepEqual(threads.running().map(row => row.id), [other]);
+});
+
+test('release failures leave a stopped session and cannot be bypassed by retrying', async t => {
+  for (const options of [{ release: 'manual' }, { fail: 'thread/unsubscribe' }]) {
+    const { threads, line, emit, clean } = await setup(options);
+    t.after(clean);
+    const id = await threads.start(agent);
+    await assert.rejects(threads.stop(id), /agent stopped, but Codex did not release/);
+    assert.deepEqual(threads.list(), []);
+    assert.equal((await line(id)).event, 'ended');
+    assert.equal((await line(id)).terminal, undefined);
+    await assert.rejects(threads.stop(id), /did not release/);
+    emit('thread/closed', { threadId: id });
+    await threads.stop(id);
+  }
+});
+
+test('an already unloaded thread or server exit confirms release', async t => {
+  for (const release of ['gone', 'manual']) {
+    const { threads, exit, sent, clean } = await setup({ release });
+    t.after(clean);
+    const id = await threads.start(agent);
+    const stopping = threads.stop(id);
+    if (release === 'manual') {
+      while (!sent.some(([method]) => method === 'thread/unsubscribe')) await new Promise(done => setImmediate(done));
+      exit();
+    }
+    await stopping;
+    assert.deepEqual(threads.list(), []);
+  }
 });
 
 test('a failed start and an ended app-server leave no live thread', async () => {

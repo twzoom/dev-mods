@@ -22,6 +22,8 @@ const ASKS = ['item/commandExecution/requestApproval', 'item/fileChange/requestA
 export class Threads {
   private readonly live = new Map<string, LiveThread>();
   private readonly waiting = new Map<string, () => void>();
+  /** A stopped thread can still belong to Codex. Keep it guarded even after a timeout. */
+  private readonly releasing = new Map<string, () => void>();
   private readonly attached = new WeakSet<AppServer>();
   /** Turns that ended, maybe before the answer to their start was read. */
   private readonly ended = new Set<string>();
@@ -81,9 +83,9 @@ export class Threads {
   /** Interrupts the agent and lets go of it. Rejects when it keeps working, so nothing else may take it over. */
   async stop(id: string) {
     const thread = this.live.get(id);
-    if (!thread) return;
+    if (!thread && !this.releasing.has(id)) return;
     const server = await this.server();
-    if (thread.turn) {
+    if (thread?.turn) {
       let timer: NodeJS.Timeout | undefined;
       const stopped = new Promise<boolean>(done => {
         this.waiting.set(id, () => done(true));
@@ -97,9 +99,30 @@ export class Threads {
         if (this.live.get(id)?.turn) throw error;
       } finally { clearTimeout(timer); this.waiting.delete(id); }
     }
-    if (!this.live.has(id)) return;
-    await server.request('thread/unsubscribe', { threadId: id });
-    await this.end(id);
+    if (!this.live.has(id) && !this.releasing.has(id)) return;
+    const closed = Promise.withResolvers<void>();
+    this.releasing.set(id, closed.resolve);
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const reply = await server.request('thread/unsubscribe', { threadId: id }) as { status: string };
+      if (reply.status === 'notLoaded') this.released(id);
+      // Even 'unsubscribed' leaves the thread loaded until the grace period expires.
+      await Promise.race([closed.promise, new Promise<void>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Timed out waiting for thread/closed')), this.patience);
+      })]);
+    } catch (error) {
+      if (this.releasing.has(id)) {
+        throw new Error(`The agent stopped, but Codex did not release the session. Try again shortly. ${(error as Error).message}`);
+      }
+    } finally {
+      clearTimeout(timer);
+      await this.end(id);
+    }
+  }
+
+  private released(id: string) {
+    this.releasing.get(id)?.();
+    this.releasing.delete(id);
   }
 
   /** A terminal drives the session now. Until Codex says more, this keeps a second one from opening. */
@@ -126,6 +149,7 @@ export class Threads {
     if (this.attached.has(server)) return server;
     this.attached.add(server);
     server.hold(...ASKS);
+    server.on('thread/closed', params => this.released((params as { threadId: string }).threadId));
     server.on('turn/started', params => {
       const { threadId, turn } = params as { threadId: string; turn: { id: string } };
       this.change(threadId, 'working', turn.id);
@@ -146,6 +170,7 @@ export class Threads {
       }
     });
     server.onExit(() => {
+      for (const id of this.releasing.keys()) this.released(id);
       for (const { id } of this.list()) { void this.end(id); this.waiting.get(id)?.(); }
     });
     return server;

@@ -255,7 +255,7 @@ export class Sessions {
     return this.rows;
   }
 
-  /** Whether a repository folder or a CLI has a session working right now. */
+  /** Whether a repository folder or a CLI had a session working at the last `list()`, run on each scan. */
   working({ repo, host }: { repo?: string; host?: SessionHost } = {}): boolean {
     return this.rows.some(row => row.group === 'working' &&
       (repo === undefined || row.repo === repo) && (host === undefined || row.host === host));

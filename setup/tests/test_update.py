@@ -29,11 +29,15 @@ if args[1] == "list":
         if added.exists():
             rows.append(dict(id="agent-events@claude-mods", scope="user",
                              version="0.1.0"))
+        if os.getenv("DISABLED_REQUIRED"):
+            rows.append(dict(row, id="agent-events@claude-mods", scope="user"))
         print(json.dumps(rows))
     else:
         rows = [dict(row, pluginId="a@claude-mods")]
         if added.exists():
             rows.append(dict(pluginId="agent-events@claude-mods", version="0.1.0"))
+        if os.getenv("DISABLED_REQUIRED"):
+            rows.append(dict(row, pluginId="agent-events@claude-mods"))
         print(json.dumps({"installed": rows,
                           "available": [{"pluginId": "c@claude-mods"}]}))
 elif os.getenv("FAIL_TOOL") == tool or "first@claude-mods" in args:
@@ -123,6 +127,19 @@ def test_installs_missing_required_plugin(commands: Path) -> None:
     calls = (commands / "calls").read_text(encoding="utf-8")
     assert "install" not in calls
     assert "plugin add" not in calls
+
+
+def test_disabled_required_plugin_stays_off(
+    commands: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DISABLED_REQUIRED", "1")
+    result = invoke(commands)
+
+    assert result.returncode == 0, result.stderr
+    calls = (commands / "calls").read_text(encoding="utf-8")
+    assert "plugin install" not in calls
+    assert "plugin add" not in calls
+    assert "plugin enable" not in calls
 
 
 def test_dry_run_lists_install(commands: Path) -> None:

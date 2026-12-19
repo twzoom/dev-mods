@@ -103,3 +103,30 @@ test('model comments are conditional and retain only trusted model candidates', 
   assert.deepEqual(await github.modelComments(repo, 1), [trusted]);
   assert.deepEqual(await github.modelComments(repo, 1), [trusted]);
 });
+
+test('comment pagination follows a new next link on a conditional response', async () => {
+  let count = 0;
+  const trusted = { id: 101, author_association: 'OWNER', body: '<!-- py-flow:model:v1 {} -->' };
+  const github = new GitHub(() => async args => {
+    count++;
+    if (count === 1) return { stdout: 'HTTP/2 200 OK\r\nETag: "first"\r\n\r\n[]', stderr: '', exitCode: 0 };
+    if (count === 2) return { stdout: 'HTTP/2 304 Not Modified\r\nLink: <https://api.github.com/example?page=2>; rel="next"\r\n\r\n', stderr: '', exitCode: 1 };
+    assert.ok(args[5].endsWith('page=2'));
+    return { stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify([trusted])}`, stderr: '', exitCode: 0 };
+  });
+  assert.deepEqual(await github.modelComments(repo, 1), []);
+  assert.deepEqual(await github.modelComments(repo, 1), [trusted]);
+  assert.equal(count, 3);
+});
+
+test('a permission denial does not pause the host', async () => {
+  let calls = 0;
+  const github = new GitHub(() => async () => {
+    calls++;
+    return { stdout: 'HTTP/2 403 Forbidden\r\nX-RateLimit-Remaining: 42\r\n\r\n{}', stderr: '', exitCode: 1 };
+  });
+  await assert.rejects(github.modelComments(repo, 1));
+  await assert.rejects(github.modelComments(repo, 2));
+  assert.equal(calls, 2);
+  assert.equal(github.pausedUntil(repo.host), undefined);
+});

@@ -93,7 +93,13 @@ export class GitHub {
       this.quotas.set(repo.host, resources);
     }
     if (result.isStdoutTruncated) throw Error('GitHub response truncated');
-    if (status === 304 && previous) return previous;
+    const link = /<([^>]+)>;\s*rel="next"/.exec(headers.get('link') ?? '')?.[1];
+    const next = link ? new URL(link).searchParams.get('page') : undefined;
+    if (link && (!next || !/^\d+$/.test(next))) throw Error('Invalid pagination');
+    if (status === 304 && previous) {
+      if (headers.has('link')) previous.next = next ?? undefined;
+      return previous;
+    }
     if (status < 200 || status >= 300 || result.exitCode) throw Error('GitHub request failed');
     let parsed = JSON.parse(body);
     if (parsed.errors?.length) throw Error('GitHub GraphQL request failed');
@@ -105,9 +111,6 @@ export class GitHub {
         && typeof c.body === 'string' && c.body.startsWith('<!-- py-flow:model:v1 '))
         .map(({ id, body, author_association }) => ({ id, body, author_association }));
     }
-    const link = /<([^>]+)>;\s*rel="next"/.exec(headers.get('link') ?? '')?.[1];
-    const next = link ? new URL(link).searchParams.get('page') : undefined;
-    if (link && (!next || !/^\d+$/.test(next))) throw Error('Invalid pagination');
     const page = { body: parsed, etag: headers.get('etag'), next: next ?? undefined };
     if (!fields.length) this.pages.set(key, page);
     return page;

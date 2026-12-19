@@ -151,6 +151,9 @@ export class Agents implements AgentRequests {
         : `${names[host]} started on #${issue.number} in the background` } };
     } catch (error) {
       console.error('Dashboard start:', failure.text || (error as Error).message);
+      if ((error as Error).message.startsWith('GitHub limit reached')) {
+        return { status: 409, body: { message: (error as Error).message } };
+      }
       if (failure.slow) {
         // The launcher's own process can outlive the wait.
         this.recent.set(`${repo.folder}#${issue.number}`, this.now());

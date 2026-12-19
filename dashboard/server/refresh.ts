@@ -293,7 +293,10 @@ export class Refresh {
   merge(repo: Repo, number: number) {
     this.github.assertAvailable(repo.host);
     const run = this.runner(join(this.root, repo.folder));
-    return this.action(repo, () => mergePr(run, number, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch));
+    return this.action(repo, () => mergePr(args => {
+      this.github.assertAvailable(repo.host);
+      return run(args);
+    }, number, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch));
   }
 
   async search(repo: Repo, query: string) {
@@ -328,9 +331,13 @@ export class Refresh {
         ?? { places: [], stopped: [], fresh: false } };
   }
 
-  cleanupPlan(repo: Repo) { return cleanupPlan(this.cleaning(repo)); }
+  cleanupPlan(repo: Repo) {
+    this.github.assertAvailable(repo.host);
+    return cleanupPlan(this.cleaning(repo));
+  }
 
   cleanupRun(repo: Repo, ids: string[]) {
+    this.github.assertAvailable(repo.host);
     return this.action(repo, async () => {
       try { return await cleanupRun(this.cleaning(repo), ids); }
       finally { await this.agentsChanged(); }

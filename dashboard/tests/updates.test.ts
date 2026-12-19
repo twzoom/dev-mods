@@ -10,7 +10,7 @@ import { busyWith } from '../server/start.ts';
 import { Threads } from '../server/threads.ts';
 import type { AppServer } from '../server/codex.ts';
 import { inboxItems } from '../server/inbox.ts';
-import type { GitHub } from '../server/github.ts';
+import { GitHub } from '../server/github.ts';
 import type { ToolId, UpdateRecord } from '../types.ts';
 
 const HOUR = 3600_000;
@@ -211,6 +211,28 @@ test('reads the versions on main from the origin repository', async t => {
     return files[path];
   } } as unknown as GitHub;
   assert.deepEqual(await publishedReader(directory, async () => [], github)(), { 'py-flow': '0.3.0' });
+});
+
+test('published plugin reads respect the shared rate limit', async t => {
+  const { directory } = await fixture(t);
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  await mkdir(join(directory, '.git'));
+  await writeFile(join(directory, '.git', 'config'), '[remote "origin"]\n\turl = https://github.com/example/mods.git\n');
+  let calls = 0;
+  let now = 1000;
+  const github = new GitHub(() => async () => {
+    calls++;
+    return { stdout: now < 61000 ? 'HTTP/2 429 Limit\r\nRetry-After: 60\r\n\r\n{}'
+      : `HTTP/2 200 OK\r\n\r\n${JSON.stringify({ content: Buffer.from('{"plugins":[]}').toString('base64') })}`,
+      stderr: '', exitCode: now < 61000 ? 1 : 0 };
+  }, () => now);
+  const read = publishedReader(directory, async () => [], github);
+  await assert.rejects(read());
+  await assert.rejects(read(), /limit reached/);
+  assert.equal(calls, 1);
+  now = 61000;
+  assert.deepEqual(await read(), {});
+  assert.equal(calls, 2);
 });
 
 test('an update waits for a Codex agent that waits for the owner', async t => {

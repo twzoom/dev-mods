@@ -3,6 +3,7 @@ import { ago, DEFAULTS, mergeFirst, mergeQuestion, runTiming, sortedRows, tierTe
 import { Confirm } from './Confirm';
 import { Header, type Status } from './Header';
 import { ciSymbols } from './Repos';
+import { SetupPane } from './Setup';
 import type { MergeResult, Repo, WorkIssue } from './state';
 
 export type RepoActions = {
@@ -40,7 +41,9 @@ function IssueRow({ issue }: { issue: WorkIssue }) {
   </li>;
 }
 
-export function RepoDetail({ repo, status, actions }: { repo: Repo; status: Status; actions: RepoActions }) {
+export function RepoDetail({ repo, status, actions, pane = false, onPane = () => {} }: {
+  repo: Repo; status: Status; actions: RepoActions; pane?: boolean; onPane?: (open: boolean) => void;
+}) {
   const [recent, setRecent] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
   // A new object on every submit, so the same words search again.
@@ -111,7 +114,12 @@ export function RepoDetail({ repo, status, actions }: { repo: Repo; status: Stat
   }
 
   return <>
-    <Header title={repo.folder} totals={totals} note={note} status={{ ...status, error }} />
+    <Header title={repo.folder} totals={totals} note={note} status={{ ...status, error }}>
+      <button type="button" aria-pressed={pane} onClick={() => onPane(!pane)}>
+        Setup{repo.setup?.differences ? ` · ${repo.setup.differences} differ` : ''}
+      </button>
+    </Header>
+    <div className={pane ? 'split' : undefined}><div>
     {repo.fetchedAt === undefined ? <p className="empty">Waiting for GitHub…</p> : <>
       <Section title="CI" count={runs.length} empty="no runs">{runs.map(run => <li key={run.id}>
         <div><span className={runClass[run.state]}>{ciSymbols[runClass[run.state]]}</span>
@@ -148,6 +156,7 @@ export function RepoDetail({ repo, status, actions }: { repo: Repo; status: Stat
         {sorted(listed, 'issues').map(issue => <IssueRow key={issue.number} issue={issue} />)}
       </Section>
     </>}
+    </div>{pane && <SetupPane repo={repo} onClose={() => onPane(false)} />}</div>
     {asking && <Confirm question={asking.question} answer={asking.answer} onAnswer={confirmed => {
       setAsking(undefined);
       if (confirmed) void merge(asking.pr);

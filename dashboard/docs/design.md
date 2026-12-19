@@ -61,6 +61,15 @@ review, the running color for Working, muted for Completed. Below it, in muted t
 its age. Codex rows add that Codex reports only start and stop, so it never shows as waiting. The sidebar count is the
 sessions not completed, hidden at zero.
 
+## Setup pane
+
+From the approved mockups for [#102](https://github.com/twzoom/dev-mods/issues/102). A repo's screen has a Setup
+button, with the number of differences when there are any; it and `?pane=setup` open a pane to the right of the
+sections, above them below 720px. The pane names the branch and short commit, then "✓ matches py-flow" in the passing
+color or the number that differ in the failing color, and the sections Hosting, CI, Tests, Workflow and Tooling.
+A differing row adds "✗ differs from py-flow:" and why, in the failing color. Before the first read it says it is
+reading; after a failed read it shows the error, keeping the last setup when there is one.
+
 ## Shortcuts
 
 Single-key shortcuts show beside their actions. They are ignored while typing.
@@ -68,6 +77,6 @@ Single-key shortcuts show beside their actions. They are ignored while typing.
 | Key | Action |
 | --- | --- |
 | Ctrl K (Cmd K on macOS) | Open or close the command palette |
-| Esc | Close the palette |
+| Esc | Close the palette, else the Setup pane |
 | h, i, r, a, u, t | Home, Inbox, Repos, Agents, Usage, Tools |
 | l, s | List view, Solar system view (on Home) |

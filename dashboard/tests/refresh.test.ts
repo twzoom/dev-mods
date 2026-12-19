@@ -118,3 +118,44 @@ test('state adds merge status and tiers, and a failed tier load keeps issues', a
     assert.equal(state.issues![0].coding?.tier, fails ? undefined : 'balanced');
   }
 });
+
+test('setup is cached per main revision', async t => {
+  class Fake extends GitHub {
+    override async snapshot() { return { ...initial, defaultBranch: 'trunk', pending: [] }; }
+    override fraction() { return 1; }
+  }
+  let key = 'one';
+  let fail = false;
+  let reads = 0;
+  const seen: (string | undefined)[] = [];
+  const found = { branch: 'trunk', revision: 'a', sections: [], differences: 0 };
+  const refresh = new Refresh('.', new Fake(() => async () => { throw Error('unexpected command'); }), Date.now,
+    async () => ({ branch: 'trunk', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }),
+    undefined, undefined, async (_root, _repo, branch, previous) => {
+      seen.push(branch);
+      if (fail) throw Error('No trunk branch');
+      if (previous === key) return { key };
+      reads++;
+      return { key, setup: { ...found, revision: key } };
+    });
+  t.after(() => refresh.close());
+  await refresh.reconcile([repo]);
+  await setImmediate();
+  await refresh.setup('repo');
+  const state = () => refresh.state([repo]).repos[0];
+  assert.equal(seen.at(-1), 'trunk');
+  assert.equal(reads, 1);
+  await refresh.local('repo');
+  await setImmediate();
+  assert.equal(reads, 1);
+  key = 'two';
+  await refresh.setup('repo');
+  assert.equal(reads, 2);
+  fail = true;
+  await refresh.setup('repo');
+  assert.equal(state().setup!.revision, 'two');
+  assert.equal(state().setupError, 'No trunk branch');
+  fail = false;
+  await refresh.setup('repo');
+  assert.equal(state().setupError, undefined);
+});

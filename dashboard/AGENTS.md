@@ -44,6 +44,13 @@ Agent sessions come from the agent-events hook's files in `events/sessions/`, on
 session's repository. `Refresh.working({ repo, host })` says whether a repository or CLI has a session working,
 as of the last scan.
 
+The setup pane (`server/setup.ts`) compares each repo with the templates in this checkout's
+`plugins/py-flow/`. It reads the files at the main branch's commit with `rev-parse`, `symbolic-ref`,
+`ls-tree` and `cat-file` only, fsmonitor off, plus `enabledPlugins` from the user's and the checkout's local
+`settings.json`. It is kept in memory and read again when the commit, the templates or those settings change.
+Sample repos go through the same analyzer from in-memory files. A preview's `/?open=<path>` opens a screen
+address, which a screenshot step names as `path`.
+
 ## Checks
 
 From the repository root:

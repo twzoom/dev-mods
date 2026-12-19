@@ -8,6 +8,10 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from urllib.parse import quote
+
+# A screen address of the dashboard, as the preview server accepts it.
+SCREEN = re.compile(r"/(?!/)[A-Za-z0-9_.~/?=&%-]{0,199}")
 
 
 def browser() -> str:
@@ -59,6 +63,11 @@ def capture(issue: int, steps: Path, out: Path) -> None:
             if not re.fullmatch(r"[a-z0-9-]+", name) or min(width, height) <= 0:
                 msg = "Invalid screenshot name or dimensions"
                 raise ValueError(msg)
+            path = step.get("path")
+            if path is not None and not SCREEN.fullmatch(path):
+                msg = "Invalid screenshot path"
+                raise ValueError(msg)
+            query = "" if path is None else f"?open={quote(path, safe='')}"
             target = (out / f"{index:02d}-{name}.png").resolve()
             with tempfile.TemporaryDirectory(dir=out) as scratch:
                 fresh = Path(scratch).resolve() / target.name
@@ -72,7 +81,7 @@ def capture(issue: int, steps: Path, out: Path) -> None:
                         f"--window-size={width},{height}",
                         "--virtual-time-budget=3000",
                         f"--screenshot={fresh}",
-                        f"http://127.0.0.1:{port}/",
+                        f"http://127.0.0.1:{port}/{query}",
                     ],
                     check=True,
                     timeout=30,

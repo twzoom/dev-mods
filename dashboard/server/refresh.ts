@@ -5,6 +5,8 @@ import { GitHub, slug, liveGitHub } from './github.ts';
 import { RefWatch, NotesWatch } from './watch.ts';
 import type { Issue } from '../../plugins/gh-status/types/index.d.ts';
 import { Sessions, locate, type Place } from './sessions.ts';
+import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
+import type { RepoSetup } from '../types.ts';
 import type { Repo } from './repos.ts';
 
 const CHECK = 30000;
@@ -13,7 +15,13 @@ type RemoteData = Awaited<ReturnType<GitHub['snapshot']>>;
 type LocalData = Awaited<ReturnType<typeof localState>>;
 type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolean; attempted: number;
   checking: number; busy?: Promise<void>; again: boolean; deferred: boolean };
-type Local = { repo: Repo; watch: RefWatch; data?: LocalData; busy?: Promise<void>; again: boolean };
+type Local = { repo: Repo; watch: RefWatch; data?: LocalData; busy?: Promise<void>; again: boolean;
+  setup?: RepoSetup; setupKey?: string; setupError?: string; setupBusy?: Promise<void>; setupAgain?: boolean };
+type SetupReader = (root: string, repo: Repo, branch: string | undefined, previous?: string) => Promise<SetupRead>;
+
+/** The templates are read each time, so a changed one is noticed. */
+export const setupReader = (checkout: string): SetupReader => async (root, repo, branch, previous) =>
+  readSetup(root, repo, branch, await loadBaseline(checkout), previous);
 
 async function localState(root: string, repo: Repo) {
   const run = commandRunner(join(root, repo.folder));
@@ -45,10 +53,12 @@ export class Refresh {
   private readonly readLocal: typeof localState;
   private readonly readTiers: typeof tierNotes;
   private readonly runner: typeof commandRunner;
+  private readonly readSetup?: SetupReader;
   constructor(root: string, github = liveGitHub(root), now = Date.now, readLocal = localState,
-    readTiers = tierNotes, runner = commandRunner) {
+    readTiers = tierNotes, runner = commandRunner,
+    reader?: SetupReader) {
     this.root = root; this.github = github; this.now = now; this.readLocal = readLocal;
-    this.readTiers = readTiers; this.runner = runner;
+    this.readTiers = readTiers; this.runner = runner; this.readSetup = reader;
   }
 
   async start(directory: string) {
@@ -132,6 +142,33 @@ export class Refresh {
     })();
     await entry.busy;
     entry.busy = undefined;
+    void this.setup(folder);
+  }
+
+  /** Read the setup again when the main branch or what it is compared with has changed. */
+  async setup(folder: string) {
+    const entry = this.locals.get(folder);
+    const read = this.readSetup;
+    if (!entry || !read || this.closed) return;
+    if (entry.setupBusy) { entry.setupAgain = true; return entry.setupBusy; }
+    entry.setupBusy = (async () => {
+      do {
+        entry.setupAgain = false;
+        const branch = this.remotes.get(slug(entry.repo))?.data?.defaultBranch;
+        try {
+          const found = await read(this.root, entry.repo, branch, entry.setupKey);
+          entry.setupKey = found.key;
+          if (found.setup) entry.setup = found.setup;
+          entry.setupError = undefined;
+        } catch (error) {
+          // Retain the last setup; no key, so the next change reads again.
+          entry.setupKey = undefined;
+          entry.setupError = (error as Error).message;
+        }
+      } while (entry.setupAgain && !this.closed);
+    })();
+    await entry.setupBusy;
+    entry.setupBusy = undefined;
   }
 
   async refresh(key: string) {
@@ -160,6 +197,8 @@ export class Refresh {
     })();
     await entry.busy;
     entry.busy = undefined;
+    // The default branch may be known only now.
+    for (const local of this.locals.values()) if (slug(local.repo) === key) void this.setup(local.repo.folder);
   }
 
   private async poll(key: string, entry: Remote) {
@@ -203,12 +242,14 @@ export class Refresh {
   state(repos: Repo[]) {
     return { budgets: this.github.budgets([...new Set(repos.map(repo => repo.host))]), repos: repos.map(repo => {
       const remote = this.remotes.get(slug(repo));
-      const local = this.locals.get(repo.folder)?.data;
+      const entry = this.locals.get(repo.folder);
+      const local = entry?.data;
       const data = remote?.data;
       const prs = data?.prs.map(pr => ({ ...pr, merge: mergeStatus(pr) }));
       return { ...repo, ...local, defaultBranch: data?.defaultBranch, runs: data?.runs, prs,
         issues: data && this.work(repo, data.issues),
-        fetchedAt: remote?.fetchedAt, stale: remote?.stale ?? false };
+        fetchedAt: remote?.fetchedAt, stale: remote?.stale ?? false,
+        setup: entry?.setup, setupError: entry?.setupError };
     }) };
   }
 

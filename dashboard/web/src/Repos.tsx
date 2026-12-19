@@ -22,8 +22,8 @@ export function Repos({ repos, now, hash, onGo }: {
       // The whole row opens the repo; the name stays a real link for keyboards and new tabs.
       return <tr key={repo.folder} onClick={event => { if (!(event.target as Element).closest('a')) follow(event, address, onGo); }}>
         <td><a href={address} onClick={event => follow(event, address, onGo)}>{repo.folder}</a>
-          {count > 0 && <span className="changes">{repo.branch}: {count} {count === 1 ? 'change' : 'changes'}</span>}</td>
-        <td className={ci ?? 'muted'}>{ci ? `${ciSymbols[ci]} ${ci}` : '— no runs'}</td>
+          {count > 0 && <span className="changes">{[repo.branch, `${count} ${count === 1 ? 'change' : 'changes'}`].filter(Boolean).join(': ')}</span>}</td>
+        <td className={ci ?? 'muted'}>{ci ? `${ciSymbols[ci]} ${ci}` : repo.fetchedAt === undefined ? '—' : '— no runs'}</td>
         <td>{repo.prs?.length ?? '—'}</td>
         <td className="muted">—</td>
         <td className="muted">—</td>

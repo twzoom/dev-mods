@@ -28,7 +28,7 @@ export function lastActivity(repo: Repo): string {
 
 export function needsAttention(repo: Repo): boolean {
   return mainCi(repo) === 'failing' ||
-    (repo.prs ?? []).some(pr => pr.labels.includes('merge:manual') && pr.merge.state === 'ready');
+    (repo.prs ?? []).some(pr => pr.labels.some(label => label.toLowerCase() === 'merge:manual') && pr.merge.state === 'ready');
 }
 
 export function sortRepos(repos: Repo[]): Repo[] {

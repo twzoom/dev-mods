@@ -73,6 +73,7 @@ export async function serve(options: {
     }
     response.writeHead(204).end();
   }
+  const merging = new Set<string>();
   async function merge(request: IncomingMessage, response: ServerResponse) {
     const body = await readJson(request);
     const { folder, number, head } = body ?? {};
@@ -89,11 +90,14 @@ export async function serve(options: {
     if (head !== pr.head) {
       answer(response, 409, { message: `#${pr.number} changed since this page showed it. Check it and merge again.` }); return;
     }
+    const key = `${repo.folder}#${pr.number}`;
+    if (merging.has(key)) { answer(response, 409, { message: `#${pr.number} is already being merged` }); return; }
+    merging.add(key);
     try { answer(response, 200, await options.actions.merge(repo, pr.number)); }
     catch (error) {
       console.error('Dashboard merge:', (error as Error).message);
       answer(response, 502, { message: `Merge of #${pr.number} failed` });
-    }
+    } finally { merging.delete(key); }
   }
   async function search(request: IncomingMessage, response: ServerResponse) {
     const body = await readJson(request);
@@ -159,7 +163,7 @@ export async function serve(options: {
     if (!file.startsWith(root + sep)) { response.writeHead(403).end(); return; }
     // Screen addresses such as /repos have no extension; the page routes them itself.
     // A repository folder may hold a dot, so its address counts too.
-    if (!extname(file) || /^\/repos\/[^/]+$/.test(pathname)) file = join(root, 'index.html');
+    if (!extname(file) || /^\/repos\/[^/]+\/*$/.test(pathname)) file = join(root, 'index.html');
     try {
       const data = await readFile(file);
       response.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });

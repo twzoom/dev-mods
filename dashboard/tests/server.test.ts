@@ -330,3 +330,26 @@ test('merge asks the shared path and refuses blocked or changed PRs; search retu
   const found = await post('/api/search', { folder: 'garden', query: 'season picker' });
   assert.deepEqual(found.body.issues.map((issue: { number: number; inWork: boolean }) => [issue.number, issue.inWork]), [[9, false]]);
 });
+
+test('a PR being merged is not merged twice', async t => {
+  const web = await fixture(t);
+  const samples = sampleSnapshot(Date.now());
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let calls = 0;
+  const app = await serve({
+    web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: samples }),
+    actions: { ...sampleActions, merge: async () => { calls++; started.resolve(); await release.promise; return { merged: true, message: 'Merged #8' }; } },
+  });
+  t.after(app.close);
+  const post = () => fetch(`http://127.0.0.1:${app.port}/api/merge`, {
+    method: 'POST', body: JSON.stringify({ folder: 'garden', number: 8, head: 'sample-8' }),
+    headers: { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' },
+  }).then(async response => { await response.text(); return response.status; });
+  const first = post();
+  await started.promise;
+  assert.equal(await post(), 409);
+  release.resolve();
+  assert.equal(await first, 200);
+  assert.equal(calls, 1);
+});

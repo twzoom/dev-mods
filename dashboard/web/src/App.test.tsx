@@ -91,7 +91,7 @@ const full = { ...repo, branch: 'main', defaultBranch: 'main', dirty: 2, ahead: 
   issues: [issue, { ...issue, number: 9, title: 'Picker', url: 'https://example.test/issues/9', inWork: false, notes: [] }] };
 
 it('repos table columns and order', () => {
-  const quiet = { ...repo, folder: 'alpha' };
+  const quiet = { ...repo, folder: 'alpha', fetchedAt: 1000 };
   const page = renderToStaticMarkup(<Dashboard state={{ ...state, repos: [quiet, full] }} route="repos" error="" now={6000} hash="#secret" />);
   for (const name of ['Repo', 'Main CI', 'Open PRs', 'Agents', 'Branches', 'Last activity']) expect(page).toContain(`>${name}</th>`);
   expect(page).toContain('class="table-scroll"');

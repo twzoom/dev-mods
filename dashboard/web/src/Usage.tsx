@@ -1,25 +1,34 @@
-import { ago } from '../../../plugins/gh-status/hooks/gh';
 import { Header, type Status } from './Header';
 import type { IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState } from './state';
 
 const when = (at: number) =>
   new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-const since = (at: number, now: number) => `${ago(new Date(at).toISOString(), now)} ago`;
+
+/** Time until a reset: days and hours for a window of days, else hours and minutes. */
+export function countdown(ms: number, days: boolean) {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  const hours = Math.floor(minutes / 60);
+  if (days || hours >= 24) return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+function resets({ label, resetsAt, resetSinceReading }: LimitWindow, now: number) {
+  if (resetsAt === undefined) return 'reset time unknown';
+  if (resetSinceReading) return `reset ${when(resetsAt)}`;
+  return `resets in ${countdown(resetsAt - now, /Weekly|-day/.test(label))} · ${when(resetsAt)}`;
+}
 
 const empty: Record<Exclude<ToolLimits['state'], 'ok' | 'error'>, string> = {
   missing: 'Not installed', off: 'Turned off in settings', none: 'No limits reported',
 };
 
 function Limit({ tool, item, now }: { tool: ToolLimits; item: LimitWindow; now: number }) {
-  const reset = item.resetSinceReading;
-  return <li className={reset ? 'limit stale' : 'limit'}>
+  return <li className="limit">
     <span className="label">{item.label}</span>
-    <span className="left">{reset ? `Reset since the last reading (${item.remaining}% left then)`
-      : <><strong>{item.remaining}%</strong> left</>}</span>
+    <span className="left"><strong>{item.remaining}%</strong> left</span>
     <div className="bar" role="meter" aria-label={`${tool.name} ${item.label}`} aria-valuemin={0} aria-valuemax={100}
       aria-valuenow={item.remaining}><i className={tool.id} style={{ width: `${item.remaining}%` }} /></div>
-    <span className="details muted">{[item.resetsAt !== undefined && `${reset ? 'reset' : 'resets'} ${when(item.resetsAt)}`,
-      `read ${since(item.readAt, now)}`].filter(Boolean).join(' · ')}</span>
+    <span className="details muted">{resets(item, now)}</span>
   </li>;
 }
 
@@ -61,8 +70,7 @@ function Tokens({ repos, counted }: { repos: RepoTokens[]; counted: boolean }) {
 
 /** The number of tools and the limit that runs out first. */
 function totals({ limits }: UsageState) {
-  const open = limits.flatMap(tool => tool.windows.filter(item => !item.resetSinceReading)
-    .map(item => ({ tool, item })));
+  const open = limits.flatMap(tool => tool.windows.map(item => ({ tool, item })));
   const [low] = open.sort((a, b) => a.item.remaining - b.item.remaining);
   return [`${limits.length} ${limits.length === 1 ? 'tool' : 'tools'}`,
     low && `lowest: ${low.tool.name} ${low.item.label} ${low.item.remaining}% left`].filter(Boolean).join(' · ');

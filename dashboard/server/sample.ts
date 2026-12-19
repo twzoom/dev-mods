@@ -156,7 +156,7 @@ export function sampleUsage(now = Date.now()): UsageState {
   return {
     limits: [
       { id: 'claude', name: 'Claude Code', state: 'ok', windows: [
-        { id: 'five_hour', label: '5-hour', remaining: 38, resetsAt: minutes(-20), readAt: minutes(-95),
+        { id: 'five_hour', label: '5-hour', remaining: 100, resetsAt: minutes(-20), readAt: minutes(-95),
           resetSinceReading: true },
         { id: 'seven_day', label: 'Weekly', remaining: 71, resetsAt: minutes(3 * 1440), readAt: minutes(-95) },
       ] },

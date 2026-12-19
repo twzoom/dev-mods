@@ -61,8 +61,6 @@ main { padding: 24px; min-width: 0; }
 .limit .left strong { font-size: var(--font-title); font-weight: 650; }
 .limit .bar { height: 8px; overflow: hidden; background: var(--selected); border-radius: 4px; }
 .limit .bar i { display: block; height: 100%; background: currentColor; }
-.limit.stale .left { color: var(--text-muted); }
-.limit.stale .bar { opacity: 0.35; }
 .note { margin: var(--grid) 0 0; font-size: var(--font-secondary); overflow-wrap: anywhere; }
 .repo-tokens + .repo-tokens { margin-top: 12px; }
 .repo-tokens h3 { margin: 0 0 var(--grid); font-size: var(--font-body); }

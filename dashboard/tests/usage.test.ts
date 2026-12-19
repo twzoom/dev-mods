@@ -108,7 +108,7 @@ test('reset since the last reading', async () => {
   state.now += 60_000;
   const [claude] = await read();
   assert.equal(claude.windows[0].resetSinceReading, true);
-  assert.equal(claude.windows[0].remaining, 40);
+  assert.equal(claude.windows[0].remaining, 100);
 });
 
 test('tokens per issue', async () => {

@@ -49,7 +49,7 @@ export type LimitWindow = {
   /** Percent left, 0-100. */
   remaining: number;
   resetsAt?: number; readAt: number;
-  /** The reset time has passed, so `remaining` is from before it. */
+  /** The reset time has passed since the reading, so `remaining` is back to 100. */
   resetSinceReading?: boolean;
 };
 export type ToolLimits = {

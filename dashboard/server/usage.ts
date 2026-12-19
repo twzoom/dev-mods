@@ -108,7 +108,7 @@ export class UsageReader {
       const reading = this.readings.get(adapter.id);
       if (!reading) return [];
       const windows = reading.windows.map(item => item.resetsAt !== undefined && item.resetsAt <= now
-        ? { ...item, resetSinceReading: true } : item);
+        ? { ...item, remaining: 100, resetSinceReading: true } : item);
       const state = reading.message ? 'error' as const : windows.length ? 'ok' as const : 'none' as const;
       return [{ ...base, state, windows, ...reading.message && { message: reading.message } }];
     });

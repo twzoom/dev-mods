@@ -84,3 +84,10 @@ it('reduced motion stops animations', () => {
   expect(style).toMatch(/prefers-reduced-motion: reduce\)[^@]*\.solar[^{}]*\{[^}]*animation: none/);
   expect(style).toContain('image-rendering: pixelated');
 });
+
+it('offers the resume and mockup actions of an item', () => {
+  const panel = (more: Partial<InboxItem>) => render({ initial: { planet: 'atlas' }, inbox: [{ ...item, ...more }] });
+  expect(panel({ kind: 'agent-resume', action: { type: 'agents' } })).toContain('>Resume agent</a>');
+  expect(panel({ kind: 'mockups', action: { type: 'link', url: 'https://example.test/m' } }))
+    .toContain('href="https://example.test/m" target="_blank" rel="noreferrer">Open mockups</a>');
+});

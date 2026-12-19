@@ -79,7 +79,7 @@ export class Refresh {
     });
     await this.notes.reconcile().catch(() => {});
     this.sessions = new Sessions(directory, cwd => { this.touched(cwd); }, this.now,
-      claudeAgents(directory, this.now), () => this.threads());
+      claudeAgents(directory, this.now, this.runner(directory)), () => this.threads());
     await this.sessions.start();
   }
 
@@ -272,7 +272,10 @@ export class Refresh {
     this.github.pruneModelComments(entry.repo, open);
     for (const number of entry.notes.keys()) if (!open.has(number)) entry.notes.delete(number);
     const candidates: Record<number, ModelComments> = {};
-    for (const issue of issues.slice(0, 1000)) {
+    // A pending mockup needs its comments however old its issue is; a failed read is tried again next time.
+    const mockups = new Set((this.notes?.notes() ?? [])
+      .filter(note => note.repo === slug(entry.repo) && note.kind === 'mockups').map(note => note.number));
+    for (const issue of issues.filter((item, index) => index < 1000 || mockups.has(item.number))) {
       if (!active()) return;
       const cached = entry.notes.get(issue.number);
       if (issue.updatedAt && cached?.updatedAt === issue.updatedAt) {

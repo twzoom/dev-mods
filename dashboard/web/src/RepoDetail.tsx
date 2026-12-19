@@ -39,7 +39,7 @@ const Link = ({ url }: { url: string }) => <a href={url} target="_blank" rel="no
 
 /** The session that already works on an issue. A Codex session from elsewhere never reports its end. */
 export const liveAgent = (sessions: Session[], folder: string, number: number) => sessions.find(session =>
-  session.repo === folder && session.issue === number && !session.limited && session.group !== 'completed');
+  session.repo === folder && session.issue === number && !session.limited && session.state !== 'ended');
 
 type Starts = { host: SessionHost; busy: boolean; agentsLink: (session: Session) => ReactNode; onStart: (issue: WorkIssue, action: StartAction) => void };
 

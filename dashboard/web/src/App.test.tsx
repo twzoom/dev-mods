@@ -177,12 +177,22 @@ it('starts agents in one click and moves live issues into In work', () => {
     expect(active).toContain(`href="/agents#secret">Codex ${label}</a>`);
     expect(active).not.toContain('>Work</button>');
   }
-  for (const ended of [{ ...session, issue: 9, group: 'completed' as const }, { ...session, issue: 9, limited: true }, { ...session, issue: 9, repo: 'other' }]) {
+  for (const ended of [{ ...session, issue: 9, group: 'completed' as const, state: 'ended' as const }, { ...session, issue: 9, limited: true }, { ...session, issue: 9, repo: 'other' }]) {
     const inactive = detail(true, [ended]);
     expect(inactive).toContain('In work · 1');
     expect(inactive).toContain('Issues · 1');
     expect(inactive).toContain('>Work</button>');
   }
+});
+
+it('names a review on the repo row and offers no second start on finished work', () => {
+  const session: Session = { host: 'claude', id: 'a', state: 'working', group: 'working', last: 'working', at: 0, repo: 'atlas', issue: 9, limited: false };
+  const detail = (more: Partial<Session>) => renderToStaticMarkup(<Dashboard state={{ ...state, repos: [full], sessions: [{ ...session, ...more }] }}
+    route="repo" folder="atlas" error="" now={6000} />).replaceAll('<!-- -->', '');
+  expect(detail({ phase: 'code-review' })).toMatch(/<a class="running" href="\/agents">Claude Code review<\/a>/);
+  const done = detail({ phase: 'done', group: 'completed' });
+  expect(done).toMatch(/<a class="muted" href="\/agents">Claude Done<\/a>/);
+  expect(done).not.toContain('>Work</button>');
 });
 
 it('asks for a model with the launcher\'s choices', () => {

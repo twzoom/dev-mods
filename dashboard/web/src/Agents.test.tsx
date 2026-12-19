@@ -61,3 +61,15 @@ it('offers only the actions of each session', () => {
   expect(buttons({ host: 'codex', actions: ['terminal', 'stop'] })[0][1]).toContain('without interrupting');
   expect(buttons({ host: 'codex', actions: ['terminal'] })[0][1]).toBeUndefined();
 });
+
+it('names each phase in its group and color', () => {
+  const rows: [Session['phase'], Session['group'], string, string][] = [
+    ['plan-review', 'working', 'running', 'Plan review'], ['code-review', 'working', 'running', 'Code review'],
+    ['mockups', 'needs-input', 'asking', 'Mockup review'], ['pr-open', 'review', 'muted', 'PR open'],
+    ['done', 'completed', 'muted', 'Done'], ['idle', 'review', 'muted', 'Idle'],
+    ['unknown', 'review', 'muted', 'Activity unknown'],
+  ];
+  for (const [phase, group, color, text] of rows) {
+    expect(render([session('a', group, { phase })])).toContain(`<span class="details ${color}">${text}</span>`);
+  }
+});

@@ -453,7 +453,10 @@ test('starts and agent actions check the request, the issue and a live agent', a
     issue: 7, limited: false } as const;
   const app = await serve({
     web, port: 0, sample: true, repos: async () => sampleRepos,
-    snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: [session, { ...session, id: 'two', issue: 9, limited: true }] }),
+    snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: [session, { ...session, id: 'two', issue: 9, limited: true },
+      // Finished work whose process still runs blocks a second start; an ended session does not.
+      { ...session, id: 'three', issue: 4, group: 'completed', phase: 'done' },
+      { ...session, id: 'four', issue: 9, group: 'completed', state: 'ended' }] }),
     agents: {
       start: async ({ repo, issue, ...request }) => {
         if (request.context === 'break') throw new Error('bug');
@@ -480,6 +483,7 @@ test('starts and agent actions check the request, the issue and a live agent', a
   assert.equal((await post('/api/start', { ...good, number: 99 })).status, 404);
   const busy = await post('/api/start', { ...good, number: 7 });
   assert.deepEqual([busy.status, busy.body.message], [409, 'An agent already works on #7. Open it on the Agents screen.']);
+  assert.equal((await post('/api/start', { ...good, number: 4 })).status, 409);
   assert.deepEqual(asked, []);
   assert.equal((await post('/api/start', { ...good, context: 'Read the review' })).status, 200);
   const key = 'a'.repeat(64);

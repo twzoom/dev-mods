@@ -27,7 +27,9 @@ export type Agent = { id: string; cwd: string; status: string; startedAt: number
 /** What an action on a listed session needs. The paths stay on the server. */
 export type Target = { actions: SessionAction[]; short?: string; cwd?: string; transcript?: string; name?: string };
 /** `since` holds, per session, the earliest moment its current status can have begun. */
-export type Agents = { rows: Agent[]; readAt: number; since: Map<string, number> };
+export type Agents = { rows: Agent[]; readAt: number; since: Map<string, number>;
+  /** When each session's latest observed turn began. */
+  turns?: Map<string, number> };
 /** For Clean up: where each session works and whether it may still run, and the stopped background Claude sessions. */
 export type Presence = {
   places: { cwds: string[]; repo?: string; issue?: number; busy: boolean }[];
@@ -152,6 +154,8 @@ export function parseAgents(output: string): Agent[] {
   });
 }
 
+const busyStatus = (status: string) => status === 'busy' || status === 'working';
+
 /** `claude agents`, read at most every 15 seconds; a failed read keeps the last good result. */
 export function claudeAgents(directory: string, now = Date.now, run = commandRunner(directory)) {
   let latest: Agents | undefined;
@@ -168,7 +172,12 @@ export function claudeAgents(directory: string, now = Date.now, run = commandRun
       const began = !before ? row.startedAt : before.status === row.status ? latest!.since.get(row.id)! : latest!.readAt;
       return [row.id, began];
     }));
-    latest = { rows, readAt: started, since };
+    const turns = new Map(rows.map(row => {
+      const before = latest?.rows.find(item => item.id === row.id);
+      const began = busyStatus(row.status) && !(before && busyStatus(before.status)) ? since.get(row.id) : latest?.turns?.get(row.id);
+      return [row.id, began ?? row.startedAt];
+    }));
+    latest = { rows, readAt: started, since, turns };
   };
   return {
     current: () => latest,
@@ -294,12 +303,13 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     if (agent) {
       // Answering a prompt or interrupting a turn fires no hook: a later status change shows it.
       const since = agents!.since.get(agent.id)!;
-      const resumed = agent.status === 'busy' || agent.status === 'working';
+      const resumed = busyStatus(agent.status);
+      const asking = agent.status === 'waiting' && state !== 'waiting';
+      turnAt = Math.max(turnAt, agents!.turns?.get(agent.id) ?? 0);
       const interrupted = agent.status === 'idle' && (state === 'started' || state === 'working');
       if (gone(agent) && agents!.readAt >= hook.at) { state = 'ended'; notification = undefined; }
-      else if (since > hook.at && state !== 'ended' && (resumed || interrupted)) {
+      else if (since > hook.at && state !== 'ended' && (resumed || asking || interrupted)) {
         state = stateOf(agent.status); last = agent.status; at = since; notification = undefined;
-        if (resumed) turnAt = since;
       }
     } else if (hook.host === 'claude' && agents && agents.readAt > hook.at && state !== 'ended') {
       state = 'ended'; notification = undefined;
@@ -307,15 +317,17 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     if (now - at > HIDE_AFTER && !agent) continue;
     add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name ?? hook.name },
       hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal,
-        turnAt, confirmedIdle: agent?.status === 'idle' });
+        // A read from before the turn finished says nothing about the session being idle now.
+        turnAt, confirmedIdle: agent?.status === 'idle' && agents!.readAt >= at });
   }
   for (const agent of listed.values()) {
     const state = stateOf(agent.status);
     const at = agents!.since.get(agent.id)!;
     if (state === 'ended' && now - at > HIDE_AFTER) continue;
     add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd,
-      { ...agent, turnAt: agent.startedAt, confirmedIdle: agent.status === 'idle' });
+      { ...agent, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle' });
   }
+  offerResume(rows);
   return rows.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || b.at - a.at);
 }
 
@@ -350,7 +362,18 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
   if (session.state === 'finished') {
     session.phase = 'idle';
     session.resume = Boolean(confirmedIdle && fresh && issue && session.actions?.includes('terminal'));
-    if (session.resume) session.group = 'needs-input';
+  }
+}
+
+/** An issue asks to be resumed once, by its newest idle session, and only while no other one has it in hand. */
+function offerResume(rows: Session[]) {
+  const issues = Map.groupBy(rows.filter(row => row.repo && row.issue), row => `${row.repo}#${row.issue}`);
+  for (const sessions of issues.values()) {
+    const held = sessions.some(row => !row.limited && row.phase !== 'done' && (['started', 'working', 'waiting'].includes(row.state)
+      || ['plan-review', 'code-review', 'mockups'].includes(row.phase ?? '')));
+    const [offered] = held ? [] : sessions.filter(row => row.resume).sort((a, b) => b.at - a.at);
+    for (const row of sessions) if (row.resume) row.resume = row === offered;
+    if (offered) offered.group = 'needs-input';
   }
 }
 

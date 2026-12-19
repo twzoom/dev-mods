@@ -79,7 +79,11 @@ For a live Codex session, the title of Open terminal explains that joining keeps
 | Session ended / Moved to terminal | Completed, muted | Host ended or handed off session | No |
 
 Open terminal, Stop and Open transcript folder depend on the host's actual session state and available controls.
-Done may retain those controls while the agent is alive. Cleanup continues to protect live sessions.
+Done may retain those controls while the agent is alive. Cleanup continues to protect live sessions. A repo offers no Work or Resume
+button, and starts no second agent, while a session on the issue has not ended.
+
+Resume is asked once per issue, on its newest idle session, and not while another session on it works, waits or
+is in review.
 
 ## Starting agents
 

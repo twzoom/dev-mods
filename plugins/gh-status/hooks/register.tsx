@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface as Api, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { coding, optionsFor, tierText, DEFAULTS, EMPTY, ago, runTiming, canRun, commandPlugin, drawnRows, sortedRows, PR_ROWS_DRAWN, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
+import { coding, isPluginOff, optionsFor, tierText, DEFAULTS, EMPTY, ago, runTiming, canRun, commandPlugin, drawnRows, sortedRows, PR_ROWS_DRAWN, failedIssue, fetchSnapshot, fillTemplate, mergeArgv, mergeFirst, mergeStatus, ownOptions, workState } from './gh'
 import type { WorkState } from './gh'
 
 const PANE = 'gh-status'
@@ -105,6 +105,15 @@ async function isRunnable($: Api, command: string) {
   }
 }
 
+// Whether this repo turns py-flow off, so no hook will record the session. Unreadable settings count as on.
+async function isFlowOff($: Api) {
+  try {
+    return isPluginOff('py-flow', await $.settings.read({ key: 'enabledPlugins' }))
+  } catch {
+    return false
+  }
+}
+
 async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][number], mode: Mode) {
   const { ask, answer: go, action, option } = MODES[mode]
   // What can't be sent is said before any question.
@@ -120,16 +129,21 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
     if (snap.error) return flash($, 'Refresh before launching.')
     try {
       const preview = await coding(run($), snap.repo, issue.number, 'claude')
-      const choices = optionsFor(preview)
+      // Without py-flow there is no skill or check to wrap the prompt in; with it, the repo's own prompt names the workflow.
+      const workflow = (await isFlowOff($)) ? 'off' as const : own[option] !== undefined ? 'prompt' as const : undefined
+      const isOff = workflow === 'off'
+      // Nothing to reassess without py-flow: the choice starts work.
+      const choices = optionsFor(isOff && preview.status === 'changed' ? { ...preview, status: 'ready' } : preview)
       const answer = await $.ui.ask(
         action + ' #' + issue.number + ' in a new Claude terminal? ' +
-        (preview.status === 'changed' ? 'Reassess requirements, then preview again.' : preview.ready ? 'Once overrides only this launch.' : 'Tier ' + preview.status + '. Choose once or fix the label on GitHub.'),
+        (isOff ? 'py-flow is off here: the model check is skipped.' : preview.status === 'changed' ? 'Reassess requirements, then preview again.' : preview.ready ? 'Once overrides only this launch.' : 'Tier ' + preview.status + '. Choose once or fix the label on GitHub.'),
         [...choices, 'Cancel'],
       )
       const choice = choices.indexOf(String(answer))
       if (choice < 0) return
-      await coding(run($), snap.repo, issue.number, 'claude', { action: mode, key: preview.key, choice, context: text })
-      return flash($, preview.status === 'changed' ? 'Check the assessment, then preview again.' : 'Check the new Claude terminal for verification of #' + issue.number)
+      await coding(run($), snap.repo, issue.number, 'claude', { action: mode, key: preview.key, choice, context: text, workflow })
+      return flash($, isOff ? 'Check the new Claude terminal for #' + issue.number
+        : preview.status === 'changed' ? 'Check the assessment, then preview again.' : 'Check the new Claude terminal for verification of #' + issue.number)
     } catch (error) { return flash($, String(error)) }
   }
   const history = await $.session.messages()

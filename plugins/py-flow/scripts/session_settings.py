@@ -153,9 +153,23 @@ def actual(host: str, root: Path, ticket: str | None = None) -> Settings:
 EVIDENCE_TTL = 120
 
 
+def record(session: str) -> Path:
+    """Where the PreToolUse hook leaves its evidence for a session."""
+    return Path.home() / ".py-flow" / "verification" / session
+
+
+def unrecorded() -> bool:
+    """Whether the current Claude session is known and the hook left no record for it."""
+    session = os.getenv("CLAUDE_CODE_SESSION_ID", "")
+    return (
+        bool(re.fullmatch(r"[a-fA-F0-9-]{36}", session))
+        and not record(session).is_file()
+    )
+
+
 def claude_evidence(session: str, root: Path, expected: str | None) -> Settings:
     """Wait briefly for the matching tool invocation to reach the transcript."""
-    receipt = Path.home() / ".py-flow" / "verification" / session
+    receipt = record(session)
     evidence = json.loads(receipt.read_text(encoding="utf-8"))
     receipt.unlink()
     evidence["expected"] = expected

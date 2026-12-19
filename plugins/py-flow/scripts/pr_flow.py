@@ -1735,7 +1735,11 @@ def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
         if args["expect"] != data["key"]:
             fail("coding", "Issue or settings changed. Preview again.")
         return launch.dispatch(
-            root, data, args["launch"], args["choice"], args["context"]
+            root,
+            data | {"workflow": args["workflow"]},
+            args["launch"],
+            args["choice"],
+            args["context"],
         )
     return json.dumps(data)
 
@@ -1785,6 +1789,9 @@ def add_coding(sub: argparse._SubParsersAction) -> None:
     coding.add_argument("--created", action="store_true")
     coding.add_argument("--ticket")
     coding.add_argument("--context", default="")
+    coding.add_argument(
+        "--workflow", choices=("skill", "prompt", "off"), default="skill"
+    )
     coding.add_argument("--expect")
     coding.add_argument("--choice", type=int, default=0)
     tiers = sub.add_parser(

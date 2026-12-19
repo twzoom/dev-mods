@@ -116,15 +116,34 @@ def dispatch(
     setting = preview["choices"][index]
     number = preview["number"]
     host = preview["host"]
-    token = secrets.token_hex(24)
     session = str(uuid.uuid4()) if host == "claude" else ""
+    workflow = preview.get("workflow", "skill")
+    if workflow == "off":
+        # The repo's own prompt, alone: without py-flow there is no skill or hook.
+        if not extra.strip() or extra.lstrip().startswith("-"):
+            msg = "The prompt is empty or starts with '-'. Change workPrompt or resumePrompt."
+            raise models.ModelError(msg)
+        open_window(root, host, command(host, setting, extra, session))
+        return json.dumps(
+            {
+                "pending": True,
+                "message": f"Check the new {host} terminal for #{number}. No model check: py-flow is off.",
+            }
+        )
+    token = secrets.token_hex(24)
+    named = workflow == "prompt"
+    using = (
+        "the workflow its prompt names, given at the end"
+        if named
+        else "py-flow:issue-work"
+    )
     prompt = (
         f"Verify the checkout matches {preview['repo']} and stop on mismatch. "
-        f"{action.capitalize()} GitHub issue #{number} using py-flow:issue-work. "
+        f"{action.capitalize()} GitHub issue #{number} using {using}. "
         f"First run pr-flow coding {number} --host {host} --verify --ticket {token}. "
         "Stop on failure. Use that verification for this invocation only. "
         "Reuse the existing worktree and approved plan if present. "
-        f"Additional context: {extra}"
+        f"{'Prompt' if named else 'Additional context'}: {extra}"
     )
     if preview["status"] == "changed":
         prompt = (
@@ -148,17 +167,25 @@ def dispatch(
     with path.open("x", encoding="utf-8") as stream:
         json.dump(data, stream)
     try:
-        interactive(root, args)
-    except (OSError, subprocess.SubprocessError) as error:
+        open_window(root, host, args)
+    except models.ModelError:
         path.unlink(missing_ok=True)
-        msg = f"Could not open {host}. Check the terminal installation and try again."
-        raise models.ModelError(msg) from error
+        raise
     return json.dumps(
         {
             "pending": True,
             "message": f"Check the new {host} terminal for verification of #{number}. No start confirmed here.",
         }
     )
+
+
+def open_window(root: Path, host: str, args: list[str]) -> None:
+    """Report a terminal that will not open as a launch failure."""
+    try:
+        interactive(root, args)
+    except (OSError, subprocess.SubprocessError) as error:
+        msg = f"Could not open {host}. Check the terminal installation and try again."
+        raise models.ModelError(msg) from error
 
 
 def receipt(root: Path, token: str) -> Path:
@@ -210,6 +237,8 @@ def verify(root: Path, preview: Mapping[str, Any], ticket: str | None) -> str:
         msg = "Resolve the issue tier first or choose a one-time override from Work or Resume."
         raise models.ModelError(msg)
     index, expected = claim(root, ticket, preview["key"]) if ticket else (0, None)
+    # Reading the settings consumes the hook's record, so look for it first.
+    unrecorded = host == "claude" and session_settings.unrecorded()
     model, effort = session_settings.actual(host, root, expected)
     chosen = preview["choices"][index]
     if not (
@@ -221,6 +250,12 @@ def verify(root: Path, preview: Mapping[str, Any], ticket: str | None) -> str:
             f"Expected {chosen['model']} / {chosen['effort']}, observed {model or 'unknown'} / {effort or 'unknown'}. "
             f"Open Work or Resume again in {host} with session recording enabled and allow access to this turn's settings."
         )
+        if unrecorded:
+            msg = (
+                f"Expected {chosen['model']} / {chosen['effort']}, but the py-flow hook did not run: no session record. "
+                "The py-flow plugin is likely off for this repository (check enabledPlugins in .claude/settings.local.json). "
+                "Enable it and open Work or Resume again."
+            )
         raise models.ModelError(msg)
     if ticket:
         try:

@@ -28,7 +28,9 @@ function Limit({ tool, item, now }: { tool: ToolLimits; item: LimitWindow; now: 
     <span className="left"><strong>{item.remaining}%</strong> left</span>
     <div className="bar" role="meter" aria-label={`${tool.name} ${item.label}`} aria-valuemin={0} aria-valuemax={100}
       aria-valuenow={item.remaining}><i className={tool.id} style={{ width: `${item.remaining}%` }} /></div>
-    <span className="details muted">{resets(item, now)}</span>
+    {/* A reset 5-hour window needs no line about when it did. */}
+    {!(item.resetSinceReading && item.label.endsWith('5-hour'))
+      && <span className="details muted">{resets(item, now)}</span>}
   </li>;
 }
 

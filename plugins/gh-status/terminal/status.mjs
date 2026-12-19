@@ -178,7 +178,7 @@ async function selectLaunch(action, i, selection) {
   try {
     const p = await coding(run, repo, i.number, 'codex', selection)
     if (pendingSend !== destination) return
-    if (selection) return notify(p.assessment ? 'Check the assessment, then preview again.' : 'Check the new Codex terminal for verification of #' + i.number)
+    if (selection) return notify(p.message?.includes('Status was not set:') ? p.message : p.assessment ? 'Check the assessment, then preview again.' : 'Check the new Codex terminal for verification of #' + i.number)
     choiceMenu = { action, i, p }
     scroll = 0
     notify(action + ' #' + i.number + ' in new terminal · ' + (p.status === 'changed' ? 'Reassess, then preview again' : p.ready ? 'Once overrides this launch' : p.status + ' · choose once or edit labels'))

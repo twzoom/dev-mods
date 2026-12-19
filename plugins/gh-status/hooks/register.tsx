@@ -141,9 +141,9 @@ async function startWork($: Api, snap: Snapshot, issue: Snapshot['issues'][numbe
       )
       const choice = choices.indexOf(String(answer))
       if (choice < 0) return
-      await coding(run($), snap.repo, issue.number, 'claude', { action: mode, key: preview.key, choice, context: text, workflow })
-      return flash($, isOff ? 'Check the new Claude terminal for #' + issue.number
-        : preview.status === 'changed' ? 'Check the assessment, then preview again.' : 'Check the new Claude terminal for verification of #' + issue.number)
+      const receipt = await coding(run($), snap.repo, issue.number, 'claude', { action: mode, key: preview.key, choice, context: text, workflow })
+      return flash($, (receipt.message?.includes('Status was not set:') ? receipt.message : undefined) ?? (isOff ? 'Check the new Claude terminal for #' + issue.number
+        : preview.status === 'changed' ? 'Check the assessment, then preview again.' : 'Check the new Claude terminal for verification of #' + issue.number))
     } catch (error) { return flash($, String(error)) }
   }
   const history = await $.session.messages()

@@ -68,9 +68,9 @@ For a live Codex session, the title of Open terminal explains that joining keeps
 
 ## Starting agents
 
-On a repo's screen each issue starts with two small buttons: Work, or Resume for an issue in work, and Plan. One click
-starts a background agent, so the button's own text says "· tokens". While an agent works on the issue or needs you, a
-link to the Agents screen replaces them. The header has a Claude and Codex switch, kept in that browser, when both are
+On a repo's screen each issue has a Work button, or Resume for an issue in work. One click starts a background agent.
+While an agent is working, needs you or is ready for review, the issue appears under In work and a link to the Agents
+screen shows its state. The header has a Claude and Codex switch, kept in that browser, when both are
 on. The result shows in the header. Only an issue without a clear model label opens a dialog, with one button per
 model and effort.
 

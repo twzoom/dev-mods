@@ -176,7 +176,7 @@ Install the git hook, check everything, and push:
 
 Start a fresh session in the project root. If you need an issue, ask the agent to use
 `issue-creation` with a description of the change. Then use the [host example](#initialize-the-workflow)
-with the returned number. The default starter configuration leaves the PR open for manual merge
+with the returned number. The default starter configuration merges the PR once CI passes
 unless the issue has a merge label.
 
 In Claude Code, use `/clear` between issues. These are the slash commands:
@@ -224,7 +224,7 @@ checkout's file, never a branch's.
 | Key | If not set | Meaning |
 | --- | --- | --- |
 | `no_ci` | false | Only for repositories without CI: `ship` runs the full suite and merges itself, and empty check results are allowed |
-| `default_merge` | an issue without a merge label fails (the starter file sets `"manual"`) | Merge mode of such an issue. `"auto"`: the PR merges once CI passes. `"manual"`: you merge it |
+| `default_merge` | an issue without a merge label fails (the starter file sets `"auto"`) | Merge mode of such an issue. `"auto"`: the PR merges once CI passes. `"manual"`: you merge it |
 | `[worktree] copy` | nothing | Files or folders copied from the main checkout into a new worktree, such as local config |
 | `[worktree] setup` | nothing | Commands run in a new worktree before `uv sync`; placeholders `{root}`, `{worktree}` |
 | `[worktree] sync` | `["--all-extras"]` | Arguments after `uv sync` |

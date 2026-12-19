@@ -28,7 +28,7 @@ export type Session = {
   actions?: SessionAction[];
 };
 export type SessionAction = 'terminal' | 'stop' | 'transcript';
-export type StartAction = 'work' | 'resume' | 'plan';
+export type StartAction = 'work' | 'resume';
 /** A launch that needs the owner to pick a model first, bound to the preview it came from. */
 export type StartChoice = { key: string; choices: { model: string; effort: string }[] };
 export type StartResult = { message: string } & Partial<StartChoice>;

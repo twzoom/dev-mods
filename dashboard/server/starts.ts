@@ -26,7 +26,7 @@ export type AgentRequests = {
 };
 
 const names = { claude: 'Claude', codex: 'Codex' } as const;
-const verbs = { work: 'Work', resume: 'Resume', plan: 'Plan' } as const;
+const verbs = { work: 'Work', resume: 'Resume' } as const;
 const unresolved: Record<string, string> = {
   missing: 'has no model label', removed: 'lost its model label', conflict: 'has more than one model label',
   legacy: 'has an old model label', interrupted: 'has an unfinished model label change',
@@ -152,9 +152,10 @@ export class Agents implements AgentRequests {
         catch (error) { failure.text = (error as Error).message; throw error; }
       }
       void this.options.changed().catch(() => {});
+      const warning = receipt.message?.match(/ Status was not set: .*/)?.[0] ?? '';
       return { status: 200, body: { message: receipt.assessment
         ? `Requirements changed: an agent is reassessing #${issue.number}. Click ${verbs[action]} again when it finishes.`
-        : `${names[host]} started on #${issue.number} in the background` } };
+        : `${names[host]} started on #${issue.number} in the background${warning ? `.${warning}` : ''}` } };
     } catch (error) {
       console.error('Dashboard start:', failure.text || (error as Error).message);
       if ((error as Error).message.startsWith('GitHub limit reached')) {

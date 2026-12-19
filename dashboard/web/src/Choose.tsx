@@ -9,7 +9,7 @@ export function Choose({ question, choices, onAnswer }: {
     <div className="actions">
       <button type="button" autoFocus onClick={() => onAnswer()}>Cancel</button>
       {choices.map(({ model, effort }, index) => <button key={`${model} ${effort}`} type="button" onClick={() => onAnswer(index)}>
-        {model} / {effort} · tokens</button>)}
+        {model} / {effort}</button>)}
     </div>
   </dialog>;
 }

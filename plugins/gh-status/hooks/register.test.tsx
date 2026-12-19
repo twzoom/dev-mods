@@ -102,12 +102,12 @@ test('pane rows: buttons and links, blocked PRs without Merge, merge label first
 type Row = { number: number; status?: { name: string } } & Record<string, unknown>
 
 /** Stands for `gh` and `git` beneath the plugin: the open issues are whatever `issues` returns now. */
-function repository(on: Parameters<TestBody>[1], issues: () => Row[], prs: object[] = [], launches: string[][] = []) {
+function repository(on: Parameters<TestBody>[1], issues: () => Row[], prs: object[] = [], launches: string[][] = [], message?: string) {
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('process.run', (_, e) => {
     if (e.argv.includes('coding')) {
       if (e.argv.includes('--launch')) launches.push([...e.argv])
-      const data = e.argv.includes('--launch') ? {pending:true} : {
+      const data = e.argv.includes('--launch') ? {pending:true,message} : {
         repo:'a/b', host:'claude', number:Number(e.argv[e.argv.indexOf('coding') + 1]), key:'a'.repeat(64), ready:true,
         choices:[{model:'standard',effort:'medium'},{model:'other',effort:'high'}]
       }
@@ -186,6 +186,20 @@ test('resume and failing PR launch with the confirmed context, without steering 
   await ui.press({ key: 'fix-9' })
   expect(sent).toEqual([])
   expect(launches.map(args => args.at(-1))).toEqual(['--context=Resume GitHub issue #4: ', '--context=Work GitHub issue #3: ', '--context=Resume GitHub issue #4: '])
+  await ui.unmount()
+})
+
+test('Work shows a status write warning from the launcher', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  const warning = 'Check the new Claude terminal. Status was not set: denied'
+  repository(on, () => [{number:3}], [], [], warning)
+  confirmLaunch(on)
+  on('ui.toast', () => ({value:undefined}) as never)
+  await $.command.run(REFRESH)
+  const ui = await $.ui.mount(PANE)
+  await ui.press({ key:'issues-go-3' })
+  expect(await ui.find({ type:'Text', text: /Status was not set: denied/ })).toBeDefined()
   await ui.unmount()
 })
 

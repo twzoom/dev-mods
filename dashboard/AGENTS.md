@@ -18,7 +18,7 @@ a blocked or changed PR (409), and merges with gh-status's `mergePr` and default
 `{"<folder>": {"style": "<id>"}}`. Only one repo is the sun; picking it for another gives the old sun that repo's
 previous planet. Sample mode keeps the choice in memory.
 
-`/api/start` takes `folder`, `number`, `action` (`work`, `resume`, `plan`), `host` (`claude`, `codex`) and optionally
+`/api/start` takes `folder`, `number`, `action` (`work`, `resume`), `host` (`claude`, `codex`) and optionally
 `context` (one line, at most 300 characters, added to the prompt). It starts one agent without a window. Without a
 clear model label it starts nothing and answers 409 with `key` and `choices`; send the `key` and a `choice` index back.
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop` or `transcript`.

@@ -89,7 +89,9 @@ def test_controlled_launch(
     monkeypatch.setattr(
         launch, "interactive", lambda root, args: calls.append((root, args))
     )
-    result = json.loads(launch.dispatch(tmp_path, preview, action, 1, "context"))
+    result = json.loads(
+        launch.dispatch(tmp_path, preview | {"context": "context"}, action, 1)
+    )
     assert result["pending"]
     root, args = calls[0]
     assert root == tmp_path
@@ -125,7 +127,7 @@ def test_ticket_isolation(
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
     monkeypatch.setattr(launch, "interactive", lambda _root, args: calls.append(args))
     for action in ("work", "work"):
-        launch.dispatch(tmp_path, preview, action, 0, "")
+        launch.dispatch(tmp_path, preview, action, 0)
     first, second = (args[-1].split("--ticket ")[1].split(".")[0] for args in calls)
     assert first != second
     seen = []
@@ -154,7 +156,7 @@ def test_ticket_isolation(
 
 def test_unavailable(tmp_path: Path, preview: dict[str, Any]) -> None:
     with pytest.raises(error, match="Install"):
-        launch.dispatch(tmp_path, preview, "resume", 0, "")
+        launch.dispatch(tmp_path, preview, "resume", 0)
     assert not (tmp_path / ".git").exists()
 
 
@@ -185,7 +187,15 @@ def test_changed_requirement_never_submits_work(
         launch, "interactive", lambda _root, args: commands.append(args)
     )
     stale = preview | {"status": "changed", "ready": False}
-    assert json.loads(launch.dispatch(tmp_path, stale, action, 0, ""))["assessment"]
+    assert json.loads(
+        launch.dispatch(
+            tmp_path,
+            stale,
+            action,
+            0,
+            mark_in_progress=lambda: pytest.fail("status set"),
+        )
+    )["assessment"]
     assert "Assessment only" in commands[0][-1]
     assert "--ticket" not in commands[0][-1]
     with pytest.raises(error, match="Resolve"):
@@ -246,7 +256,7 @@ def test_launch_workflow(
     )
     stale = preview | {"status": "changed"} if workflow == "off" else preview
     chosen = stale | {"workflow": workflow}
-    launch.dispatch(tmp_path, chosen, action, 1, "/do-issue 7")
+    launch.dispatch(tmp_path, chosen | {"context": "/do-issue 7"}, action, 1)
     prompt = commands[0][-1]
     assert "gpt-6.3-astra" in commands[0]
     if workflow == "off":
@@ -264,7 +274,9 @@ def test_unwrapped_prompt_refused(
     tmp_path: Path, preview: dict[str, Any], text: str
 ) -> None:
     with pytest.raises(error, match="prompt"):
-        launch.dispatch(tmp_path, preview | {"workflow": "off"}, "work", 0, text)
+        launch.dispatch(
+            tmp_path, preview | {"workflow": "off", "context": text}, "work", 0
+        )
 
 
 def test_missing_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -291,6 +303,7 @@ def test_workflow_option(
     monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
     issue = im.Issue(7, ["model:balanced+plan"], [], "digest", {})
     monkeypatch.setattr(im, "read", lambda *_: issue)
+    monkeypatch.setattr(pr_flow, "set_status", lambda *_: None)
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
     commands = []
     monkeypatch.setattr(
@@ -302,6 +315,83 @@ def test_workflow_option(
     del options["cmd"]
     pr_flow.cmd_coding(tmp_path, **options)
     assert commands[0][-1] == "/do-issue 7"
+
+
+@pytest.mark.parametrize("action", ["work", "resume", "plan"])
+@pytest.mark.parametrize("host", ["claude", "codex"])
+@pytest.mark.parametrize("background", [False, True])
+def test_launch_status(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+    host: str,
+    *,
+    background: bool,
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
+    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
+    monkeypatch.setattr(im, "read", lambda *_: issue)
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / f"{host}.exe"))
+    calls: list[object] = []
+    monkeypatch.setattr(launch, "start", lambda *_: calls.append("start") or {})
+    monkeypatch.setattr(pr_flow, "set_status", lambda *args: calls.append(args))
+    preview = pr_flow.coding_preview(tmp_path, remote, issue, host)
+    argv = [
+        "coding",
+        "7",
+        "--host",
+        host,
+        "--launch",
+        action,
+        "--expect",
+        preview["key"],
+    ]
+    if background:
+        argv.append("--background")
+    options = vars(pr_flow.build_parser().parse_args(argv))
+    del options["cmd"]
+    assert json.loads(pr_flow.cmd_coding(tmp_path, **options))["pending"]
+    assert calls == (
+        ["start"] if action == "plan" else ["start", (tmp_path, 7, "in-progress")]
+    )
+
+
+@pytest.mark.parametrize("failure", [pr_flow.FlowError, OSError])
+def test_status_failure_keeps_launch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    preview: dict[str, Any],
+    failure: type[Exception],
+) -> None:
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
+    monkeypatch.setattr(launch, "start", lambda *_: {})
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
+    monkeypatch.setattr(
+        im, "read", lambda *_: im.Issue(7, ["model:balanced+plan"], [], "digest", {})
+    )
+
+    def fail_status(*_: object) -> None:
+        msg = "permission denied"
+        raise failure(msg)
+
+    monkeypatch.setattr(pr_flow, "set_status", fail_status)
+    argv = [
+        "coding",
+        "7",
+        "--host",
+        "codex",
+        "--launch",
+        "work",
+        "--expect",
+        preview["key"],
+    ]
+    options = vars(pr_flow.build_parser().parse_args(argv))
+    del options["cmd"]
+    result = json.loads(pr_flow.cmd_coding(tmp_path, **options))
+    assert result["pending"]
+    assert "Status was not set: permission denied" in result["message"]
+    assert len(list((tmp_path / ".git/py-flow-launches").iterdir())) == 1
 
 
 def started(
@@ -342,7 +432,9 @@ def test_background_claude(
     )
     monkeypatch.setenv("CLAUDECODE", "1")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "outer")
-    result = json.loads(launch.dispatch(tmp_path, claude, "work", 0, "note"))
+    result = json.loads(
+        launch.dispatch(tmp_path, claude | {"context": "note"}, "work", 0)
+    )
     assert result["session"] == "6c509b42"
     assert "orchard-7" in result["message"]
     ((args, options),) = calls
@@ -379,7 +471,13 @@ def test_background_failure(
 ) -> None:
     started(monkeypatch, *output)
     with pytest.raises(error, match=reason):
-        launch.dispatch(tmp_path, claude, "work", 0, "")
+        launch.dispatch(
+            tmp_path,
+            claude,
+            "work",
+            0,
+            mark_in_progress=lambda: pytest.fail("status set"),
+        )
     assert not receipts(tmp_path)
 
 
@@ -391,7 +489,7 @@ def test_background_timeout(
 
     monkeypatch.setattr(launch.subprocess, "run", hang)
     with pytest.raises(error, match="Could not start"):
-        launch.dispatch(tmp_path, claude, "work", 0, "")
+        launch.dispatch(tmp_path, claude, "work", 0)
     assert not receipts(tmp_path)
 
 
@@ -399,7 +497,7 @@ def test_background_claim(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any]
 ) -> None:
     calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
-    launch.dispatch(tmp_path, claude, "work", 0, "")
+    launch.dispatch(tmp_path, claude, "work", 0)
     prompt = calls[0][0][-1]
     token = prompt.split("--ticket ")[1].split(".")[0]
     seen = []
@@ -434,7 +532,7 @@ def test_background_codex(
         launch.subprocess, "run", lambda *_, **__: pytest.fail("process started")
     )
     result = json.loads(
-        launch.dispatch(tmp_path, preview | {"background": True}, "resume", 0, "")
+        launch.dispatch(tmp_path, preview | {"background": True}, "resume", 0)
     )
     thread = result["thread"]
     prompt = thread.pop("prompt")
@@ -457,7 +555,7 @@ def test_plan_action(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any]
 ) -> None:
     calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
-    result = json.loads(launch.dispatch(tmp_path, claude, "plan", 0, ""))
+    result = json.loads(launch.dispatch(tmp_path, claude, "plan", 0))
     assert "assessment" not in result
     prompt = calls[0][0][-1]
     assert "Plan GitHub issue #7 using py-flow:issue-plan" in prompt
@@ -473,7 +571,7 @@ def test_background_changed(
 ) -> None:
     calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
     stale = claude | {"status": "changed", "ready": False}
-    result = json.loads(launch.dispatch(tmp_path, stale, action, 0, ""))
+    result = json.loads(launch.dispatch(tmp_path, stale, action, 0))
     assert result == {"pending": True, "assessment": True, "session": "6c509b42"}
     assert "Assessment only" in calls[0][0][-1]
     assert not receipts(tmp_path)

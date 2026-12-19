@@ -395,7 +395,7 @@ test('sample repos carry setup data', async () => {
   assert.equal(atlas.differences, 0);
   const differing = (setup: typeof garden) =>
     setup.sections.flatMap(section => section.items).filter(item => item.differs).map(item => item.label);
-  assert.deepEqual(differing(garden), ['Workflow CI', 'Check commands', 'Local-only tests', 'Default merge']);
+  assert.deepEqual(differing(garden), ['Workflow CI', 'Check commands', 'Local-only tests']);
   assert.ok(differing(workbench).includes('System'));
 });
 
@@ -472,7 +472,7 @@ test('starts and agent actions check the request, the issue and a live agent', a
   };
   const good = { folder: 'garden', number: 9, action: 'work', host: 'claude' };
   assert.equal((await post('/api/start', good, '')).status, 403);
-  for (const bad of [{ action: 'delete' }, { host: 'agy' }, { number: '9' }, { context: 'a\nb' }, { context: 'x'.repeat(301) },
+  for (const bad of [{ action: 'delete' }, { action: 'plan' }, { host: 'agy' }, { number: '9' }, { context: 'a\nb' }, { context: 'x'.repeat(301) },
     { context: '' }, { key: 'x', choice: 0 }, { key: 'a'.repeat(64) }, { choice: 1 }]) {
     assert.equal((await post('/api/start', { ...good, ...bad })).status, 400, JSON.stringify(bad));
   }
@@ -483,14 +483,14 @@ test('starts and agent actions check the request, the issue and a live agent', a
   assert.deepEqual(asked, []);
   assert.equal((await post('/api/start', { ...good, context: 'Read the review' })).status, 200);
   const key = 'a'.repeat(64);
-  assert.equal((await post('/api/start', { ...good, action: 'plan', host: 'codex', key, choice: 1 })).status, 200);
+  assert.equal((await post('/api/start', { ...good, action: 'resume', host: 'codex', key, choice: 1 })).status, 200);
   assert.equal((await post('/api/start', { ...good, context: 'break' })).status, 500);
   assert.equal((await post('/api/agent', { host: 'claude', id: 'one', action: 'rm' })).status, 400);
   assert.equal((await post('/api/agent', { host: 'claude', id: 'one', action: 'stop' }, '')).status, 403);
   assert.deepEqual(await post('/api/agent', { host: 'claude', id: 'one', action: 'stop' }), { status: 200, body: { message: 'Done' } });
   assert.deepEqual(asked, [
     ['garden', 9, { action: 'work', host: 'claude', context: 'Read the review' }],
-    ['garden', 9, { action: 'plan', host: 'codex', context: undefined, key, choice: 1 }],
+    ['garden', 9, { action: 'resume', host: 'codex', context: undefined, key, choice: 1 }],
     ['claude', 'one', 'stop'],
   ]);
 });

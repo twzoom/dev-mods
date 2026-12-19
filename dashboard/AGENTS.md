@@ -29,7 +29,11 @@ Use UTF-8 and node:path for filesystem operations.
 
 The server reads GitHub through the gh-status runner and shared parsers. It refreshes on action
 completion and versioned pr-flow notes, with a ten-minute backup interval. Git ref notifications
-read local Git state only. Automatic local Git reads disable configured fsmonitor commands. Keep
+read local Git state only.
+
+Agent sessions come from the agent-events hook's files in `events/sessions/`, one per session, merged with
+`claude agents --json --all` (read at most every 15 seconds). A `finished` or `waiting` line refreshes that
+session's repository. `Refresh.working({ repo, host })` says whether a repository or CLI has a session working. Automatic local Git reads disable configured fsmonitor commands. Keep
 the discovery root limited to trusted Git checkouts. Active checks are polled at 30-second intervals. Conditional GETs
 reuse ETags in memory, and host quotas slow periodic reads below 20% and suspend backup polls
 below 5%. Failed refreshes retain the last successful snapshot and timestamp.

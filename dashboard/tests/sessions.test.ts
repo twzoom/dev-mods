@@ -1,0 +1,181 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, type Agents, type Place } from '../server/sessions.ts';
+
+const fixtures = join(import.meta.dirname, 'fixtures', 'sessions');
+
+async function setup(t: import('node:test').TestContext) {
+  const directory = await mkdtemp(join(tmpdir(), 'dashboard-sessions-'));
+  const root = join(directory, 'dev');
+  const sessions = join(directory, 'events', 'sessions');
+  await mkdir(sessions, { recursive: true });
+  const open: { close(): void }[] = [];
+  // Watchers close before their folder goes: hooks run in the order they were added.
+  t.after(async () => { for (const item of open) item.close(); await rm(directory, { recursive: true, force: true }); });
+  const fill = async (name: string) => (await readFile(join(fixtures, name), 'utf8'))
+    .replaceAll('ROOT', root.replaceAll('\\', '/'));
+  const record = async () => {
+    for (const name of await readdir(fixtures)) {
+      if (name.endsWith('.jsonl')) await writeFile(join(sessions, name), await fill(name));
+    }
+  };
+  const place = (folder: string, worktrees: Place['worktrees'] = []): Place =>
+    ({ repo: { folder, host: 'github.com', owner: 'example', name: folder }, path: join(root, folder), worktrees });
+  const places = [
+    place('atlas', [{ folder: join(root, 'atlas'), branch: 'refs/heads/main' },
+      { folder: join(root, 'atlas', '.claude', 'worktrees', '12'), branch: 'refs/heads/issue/12-map' }]),
+    place('garden', [{ folder: join(root, 'garden'), branch: 'refs/heads/issue/4-seeds' }]),
+  ];
+  return { directory, root, sessions, fill, record, places, open };
+}
+
+const line = (session: string, event: string, cwd: string, time: number) =>
+  JSON.stringify({ v: 1, event, session, cwd, transcript: null, time }) + '\n';
+
+test('recorded hook lines group by state', async t => {
+  const { sessions, record, places, open } = await setup(t);
+  await record();
+  const watch = new SessionsWatch(sessions, () => {});
+  open.push(watch);
+  await watch.reconcile();
+  const rows = merge(watch.sessions(), undefined, places, 4000);
+  assert.deepEqual(rows.map(row => [row.host, row.id, row.group]), [
+    ['claude', 'aaa', 'needs-input'], ['codex', 'ddd', 'review'],
+    ['claude', 'bbb', 'working'], ['claude', 'ccc', 'completed'],
+  ]);
+  assert.equal(rows[0].notification, 'permission_prompt');
+  assert.deepEqual(rows.map(row => row.limited), [false, true, false, false]);
+  assert.deepEqual(merge(watch.sessions(), undefined, places, 4000 + 8 * 24 * 3600000), []);
+});
+
+test('merges claude agents', async t => {
+  const { sessions, record, places, fill, directory, open } = await setup(t);
+  await record();
+  const watch = new SessionsWatch(sessions, () => {});
+  open.push(watch);
+  await watch.reconcile();
+  let output = await fill('agents.json');
+  let exitCode = 0;
+  let time = 100000;
+  let calls = 0;
+  const agents = claudeAgents(directory, () => time, async command => {
+    calls++;
+    assert.deepEqual(command, ['claude', 'agents', '--json', '--all']);
+    return { stdout: output, stderr: '', exitCode };
+  });
+  const rows = () => Object.fromEntries(merge(watch.sessions(), agents.current(), places, time).map(row => [row.id, row]));
+  await agents.update();
+  await agents.update();
+  assert.equal(calls, 1);
+  // A status seen for the first time does not outrank a hook line.
+  assert.equal(rows().aaa.group, 'needs-input');
+  assert.equal(rows().aaa.name, 'map export');
+  assert.equal(rows().eee.group, 'working');
+  assert.equal(rows().ddd.group, 'review');
+
+  // The prompt was answered: the status changes after the waiting line.
+  time += 15000;
+  output = output.replace('"name": "map export", "status": "idle"', '"name": "map export", "status": "busy"');
+  await agents.update();
+  assert.equal(rows().aaa.group, 'working');
+
+  // An interrupted turn fires no Stop hook.
+  time += 15000;
+  output = output.replace('"name": "seeds", "status": "busy"', '"name": "seeds", "status": "idle"');
+  await agents.update();
+  assert.equal(rows().bbb.group, 'review');
+
+  time += 15000;
+  exitCode = 1;
+  await agents.update();
+  assert.equal(rows().eee.group, 'working');
+
+  time += 15000;
+  exitCode = 0;
+  output = '[]';
+  await agents.update();
+  assert.equal(rows().aaa.group, 'completed');
+  assert.equal(rows().bbb.group, 'completed');
+  assert.equal(rows().ddd.group, 'review');
+  assert.equal(rows().eee, undefined);
+});
+
+test('a session newer than the last agents read is not completed', () => {
+  const agents: Agents = { rows: [], readAt: 500, since: new Map() };
+  const [row] = merge([{ host: 'claude', id: 'new', event: 'started', at: 600 }], agents, [], 700);
+  assert.equal(row.group, 'working');
+});
+
+test('agent rows with unusable ids are dropped', () => {
+  assert.deepEqual(parseAgents('[{"sessionId":"../x"},{"cwd":"y"},null]'), []);
+  assert.throws(() => parseAgents('{}'));
+});
+
+test('maps cwd to repo and issue', async t => {
+  const { root, places } = await setup(t);
+  assert.deepEqual(locate(join(root, 'atlas', '.claude', 'worktrees', '12', 'web'), places),
+    { repo: 'atlas', worktree: '12', branch: 'issue/12-map', issue: 12 });
+  assert.deepEqual(locate(join(root, 'atlas', 'src'), places),
+    { repo: 'atlas', worktree: undefined, branch: 'main', issue: undefined });
+  assert.deepEqual(locate(join(root, 'garden'), places),
+    { repo: 'garden', worktree: undefined, branch: 'issue/4-seeds', issue: 4 });
+  assert.deepEqual(locate(join(root, 'atlas', '.claude', 'worktrees', '99'), places),
+    { repo: 'atlas', worktree: '99', branch: undefined, issue: 99 });
+  assert.deepEqual(locate(join(root, 'atlas-old'), places), {});
+  assert.deepEqual(locate(undefined, places), {});
+});
+
+test('finished and waiting refresh their repo', async t => {
+  const { sessions, root, open } = await setup(t);
+  const path = join(sessions, 'claude-fff.jsonl');
+  const cwd = join(root, 'atlas');
+  await writeFile(path, line('fff', 'finished', cwd, 1));
+  const seen: string[] = [];
+  const watch = new SessionsWatch(sessions, session => seen.push(session.event));
+  open.push(watch);
+  await watch.reconcile();
+  assert.deepEqual(seen, []);
+  const waiting = line('fff', 'waiting', cwd, 4);
+  await appendFile(path, line('fff', 'started', cwd, 2) + line('fff', 'working', cwd, 3) + waiting.slice(0, 10));
+  await watch.reconcile();
+  assert.deepEqual(seen, ['started', 'working']);
+  await appendFile(path, waiting.slice(10) + 'not json\n{"v":2}\n');
+  await watch.reconcile();
+  await watch.reconcile();
+  assert.deepEqual(seen, ['started', 'working', 'waiting']);
+});
+
+test('only finished and waiting lines are announced', async t => {
+  const { directory, sessions, root, open } = await setup(t);
+  const announced: string[] = [];
+  const watcher = new Sessions(directory, cwd => announced.push(cwd), () => 10,
+    claudeAgents(directory, () => 10, async () => ({ stdout: '[]', stderr: '', exitCode: 0 })));
+  open.push(watcher);
+  await watcher.start();
+  const path = join(sessions, 'codex-ggg.jsonl');
+  const cwd = join(root, 'atlas');
+  await writeFile(path, line('ggg', 'started', cwd, 1));
+  await watcher.list([]);
+  assert.deepEqual(announced, []);
+  await appendFile(path, line('ggg', 'finished', cwd, 2));
+  await watcher.list([]);
+  assert.deepEqual(announced, [cwd]);
+});
+
+test('answers working queries', async t => {
+  const { directory, record, places, open } = await setup(t);
+  await record();
+  const watcher = new Sessions(directory, () => {}, () => 4000,
+    claudeAgents(directory, () => 4000, async () => ({ stdout: '', stderr: '', exitCode: 1 })));
+  open.push(watcher);
+  await watcher.start();
+  await watcher.list(places);
+  assert.equal(watcher.working(), true);
+  assert.equal(watcher.working({ repo: 'garden' }), true);
+  assert.equal(watcher.working({ repo: 'atlas' }), false);
+  assert.equal(watcher.working({ host: 'claude' }), true);
+  assert.equal(watcher.working({ host: 'codex' }), false);
+});

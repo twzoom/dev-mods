@@ -3,6 +3,7 @@ import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { parseGitStatus, workState } from '../../plugins/gh-status/hooks/gh.ts';
 import { GitHub, slug, liveGitHub } from './github.ts';
 import { RefWatch, NotesWatch } from './watch.ts';
+import { Sessions, locate, type Place } from './sessions.ts';
 import type { Repo } from './repos.ts';
 
 const CHECK = 30000;
@@ -32,6 +33,7 @@ export class Refresh {
   private remotes = new Map<string, Remote>();
   private locals = new Map<string, Local>();
   private notes?: NotesWatch;
+  private sessions?: Sessions;
   private closed = false;
   private readonly root: string;
   private readonly github: GitHub;
@@ -44,6 +46,31 @@ export class Refresh {
   async start(directory: string) {
     this.notes = new NotesWatch(join(directory, 'events', 'pr-flow'), key => { void this.refresh(key); });
     await this.notes.reconcile().catch(() => {});
+    this.sessions = new Sessions(directory, cwd => { this.touched(cwd); }, this.now);
+    await this.sessions.start();
+  }
+
+  private places(repos: Repo[]): Place[] {
+    return repos.map(repo => ({ repo, path: join(this.root, repo.folder),
+      worktrees: this.locals.get(repo.folder)?.data?.worktrees ?? [] }));
+  }
+
+  /** A session finished or waits in `cwd`: a push or pull request is likely. */
+  touched(cwd: string) {
+    const { repo: folder } = locate(cwd, this.places([...this.locals.values()].map(local => local.repo)));
+    const entry = folder === undefined ? undefined : this.locals.get(folder);
+    if (!entry) return;
+    void this.refresh(slug(entry.repo));
+    void this.local(entry.repo.folder);
+  }
+
+  async sessionList(repos: Repo[]) {
+    return this.sessions?.list(this.places(repos)) ?? [];
+  }
+
+  /** Whether a repository folder or a CLI has a session working. */
+  working(query: Parameters<Sessions['working']>[0]) {
+    return this.sessions?.working(query) ?? false;
   }
 
   async reconcile(repos: Repo[]) {
@@ -157,7 +184,7 @@ export class Refresh {
   }
 
   close() {
-    this.closed = true; this.notes?.close();
+    this.closed = true; this.notes?.close(); this.sessions?.close();
     for (const local of this.locals.values()) local.watch.close();
     this.locals.clear(); this.remotes.clear();
   }

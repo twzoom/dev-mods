@@ -1,0 +1,2 @@
+{"v": 1, "event": "started", "session": "bbb", "cwd": "ROOT/garden", "transcript": "t/bbb.jsonl", "time": 1500}
+{"v": 1, "event": "working", "session": "bbb", "cwd": "ROOT/garden", "transcript": "t/bbb.jsonl", "time": 2500}

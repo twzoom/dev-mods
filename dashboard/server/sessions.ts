@@ -1,0 +1,265 @@
+import { watch, type FSWatcher } from 'node:fs';
+import { mkdir, open, readdir, stat } from 'node:fs/promises';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { commandRunner } from '../../plugins/gh-status/runner.mjs';
+import type { Repo, Session, SessionGroup, SessionHost, SessionState } from '../types.ts';
+
+const AGENTS_EVERY = 15000;
+const HIDE_AFTER = 7 * 24 * 3600000;
+const EVENTS: SessionState[] = ['started', 'working', 'waiting', 'finished', 'ended'];
+const GROUPS: SessionGroup[] = ['needs-input', 'review', 'working', 'completed'];
+const FILE = /^(claude|codex)-([\w-]{1,128})\.jsonl$/;
+
+export type HookSession = {
+  host: SessionHost; id: string; event: SessionState; at: number;
+  cwd?: string; transcript?: string; notification?: string;
+};
+export type Agent = { id: string; cwd: string; status: string; startedAt: number; name?: string };
+/** `since` holds, per session, the earliest moment its current status can have begun. */
+export type Agents = { rows: Agent[]; readAt: number; since: Map<string, number> };
+/** A repository's checkout folder and the worktrees Git lists for it. */
+export type Place = { repo: Repo; path: string; worktrees: { folder?: string; branch?: string }[] };
+
+const text = (value: unknown) => typeof value === 'string' && value ? value : undefined;
+
+/** One hook line for the session named by its file; anything unexpected is dropped. */
+export function parseLine(line: string, host: SessionHost, id: string): HookSession | undefined {
+  let data: any;
+  try { data = JSON.parse(line); } catch { return; }
+  if (data?.v !== 1 || data.session !== id || !EVENTS.includes(data.event) || !Number.isSafeInteger(data.time)) return;
+  return { host, id, event: data.event, at: data.time, cwd: text(data.cwd),
+    transcript: text(data.transcript), notification: text(data.notification) };
+}
+
+type Tail = { offset: number; identity: string; rest: Buffer; session?: HookSession };
+
+export class SessionsWatch {
+  private watcher?: FSWatcher;
+  private identity?: string;
+  private files = new Map<string, Tail>();
+  private closed = false;
+  private primed = false;
+  private scanning?: Promise<void>;
+  private again = false;
+  private readonly directory: string;
+  private readonly changed: (session: HookSession) => void;
+  constructor(directory: string, changed: (session: HookSession) => void) {
+    this.directory = directory; this.changed = changed;
+  }
+
+  sessions(): HookSession[] {
+    return [...this.files.values()].flatMap(tail => tail.session ? [tail.session] : []);
+  }
+
+  reconcile(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    if (this.scanning) { this.again = true; return this.scanning; }
+    this.scanning = (async () => {
+      do { this.again = false; await this.scan(); } while (this.again && !this.closed);
+    })().finally(() => { this.scanning = undefined; });
+    return this.scanning;
+  }
+
+  private async scan() {
+    await mkdir(this.directory, { recursive: true });
+    const info = await stat(this.directory);
+    if (this.closed) return;
+    const identity = `${info.dev}:${info.ino}:${info.birthtimeMs}`;
+    if (!this.watcher || identity !== this.identity) {
+      this.watcher?.close();
+      const watcher = watch(this.directory, () => { void this.reconcile().catch(() => {}); });
+      watcher.on('error', () => { watcher.close(); if (this.watcher === watcher) this.watcher = undefined; });
+      this.watcher = watcher;
+      this.identity = identity;
+    }
+    const names = new Set((await readdir(this.directory)).filter(name => FILE.test(name)));
+    for (const name of this.files.keys()) if (!names.has(name)) this.files.delete(name);
+    for (const name of names) {
+      if (this.closed) return;
+      try { await this.read(name); } catch { /* The next scan retries. */ }
+    }
+    // Lines already there at start are history: they set state without announcing it.
+    this.primed = true;
+  }
+
+  private async read(name: string) {
+    const [, host, id] = FILE.exec(name)!;
+    const path = join(this.directory, name);
+    const info = await stat(path);
+    const identity = `${info.dev}:${info.ino}:${info.birthtimeMs}`;
+    let tail = this.files.get(name);
+    if (!tail || tail.identity !== identity || info.size < tail.offset) {
+      tail = { offset: 0, identity, rest: Buffer.alloc(0) };
+      this.files.set(name, tail);
+    }
+    if (info.size === tail.offset) return;
+    const added = Buffer.alloc(info.size - tail.offset);
+    const handle = await open(path, 'r');
+    let count: number;
+    try { ({ bytesRead: count } = await handle.read(added, 0, added.length, tail.offset)); }
+    finally { await handle.close(); }
+    tail.offset += count;
+    const data = Buffer.concat([tail.rest, added.subarray(0, count)]);
+    const end = data.lastIndexOf(10) + 1;
+    tail.rest = data.subarray(end);
+    for (const line of data.subarray(0, end).toString('utf8').split('\n')) {
+      const next = parseLine(line, host as SessionHost, id);
+      if (!next) continue;
+      tail.session = { ...next, cwd: next.cwd ?? tail.session?.cwd };
+      if (this.primed && !this.closed) this.changed(tail.session);
+    }
+  }
+
+  close() { this.closed = true; this.watcher?.close(); }
+}
+
+export function parseAgents(output: string): Agent[] {
+  const data = JSON.parse(output);
+  if (!Array.isArray(data)) throw Error('Expected a list of agents');
+  return data.flatMap(row => {
+    const id = text(row?.sessionId);
+    if (!id || !/^[\w-]{1,128}$/.test(id)) return [];
+    return [{ id, cwd: text(row.cwd) ?? '', status: text(row.status) ?? text(row.state) ?? 'done',
+      startedAt: Number.isSafeInteger(row.startedAt) ? row.startedAt : 0, name: text(row.name) }];
+  });
+}
+
+/** `claude agents`, read at most every 15 seconds; a failed read keeps the last good result. */
+export function claudeAgents(directory: string, now = Date.now, run = commandRunner(directory)) {
+  let latest: Agents | undefined;
+  let attempted: number | undefined;
+  let busy: Promise<void> | undefined;
+  const read = async () => {
+    const started = now();
+    const result = await run(['claude', 'agents', '--json', '--all']);
+    if (result.exitCode) return;
+    const rows = parseAgents(result.stdout);
+    const since = new Map(rows.map(row => {
+      const before = latest?.rows.find(item => item.id === row.id);
+      // A changed status began some time after the previous read, which is all that is known.
+      const began = !before ? row.startedAt : before.status === row.status ? latest!.since.get(row.id)! : latest!.readAt;
+      return [row.id, began];
+    }));
+    latest = { rows, readAt: started, since };
+  };
+  return {
+    current: () => latest,
+    update(): Promise<void> {
+      if (busy) return busy;
+      if (attempted !== undefined && now() - attempted < AGENTS_EVERY) return Promise.resolve();
+      attempted = now();
+      busy = read().catch(() => {}).finally(() => { busy = undefined; });
+      return busy;
+    },
+  };
+}
+
+function within(folder: string, path: string): boolean {
+  const rest = relative(folder, path);
+  return rest === '' || !isAbsolute(rest) && rest !== '..' && !rest.startsWith('..' + sep);
+}
+
+/** The repository, worktree, branch and issue a working folder belongs to. */
+export function locate(cwd: string | undefined, places: Place[]) {
+  if (!cwd || !isAbsolute(cwd)) return {};
+  let best: { place: Place; folder: string; branch?: string } | undefined;
+  for (const place of places) {
+    for (const entry of [{ folder: place.path, branch: undefined }, ...place.worktrees]) {
+      if (!entry.folder || !within(entry.folder, cwd)) continue;
+      const deeper = !best || relative(best.folder, entry.folder) !== '' && within(best.folder, entry.folder);
+      const named = best && relative(best.folder, entry.folder) === '' && entry.branch;
+      if (deeper || named) best = { place, folder: entry.folder, branch: entry.branch };
+    }
+  }
+  if (!best) return {};
+  const inside = relative(best.place.path, cwd).split(sep);
+  const numbered = inside[0] === '.claude' && inside[1] === 'worktrees' ? inside[2] : undefined;
+  const linked = relative(best.place.path, best.folder) === '' ? undefined : basename(best.folder);
+  const worktree = numbered ?? linked;
+  // A worktree Git has not listed yet must not borrow the main checkout's branch.
+  const branch = numbered && linked !== numbered ? undefined : best.branch?.replace(/^refs\/heads\//, '');
+  const issue = /^\d+$/.exec(worktree ?? '')?.[0] ?? /^issue\/(\d+)-/.exec(branch ?? '')?.[1];
+  return { repo: best.place.repo.folder, worktree, branch, issue: issue ? Number(issue) : undefined };
+}
+
+const groupOf = (state: SessionState): SessionGroup =>
+  state === 'waiting' ? 'needs-input' : state === 'finished' ? 'review' : state === 'ended' ? 'completed' : 'working';
+
+const stateOf = (status: string): SessionState =>
+  status === 'busy' ? 'working' : status === 'idle' ? 'finished' : status === 'waiting' ? 'waiting' : 'ended';
+
+/** One row per session from the hook lines and `claude agents`, grouped and newest first. */
+export function merge(hooks: HookSession[], agents: Agents | undefined, places: Place[], now: number): Session[] {
+  const listed = new Map(agents?.rows.map(row => [row.id, row]));
+  const rows: Session[] = [];
+  const add = (row: Omit<Session, 'group' | 'limited' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder'>, cwd?: string) => {
+    const at = locate(cwd, places);
+    rows.push({ ...row, ...at, folder: cwd ? basename(cwd) : undefined,
+      group: groupOf(row.state), limited: row.host === 'codex' });
+  };
+  for (const hook of hooks) {
+    const agent = hook.host === 'claude' ? listed.get(hook.id) : undefined;
+    if (hook.host === 'claude') listed.delete(hook.id);
+    let state = hook.event;
+    let last: string = hook.event;
+    let at = hook.at;
+    let notification = hook.event === 'waiting' ? hook.notification : undefined;
+    if (agent) {
+      // Answering a prompt or interrupting a turn fires no hook: a later status change shows it.
+      const since = agents!.since.get(agent.id)!;
+      const resumed = agent.status === 'busy';
+      const interrupted = agent.status === 'idle' && (state === 'started' || state === 'working');
+      if (since > hook.at && state !== 'ended' && (resumed || interrupted)) {
+        state = stateOf(agent.status); last = agent.status; at = since; notification = undefined;
+      }
+    } else if (hook.host === 'claude' && agents && agents.readAt > hook.at && state !== 'ended') {
+      state = 'ended'; notification = undefined;
+    }
+    if (now - at > HIDE_AFTER && !agent) continue;
+    add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name }, hook.cwd ?? agent?.cwd);
+  }
+  for (const agent of listed.values()) {
+    const state = stateOf(agent.status);
+    const at = agents!.since.get(agent.id)!;
+    if (state === 'ended' && now - at > HIDE_AFTER) continue;
+    add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd);
+  }
+  return rows.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || b.at - a.at);
+}
+
+export class Sessions {
+  private readonly watch: SessionsWatch;
+  private readonly agents: ReturnType<typeof claudeAgents>;
+  private readonly now: () => number;
+  private rows: Session[] = [];
+
+  constructor(directory: string, announce: (cwd: string) => void, now = Date.now,
+    agents = claudeAgents(directory, now)) {
+    this.watch = new SessionsWatch(join(directory, 'events', 'sessions'), session => {
+      if (session.cwd && (session.event === 'finished' || session.event === 'waiting')) announce(session.cwd);
+    });
+    this.agents = agents;
+    this.now = now;
+  }
+
+  async start() {
+    await this.watch.reconcile().catch(() => {});
+    void this.agents.update();
+  }
+
+  async list(places: Place[]): Promise<Session[]> {
+    await this.watch.reconcile().catch(() => {});
+    // The command can take seconds; this list uses the last answer and the next one the new.
+    void this.agents.update();
+    this.rows = merge(this.watch.sessions(), this.agents.current(), places, this.now());
+    return this.rows;
+  }
+
+  /** Whether a repository folder or a CLI has a session working right now. */
+  working({ repo, host }: { repo?: string; host?: SessionHost } = {}): boolean {
+    return this.rows.some(row => row.group === 'working' &&
+      (repo === undefined || row.repo === repo) && (host === undefined || row.host === host));
+  }
+
+  close() { this.watch.close(); }
+}

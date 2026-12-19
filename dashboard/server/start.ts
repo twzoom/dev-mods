@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSettings, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
-import { sampleRepos, sampleBudgets } from './sample.ts';
+import { sampleRepos, sampleBudgets, sampleSessions } from './sample.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
 import { build } from './build.ts';
@@ -54,8 +54,8 @@ export async function launch(args: string[], options = {
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
-        return refresh!.state(repos);
-      } : async repos => ({ repos, budgets: sampleBudgets }),
+        return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos) };
+      } : async repos => ({ repos, budgets: sampleBudgets, sessions: sampleSessions() }),
       homeView: settings?.homeView,
       // Sample mode keeps the choice in memory: previews never write settings.json.
       setHomeView: settings && (async homeView => {

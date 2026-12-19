@@ -3,10 +3,10 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
-import type { Budgets, RepoSnapshot } from '../types.ts';
+import type { Budgets, RepoSnapshot, Session } from '../types.ts';
 import { homeViews, type HomeView } from './settings.ts';
 
-type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets };
+type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; sessions?: Session[] };
 export type State = Snapshot & { sample: boolean; updated: number; error: string; homeView: HomeView };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

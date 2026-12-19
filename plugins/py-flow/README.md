@@ -307,6 +307,7 @@ totals per issue and input per role. The first user issue reference wins, follow
 `pr-flow` issue number. Spawned threads follow their main session. Unlinked agents and unidentified
 sessions appear under `?`. Sessions without valid counts are omitted from the sums.
 Both hosts accept `--since YYYY-MM-DD` and `--project DIR` to override the transcript directory.
+`--json` prints the per-issue totals of either host as one JSON object.
 
 ## Windows and macOS
 

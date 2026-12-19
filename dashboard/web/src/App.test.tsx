@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
 import { buildCommands } from './commands';
+import { Confirm } from './Confirm';
 import { Palette } from './Palette';
 import type { Route } from './routes';
 import type { State } from './state';
@@ -28,7 +29,7 @@ it('shell states and status line', () => {
   expect(render({ ...state, repos: [] })).toContain('No repositories found');
   for (const route of ['home', 'inbox', 'repos'] as const) expect(render(state, route)).toContain('updated 5 s ago');
   expect(render({ ...state, error: 'root is gone' }, 'usage')).toContain('role="alert">root is gone');
-  expect(render(state, 'repos')).toContain('github.com/example/atlas');
+  expect(render(state, 'repos')).toContain('href="/repos/atlas"');
   const both = renderToStaticMarkup(<Dashboard state={{ ...state, error: 'root is gone' }} route="home" error=""
     actionError="Could not save the home view" now={6000} hash="#secret" />);
   expect(both).toContain('Could not save the home view · root is gone');
@@ -42,10 +43,10 @@ it('home header and both views', () => {
   for (const text of ['<h1>Home</h1>', '1 repo · updated 5 s ago', 'List', 'Solar system', 'Update tools', 'Start batch']) {
     expect(list).toContain(text);
   }
-  expect(list).toContain('github.com/example/atlas');
+  expect(list).toContain('href="/repos/atlas"');
   const solar = render({ ...state, homeView: 'solar' });
   expect(solar).toContain('Solar system view arrives');
-  expect(solar).not.toContain('github.com/example/atlas');
+  expect(solar).not.toContain('href="/repos/atlas"');
 });
 
 it('view switch follows state', () => {
@@ -76,4 +77,54 @@ it('shows calls left for each GitHub host', () => {
   expect(html).toContain('calls left');
   expect(html).toContain('0 / 1,000 calls left');
   expect(html).toContain('calls left unknown');
+});
+
+const at = '1970-01-01T00:00:01Z';
+const pr = { number: 8, title: 'Add watering', branch: 'x', url: 'https://example.test/pull/8', author: '', review: '',
+  checks: 'pass' as const, isDraft: false, conflicts: false, behind: false, mergeState: 'CLEAN', closes: [],
+  labels: ['bug', 'merge:manual'], updatedAt: at, merge: { state: 'ready' as const, reasons: [] } };
+const issue = { number: 7, title: 'Seed list', url: 'https://example.test/issues/7', labels: ['model:balanced'],
+  assignees: [], milestone: 'Spring', createdAt: at, status: '', inWork: true, notes: ['PR #10'] };
+const full = { ...repo, branch: 'main', defaultBranch: 'main', dirty: 2, ahead: 1, fetchedAt: 1000,
+  runs: [{ id: 1, workflow: 'Tests', title: '', branch: 'main', state: 'fail' as const, createdAt: at, url: 'https://example.test/run/1' }],
+  prs: [pr, { ...pr, number: 10, isDraft: true, url: 'https://example.test/pull/10', merge: { state: 'blocked' as const, reasons: ['draft'] } }],
+  issues: [issue, { ...issue, number: 9, title: 'Picker', url: 'https://example.test/issues/9', inWork: false, notes: [] }] };
+
+it('repos table columns and order', () => {
+  const quiet = { ...repo, folder: 'alpha', fetchedAt: 1000 };
+  const page = renderToStaticMarkup(<Dashboard state={{ ...state, repos: [quiet, full] }} route="repos" error="" now={6000} hash="#secret" />);
+  for (const name of ['Repo', 'Main CI', 'Open PRs', 'Agents', 'Branches', 'Last activity']) expect(page).toContain(`>${name}</th>`);
+  expect(page).toContain('class="table-scroll"');
+  expect(page).toContain('href="/repos/atlas#secret"');
+  expect(page).toContain('<span class="changes">main: 3 changes</span>');
+  expect(page).toContain('<td class="failing">✗ failing</td>');
+  expect(page).toContain('— no runs');
+  expect(page.indexOf('>atlas</a>')).toBeLessThan(page.indexOf('>alpha</a>'));
+});
+
+it('repo detail matches the pane', () => {
+  const page = renderToStaticMarkup(<Dashboard state={{ ...state, repos: [{ ...full, stale: true }] }} route="repo"
+    folder="atlas" error="" now={6000} />).replaceAll('<!-- -->', '');
+  for (const heading of ['CI · 1', 'Pull requests · 2', 'In work · 1', 'Issues · 1']) expect(page).toContain(heading);
+  expect(page).toContain('example/atlas · main ↑1 ~2 · GitHub data 5s ago');
+  expect(page).toContain('GitHub refresh failed; showing the last data');
+  expect(page.match(/>Merge<\/button>/g)).toHaveLength(1);
+  expect(page).toContain('✓ ready to merge');
+  expect(page).toContain('✗ blocked: draft');
+  expect(page.indexOf('merge:manual')).toBeLessThan(page.indexOf('>bug<'));
+  expect(page).toContain('[balanced · in-session]');
+  expect(page).toContain('⚑ Spring');
+  expect(page).toContain('PR #10');
+  for (const url of ['run/1', 'pull/8', 'pull/10', 'issues/7', 'issues/9']) expect(page).toContain(`href="https://example.test/${url}"`);
+  expect(page.match(/Sort: Lowest number/g)).toHaveLength(3);
+  expect(page).toContain('placeholder="Search all open issues"');
+  const missing = renderToStaticMarkup(<Dashboard state={state} route="repo" folder="none" error="" now={6000} />);
+  expect(missing.replaceAll('<!-- -->', '')).toContain('No repository named none');
+});
+
+it('confirmation shows the shared question', () => {
+  const page = renderToStaticMarkup(<Confirm question="Squash merge #8?" answer="Merge" onAnswer={() => {}} />);
+  expect(page).toContain('role="alertdialog"');
+  expect(page).toContain('Squash merge #8?');
+  expect(page).toMatch(/>Cancel<\/button>.*>Merge<\/button>/);
 });

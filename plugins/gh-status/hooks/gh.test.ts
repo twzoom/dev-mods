@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import { dashboardChecksPending, dashboardPending, dashboardPrFields, dashboardCheckFields, graphPrs, restRuns, validateRestRuns } from './gh'
 
-import { optionsFor, tierText, cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, isPluginOff, drawnRows, sortedRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, rollup, searchArgv, workState } from './gh'
+import { optionsFor, tierText, cleanupMerged, EMPTY, failedIssue, canRun, commandPlugin, isPluginOff, drawnRows, sortedRows, fetchSnapshot, fillTemplate, ownOptions, isIssueBranch, mergeArgv, mergeFirst, mergeStatus, openIssuesArgv, parseGitStatus, parseIssues, parseOpenIssues, parsePrs, parseRuns, runTiming, mergePr, mergeQuestion, dashboardDefaultBranch, rollup, searchArgv, workState } from './gh'
 
 test('rollup: failure beats pending beats success', () => {
   expect(rollup([])).toBe('none')
@@ -302,4 +302,22 @@ test('issue tier and planning indicators are independent of configured models', 
   const preview = {host:'claude' as const,repo:'a/b',number:5,key:'a'.repeat(64),status:'changed',ready:false,
     choices:[{tier:'balanced',model:'user-alias',effort:'high'}]}
   expect(optionsFor(preview)).toEqual(['Reassess · user-alias / high'])
+})
+
+test('mergeQuestion and mergePr', async () => {
+  const pr = (row: object) => parsePrs(JSON.stringify([{ number: 4, title: 'Fix', mergeable: 'MERGEABLE', ...row }]))[0]!
+  expect(mergeQuestion(pr({ mergeStateStatus: 'CLEAN' }), 'squash', true))
+    .toEqual({ question: 'Squash merge #4 "Fix" and delete its branch?', answer: 'Merge' })
+  expect(mergeQuestion(pr({ mergeStateStatus: 'UNKNOWN' }), 'rebase', false))
+    .toEqual({ question: 'Warning: mergeability not known yet. Really rebase merge #4 "Fix"?', answer: 'Merge anyway' })
+  expect(mergeQuestion(pr({ isDraft: true }), 'squash', true)).toEqual({ blocked: '#4 is blocked: draft' })
+
+  const runner = (state: string) => async (argv: string[]) => argv[2] === 'view'
+    ? { exitCode: 0, stdout: state + '\n', stderr: '' }
+    : { exitCode: 1, stdout: '', stderr: 'nope\nmore' }
+  // A failed local tidy-up after a remote merge still counts as merged.
+  expect(await mergePr(runner('MERGED'), 4, 'squash', true)).toEqual({ merged: true, message: 'Merged #4' })
+  expect(await mergePr(runner('OPEN'), 4, 'squash', true)).toEqual({ merged: false, message: 'Merge of #4 failed: nope' })
+  expect(dashboardDefaultBranch({ repository: { defaultBranchRef: { name: 'trunk' } } })).toBe('trunk')
+  expect(dashboardDefaultBranch({ repository: { defaultBranchRef: null } })).toBe('')
 })

@@ -1,5 +1,5 @@
-import type { Budgets, RepoSnapshot } from '../../types';
-export type { Budgets, RepoSnapshot as Repo } from '../../types';
+import type { Budgets, MergeResult, RepoSnapshot, WorkIssue } from '../../types';
+export type { Budgets, MergeResult, RepoSnapshot as Repo, WorkIssue } from '../../types';
 export type HomeView = 'list' | 'solar';
 export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets };
 
@@ -59,3 +59,22 @@ export async function setHomeView(token: string, view: HomeView) {
   });
   if (!response.ok) throw new Error('Could not save the home view');
 }
+
+/** Posts an action; a refusal carries the server's own message. */
+async function post<T>(token: string, path: string, body: object, fallback: string): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => undefined);
+  if (!response.ok || !data) throw new Error(data?.message ?? fallback);
+  return data as T;
+}
+
+export const merge = (token: string, folder: string, number: number, head: string) =>
+  post<MergeResult>(token, '/api/merge', { folder, number, head }, `Could not merge #${number}`);
+
+export const search = (token: string, folder: string, query: string) =>
+  post<{ issues: WorkIssue[] }>(token, '/api/search', { folder, query }, 'Could not search issues')
+    .then(data => data.issues);

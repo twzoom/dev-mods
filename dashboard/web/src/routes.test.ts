@@ -1,7 +1,12 @@
 import { expect, it } from 'vitest';
-import { parseRoute } from './routes';
+import { parseRoute, repoFolder, repoPath } from './routes';
 
 it('parses routes', () => {
   expect(['/', '/index.html', '/inbox', '/repos', '/repos/', '/agents', '/usage', '/tools', '/nope'].map(parseRoute))
     .toEqual(['home', 'home', 'inbox', 'repos', 'repos', 'agents', 'usage', 'tools', 'notFound']);
+  expect(parseRoute('/repos/atlas')).toBe('repo');
+  expect(repoFolder('/repos/atlas/')).toBe('atlas');
+  expect(repoFolder(repoPath('my app.v2'))).toBe('my app.v2');
+  expect(parseRoute('/repos/atlas/more')).toBe('notFound');
+  expect(parseRoute('/repos/%')).toBe('notFound');
 });

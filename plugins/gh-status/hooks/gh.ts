@@ -98,7 +98,7 @@ export function graphPrs(rows: Raw[]): Pr[] {
 }
 
 const DASHBOARD_PRS = `query($owner:String!, $name:String!, $cursor:String) {
-  repository(owner:$owner,name:$name) { pullRequests(first:50,states:OPEN,after:$cursor) {
+  repository(owner:$owner,name:$name) { defaultBranchRef { name } pullRequests(first:50,states:OPEN,after:$cursor) {
     pageInfo { hasNextPage endCursor }
     nodes { id number title author { login } isDraft reviewDecision mergeStateStatus mergeable
       isCrossRepository headRefName headRefOid url updatedAt labels(first:100) { nodes { name } }
@@ -156,6 +156,12 @@ export function dashboardPrPage(data: Raw) {
       !Array.isArray(r.labels?.nodes) || !Array.isArray(r.closingIssuesReferences?.nodes) || !Array.isArray(r.commits?.nodes)))
     throw Error('Invalid PRs')
   return connection as { nodes: Raw[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
+}
+
+/** The repository's default branch from a dashboard PR page, or '' when GitHub names none. */
+export function dashboardDefaultBranch(data: Raw): string {
+  const name = data?.repository?.defaultBranchRef?.name
+  return typeof name === 'string' ? name : ''
 }
 
 function pendingContexts(row: Raw): boolean {
@@ -384,6 +390,27 @@ export function mergeArgv(number: number, method: string, deleteBranch: boolean)
   return argv
 }
 
+/** The confirmation every Merge button asks, or why the PR can't be merged. */
+export function mergeQuestion(pr: Pr, method: string, deleteBranch: boolean):
+  { question: string; answer: 'Merge' | 'Merge anyway' } | { blocked: string } {
+  const { state, reasons } = mergeStatus(pr)
+  if (state === 'blocked') return { blocked: `#${pr.number} is blocked: ${reasons.join(', ')}` }
+  const what = `${method} merge #${pr.number} "${pr.title}"${deleteBranch ? ' and delete its branch' : ''}`
+  return reasons.length
+    ? { question: `Warning: ${reasons.join(', ')}. Really ${what}?`, answer: 'Merge anyway' }
+    : { question: `${what[0]!.toUpperCase()}${what.slice(1)}?`, answer: 'Merge' }
+}
+
+/** Merges a confirmed PR and reports what GitHub says happened. */
+export async function mergePr(run: Runner, number: number, method: string, deleteBranch: boolean):
+  Promise<{ merged: boolean; message: string }> {
+  const result = await run(mergeArgv(number, method, deleteBranch))
+  // gh can merge remotely and still fail to tidy a local branch: ask GitHub.
+  const state = await run(['gh', 'pr', 'view', String(number), '--json', 'state', '-q', '.state'])
+  if (state.stdout.trim() === 'MERGED') return { merged: true, message: `Merged #${number}` }
+  return { merged: false, message: `Merge of #${number} failed: ${(result.stderr || result.stdout).trim().split('\n')[0]}` }
+}
+
 export type FetchOptions = { ciRuns?: number; prLimit?: number; query?: string; pane?: { previous: string[]; repo?: string } }
 
 // GitHub search returns no more than this.
@@ -548,7 +575,8 @@ function flow(...args: string[]) {
   return ['uv','run','--no-project','--python','>=3.14','python','-I','-c',LAUNCH,...args]
 }
 
-async function loadTiers(run: Runner, snap: Snapshot) {
+/** Adds py-flow's tier and planning notes to the open issues, where py-flow is installed. */
+export async function loadTiers(run: Runner, snap: Pick<Snapshot, 'open' | 'repo'>) {
   if (!snap.open.length) return
   try {
     const result = await run(flow('tiers', '--numbers', snap.open.slice(0, 1000).map(i => i.number).join(',')))

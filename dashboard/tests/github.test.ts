@@ -52,3 +52,14 @@ test('cancelled snapshots never dispatch another page', async () => {
   await assert.rejects(pending);
   assert.equal(calls, 1);
 });
+
+test('snapshot carries the default branch', async () => {
+  const github = new GitHub(() => async args => {
+    const endpoint = args[5];
+    const body = endpoint.includes('actions/runs') ? { workflow_runs: [] } : endpoint.includes('/issues?') ? []
+      : { data: { repository: { defaultBranchRef: { name: 'trunk' },
+        pullRequests: { nodes: [], pageInfo: { hasNextPage: false } } } } };
+    return { stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(body)}`, stderr: '', exitCode: 0 };
+  });
+  assert.equal((await github.snapshot(repo)).defaultBranch, 'trunk');
+});

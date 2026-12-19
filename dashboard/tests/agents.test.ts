@@ -104,6 +104,8 @@ test('versions and plugin lists', () => {
   assert.ok(compareVersions('1.0.0-alpha.10', '1.0.0-alpha.9') > 0);
   assert.deepEqual(claude.installedPlugins.parse('[{"id":"py-flow@claude-mods","version":"1.0.0"},{"id":"a@other","version":"2"}]'),
     { 'py-flow': '1.0.0' });
+  const scopes = ['1.10.0', '1.9.0', '1.11.0'].map(version => ({ id: 'py-flow@claude-mods', version }));
+  assert.deepEqual(claude.installedPlugins.parse(JSON.stringify(scopes)), { 'py-flow': '1.9.0' });
   assert.deepEqual(codex.installedPlugins.parse('{"installed":[{"pluginId":"py-flow@claude-mods","version":"1.0.0"}]}'),
     { 'py-flow': '1.0.0' });
   assert.deepEqual(antigravity.installedPlugins.parse('[{"name":"py-flow","version":"1.0.0"}]'), { 'py-flow': '1.0.0' });

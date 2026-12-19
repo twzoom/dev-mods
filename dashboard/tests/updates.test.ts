@@ -125,7 +125,7 @@ test('catches up at start', async t => {
 });
 
 test('failed run reaches the Inbox', async t => {
-  const { machine, updates, enable } = await fixture(t);
+  const { directory, machine, updates, enable } = await fixture(t);
   await enable();
   machine.failing = 'claude';
   await updates.tick();
@@ -138,6 +138,11 @@ test('failed run reaches the Inbox', async t => {
   await updates.run({ tools: ['claude'], trigger: 'manual' });
   assert.equal(inboxItems({ repos: [], tools: updates.state() }).length, 1);
   machine.busy = false;
+  const settings = await loadSettings(directory, directory);
+  await saveSettings(directory, { ...settings, agents: {} }, directory);
+  await updates.tick();
+  assert.deepEqual(inboxItems({ repos: [], tools: updates.state() }), []);
+  await saveSettings(directory, settings, directory);
   machine.failing = '';
   await updates.run({ tools: ['claude'], trigger: 'manual' });
   assert.deepEqual(inboxItems({ repos: [], tools: updates.state() }), []);
@@ -154,6 +159,17 @@ test('update requests', async t => {
   assert.equal((await updates.request('antigravity')).status, 202);
   assert.equal((await updates.request()).status, 409);
   while (updates.state().running) await new Promise(done => setTimeout(done, 5));
+});
+
+test('an update waits for a read in progress', async t => {
+  const { machine, updates, enable } = await fixture(t);
+  await enable();
+  machine.calls.length = 0;
+  const reading = updates.refresh();
+  await updates.run({ tools: ['claude'], trigger: 'manual' });
+  await reading;
+  // The whole read comes first: it ends with Antigravity's plugin list.
+  assert.ok(machine.calls.indexOf('claude update') > machine.calls.indexOf('agy plugin list --json'));
 });
 
 test('plugin match', async t => {

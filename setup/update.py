@@ -205,7 +205,7 @@ def main() -> int:
         ) as exc:
             sys.stderr.write(f"{tool}: {exc}\n")
             failed = True
-    say("Restart open Claude Code and Codex sessions to load the new versions.")
+    say("Restart open agent sessions to load the new versions.")
     return int(failed)
 
 

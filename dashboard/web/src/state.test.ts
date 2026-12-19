@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { merge, search, setHomeView, streamStates, subscribe, type State } from './state';
+import { merge, search, setHomeView, streamStates, subscribe, update, type State } from './state';
 
 describe('streamStates', () => {
   it('reads snapshots split across network chunks', async () => {
@@ -109,4 +109,15 @@ it('posts merge and search', async () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it('asks for an update of one tool and reports a refusal', async () => {
+  const request = vi.fn()
+    .mockResolvedValueOnce(new Response('{"message":"Update started"}', { status: 202 }))
+    .mockResolvedValueOnce(new Response('{"message":"An update is already running"}', { status: 409 }));
+  vi.stubGlobal('fetch', request);
+  expect(await update('secret', 'codex')).toBe('Update started');
+  await expect(update('secret')).rejects.toThrow('An update is already running');
+  expect(request.mock.calls[0]).toEqual(['/api/update', expect.objectContaining({ method: 'POST', body: '{"tool":"codex"}' })]);
+  vi.unstubAllGlobals();
 });

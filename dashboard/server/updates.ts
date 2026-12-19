@@ -91,6 +91,7 @@ export class Updates {
   private running?: { current?: ToolId; pending: ToolId[] };
   private lastFull = 0;
   private lastRead = 0;
+  private reading?: Promise<void>;
   private error = '';
   private timer?: NodeJS.Timeout;
   private closed = false;
@@ -133,8 +134,13 @@ export class Updates {
     return this.records.findLast(record => record.tool === id && !(ran && record.skipped));
   }
 
-  /** Reads every CLI's version and plugins, and the versions on main. */
-  async refresh() {
+  /** Reads every CLI's version and plugins, and the versions on main; one read at a time. */
+  refresh(): Promise<void> {
+    this.reading ??= this.read().finally(() => { this.reading = undefined; });
+    return this.reading;
+  }
+
+  private async read() {
     this.lastRead = this.now();
     for (const adapter of this.options.adapters) {
       const found = await detect(adapter, this.options.context);
@@ -152,7 +158,7 @@ export class Updates {
 
   /** Runs the daily job when a day has passed, else the retries that are due. */
   async tick() {
-    if (this.running || this.closed) return;
+    if (this.running || this.reading || this.closed) return;
     try {
       this.settings = await loadSettings(this.options.directory, this.options.checkout);
       if (this.now() - this.lastFull >= DAY) await this.run({ trigger: 'daily' });
@@ -172,6 +178,8 @@ export class Updates {
     if (this.running) return;
     this.running = { pending: [] };
     try {
+      // A read runs the CLIs, and Windows cannot replace a running executable.
+      await this.reading;
       this.settings = await loadSettings(this.options.directory, this.options.checkout);
       const targets = this.options.adapters.filter(adapter =>
         enabled(this.settings!, adapter.id) && (!tools || tools.includes(adapter.id)));
@@ -224,6 +232,7 @@ export class Updates {
   async request(tool?: string): Promise<{ status: 202 | 400 | 409; message: string }> {
     const busy = { status: 409 as const, message: 'An update is already running' };
     if (this.running) return busy;
+    await this.reading;
     const settings = await loadSettings(this.options.directory, this.options.checkout);
     const adapter = this.options.adapters.find(item => item.id === tool);
     if (tool !== undefined && !(adapter && enabled(settings, adapter.id) && this.seen.get(adapter.id)?.found)) {
@@ -246,7 +255,8 @@ export class Updates {
       const ran = this.last(adapter.id, true);
       return {
         id: adapter.id, name: adapter.name, state, version: found?.version, install: found?.install,
-        last: this.last(adapter.id), ...ran && !ran.ok && { failure: ran },
+        // A CLI that cannot be updated has no failure left to fix.
+        last: this.last(adapter.id), ...state === 'on' && ran && !ran.ok && { failure: ran },
         retryAt: this.retries.get(adapter.id), plugins: pluginState(installed, this.published),
       };
     });

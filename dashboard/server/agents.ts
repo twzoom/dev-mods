@@ -117,14 +117,18 @@ async function updateCodex(found: Found, { run, system }: Context) {
 
 const MARKET = '@claude-mods';
 
-/** The dev-mods plugins of a listing, by name. */
+/** The dev-mods plugins of a listing, by name; the oldest of a plugin installed in several scopes. */
 function versions(rows: unknown, key: 'id' | 'pluginId' | 'name'): Record<string, string> {
   if (!Array.isArray(rows)) throw new Error('Unexpected plugin list');
-  return Object.fromEntries(rows.flatMap(row => {
+  const oldest: Record<string, string> = {};
+  for (const row of rows) {
     const id = String(row?.[key] ?? '');
-    if (row?.installed === false || (key !== 'name' && !id.endsWith(MARKET))) return [];
-    return [[id.replace(MARKET, ''), String(row.version)]];
-  }));
+    if (row?.installed === false || (key !== 'name' && !id.endsWith(MARKET))) continue;
+    const name = id.replace(MARKET, '');
+    const version = String(row.version);
+    if (!oldest[name] || compareVersions(version, oldest[name]) < 0) oldest[name] = version;
+  }
+  return oldest;
 }
 
 /** How a command is started: Windows runs `.cmd` shims only through its shell. */

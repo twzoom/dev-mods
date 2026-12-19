@@ -55,11 +55,12 @@ Every screen shows when it last refreshed and the last error, if any.
 ## Agents
 
 From the approved mockups for [#105](https://github.com/twzoom/dev-mods/issues/105). Sessions are grouped Needs
-input, Ready for review, Working and Completed, in that order, with a count; an empty group is left out. A row shows
+input, Ready for review, Working and Ended sessions, in that order, with a count. Empty groups are hidden. A row shows
 the tool in its color, the repo and issue, and the state: asking pink for Needs input, the passing color for Ready for
-review, the running color for Working, muted for Completed. Below it, in muted text: branch, worktree, last event and
-its age. Codex rows add that Codex reports only start and stop, so it never shows as waiting, except for agents this
-dashboard started. The sidebar count is the sessions not completed, hidden at zero.
+review, the running color for Working, muted for Ended sessions. An ended row says Session ended or Moved to
+terminal. Neither implies the issue is complete. Below it, muted text shows the branch, worktree, last event and
+its age, omitting repeated events. Codex rows add that Codex reports only start and stop, so it never shows as
+waiting, except for agents this dashboard started. The sidebar count excludes ended sessions and hides at zero.
 
 A last line has the small buttons that session offers: Open terminal, Stop (asks first) and Open transcript folder.
 The title of Open terminal says when it stops a Codex agent here first.

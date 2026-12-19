@@ -6,7 +6,7 @@ import type { Session, SessionAction, SessionGroup } from './state';
 
 const groups: { id: SessionGroup; title: string }[] = [
   { id: 'needs-input', title: 'Needs input' }, { id: 'review', title: 'Ready for review' },
-  { id: 'working', title: 'Working' }, { id: 'completed', title: 'Completed' },
+  { id: 'working', title: 'Working' }, { id: 'completed', title: 'Ended sessions' },
 ];
 const waiting: Record<string, string> = {
   permission_prompt: 'Waiting for permission', elicitation_dialog: 'Asking a question',
@@ -17,7 +17,8 @@ const colors: Record<SessionGroup, string> = {
 
 function stateName(session: Session) {
   if (session.group === 'needs-input') return waiting[session.notification ?? ''] ?? 'Waiting for you';
-  return { review: 'Ready for review', working: 'Working', completed: 'Completed' }[session.group];
+  if (session.group === 'completed') return session.last === 'moved to a terminal' ? 'Moved to terminal' : 'Session ended';
+  return session.group === 'review' ? 'Ready for review' : 'Working';
 }
 
 export function ago(at: number, now: number) {
@@ -42,7 +43,8 @@ function Row({ session, now, busy, onAct }: {
   const details = [
     session.repo ? session.branch : 'not a discovered repository',
     session.worktree && `worktree ${session.worktree}`,
-    `${session.last} · ${ago(session.at, now)}`,
+    !['ended', 'moved to a terminal'].includes(session.last) && session.last,
+    ago(session.at, now),
   ].filter(Boolean).join(' · ');
   return <li>
     <div>

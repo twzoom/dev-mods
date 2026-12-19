@@ -1,6 +1,7 @@
 // Removes leftovers: branches whose pull request merged, their worktrees and stopped background sessions.
 // Every check runs again right before each removal; anything unclear is kept.
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { isAbsolute, relative, sep } from 'node:path';
 import { cleanupArgv, mergedPr, type Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Presence } from './sessions.ts';
@@ -22,9 +23,14 @@ type Worktree = { folder: string; branch?: string };
 
 const id = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
 const issueOf = (branch: string) => /^issue\/([1-9]\d*)-/.exec(branch)?.[1];
-const same = (a: string, b: string) => relative(a, b) === '';
+/** Git reports resolved paths; a session may name the same folder through a link or a Windows short name. */
+function real(path: string) {
+  try { return realpathSync.native(path); }
+  catch { return path; }
+}
+const same = (a: string, b: string) => relative(real(a), real(b)) === '';
 function within(folder: string, path: string) {
-  const rest = relative(folder, path);
+  const rest = relative(real(folder), real(path));
   return rest === '' || !isAbsolute(rest) && rest !== '..' && !rest.startsWith('..' + sep);
 }
 

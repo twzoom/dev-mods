@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanupArgv, type Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import { cleanupPlan, cleanupRun, type CleanupContext } from '../server/cleanup.ts';
@@ -68,12 +68,14 @@ test('never touches busy or dirty worktrees', async t => {
   git(path, 'worktree', 'add', '-q', tree('clean-tree'), 'clean');
   await writeFile(join(tree('three'), 'work.txt'), 'x\n');
   await mkdir(join(tree('topic-tree'), 'deep'));
+  // The session names its folder through a link; git reports the resolved one. A junction needs no rights on Windows.
+  await symlink(tree('topic-tree'), tree('link'), 'junction');
   git(path, 'checkout', '-q', 'here');
   let working = false;
   let fresh = false;
   const sessions = (): Presence => ({ stopped: [], fresh, places: [
     { cwds: [path], repo: 'checkout', issue: 4, busy: true },
-    { cwds: [join(tree('topic-tree'), 'deep')], busy: true },
+    { cwds: [join(tree('link'), 'deep')], busy: true },
     { cwds: [tree('clean-tree')], busy: working },
   ] });
   const { value, calls } = context(path, merged, {}, sessions);

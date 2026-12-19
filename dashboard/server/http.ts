@@ -1,10 +1,11 @@
-import { createServer, type ServerResponse } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
+import { homeViews, type HomeView } from './settings.ts';
 
-export type State = { sample: boolean; repos: Repo[] };
+export type State = { sample: boolean; repos: Repo[]; updated: number; error: string; homeView: HomeView };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -13,11 +14,41 @@ const types: Record<string, string> = {
 export async function serve(options: {
   port: number; fixed?: boolean; preview?: boolean; web: string;
   sample: boolean; repos: () => Promise<Repo[]>; scanInterval?: number;
+  homeView?: HomeView; setHomeView?: (view: HomeView) => Promise<void>;
 }) {
   const token = randomBytes(32).toString('hex');
-  let state: State = { sample: options.sample, repos: await options.repos() };
+  let state: State = {
+    sample: options.sample, repos: await options.repos(), updated: Date.now(), error: '',
+    homeView: options.homeView ?? 'list',
+  };
   const clients = new Set<ServerResponse>();
   const send = (response: ServerResponse) => response.write(`data: ${JSON.stringify(state)}\n\n`);
+  const broadcast = () => { for (const client of clients) send(client); };
+  let saving: Promise<unknown> = Promise.resolve();
+  async function saveHomeView(request: IncomingMessage, response: ServerResponse) {
+    let body = '';
+    let view: unknown;
+    try {
+      // Read to the end even when too long, so the client still gets the answer.
+      for await (const chunk of request) if (body.length <= 1024) body += chunk;
+      if (body.length <= 1024 && request.headers['content-type'] === 'application/json') view = JSON.parse(body)?.view;
+    } catch { /* A broken body is a bad request. */ }
+    const chosen = homeViews.find(item => item === view);
+    if (!chosen) { response.writeHead(400).end(); return; }
+    // One save at a time: each rewrites the whole settings file.
+    const saved = saving.then(async () => {
+      await options.setHomeView?.(chosen);
+      state = { ...state, homeView: chosen };
+      broadcast();
+    });
+    saving = saved.catch(() => {});
+    try { await saved; }
+    catch (error) {
+      console.error('Dashboard settings:', (error as Error).message);
+      response.writeHead(500).end(); return;
+    }
+    response.writeHead(204).end();
+  }
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Referrer-Policy', 'no-referrer');
@@ -53,6 +84,9 @@ export async function serve(options: {
         response.on('close', () => clients.delete(response));
         return;
       }
+      if (request.method === 'POST' && pathname === '/api/home-view') {
+        await saveHomeView(request, response); return;
+      }
       response.writeHead(404).end(); return;
     }
     if (request.method !== 'GET') { response.writeHead(405).end(); return; }
@@ -61,8 +95,10 @@ export async function serve(options: {
       response.writeHead(302, { Location: `/index.html#${token}` }).end(); return;
     }
     const root = resolve(options.web);
-    const file = resolve(join(root, pathname === '/' ? 'index.html' : pathname));
+    let file = resolve(join(root, pathname === '/' ? 'index.html' : pathname));
     if (!file.startsWith(root + sep)) { response.writeHead(403).end(); return; }
+    // Screen addresses such as /repos have no extension; the page routes them itself.
+    if (!extname(file)) file = join(root, 'index.html');
     try {
       const data = await readFile(file);
       response.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });
@@ -90,13 +126,14 @@ export async function serve(options: {
     if (scanning) return;
     scanning = true;
     try {
-      const next = { sample: options.sample, repos: await options.repos() };
-      if (JSON.stringify(next) !== JSON.stringify(state)) {
-        state = next;
-        for (const client of clients) send(client);
-      }
-    } catch (error) { console.error('Dashboard rescan:', (error as Error).message); }
-    finally { scanning = false; }
+      const repos = await options.repos();
+      state = { ...state, repos, updated: Date.now(), error: '' };
+    } catch (error) {
+      const message = (error as Error).message;
+      if (message !== state.error) console.error('Dashboard rescan:', message);
+      state = { ...state, error: message };
+    } finally { scanning = false; }
+    broadcast();
   }, options.scanInterval ?? 3000);
   return {
     port: (server.address() as { port: number }).port, token,

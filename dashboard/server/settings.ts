@@ -2,7 +2,11 @@ import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join } from 'node:path';
 
+export const homeViews = ['list', 'solar'] as const;
+export type HomeView = typeof homeViews[number];
+
 export type Settings = {
+  homeView: HomeView;
   root: string;
   ignore: string[];
   enterpriseHosts: string[];
@@ -13,7 +17,7 @@ export type Settings = {
 };
 
 export function defaults(checkout: string): Settings {
-  return { root: dirname(checkout), ignore: [], enterpriseHosts: [], agents: {}, updates: {}, planets: {} };
+  return { root: dirname(checkout), ignore: [], enterpriseHosts: [], agents: {}, updates: {}, planets: {}, homeView: 'list' };
 }
 
 function invalid(key: string): never {
@@ -36,6 +40,7 @@ export function validate(value: unknown, checkout: string): Settings {
   for (const key of ['agents', 'updates', 'planets'] as const) {
     if (!object(settings[key])) invalid(key);
   }
+  if (!homeViews.includes(settings.homeView as HomeView)) invalid('homeView');
   return settings;
 }
 

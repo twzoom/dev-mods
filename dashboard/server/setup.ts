@@ -160,7 +160,8 @@ function testSection(files: Files): SetupSection {
     : files.paths.includes('pytest.ini') ? 'pytest.ini'
       : /^\[pytest\]/m.test(files.read('tox.ini') ?? '') ? 'tox.ini'
         : /^\[tool:pytest\]/m.test(files.read('setup.cfg') ?? '') ? 'setup.cfg' : undefined;
-  const requirements = JSON.stringify([project?.project, project?.['dependency-groups']]);
+  const requirements = JSON.stringify([project?.project, project?.['dependency-groups'],
+    table(table(project?.tool)?.uv)?.['dev-dependencies']]);
   const pytest = pytestConfig !== undefined || /"pytest(?![\w-])/.test(requirements);
   const runners = pytest ? [`pytest (${pytestConfig ?? 'no config'})`] : [];
   const node = json(files.read('package.json'));

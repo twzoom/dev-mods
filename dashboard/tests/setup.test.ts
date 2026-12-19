@@ -64,6 +64,12 @@ test('plugins turned on for the user count', async () => {
   assert.deepEqual(differing(analyzeSetup(repo, files(contents), baseline, off)), ['Plugins turned on']);
 });
 
+test('uv dev-dependencies count', async () => {
+  const contents = await standard();
+  contents['pyproject.toml'] = '[tool.uv]\ndev-dependencies = ["pytest", "pytest-xdist"]\n';
+  assert.deepEqual(differing(analyzeSetup(repo, files(contents), baseline, extra)), []);
+});
+
 test('jenkins on an enterprise remote', () => {
   const setup = analyzeSetup({ ...repo, host: 'github.example.com' }, files({
     Jenkinsfile: "pipeline {\n  agent { label 'linux' }\n  triggers { cron('H * * * *') }\n}\n",
@@ -98,7 +104,25 @@ paths = ["web/"]
 test('workflow triggers, runners and PR scope', () => {
   const read = (text: string) => analyzeSetup(repo, files({ '.github/workflows/x.yml': text }), baseline, extra);
   const item = (text: string) => value(read(text), 'Workflow x.yml')!;
-  assert.equal(item('on: push\njobs: {}\n').value, 'could not be read');
+  assert.equal(item('not a workflow\n').value, 'could not be read');
+  const flow = read(`name: CI
+permissions: {}
+on:
+  pull_request: { branches: [main] }
+jobs:
+  a:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, label: "a, b" }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+`);
+  assert.deepEqual(value(flow, 'Workflow CI')!.details, ['runs on ubuntu-latest', 'PRs to main']);
+  assert.equal(value(flow, 'CI on pull requests')!.differs, undefined);
+  assert.deepEqual(readYaml('a: [{ b: c }, {}]\nd: { e }\n'), { a: [{ b: 'c' }, {}], d: '{ e }' });
   assert.equal(item('on: push\njobs:\n  a:\n    runs-on: macos-latest\n').value, 'x.yml: on push');
   assert.deepEqual(item('on: [push, pull_request]\njobs:\n  a:\n    runs-on: [self-hosted, linux]\n').details,
     ['runs on self-hosted, linux', 'every PR']);
@@ -168,6 +192,20 @@ test('reads a revision without changing the repo', async t => {
   assert.equal(read.setup!.branch, 'main');
   assert.equal(read.setup!.revision, git('rev-parse', 'HEAD').trim());
   assert.equal((await readSetup(root, repo, 'main', baseline, read.key, run, root)).setup, undefined);
+  // A changed baseline, local settings file or user settings file reads again.
+  let key = read.key;
+  const again = async (changed = baseline) => {
+    const next = await readSetup(root, repo, 'main', changed, key, run, root);
+    assert.ok(next.setup);
+    key = next.key;
+  };
+  await again({ ...baseline, digest: 'other' });
+  key = read.key;
+  await writeFile(join(root, 'settings.json'), '{}', 'utf8');
+  await again();
+  await writeFile(join(folder, '.claude', 'settings.local.json'), '{}', 'utf8');
+  await again();
+  await rm(join(folder, '.claude', 'settings.local.json'));
   for (const command of commands) {
     assert.deepEqual(command.slice(0, 3), ['git', '-c', 'core.fsmonitor=false']);
     assert.ok(['rev-parse', 'symbolic-ref', 'ls-tree', 'cat-file'].includes(command[3]), command[3]);

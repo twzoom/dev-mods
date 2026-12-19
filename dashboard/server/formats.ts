@@ -20,13 +20,32 @@ function uncomment(text: string) {
   return text.trimEnd();
 }
 
-function scalar(text: string): Value {
-  if (text.startsWith('[')) {
-    if (!text.endsWith(']')) throw Error('Unreadable list');
-    return (text.slice(1, -1).match(/"[^"]*"|'[^']*'|[^,]+/g) ?? []).map(item => scalar(item.trim()))
-      .filter(item => item !== '');
+/** The entries of a flow list or map: split at the commas outside quotes and brackets. */
+function entries(text: string): string[] {
+  const found: string[] = [];
+  let quote = '';
+  let depth = 0;
+  let from = 0;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index];
+    if (quote) { if (char === quote) quote = ''; }
+    else if ((char === '"' || char === "'") && /(^|[[{,:])\s*$/.test(text.slice(0, index))) quote = char;
+    else if (char === '[' || char === '{') depth++;
+    else if (char === ']' || char === '}') depth--;
+    else if (char === ',' && !depth) { found.push(text.slice(from, index)); from = index + 1; }
   }
-  if (text.startsWith('{')) throw Error('Flow maps are not read');
+  found.push(text.slice(from));
+  return found.map(entry => entry.trim()).filter(Boolean);
+}
+
+/** A flow value this reader cannot follow stays as its text, so the rest of the file is still read. */
+function scalar(text: string): Value {
+  if (text.startsWith('[') && text.endsWith(']')) return entries(text.slice(1, -1)).map(scalar);
+  if (text.startsWith('{') && text.endsWith('}')) {
+    const pairs = entries(text.slice(1, -1)).map(entry => KEY.exec(entry));
+    return pairs.every(pair => pair !== null)
+      ? Object.fromEntries(pairs.map(pair => [pair[1] ?? pair[2] ?? pair[3], scalar(pair[4])])) : text;
+  }
   const quoted = /^"(.*)"$|^'(.*)'$/.exec(text);
   if (quoted) return quoted[1] ?? quoted[2];
   if (text === 'true' || text === 'false') return text === 'true';

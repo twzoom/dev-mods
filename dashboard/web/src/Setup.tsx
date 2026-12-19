@@ -16,9 +16,9 @@ export function SetupPane({ repo, onClose }: { repo: Repo; onClose: () => void }
       {setupError && <p className="pane-sub failing" role="alert">Last read failed: {setupError}; showing the one before</p>}
       {setup.sections.map(section => <section className="section" key={section.title}>
         <div className="section-head"><h2>{section.title}</h2></div>
-        <ul className="rows">{section.items.map(item => <li key={item.label}>
+        <ul className="rows">{section.items.map((item, index) => <li key={index}>
           <div><span className="muted">{item.label}</span><span>{item.value}</span></div>
-          {item.details?.map(line => <div className="details secondary" key={line}>{line}</div>)}
+          {item.details?.map((line, at) => <div className="details secondary" key={at}>{line}</div>)}
           {item.differs && <div className="details failing">✗ differs from py-flow: {item.differs}</div>}
         </li>)}</ul>
       </section>)}

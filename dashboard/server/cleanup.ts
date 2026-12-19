@@ -67,6 +67,7 @@ async function keep(context: CleanupContext, presence: Presence, branch: string,
     if (changed.code) return `${tree.folder} can't be read`;
     if (changed.stdout) return `uncommitted changes in ${tree.folder}`;
   }
+  if (!presence.fresh && (tree || number)) return 'the agent sessions could not be read';
   if (busy(context, presence, branch, tree?.folder)) return 'an agent is running';
 }
 

@@ -14,7 +14,7 @@ function Item({ item }: { item: CleanupItem }) {
   ].filter(Boolean).join(' · ');
   return <li>
     <div className="line">
-      {item.session ? <><span className="path">Stopped session {item.session.name}</span>
+      {item.session ? <><span className="path">Stopped session {item.session.name ?? '(unnamed)'}</span>
         <span className="muted">{item.session.short}</span></>
         : <span className={item.action === 'keep' ? 'path muted' : 'path'}>{item.branch}{item.pr && <> ·{' '}
           <a href={item.pr.url} target="_blank" rel="noreferrer">PR #{item.pr.number}</a> merged</>}</span>}

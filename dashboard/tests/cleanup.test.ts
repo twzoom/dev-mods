@@ -6,7 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { cleanupArgv, type Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import { cleanupPlan, cleanupRun, type CleanupContext } from '../server/cleanup.ts';
-import { presence, type Agent, type HookSession, type Presence } from '../server/sessions.ts';
+import { parseAgents, presence, type Agent, type HookSession, type Presence } from '../server/sessions.ts';
 import type { Session } from '../types.ts';
 import { repository } from './repository.ts';
 
@@ -24,7 +24,7 @@ function branch(path: string, name: string) {
 
 /** gh answers with a merged pull request for each branch in `merged`; everything else is recorded. */
 function context(path: string, merged: Record<string, string>, more: Partial<CleanupContext> = {},
-  sessions: () => Presence = () => ({ places: [], stopped: [] })) {
+  sessions: () => Presence = () => ({ places: [], stopped: [], fresh: true })) {
   const calls: string[][] = [];
   const numbers = Object.keys(merged);
   const run: Runner = async argv => {
@@ -70,12 +70,15 @@ test('never touches busy or dirty worktrees', async t => {
   await mkdir(join(tree('topic-tree'), 'deep'));
   git(path, 'checkout', '-q', 'here');
   let working = false;
-  const sessions = (): Presence => ({ stopped: [], places: [
+  let fresh = false;
+  const sessions = (): Presence => ({ stopped: [], fresh, places: [
     { cwds: [path], repo: 'checkout', issue: 4, busy: true },
     { cwds: [join(tree('topic-tree'), 'deep')], busy: true },
     { cwds: [tree('clean-tree')], busy: working },
   ] });
   const { value, calls } = context(path, merged, {}, sessions);
+  assert.equal((await reasons(value)).clean, 'the agent sessions could not be read');
+  fresh = true;
   const found = await reasons(value);
   assert.match(found['issue/3-dirty'], /^uncommitted changes in /);
   assert.equal(found['issue/4-busy'], 'an agent is running');
@@ -109,7 +112,15 @@ test('runs only confirmed items', async t => {
 test('issue branches use py-flow cleanup', async t => {
   const { path } = await repository(t);
   const sha = branch(path, 'issue/6-done');
-  const { value, calls } = context(path, { 'issue/6-done': sha });
+  let busy = false;
+  const { value, calls } = context(path, { 'issue/6-done': sha }, {},
+    () => ({ stopped: [], fresh: true, places: [{ cwds: [path], repo: 'checkout', issue: 6, busy }] }));
+  const ids = await removable(value);
+  // An agent that starts after the list was shown keeps py-flow's cleanup from running.
+  busy = true;
+  await cleanupRun(value, ids);
+  assert.deepEqual(calls, []);
+  busy = false;
   const lines = (await cleanupRun(value, await removable(value))).lines;
   assert.deepEqual(calls, [cleanupArgv(6, 'https://github.com/o/r/pull/1', sha)]);
   assert.deepEqual(lines, ['PR #1: done']);
@@ -122,7 +133,8 @@ test('removes only stopped main-checkout sessions', async t => {
     ({ id: short ?? 'interactive', short, status, cwd, startedAt: 0 });
   const agents = [agent('aaaaaaa1', 'done'), agent('aaaaaaa2', 'busy'), agent('aaaaaaa3', 'done', worktree),
     agent('aaaaaaa4', 'done', join(worktree, 'deep')), agent(undefined, 'done'), agent('aaaaaaa5', 'busy'),
-    agent('aaaaaaa6', 'done'), agent('aaaaaaa7', 'blocked')];
+    agent('aaaaaaa6', 'done'), agent('aaaaaaa7', 'blocked'), { ...agent('aaaaaaa8', 'done'), defaulted: true }];
+  assert.equal(parseAgents('[{"sessionId":"x"}]')[0].defaulted, true);
   const hook = (host: 'claude' | 'codex', id: string, event: HookSession['event'], more = {}): HookSession =>
     ({ host, id, event, at: 0, cwd: path, ...more });
   const hooks = [hook('claude', 'aaaaaaa1', 'ended'), hook('claude', 'aaaaaaa5', 'ended'),

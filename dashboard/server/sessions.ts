@@ -18,7 +18,9 @@ export type HookSession = {
   name?: string; terminal?: boolean;
 };
 /** `short` is the ID `claude attach` and `claude stop` take, which only background sessions have. */
-export type Agent = { id: string; cwd: string; status: string; startedAt: number; name?: string; short?: string };
+export type Agent = { id: string; cwd: string; status: string; startedAt: number; name?: string; short?: string;
+  /** The row told no status, so `done` is only a guess. */
+  defaulted?: boolean };
 /** What an action on a listed session needs. The paths stay on the server. */
 export type Target = { actions: SessionAction[]; short?: string; cwd?: string; transcript?: string; name?: string };
 /** `since` holds, per session, the earliest moment its current status can have begun. */
@@ -27,6 +29,8 @@ export type Agents = { rows: Agent[]; readAt: number; since: Map<string, number>
 export type Presence = {
   places: { cwds: string[]; repo?: string; issue?: number; busy: boolean }[];
   stopped: { short: string; name?: string; cwd: string }[];
+  /** `claude agents` just answered; without that a new session may be missing. */
+  fresh: boolean;
 };
 /** A repository's checkout folder and the worktrees Git lists for it. */
 export type Place = { repo: Repo; path: string; worktrees: { folder?: string; branch?: string }[] };
@@ -134,6 +138,7 @@ export function parseAgents(output: string): Agent[] {
     if (!id || !/^[\w-]{1,128}$/.test(id)) return [];
     return [{ id, cwd: text(row.cwd) ?? '', status: text(row.status) ?? text(row.state) ?? 'done',
       startedAt: Number.isSafeInteger(row.startedAt) ? row.startedAt : 0, name: text(row.name),
+      ...!text(row.status) && !text(row.state) && { defaulted: true },
       short: row.kind === 'background' && /^[a-f0-9]{8}$/.test(row.id) ? row.id : undefined }];
   });
 }
@@ -207,6 +212,7 @@ const stateOf = (status: string): SessionState =>
 
 /** Statuses that say a session's process is gone. Anything else, such as `blocked`, may still run. */
 const STOPPED = ['done', 'stopped', 'failed'];
+const gone = (agent: Agent) => !agent.defaulted && STOPPED.includes(agent.status);
 
 /** Errs on busy: nothing is removed under a session that may still run. `fresh` says `claude agents` just answered. */
 export function presence(rows: Session[], hooks: HookSession[], agents: Agent[], threads: LiveThread[],
@@ -217,15 +223,15 @@ export function presence(rows: Session[], hooks: HookSession[], agents: Agent[],
     const thread = row.host === 'codex' ? threads.find(item => item.id === row.id) : undefined;
     return { cwds: [thread?.cwd, hook?.cwd, agent?.cwd].filter(cwd => cwd !== undefined), repo: row.repo, issue: row.issue,
       // An `ended` hook line may be older than what runs now, and a terminal may hold the session.
-      busy: row.group !== 'completed' || Boolean(hook?.terminal) || Boolean(agent && !STOPPED.includes(agent.status)) };
+      busy: row.group !== 'completed' || Boolean(hook?.terminal) || Boolean(agent && !gone(agent)) };
   });
   const stopped = !fresh ? [] : agents.flatMap(agent => {
     const hook = hooks.find(item => item.host === 'claude' && item.id === agent.id);
-    if (!agent.short || !agent.cwd || !STOPPED.includes(agent.status)) return [];
+    if (!agent.short || !agent.cwd || !gone(agent)) return [];
     if (hook && (hook.terminal || hook.event !== 'ended')) return [];
     return [{ short: agent.short, name: agent.name, cwd: agent.cwd }];
   });
-  return { places, stopped };
+  return { places, stopped, fresh };
 }
 
 /** Agents start in the main checkout, so their name `<repo>-<issue>` tells the issue. */

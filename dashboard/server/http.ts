@@ -38,12 +38,16 @@ const strings = (value: unknown): value is string[] => Array.isArray(value) && v
 
 /** A small JSON object from the page; anything else is undefined. */
 async function readJson(request: IncomingMessage, limit = 1024): Promise<Record<string, unknown> | undefined> {
-  let body = '';
+  const chunks: Buffer[] = [];
+  let size = 0;
   try {
     // Read to the end even when too long, so the client still gets the answer.
-    for await (const chunk of request) if (body.length <= limit) body += chunk;
-    if (body.length <= limit && request.headers['content-type'] === 'application/json') {
-      return JSON.parse(body) ?? undefined;
+    for await (const chunk of request) {
+      size += chunk.length;
+      if (size <= limit) chunks.push(chunk);
+    }
+    if (size <= limit && request.headers['content-type'] === 'application/json') {
+      return JSON.parse(Buffer.concat(chunks).toString('utf8')) ?? undefined;
     }
   } catch { /* A broken body is a bad request. */ }
 }

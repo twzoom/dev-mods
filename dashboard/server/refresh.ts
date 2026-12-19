@@ -269,7 +269,7 @@ export class Refresh {
       // py-flow's cleanup fetches, pushes and pulls, which takes longer than the default.
       run: this.runner(path, undefined, 5 * 60_000),
       sessions: async () => this.sessions?.presence(this.places([...this.locals.values()].map(local => local.repo)))
-        ?? { places: [], stopped: [] } };
+        ?? { places: [], stopped: [], fresh: false } };
   }
 
   cleanupPlan(repo: Repo) { return cleanupPlan(this.cleaning(repo)); }

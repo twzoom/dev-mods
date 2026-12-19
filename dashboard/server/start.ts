@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadSettings } from './settings.ts';
+import { loadSettings, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, sampleBudgets } from './sample.ts';
 import { serve } from './http.ts';
@@ -56,6 +56,12 @@ export async function launch(args: string[], options = {
         await refresh!.reconcile(repos);
         return refresh!.state(repos);
       } : async repos => ({ repos, budgets: sampleBudgets }),
+      homeView: settings?.homeView,
+      // Sample mode keeps the choice in memory: previews never write settings.json.
+      setHomeView: settings && (async homeView => {
+        const current = await loadSettings(options.directory, options.checkout);
+        await saveSettings(options.directory, { ...current, homeView }, options.checkout);
+      }),
     });
     try {
       await lock?.publish?.(running.port, running.token);

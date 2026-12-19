@@ -10,6 +10,9 @@ number in its first `issue-work` or `issue-plan` invocation, else the one its `p
 A session that touched several counts fully under that one. Subagents of a session with such an invocation count
 under its issue; others under the number their prompt names first (a plan path, worktree, `#<n>` or "issue <n>"),
 else their session's. Anything without a number goes under `?`.
+
+`--json` prints the per-issue totals as one object instead, whether or not `--issues` is given:
+`{"v": 1, "host", "since", "issues": [{"issue", "input", "output", "agents": [{"agent", "runs", "input", "output"}]}]}`.
 """
 
 import argparse
@@ -420,7 +423,7 @@ def codex_report(sessions: dict[str, Snapshot]) -> list[str]:
     return lines if sessions else ["Codex usage unavailable"]
 
 
-def codex_issues(sessions: dict[str, Snapshot]) -> list[str]:
+def codex_groups(sessions: dict[str, Snapshot]) -> dict[str, dict[str, Usage]]:
     """Count latest snapshots once, following parents within this checkout."""
     groups: dict[str, dict[str, Usage]] = defaultdict(lambda: defaultdict(Usage))
     for run in sessions.values():
@@ -438,10 +441,20 @@ def codex_issues(sessions: dict[str, Snapshot]) -> list[str]:
         totals.cache_read += cached or 0
         totals.uncached += incoming - (cached or 0)
         totals.output += output
+    return groups
+
+
+def by_number(
+    issues: dict[str, dict[str, Usage]],
+) -> list[tuple[str, dict[str, Usage]]]:
+    """Return the issues in number order."""
+    return sorted(issues.items(), key=lambda pair: (len(pair[0]), pair[0]))
+
+
+def codex_issues(sessions: dict[str, Snapshot]) -> list[str]:
+    """Return a line for each issue's totals."""
     lines = []
-    for issue, agents in sorted(
-        groups.items(), key=lambda pair: (len(pair[0]), pair[0])
-    ):
+    for issue, agents in by_number(codex_groups(sessions)):
         incoming = sum(u.input for u in agents.values())
         output = sum(u.output for u in agents.values())
         parts = "  ".join(
@@ -499,9 +512,7 @@ def report(
         )
     if by_issue:
         lines.append("")
-        for issue, per_agent in sorted(
-            issues.items(), key=lambda item: (len(item[0]), item[0])
-        ):
+        for issue, per_agent in by_number(issues):
             total = sum(usage.input for usage in per_agent.values())
             output = sum(usage.output for usage in per_agent.values())
             parts = "  ".join(
@@ -514,6 +525,24 @@ def report(
                 f"#{issue:5} {millions(total):>7} in {millions(output):>6} out  {parts}"
             )
     return lines
+
+
+def issue_records(issues: dict[str, dict[str, Usage]]) -> list[dict[str, object]]:
+    """Return the per-issue totals as JSON objects, the main session first."""
+    return [
+        {
+            "issue": issue,
+            "input": sum(u.input for u in agents.values()),
+            "output": sum(u.output for u in agents.values()),
+            "agents": [
+                {"agent": name, "runs": u.runs, "input": u.input, "output": u.output}
+                for name, u in sorted(
+                    agents.items(), key=lambda pair: (pair[0] != "main", pair[0])
+                )
+            ],
+        }
+        for issue, agents in by_number(issues)
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -529,6 +558,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="also group main sessions and subagents by issue",
     )
+    parser.add_argument(
+        "--json", action="store_true", help="print the per-issue totals as JSON"
+    )
     parser.add_argument("--host", choices=("claude", "codex"), default="claude")
     parser.add_argument("--project", type=Path, help="transcript folder")
     args = parser.parse_args(argv)
@@ -536,12 +568,24 @@ def main(argv: list[str] | None = None) -> int:
     if args.host == "codex":
         home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
         sessions = codex_sessions(args.project or home / "sessions", root, args.since)
+        issues = codex_groups(sessions) if args.json else {}
         lines = codex_report(sessions)
         if args.issues and (grouped := codex_issues(sessions)):
             lines.extend(["", *grouped])
     else:
         agents, issues = collect(args.project or transcript_folder(root), args.since)
         lines = report(agents, issues, by_issue=args.issues)
+    if args.json:
+        lines = [
+            json.dumps(
+                {
+                    "v": 1,
+                    "host": args.host,
+                    "since": args.since,
+                    "issues": issue_records(issues),
+                }
+            )
+        ]
     sys.stdout.write("\n".join(lines) + "\n")
     return 0
 

@@ -1,9 +1,9 @@
 import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
-  ToolsState, WorkIssue } from '../../types';
-export type { ToolRow, ToolsState, Budgets, InboxItem, MergeResult, RepoSnapshot as Repo, Session, SessionAction, SessionGroup,
-  SessionHost, StartAction, StartChoice, StartResult, WorkIssue } from '../../types';
+  ToolsState, UsageState, WorkIssue } from '../../types';
+export type { IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
+  RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartChoice, StartResult, WorkIssue } from '../../types';
 export type HomeView = 'list' | 'solar';
-export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState };
+export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; budgets?: Budgets; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState };
 
 export async function streamStates(
   response: Response,

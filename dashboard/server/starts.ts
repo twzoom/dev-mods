@@ -56,7 +56,7 @@ function launcher(folder: string, invoke: (file: string, args: string[], options
 }
 
 function explain(line: string, fallback: string) {
-  if (/unrecognized arguments|invalid choice/.test(line)) return 'Update py-flow from Tools: starting agents here needs version 0.26';
+  if (/unrecognized arguments|invalid choice/.test(line)) return 'Update py-flow from Tools: starting agents here needs version 0.27';
   return line.replace(/^coding failed: /, '').slice(0, 300) || fallback;
 }
 

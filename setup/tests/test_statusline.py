@@ -34,6 +34,13 @@ FULL = {
 }
 
 
+@pytest.fixture(autouse=True)
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep `main` away from the real `~/.dev-mods`."""
+    monkeypatch.setattr(statusline.Path, "home", lambda: tmp_path)
+    return tmp_path
+
+
 def plain(text: str) -> str:
     return ANSI.sub("", text)
 
@@ -146,3 +153,38 @@ def test_main_tolerates_invalid_json(
     set_stdin("not json")
     statusline.main()
     assert capsys.readouterr().out == "\n"
+
+
+def test_writes_limits_json(set_stdin: Callable[[str], None], home: Path) -> None:
+    extra = {**FULL["rate_limits"]["five_hour"], "other": 1}
+    limits = {**FULL["rate_limits"], "five_hour": extra, "opus": extra}
+    set_stdin(json.dumps({**FULL, "rate_limits": limits}))
+    statusline.main()
+    folder = home / ".dev-mods"
+    saved = json.loads((folder / "limits.json").read_text(encoding="utf-8"))
+    assert saved.pop("at") > 0
+    assert saved == {"v": 1, **FULL["rate_limits"]}
+    assert [path.name for path in folder.iterdir()] == ["limits.json"]
+
+
+@pytest.mark.parametrize("limits", [None, {}, {"five_hour": {"resets_at": NOW}}])
+def test_skips_limits_without_rate_limits(tmp_path: Path, limits: object) -> None:
+    path = tmp_path / "limits.json"
+    statusline.write_limits({"rate_limits": limits}, NOW, path)
+    assert not path.exists()
+    path.write_text("kept", encoding="utf-8")
+    statusline.write_limits({"rate_limits": limits}, NOW, path)
+    assert path.read_text(encoding="utf-8") == "kept"
+
+
+def test_limits_write_failure_still_prints(
+    set_stdin: Callable[[str], None],
+    capsys: pytest.CaptureFixture[str],
+    home: Path,
+) -> None:
+    target = home / ".dev-mods" / "limits.json"
+    target.mkdir(parents=True)  # A folder in the way makes the rename fail.
+    set_stdin(json.dumps(FULL))
+    statusline.main()
+    assert "Opus 5.5" in capsys.readouterr().out
+    assert [path.name for path in target.parent.iterdir()] == ["limits.json"]

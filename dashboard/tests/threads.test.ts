@@ -46,7 +46,9 @@ async function setup(options?: Parameters<typeof fake>[0]) {
   const lines = async (id: string) => (await readFile(join(directory, 'events', 'sessions', `codex-${id}.jsonl`), 'utf8'))
     .trim().split('\n').map(text => JSON.parse(text));
   const line = async (id: string) => (await lines(id)).at(-1);
-  return { ...codex, threads, connecting, lines, line, clean: () => rm(directory, { recursive: true, force: true }) };
+  // Closing waits for the records still being written to the folder.
+  const clean = async () => { await threads.close(); await rm(directory, { recursive: true, force: true }); };
+  return { ...codex, threads, connecting, lines, line, clean };
 }
 
 test('starts a named thread with the launcher\'s settings and follows its state', async () => {

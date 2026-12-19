@@ -92,6 +92,16 @@ result (✓ in the passing color, ✗ in the failing color, a skip or wait muted
 whether its plugins match main, and an Update button, disabled while running and for a CLI that is off or not
 installed. A failed update is a FAILED Inbox item with Open Tools.
 
+## Usage
+
+From the approved mockups for [#104](https://github.com/twzoom/dev-mods/issues/104). The header counts the tools and
+names the limit that runs out first. One section per tool, its name in its tool color, holds one card per limit side
+by side, stacked when narrow: the label, the percent left, a bar in the tool color and, muted, a countdown to the
+reset with its day and time (hours and minutes, days and hours for a weekly limit). A limit whose reset time has
+passed shows 100% left; a 5-hour card then has no reset line. A tool without numbers says why, and a failed read adds
+its error in the failing color under the last cards. Below, "Tokens per issue, last 7 days" has one table per repo,
+with input and output per tool.
+
 ## Setup pane
 
 From the approved mockups for [#102](https://github.com/twzoom/dev-mods/issues/102). A repo's screen has a Setup

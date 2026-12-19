@@ -621,7 +621,7 @@ export type CodexThread = { cwd: string; model: string; effort: string; prompt: 
 
 export type Confirmation = {
   action: 'work' | 'resume' | 'plan'; key: string; choice: number; context?: string; workflow?: 'prompt' | 'off'
-  /** Start without a window. Needs py-flow 0.26. */
+  /** Start without a window. Needs py-flow 0.27. */
   background?: boolean
 }
 

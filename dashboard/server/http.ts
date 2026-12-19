@@ -5,12 +5,12 @@ import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
 import type { AgentRequests } from './starts.ts';
 import type { Budgets, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, ToolsState,
-  WorkIssue } from '../types.ts';
+  UsageState, WorkIssue } from '../types.ts';
 import { inboxItems } from './inbox.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
 
-type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; sessions?: Session[]; tools?: ToolsState };
+type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; sessions?: Session[]; tools?: ToolsState; usage?: UsageState };
 export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',

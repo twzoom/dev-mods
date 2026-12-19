@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSettings, saveSettings } from './settings.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleAgents, sampleSetup, sampleTools, sampleUpdate } from './sample.ts';
+  sampleAgents, sampleSetup, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
@@ -16,6 +16,7 @@ import { Agents, type AgentRequests } from './starts.ts';
 import { Threads } from './threads.ts';
 import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
+import { tokenReader, UsageReader } from './usage.ts';
 
 const checkout = resolve(fileURLToPath(new URL('../../', import.meta.url)));
 const directory = join(homedir(), '.dev-mods');
@@ -29,17 +30,18 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-type Live = { updates: Updates; agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
+type Live = { updates: Updates; usage: UsageReader; agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
 
 /** Whether an update must wait. It closes the app-server, and a Codex agent that waits for the owner would end with it. */
 export const busyWith = (refresh: Pick<Refresh, 'working'>, threads: Pick<Threads, 'busy'>) => (host: SessionHost) =>
   refresh.working({ host }) || (host === 'codex' && threads.busy());
 
-/** The update job and the agents, which run real commands: only the command line starts them. */
+/** The update job, the usage reader and the agents, which run real commands: only the command line starts them. */
 function liveTools(refresh: Refresh, root: string): Live {
   const context = { run: updateRunner(checkout), system: liveSystem() };
-  const tools = adapters(checkout);
-  const codex = tools.find(adapter => adapter.id === 'codex') as CodexAdapter;
+  // One list, so limits, updates and agents share the one Codex app-server.
+  const list = adapters(checkout, undefined, directory);
+  const codex = list.find(adapter => adapter.id === 'codex') as CodexAdapter;
   const threads = new Threads(async () => {
     if (updates.updating('codex')) throw new Error('Codex is being updated. Try again in a minute');
     const found = await detect(codex, context);
@@ -48,15 +50,21 @@ function liveTools(refresh: Refresh, root: string): Live {
   }, directory);
   refresh.threads = () => threads.list();
   void threads.recover(refresh.recordedSessions());
+  let usage: UsageReader | undefined;
   const updates = new Updates({
-    directory, checkout, context, adapters: tools,
+    directory, checkout, context, adapters: list,
     working: busyWith(refresh, threads),
     plugins: pluginStep(checkout, context.run, context.system),
     published: publishedReader(checkout, async () => (await loadSettings(directory, checkout)).enterpriseHosts),
+    idle: async () => { await usage?.idle(); },
+  });
+  usage = new UsageReader({
+    adapters: list, updates, context: { ...context, run: updateRunner(checkout, 60_000) },
+    tokens: tokenReader(checkout, context.system, cwd => updateRunner(cwd, 2 * 60_000)),
   });
   const agents = new Agents({ root, system: context.system, threads,
     session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged() });
-  return { updates, agents, threads };
+  return { updates, usage, agents, threads };
 }
 
 const ASK_AGAIN = 10_000;
@@ -75,11 +83,11 @@ export function interrupter(running: () => string[], stop: () => unknown, say: (
 
 type Options = {
   checkout: string; directory: string; browser: (port: number, token: string) => void; build: typeof build;
-  live?: (refresh: Refresh, root: string) => Live;
+  tools?: (refresh: Refresh, root: string) => Live;
 };
 
 export async function launch(args: string[], options: Options = {
-  checkout, directory, browser, build, live: liveTools,
+  checkout, directory, browser, build, tools: liveTools,
 }) {
   const web = join(options.checkout, 'dashboard', 'web');
   const sample = args.includes('--sample');
@@ -99,6 +107,7 @@ export async function launch(args: string[], options: Options = {
   }
   let refresh: Refresh | undefined;
   let updates: Updates | undefined;
+  let usage: UsageReader | undefined;
   let live: Live | undefined;
   try {
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
@@ -110,16 +119,19 @@ export async function launch(args: string[], options: Options = {
       refresh = new Refresh(settings.root, undefined, undefined, undefined, undefined, undefined,
         setupReader(options.checkout));
       await refresh.start(options.directory);
-      live = options.live?.(refresh, settings.root);
-      updates = live?.updates;
+      live = options.tools?.(refresh, settings.root);
+      ({ updates, usage } = live ?? {});
     }
     const running = await serve({
       port, fixed: preview, preview, web: join(web, 'dist'), sample,
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
-        return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos), tools: updates?.state() };
-      } : async () => ({ repos: samples, budgets: sampleBudgets, sessions: sampleSessions(), tools: sampleTools() }),
+        return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos), tools: updates?.state(),
+          usage: await usage?.state(
+            repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) }))) };
+      } : async () => ({ repos: samples, budgets: sampleBudgets, sessions: sampleSessions(), tools: sampleTools(),
+        usage: sampleUsage() }),
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
         merge: (repo, number) => refresh!.merge(repo, number),
@@ -144,6 +156,8 @@ export async function launch(args: string[], options: Options = {
     const stop = async () => {
       if (stopping) return;
       stopping = true;
+      // No new limit read may open the app-server again once the agents are stopped.
+      await usage?.close();
       await live?.threads?.close();
       await updates?.close();
       refresh?.close();
@@ -151,9 +165,10 @@ export async function launch(args: string[], options: Options = {
       await lock?.release?.();
     };
     if (!preview) options.browser(running.port, running.token);
-    return { ...running, close: stop, 
+    return { ...running, close: stop,
       agents: () => [...new Set([...live?.threads?.running().map(thread => thread.name) ?? [], ...live?.agents?.pending?.() ?? []])] };
   } catch (error) {
+    await usage?.close();
     await updates?.close();
     refresh?.close();
     await lock?.release?.();

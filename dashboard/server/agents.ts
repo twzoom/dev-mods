@@ -1,9 +1,11 @@
 /** One adapter per agent CLI: find it, its version and how it was installed, update it, read its usage. */
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
-import { posix, win32 } from 'node:path';
+import { homedir } from 'node:os';
+import { join, posix, win32 } from 'node:path';
 import { AppServer, type Child } from './codex.ts';
-import type { InstallMethod, SessionHost, ToolId } from '../types.ts';
+import { agyLimits, claudeLimits, codexLimits } from './limits.ts';
+import type { InstallMethod, LimitWindow, SessionHost, ToolId } from '../types.ts';
 
 export type Result = { stdout: string; stderr: string; exitCode: number };
 export type Run = (command: string[]) => Promise<Result>;
@@ -20,8 +22,8 @@ export type Adapter = {
   installedPlugins: { args: string[]; parse: (output: string) => Record<string, string> };
   /** Throws one line saying why the update did not happen. */
   update: (found: Found, context: Context) => Promise<void>;
-  /** The CLI's limits as it reports them. */
-  usage?: (found: Found, context: Context) => Promise<unknown>;
+  /** The CLI's usage limits; empty when it reports none. */
+  limits?: (found: Found, context: Context) => Promise<LimitWindow[]>;
 };
 
 export const liveSystem = (): System => ({
@@ -189,23 +191,31 @@ export function codexAdapter(start: (path: string) => Child): CodexAdapter {
       await adapter.close();
       await updateCodex(found, context);
     },
-    usage: found => adapter.appServer(found).request('account/rateLimits/read'),
+    limits: async found => codexLimits(await adapter.appServer(found).request('account/rateLimits/read'), Date.now()),
   };
   return adapter;
 }
 
-export function adapters(cwd: string, start = spawnAppServer(cwd)): Adapter[] {
+/** `directory` holds what the status line saves. */
+export function adapters(cwd: string, start = spawnAppServer(cwd),
+  directory = join(homedir(), '.dev-mods')): Adapter[] {
   return [
     {
       id: 'claude', name: 'Claude Code', command: 'claude', host: 'claude',
       installedPlugins: { args: ['plugin', 'list', '--json'], parse: output => versions(JSON.parse(output), 'id') },
       update: async (found, { run }) => { await step(run, [found.path, 'update']); },
+      limits: () => claudeLimits(join(directory, 'limits.json')),
     },
     codexAdapter(start),
     {
       id: 'antigravity', name: 'Antigravity CLI', command: 'agy',
       installedPlugins: { args: ['plugin', 'list', '--json'], parse: output => versions(JSON.parse(output), 'name') },
       update: async (found, { run }) => { await step(run, [found.path, 'update']); },
+      limits: async (found, { run }) => {
+        const result = await run([found.path, 'usage', '--json']);
+        if (result.exitCode) throw new Error(`agy usage exited ${result.exitCode}`);
+        return agyLimits(result.stdout, Date.now());
+      },
     },
   ];
 }

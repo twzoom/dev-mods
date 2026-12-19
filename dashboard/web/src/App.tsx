@@ -12,6 +12,7 @@ import { RepoDetail, type RepoActions } from './RepoDetail';
 import { paneFrom, parseRoute, repoFolder, repoPath, screens, type Route } from './routes';
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
+import { Usage } from './Usage';
 import { actOn, merge, search, setHomeView, startAgent, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
@@ -57,6 +58,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
     }
     if (route === 'agents') return <Agents sessions={state && (state.sessions ?? [])} status={status} act={act} />;
     if (route === 'tools') return <Tools tools={state?.tools} status={status} note={note} onUpdate={onUpdate} />;
+    if (route === 'usage') return <Usage usage={state?.usage} status={status} />;
     return <>
       <Header title={title} status={status} />
       {route === 'notFound' ? <p className="empty">No screen at this address.{' '}

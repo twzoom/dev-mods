@@ -32,11 +32,20 @@ it('text tokens meet 4.5:1 contrast', () => {
   expect(contrast(colors['on-accent'], colors.accent)).toBeGreaterThanOrEqual(4.5);
 });
 
+it('solar text meets 4.5:1 contrast', () => {
+  for (const name of ['solar-pass', 'solar-run', 'solar-fail', 'solar-asking'] as const) {
+    for (const surface of [colors['solar-page'], colors['solar-scene']]) {
+      expect(contrast(colors[name], surface), `${name} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
 it('styles use tokens only', () => {
   const style = read('style.css');
   expect(style).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   expect(style).toContain('color-scheme: dark');
-  const known = Object.keys({ ...colors, ...sizes, ...fonts });
+  // The solar view sets each planet's size and each agent's angle on its element.
+  const known = [...Object.keys({ ...colors, ...sizes, ...fonts }), 'size', 'angle'];
   for (const [, name] of style.matchAll(/var\(--([\w-]+)\)/g)) expect(known).toContain(name);
 });
 

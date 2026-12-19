@@ -1,11 +1,15 @@
+import type { Planets } from '../../planets';
+import type { CraftKind } from './art';
 import { later, laterTitle, views } from './commands';
 import { Header, type Status } from './Header';
 import { InboxList, useInboxMerge, type Merge } from './Inbox';
 import { Repos } from './Repos';
-import type { HomeView, InboxItem, Repo } from './state';
+import { Solar } from './Solar';
+import type { HomeView, InboxItem, Repo, Session, UsageState } from './state';
 
-export function Home({ repos, inbox = [], view, status, hash, merge, onGo, onView, onUpdate, updating }: {
-  repos?: Repo[]; inbox?: InboxItem[]; view: HomeView; status: Status; hash: string; merge: Merge;
+export function Home({ repos, inbox = [], sessions = [], usage, planets = {}, solar, onPlanet = () => {}, view, status, hash, merge, onGo, onView, onUpdate, updating }: {
+  repos?: Repo[]; inbox?: InboxItem[]; sessions?: Session[]; usage?: UsageState; planets?: Planets;
+  solar?: { agents?: CraftKind; planet?: string }; onPlanet?: (folder: string, style: string) => void; view: HomeView; status: Status; hash: string; merge: Merge;
   onGo: (path: string) => void; onView: (view: HomeView) => void; onUpdate: () => void; updating?: boolean;
 }) {
   const totals = repos && `${repos.length} ${repos.length === 1 ? 'repo' : 'repos'}`;
@@ -29,7 +33,8 @@ export function Home({ repos, inbox = [], view, status, hash, merge, onGo, onVie
         <InboxList items={inbox} now={status.now} hash={hash} onGo={onGo} merging={merger.merging} onMerge={merger.ask} />
       </section>}
       <Repos repos={repos} now={status.now} hash={hash} onGo={onGo} />
-    </> : <p className="empty">Solar system view arrives in a later issue.</p>)}
+    </> : <Solar repos={repos} inbox={inbox} sessions={sessions} usage={usage} planets={planets} now={status.now}
+      hash={hash} merger={merger} initial={solar} onGo={onGo} onPlanet={onPlanet} />)}
     {merger.dialog}
   </>;
 }

@@ -19,7 +19,7 @@ export type Planets = Record<string, { style: string; [field: string]: unknown }
 export const isStyle = (style: string) => style === SUN || planetStyles.some(item => item.id === style);
 
 /** The planet of a repository without a choice: the same for a folder every time, never the sun. */
-export function defaultStyle(folder: string): string {
+export function defaultStyle(folder: string): typeof planetStyles[number]['id'] {
   let hash = 0;
   for (const character of folder) hash = (Math.imul(hash, 31) + character.codePointAt(0)!) >>> 0;
   return planetStyles[hash % planetStyles.length].id;

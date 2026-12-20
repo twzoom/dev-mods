@@ -2,7 +2,7 @@
 // Every check runs again right before each removal; anything unclear is kept.
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { cleanupArgv, mergedPr, type Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Presence } from './sessions.ts';
 import { git, say } from './git.ts';
@@ -23,10 +23,11 @@ type Worktree = { folder: string; branch?: string };
 
 const id = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
 const issueOf = (branch: string) => /^issue\/([1-9]\d*)-/.exec(branch)?.[1];
-/** Git reports resolved paths; a session may name the same folder through a link or a Windows short name. */
-function real(path: string) {
+/** Git reports resolved paths; a session may name the same folder through a link or a Windows short name.
+ * Of a folder that is gone, the part that still exists is resolved. */
+export function real(path: string): string {
   try { return realpathSync.native(path); }
-  catch { return path; }
+  catch { return dirname(path) === path ? path : join(real(dirname(path)), basename(path)); }
 }
 const same = (a: string, b: string) => relative(real(a), real(b)) === '';
 export function within(folder: string, path: string) {

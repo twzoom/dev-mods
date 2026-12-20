@@ -5,7 +5,7 @@ import { join, relative } from 'node:path';
 import { isIssueBranch } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr } from '../../plugins/gh-status/types/index.d.ts';
 import type { ActivityLine, Keeping, Repo } from '../types.ts';
-import { within, worktrees } from './cleanup.ts';
+import { real, within, worktrees } from './cleanup.ts';
 import { localGit, merge } from './conflicts.ts';
 import { remoteHeads } from './flights.ts';
 import { git, say } from './git.ts';
@@ -105,7 +105,7 @@ async function attempt(source: Source, context: KeepContext, pr: Pr): Promise<Ou
   // No caller may push to someone else's branch.
   if (pr.author !== await github.viewer(repo)) return { state: 'gone', head };
   const { path, tree, detached } = await find(context, branch);
-  const where = tree && (relative(path, tree).replaceAll('\\', '/') || context.checkouts.find(item => item.path === path)!.folder);
+  const where = tree && (relative(real(path), real(tree)).replaceAll('\\', '/') || context.checkouts.find(item => item.path === path)!.folder);
   if (tree && !existsSync(tree)) return held(`its worktree ${where} is missing`);
   if (detached) return held(`a rebase or bisect is under way in ${where}`);
   async function unready(fresh: boolean): Promise<Outcome | undefined> {

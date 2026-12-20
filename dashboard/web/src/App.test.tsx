@@ -60,13 +60,13 @@ it('view switch follows state', () => {
 });
 
 it('palette shows shortcuts', () => {
-  const commands = buildCommands([repo], { go: () => {}, openRepo: () => {}, setView: () => {}, update: () => {} });
+  const commands = buildCommands([repo], { go: () => {}, openRepo: () => {}, setView: () => {}, update: () => {}, batch: () => {} });
   const page = renderToStaticMarkup(<Palette commands={commands} onClose={() => {}} />);
   expect(page).toContain('role="dialog" aria-modal="true"');
   for (const group of ['Screens', 'Repos', 'Actions']) expect(page).toContain(`role="group" aria-label="${group}"`);
   expect(page.match(/role="option"/g)).toHaveLength(commands.length);
   expect(page).toContain('<span>Switch to Solar system view</span><kbd>s</kbd>');
-  expect(page).toContain('aria-disabled="true"');
+  expect(page).toContain('<span>Start batch</span>');
 });
 
 it('shows calls left for each GitHub host', () => {

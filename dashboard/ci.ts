@@ -1,18 +1,29 @@
 import type { Pr, Run } from '../plugins/gh-status/types/index.d.ts';
-import type { RepoSnapshot } from './types.ts';
+import type { CiFix, RepoSnapshot } from './types.ts';
 
 export type Ci = 'passing' | 'running' | 'failing';
 
 /** How long after an automatic start a turn that begins counts as that start's. */
 export const FIX_WINDOW = 5 * 60_000;
 
+type Named = Pick<Pr, 'closes' | 'fork' | 'branch'>;
+
+/** Whether a pull request closes an issue, or its own repository's branch names it. */
+export const isFor = (pr: Named, issue: { number: number; url: string }) =>
+  pr.closes.some(url => url.toLowerCase() === issue.url.toLowerCase()) || (!pr.fork && pr.branch.startsWith(`issue/${issue.number}-`));
+
 /** The one open issue a pull request belongs to: the one it closes, or the one its own repository's branch names. */
-export function issuePr(repo: Pick<RepoSnapshot, 'issues'>, pr: Pick<Pr, 'closes' | 'fork' | 'branch'>) {
-  const closes = pr.closes.map(url => url.toLowerCase());
-  const matches = (repo.issues ?? []).filter(issue => closes.includes(issue.url.toLowerCase())
-    || (!pr.fork && pr.branch.startsWith(`issue/${issue.number}-`)));
+export function issuePr(repo: Pick<RepoSnapshot, 'issues'>, pr: Named) {
+  const matches = (repo.issues ?? []).filter(issue => isFor(pr, issue));
   return matches.length === 1 ? matches[0] : undefined;
 }
+
+/** The automatic fix of a pull request's head. */
+export const fixOf = (repo: Pick<RepoSnapshot, 'ciFixes'>, pr: Pick<Pr, 'number' | 'head'>) =>
+  repo.ciFixes?.find(fix => fix.pr === pr.number && fix.head === pr.head);
+
+/** Whether the dashboard still works on a failure; the other stages leave it to the owner. */
+export const isFixing = (fix?: CiFix) => fix !== undefined && ['checking', 'pending', 'held', 'starting', 'fixing'].includes(fix.stage);
 
 /** The latest run of each workflow among the default branch's fetched runs, newest first. */
 function latestRuns(repo: RepoSnapshot): Run[] {

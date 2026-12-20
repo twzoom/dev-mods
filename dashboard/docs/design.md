@@ -97,6 +97,30 @@ on. The result shows in the header. Only an issue without a clear model label op
 model and effort. Work asks first if branch checks are incomplete or the issue names files another branch
 changes, listing the known paths and branches.
 
+## Batch
+
+From the approved mockups for [#109](https://github.com/twzoom/dev-mods/issues/109). Start batch on Home or in the command
+palette asks for the repo first. The Issues head of a repo has the same button, disabled while a batch runs there. It turns
+Work and Resume into checkboxes, also under In work, with a bar that counts the picked issues, Pick all and Start batch….
+
+Before anything starts, a dialog shows the order: one column per step (Starts first, Then, After that), where each card says
+that it starts now, is already in work, needs a model first or which issues it waits for and why. Its main button names how many
+agents start. A batch that can't run says why; Add #N picks the open issues it misses.
+
+A running batch is the first section of the repo screen: how many have merged, its age, Stop batch (asks first) and the same
+columns. A card that has not started has a dashed border.
+
+| Card | Color | Action |
+|---|---|---|
+| ✓ merged | passing | its PR |
+| ● agent works, PR waits for checks or an automatic CI fix, being started | running | Open agent, or its PR |
+| Agent asks, mockups, agent stopped without a PR, PR ready or blocked, closed without a merge | asking | Open agent, its PR, or Start… |
+| ✗ did not start | failing | Start…, which asks for a missing model |
+| waits for #N, a free place, GitHub | muted, dashed | none |
+
+A stopped or finished batch is one line that opens to show its columns, until the next batch replaces it. Below 720px the
+columns stack.
+
 ## Branches
 
 The Branches column counts open branches and shows conflicts in the failing color. Files in flight on the repo
@@ -120,6 +144,7 @@ From the approved mockups for [#111](https://github.com/twzoom/dev-mods/issues/1
 a label, the repo and issue or PR, what happened, its age and its main action. ASKING, RESUME and MOCKUPS use asking pink,
 READY (the passing color) is a merge:manual PR ready to merge, FAILING (the failing color) is CI on main or on an issue's PR, STOPPED (the
 failing color) is a Merge ready run that could not go on, with Open repo;
+BATCH (asking pink) is a batch issue that needs the owner, naming the issues that wait for it, with Open repo;
 a kind without a label shows its name, muted. The actions are Open agent (the Agents screen), Merge (asks first) and
 Open run, Open PR (a failing issue PR without a run link), Resume agent and Open mockups. The empty screen says "Nothing needs you right now." The header's "Notifications: on/off" button asks the
 browser's permission the first time; the choice stays in that browser. The sidebar count is hidden at zero.
@@ -135,6 +160,7 @@ Home's List view shows the same rows under "Needs you" above the repos, and leav
 | ci-failing | Latest relevant main run failed, or an issue PR's head failed | Passing or newer run, or a new head | Yes, unless an automatic fix is under way |
 | update-failed | Latest attempted tool update failed | Successful update | Yes |
 | merge-stopped | A Merge ready run stopped early | Its PR closes or gets a new commit, or a new run starts | Yes |
+| batch | A batch issue needs the owner, unless another kind asks already and no other issue waits for it; or the batch file can't be read | The issue moves on, or the batch stops | Yes |
 | conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
 
 When CI fails on the head of an issue's open PR, the dashboard resumes that issue's agent by itself: once per head and,

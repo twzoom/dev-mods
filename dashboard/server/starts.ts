@@ -46,6 +46,9 @@ async function readSettings(path: string): Promise<Settings> {
   try { return JSON.parse(await readFile(path, 'utf8')) ?? {}; } catch { return {}; }
 }
 
+const flowOff = (settings: Settings[]) =>
+  isPluginOff('py-flow', Object.assign({}, ...settings.map(item => item.enabledPlugins)));
+
 /** A runner that keeps the command's own last line of error for the page. */
 function launcher(folder: string, invoke: (file: string, args: string[], options: object) => Promise<unknown> = execute) {
   const failure = { text: '', slow: false };
@@ -108,21 +111,28 @@ export class Agents implements AgentRequests {
     } finally { this.starting.delete(key); }
   }
 
+  /** The user's, the project's and the local settings that Claude reads in a repository. */
+  private settings(folder: string) {
+    const home = this.options.home ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
+    const own = join(this.options.root, folder, '.claude');
+    return Promise.all([join(home, 'settings.json'), join(own, 'settings.json'), join(own, 'settings.local.json')].map(readSettings));
+  }
+
+  /** Whether an agent starts without a model label, as py-flow is off in the repository. */
+  async anyModel(repo: Repo, host: SessionHost) { return host === 'claude' && flowOff(await this.settings(repo.folder)); }
+
   /** The prompt and workflow of gh-status's buttons. A committed settings file can't set the prompt. */
   private async prompt({ repo, issue, action, host, context }: StartRequest) {
     const more = context ? `Context: ${context}` : '';
     // The other prompts name Claude's own commands.
     if (host === 'codex') return { text: [VERIFY, more].filter(Boolean).join(' '), workflow: undefined };
-    const folder = join(this.options.root, repo.folder, '.claude');
-    const home = this.options.home ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
-    const [user, project, local] = await Promise.all([join(home, 'settings.json'), join(folder, 'settings.json'),
-      join(folder, 'settings.local.json')].map(readSettings));
+    const settings = await this.settings(repo.folder);
+    const [user, , local] = settings;
     const option = `${action}Prompt` as const;
     const own = ownOptions(local.pluginConfigs)[option];
     const text = fillTemplate(own ?? ownOptions(user.pluginConfigs)[option] ?? DEFAULTS[option],
       { number: issue.number, title: issue.title, url: issue.url, repo: `${repo.owner}/${repo.name}` });
-    const off = isPluginOff('py-flow', { ...user.enabledPlugins, ...project.enabledPlugins, ...local.enabledPlugins });
-    const workflow = off ? 'off' as const : own !== undefined ? 'prompt' as const : undefined;
+    const workflow = flowOff(settings) ? 'off' as const : own !== undefined ? 'prompt' as const : undefined;
     return { text: text.trim() && [text, more].filter(Boolean).join(' '), workflow, empty: !text.trim() };
   }
 

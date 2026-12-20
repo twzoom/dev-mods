@@ -60,6 +60,15 @@ test('settings preserve unknown keys and reject invalid input', async t => {
   assert.equal(await readFile(join(directory, 'settings.json'), 'utf8'), invalid);
 });
 
+test('settings validate the batch cap', async t => {
+  const path = await fixture(t);
+  const save = (batch: unknown) => saveSettings(path, { ...defaults(join(path, 'checkout')), batch } as never, path);
+  for (const bad of [null, 3, { atOnce: 0 }, { atOnce: 101 }, { atOnce: 1.5 }, { atOnce: '2' }]) await assert.rejects(save(bad), /batch/);
+  await save({});
+  await save({ atOnce: 2 });
+  assert.equal((await loadSettings(path, path)).batch?.atOnce, 2);
+});
+
 test('discovery reads sibling origins, filtering ignored and unrelated repositories', async t => {
   const root = await fixture(t);
   const settings = { ...defaults(join(root, 'dev-mods')), ignore: ['ignored'], enterpriseHosts: ['GIT.EXAMPLE.ORG'] };
@@ -382,7 +391,7 @@ test('inbox follows each scan', async t => {
   const headers = { 'X-Dashboard-Token': app.token };
   const url = `http://127.0.0.1:${app.port}`;
   const first = await (await fetch(url + '/api/state', { headers })).json() as State;
-  assert.deepEqual(first.inbox.map(item => item.kind), ['conflict', 'ci-failing', 'pr-ready', 'ci-failing']);
+  assert.deepEqual(first.inbox.map(item => item.kind), ['conflict', 'ci-failing', 'batch', 'pr-ready', 'batch', 'ci-failing']);
   repos = [];
   const events = (await fetch(url + '/api/events', { headers })).body!.getReader();
   await until(events, state => state.inbox.length === 0);
@@ -673,6 +682,51 @@ test('merge ready checks the request', async t => {
   assert.deepEqual(started, [[8]]);
   assert.deepEqual(await post({ folder: 'garden', stop: true }), { status: 409, body: { message: 'Merge ready is not running in garden' } });
   assert.deepEqual(await sampleActions.mergeReady(samples[1], []), { message: 'Sample data: nothing merged' });
+});
+
+test('batch checks the request', async t => {
+  const web = await fixture(t);
+  const asked: unknown[] = [];
+  const app = await serve({
+    web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: sampleSnapshot(Date.now()) }),
+    actions: { ...sampleActions, batch: async (repo, request) => {
+      asked.push([repo.folder, request]);
+      if (!request) return { message: 'stopped' };
+      throw Object.assign(new Refused('#9 depends on #4'), { add: [4] });
+    } },
+  });
+  t.after(app.close);
+  const post = async (body: object, token = app.token) => {
+    const response = await fetch(`http://127.0.0.1:${app.port}/api/batch`, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : undefined };
+  };
+  const good = { folder: 'garden', numbers: [9], host: 'codex' };
+  assert.equal((await post(good, '')).status, 403);
+  for (const bad of [{ numbers: [] }, { numbers: [9, 9] }, { numbers: ['9'] }, { numbers: [0] }, { numbers: Array.from({ length: 51 }, (_, i) => i + 1) },
+    { numbers: undefined }, { host: 'agy' }, { preview: false }, { stop: true }, { stop: false }, { folder: 3 }]) {
+    assert.equal((await post({ ...good, ...bad })).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await post({ ...good, folder: 'none' })).status, 404);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(await post(good), { status: 409, body: { message: '#9 depends on #4', add: [4] } });
+  await post({ ...good, preview: true });
+  assert.deepEqual(await post({ folder: 'garden', stop: true }), { status: 200, body: { message: 'stopped' } });
+  assert.deepEqual(asked, [['garden', { numbers: [9], host: 'codex', preview: false }], ['garden', { numbers: [9], host: 'codex', preview: true }],
+    ['garden', undefined]]);
+});
+
+test('sample batches start nothing', async () => {
+  const [atlas, garden] = sampleSnapshot(Date.now());
+  const request = { numbers: [2, 16], host: 'claude' as const, preview: true };
+  const plan = await sampleActions.batch(atlas, request);
+  assert.deepEqual('issues' in plan && plan.issues.map(issue => [issue.number, issue.lane]), [[2, 0], [16, 1]]);
+  await assert.rejects(sampleActions.batch(atlas, { ...request, numbers: [16] }), Refused);
+  assert.deepEqual(await sampleActions.batch(atlas, { ...request, preview: false }), { message: 'Sample data: nothing started' });
+  assert.deepEqual(await sampleActions.batch(garden), { message: 'Sample data: nothing stopped' });
+  assert.deepEqual(new Set(garden.batch!.issues.map(issue => issue.status)), new Set(['running', 'done', 'asks', 'waiting']));
 });
 
 test('ci settings default, validate and keep unknown keys', async t => {

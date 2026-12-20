@@ -3,7 +3,7 @@ import type { HomeView, Repo, ToolRow } from './state';
 
 export type Command = {
   id: string; label: string; group: 'Screens' | 'Repos' | 'Actions';
-  key?: string; disabled?: boolean; run: () => void;
+  key?: string; run: () => void;
 };
 
 export const views: { id: HomeView; label: string; key: string }[] = [
@@ -11,13 +11,9 @@ export const views: { id: HomeView; label: string; key: string }[] = [
   { id: 'solar', label: 'Solar system', key: 's' },
 ];
 
-/** Actions whose features come in later issues. */
-export const later = ['Start batch'];
-export const laterTitle = 'Arrives in a later issue';
-
 export function buildCommands(repos: Repo[], handlers: {
   go: (path: string) => void; openRepo: (folder: string) => void; setView: (view: HomeView) => void;
-  update: (tool?: string) => void;
+  update: (tool?: string) => void; batch: () => void;
 }, tools: ToolRow[] = []): Command[] {
   return [
     ...screens.map(screen => ({
@@ -37,9 +33,7 @@ export function buildCommands(repos: Repo[], handlers: {
       id: `update:${tool.id}`, label: `Update ${tool.name} now`, group: 'Actions' as const,
       run: () => handlers.update(tool.id),
     })),
-    ...later.map(label => ({
-      id: `later:${label}`, label, group: 'Actions' as const, disabled: true, run: () => {},
-    })),
+    { id: 'batch', label: 'Start batch', group: 'Actions' as const, run: () => handlers.batch() },
   ];
 }
 

@@ -107,7 +107,9 @@ test('changed requirements start only the reassessment, for every action', async
 });
 
 test('own prompts and py-flow off are passed on as in gh-status', async t => {
-  const { start, home, local, save, calls, context, clock } = await setup(t, { preview: { ready: false, status: 'missing' } });
+  const { start, home, local, save, calls, context, clock, agents } = await setup(t, { preview: { ready: false, status: 'missing' } });
+  const anyModel = (host: 'claude' | 'codex') => agents.anyModel(repo, host);
+  assert.equal(await anyModel('claude'), false);
   const options = (workPrompt: string) => ({ 'gh-status@claude-mods': { options: { workPrompt } } });
   await save(home, { pluginConfigs: options('User #{number}') });
   await start({ key, choice: 0 });
@@ -122,6 +124,7 @@ test('own prompts and py-flow off are passed on as in gh-status', async t => {
   await save(local, { pluginConfigs: options('/do-issue {number}'), enabledPlugins: { 'py-flow@claude-mods': false } });
   assert.equal((await start()).status, 200);
   assert.equal(calls.at(-1)![calls.at(-1)!.indexOf('--workflow') + 1], 'off');
+  assert.deepEqual([await anyModel('claude'), await anyModel('codex')], [true, false]);
   clock.now += 60_000;
   await save(local, { pluginConfigs: options(' ') });
   assert.match((await start({ context: 'x' })).body.message, /set workPrompt/);

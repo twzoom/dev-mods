@@ -583,3 +583,31 @@ test('Stop also counts while the merge waits for its turn', async t => {
   await finished();
   assert.deepEqual([state.merged, row().mergeStopped], [[], undefined]);
 });
+
+test('a batch is ordered from a new snapshot and the files on the default branch', async t => {
+  const { root, path } = await repository(t);
+  const checkout = { ...repo, folder: 'checkout' };
+  let reads = 0, fail = false;
+  const links = new Map([[3, { blocked: true, parts: false }]]);
+  class Fake extends GitHub {
+    override async snapshot() {
+      reads++;
+      if (fail) throw Error('Unavailable');
+      return { ...initial, defaultBranch: 'main', pending: [], issues: [{ number: 3, title: 'Update', labels: [] }], prs: [],
+        issueBodies: new Map([[3, 'See a.txt']]), issueLinks: links } as never;
+    }
+    override async modelComments() { return []; }
+  }
+  const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }), Date.now, undefined, async () => {});
+  t.after(() => refresh.close());
+  await refresh.reconcile([checkout]);
+  await refresh.refresh(slug(checkout));
+  const before = reads;
+  // Only committed files on main count.
+  await writeFile(join(path, 'new.txt'), '');
+  assert.deepEqual(await refresh.batchInput(checkout), { issues: [{ number: 3, title: 'Update', text: 'Update\nSee a.txt' }], prs: new Set(),
+    links, tracked: ['a.txt', 'gone.txt', 'half.txt'] });
+  assert.ok(reads > before);
+  fail = true;
+  assert.equal(await refresh.batchInput(checkout), undefined);
+});

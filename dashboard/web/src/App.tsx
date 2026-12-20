@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Agents, type Act } from './Agents';
+import { BatchRepos } from './Batch';
 import { buildCommands, shortcutFor } from './commands';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
@@ -9,16 +10,19 @@ import { announce, blocked, choose as chooseNotifications, notificationText, sav
 import { Palette } from './Palette';
 import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
-import { paneFrom, parseRoute, repoFolder, repoPath, screens, solarFrom, type Route } from './routes';
+import { paneFrom, parseRoute, pickFrom, repoFolder, repoPath, screens, solarFrom, type Route } from './routes';
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
 import { Usage } from './Usage';
-import { actOn, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, push, search, setHomeView, setPlanet, startAgent, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, batchPlan, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, push, search, setHomeView, setPlanet, startAgent, startBatch, stopBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
   mergeReady: () => Promise.reject(new Error('Could not start Merge ready')),
   stopMergeReady: () => Promise.reject(new Error('Could not stop Merge ready')),
+  batchPlan: () => Promise.reject(new Error('Could not order the issues')),
+  startBatch: () => Promise.reject(new Error('Could not start the batch')),
+  stopBatch: () => Promise.reject(new Error('Could not stop the batch')),
   search: () => Promise.reject(new Error('Could not search issues')),
   start: ({ number }) => Promise.reject(new Error(`Could not start #${number}`)),
   changes: () => Promise.reject(new Error('Could not read the changes')),
@@ -33,11 +37,12 @@ const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'))
 const startable = (state: State) => (['claude', 'codex'] as SessionHost[]).filter(id =>
   state.tools?.rows.some(tool => tool.id === id && tool.state === 'on'));
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet }: {
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch }: {
   state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; act?: Act; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
   note?: string; onUpdate?: (tool?: string) => void;
   solar?: ReturnType<typeof solarFrom>; onPlanet?: (folder: string, style: string) => void;
+  picking?: boolean; onBatch?: () => void;
 }) {
   // A failed action never hides a connection or scan error.
   const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
@@ -48,13 +53,14 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
     if (route === 'home') {
       return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} starts={starts} view={solar ? 'solar' : view ?? state?.homeView ?? 'list'}
         sessions={state?.sessions} usage={state?.usage} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView}
-        onUpdate={() => onUpdate()} updating={Boolean(state?.tools?.running)} />;
+        onUpdate={() => onUpdate()} updating={Boolean(state?.tools?.running)} onBatch={onBatch} />;
     }
     if (route === 'repo') {
       const repo = state?.repos.find(item => item.folder === folder);
       // Keyed, so one repo's search and messages never show on another.
       if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} pane={pane === 'setup'}
         sessions={state!.sessions} hosts={starts.hosts} hash={hash} onGo={onGo}
+        picking={picking} onPick={open => onGo(repoPath(repo.folder) + (open ? '?pick=batch' : '') + hash)}
         onPane={open => onGo(repoPath(repo.folder) + (open ? '?pane=setup' : '') + hash)} />;
       return <>
         <Header title={folder ?? title} status={status} />
@@ -97,6 +103,8 @@ export function App() {
   const [folder, setFolder] = useState(() => repoFolder(location.pathname));
   const [pane, setPane] = useState(() => paneFrom(location.search));
   const [solar, setSolar] = useState(() => solarFrom(location.search));
+  const [picking, setPicking] = useState(() => pickFrom(location.search));
+  const [batching, setBatching] = useState(false);
   const [palette, setPalette] = useState(false);
   const [pending, setPending] = useState<HomeView>();
   const [now, setNow] = useState(Date.now);
@@ -114,7 +122,7 @@ export function App() {
   }, []);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
-    const back = () => { setRoute(parseRoute(location.pathname)); setFolder(repoFolder(location.pathname)); setPane(paneFrom(location.search)); setSolar(solarFrom(location.search)); };
+    const back = () => { setRoute(parseRoute(location.pathname)); setFolder(repoFolder(location.pathname)); setPane(paneFrom(location.search)); setPicking(pickFrom(location.search)); setSolar(solarFrom(location.search)); };
     addEventListener('popstate', back);
     return () => { clearInterval(timer); removeEventListener('popstate', back); };
   }, []);
@@ -130,6 +138,7 @@ export function App() {
     setRoute(parseRoute(location.pathname));
     setFolder(repoFolder(location.pathname));
     setPane(paneFrom(location.search));
+    setPicking(pickFrom(location.search));
     setSolar(solarFrom(location.search));
   }
 
@@ -181,6 +190,7 @@ export function App() {
     openRepo: name => go(repoPath(name) + location.hash),
     setView: view => { if (route !== 'home') go('/' + location.hash); choose(view); },
     update: startUpdate,
+    batch: () => setBatching(true),
   }, state?.tools?.rows);
 
   useEffect(() => {
@@ -213,6 +223,9 @@ export function App() {
         merge: (name, number, head) => merge(location.hash.slice(1), name, number, head),
         mergeReady: (name, prs) => mergeReady(location.hash.slice(1), name, prs),
         stopMergeReady: name => stopMergeReady(location.hash.slice(1), name),
+        batchPlan: (name, numbers, host) => batchPlan(location.hash.slice(1), name, numbers, host),
+        startBatch: (name, numbers, host) => startBatch(location.hash.slice(1), name, numbers, host),
+        stopBatch: name => stopBatch(location.hash.slice(1), name),
         search: (name, query) => search(location.hash.slice(1), name, query),
         start: request => startAgent(location.hash.slice(1), request),
         changes: name => changes(location.hash.slice(1), name),
@@ -224,11 +237,15 @@ export function App() {
       act={(session, action) => actOn(location.hash.slice(1), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={choose}
-      note={note} onUpdate={startUpdate} solar={solar}
+      note={note} onUpdate={startUpdate} solar={solar} picking={picking} onBatch={() => setBatching(true)}
       onPlanet={(name, style) => {
         setActionError('');
         setPlanet(location.hash.slice(1), name, style).catch((failure: Error) => setActionError(failure.message));
       }} />
+    {batching && state && <BatchRepos repos={state.repos} onClose={() => setBatching(false)} onPick={name => {
+      setBatching(false);
+      go(`${repoPath(name)}?pick=batch${location.hash}`);
+    }} />}
     {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
   </>;
 }

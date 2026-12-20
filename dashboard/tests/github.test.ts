@@ -191,3 +191,55 @@ test('reads and updates one pull request through the shared requests', async () 
   assert.equal(failures.length, 1);
   assert.equal(failures[0].conclusion, 'failure');
 });
+
+test('issue links and outcomes', async () => {
+  const row = (number: number, more: object) => ({ number, title: 'Example', body: '', html_url: '', created_at: '', updated_at: '',
+    labels: [], assignees: [], ...more });
+  const linked = (number: number, state: string, name = 'example/repo') =>
+    ({ number, state, repository_url: `https://api.github.com/repos/${name}` });
+  const closing = (state: string, ...nodes: object[]) => ({ data: { repository: { issue: { state, closedByPullRequestsReferences: { nodes } } } } });
+  const merged = { merged: true, baseRefName: 'main', repository: { nameWithOwner: 'Example/Repo' } };
+  const calls: string[] = [];
+  let graph: unknown;
+  const pull = (more: object) => ({ state: 'closed', merged: true, merge_commit_sha: 'c', head: { sha: 'a' }, base: { ref: 'main' }, ...more });
+  const answers: Record<string, unknown> = {
+    'repos/example/repo/actions/runs?per_page=8': { workflow_runs: [] },
+    'repos/example/repo/issues?state=open&per_page=100&page=1': [
+      row(1, { issue_dependencies_summary: { blocked_by: 1 }, sub_issues_summary: { total: 2, completed: 2 } }),
+      row(2, { issue_dependencies_summary: { blocked_by: 0 }, sub_issues_summary: { total: 2, completed: 1 } }), row(3, {})],
+    'repos/example/repo/issues/1/dependencies/blocked_by?per_page=100&page=1': [linked(9, 'closed')],
+    'repos/example/repo/issues/1/dependencies/blocked_by?per_page=100&page=2': [linked(4, 'open', 'example/other')],
+    'repos/example/repo/issues/2/sub_issues?per_page=100&page=1': [{ number: 5, state: 'open' }],
+    'repos/example/other/issues/4': { state: 'open' },
+    'repos/example/repo/pulls/7': pull({}), 'repos/example/repo/pulls/8': pull({ base: { ref: 'topic' } }),
+    'repos/example/repo/pulls/9': pull({ merged: false }),
+  };
+  const github = new GitHub(() => async args => {
+    calls.push(args[5]);
+    const body = args[5] === 'graphql' ? graph : answers[args[5]];
+    const link = args[5].endsWith('blocked_by?per_page=100&page=1') ? 'Link: <https://api.github.com/x?page=2>; rel="next"\r\n' : '';
+    return { stdout: `HTTP/2 200 OK\r\n${link}\r\n${JSON.stringify(body)}`, stderr: '', exitCode: 0 };
+  });
+  graph = { data: { repository: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false } } } } };
+  // A host without dependencies and sub-issues leaves the fields out.
+  assert.deepEqual([...(await github.snapshot(repo)).issueLinks], [[1, { blocked: true, parts: false }],
+    [2, { blocked: false, parts: true }], [3, { blocked: false, parts: false }]]);
+  assert.deepEqual(await github.linked(repo, 1, 'dependencies/blocked_by'), [{ repo: 'example/repo', number: 9, open: false },
+    { repo: 'example/other', number: 4, open: true }]);
+  await assert.rejects(github.linked(repo, 2, 'sub_issues'), /Invalid linked issues/);
+  assert.equal(await github.isOpen(repo, 'example/other', 4), true);
+
+  calls.length = 0;
+  assert.equal(await github.outcome(repo, 1, 'main', 7), 'merged');
+  assert.deepEqual(calls, ['repos/example/repo/pulls/7']);
+  graph = closing('CLOSED', { ...merged, baseRefName: 'topic' }, { ...merged, merged: false },
+    { ...merged, repository: { nameWithOwner: 'example/other' } });
+  assert.equal(await github.outcome(repo, 1, 'main', 8), 'closed');
+  assert.equal(await github.outcome(repo, 1, 'main', 9), 'closed');
+  graph = closing('CLOSED', merged);
+  assert.equal(await github.outcome(repo, 1, 'main'), 'merged');
+  graph = closing('OPEN', merged);
+  assert.equal(await github.outcome(repo, 1, 'main'), 'open');
+  graph = { data: { repository: { issue: null } } };
+  await assert.rejects(github.outcome(repo, 1, 'main'), /unavailable/);
+});

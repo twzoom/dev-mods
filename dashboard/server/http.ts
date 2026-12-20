@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
 import type { AgentRequests } from './starts.ts';
-import type { Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction,
+import type { BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction,
   SessionHost, StartAction, ToolsState, UsageState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { inboxItems } from './inbox.ts';
@@ -21,10 +21,14 @@ const types: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
 };
 
+export type BatchRequest = { numbers: number[]; host: SessionHost; preview: boolean };
+
 export type Actions = {
   merge: (repo: RepoSnapshot, number: number, head: string) => Promise<MergeResult>;
   /** Starts a run for these pull requests; without them it stops the one under way. */
   mergeReady: (repo: RepoSnapshot, prs?: Queued[]) => Promise<{ message: string }>;
+  /** Orders these issues, and starts them unless it is a preview; without them it stops the batch. */
+  batch: (repo: RepoSnapshot, request?: BatchRequest) => Promise<BatchPlan | { message: string }>;
   search: (repo: RepoSnapshot, query: string) => Promise<WorkIssue[]>;
   changes: (repo: RepoSnapshot) => Promise<Changes>;
   commit: (repo: RepoSnapshot, request: CommitRequest) => Promise<WriteResult>;
@@ -165,6 +169,17 @@ export async function serve(options: {
       return actions.mergeReady(repo, queue && [...new Set(queue)]);
     });
   }
+  async function batch(request: IncomingMessage, response: ServerResponse) {
+    const { folder, numbers, preview, stop, ...body } = await readJson(request, 4 * 1024) ?? {};
+    const host = hosts.find(item => item === body.host);
+    const asked = Array.isArray(numbers) && numbers.length > 0 && numbers.length <= 50 && new Set(numbers).size === numbers.length
+      && numbers.every(number => Number.isSafeInteger(number) && number > 0) && host && (preview === undefined || preview === true)
+      ? { numbers: numbers as number[], host, preview: preview === true } : undefined;
+    if (typeof folder !== 'string' || (stop === true ? numbers !== undefined || preview !== undefined : stop !== undefined || !asked)) {
+      response.writeHead(400).end(); return;
+    }
+    await repository(response, folder, false, (repo, actions) => actions.batch(repo, asked));
+  }
   /** Repositories with a commit, push or clean up under way. */
   const writing = new Set<string>();
   /** A git request on one repository; what forbids it is answered with its reason. */
@@ -176,7 +191,7 @@ export async function serve(options: {
     if (writes) writing.add(repo.folder);
     try { answer(response, 200, await run(repo, options.actions)); }
     catch (error) {
-      if (error instanceof Refused) { answer(response, 409, { message: error.message }); return; }
+      if (error instanceof Refused) { answer(response, 409, { message: error.message, add: error.add }); return; }
       console.error('Dashboard git:', (error as Error).message);
       answer(response, 502, { message: say((error as Error).message) || 'That did not work' });
     } finally { if (writes) writing.delete(repo.folder); }
@@ -314,6 +329,7 @@ export async function serve(options: {
       }
       if (request.method === 'POST' && pathname === '/api/merge') { await merge(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/merge-ready') { await mergeReady(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/batch') { await batch(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/search') { await search(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/changes') { await changes(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/commit') { await commit(request, response); return; }

@@ -26,6 +26,10 @@ export function stateName(session: Session) {
   return session.group === 'review' ? 'Idle' : 'Working';
 }
 
+/** The session that already works on an issue. A Codex session from elsewhere never reports its end. */
+export const liveAgent = (sessions: Session[], folder: string, number: number) => sessions.find(session =>
+  session.repo === folder && session.issue === number && !session.limited && session.state !== 'ended');
+
 export function ago(at: number, now: number) {
   const seconds = Math.max(0, Math.floor((now - at) / 1000));
   if (seconds < 60) return `${seconds} s ago`;

@@ -38,6 +38,30 @@ export type Keeping = {
 };
 /** A Merge ready run: the pull requests left, the first one being worked on. */
 export type MergeRun = { queue: number[]; step: string; stopping?: boolean };
+/** What a batch issue waits for: an issue it depends on (`link`), its own sub-issue (`part`) or one that names the same files. */
+export type BatchAfter = { number: number; why: 'link' | 'part' | 'files'; files?: string[] };
+/** `merged` is final. `at` is when the issue got its state, which is missing while it never left `waiting`. */
+export type BatchIssue = {
+  number: number; title: string; after: BatchAfter[];
+  state: 'waiting' | 'starting' | 'started' | 'failed' | 'merged' | 'closed'; at?: number; pr?: number; error?: string;
+};
+/** One repository's batch as its file holds it. `repo` is `host/owner/name`. */
+export type Batch = {
+  v: 1; id: string; repo: string; folder: string; host: SessionHost; at: number; stopped?: number; finished?: number;
+  issues: BatchIssue[];
+};
+/** Why a batch issue needs the owner. `elsewhere`: another Inbox item already asks it. */
+export type BatchAsk = { kind: 'agent' | 'stopped' | 'pr' | 'failed' | 'closed'; since: number; elsewhere?: boolean };
+/** An issue's column: 0 waits for nothing, any other is one after the last it waits for. */
+export type BatchIssueView = BatchIssue & {
+  lane: number; status: 'waiting' | 'running' | 'asks' | 'done'; reason: string; ask?: BatchAsk;
+};
+export type BatchView = Omit<Batch, 'v' | 'repo' | 'issues'> & { issues: BatchIssueView[]; error?: string };
+/**
+ * What a batch would do. `atOnce` is the machine's cap and `free` how many of its places are left. With `anyModel` an
+ * issue without a model label starts too.
+ */
+export type BatchPlan = { issues: (BatchIssue & { lane: number })[]; atOnce?: number; free?: number; anyModel?: boolean };
 /** `differs` says how the item differs from py-flow. */
 export type SetupItem = { label: string; value: string; details?: string[]; differs?: string };
 export type SetupSection = { title: string; items: SetupItem[] };
@@ -52,6 +76,8 @@ export type RepoSnapshot = Repo & {
   fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;
   /** The newest lines of the log, newest first; `mergeStopped` is the last Merge ready run, if it stopped early. */
   activity?: ActivityLine[]; mergeStopped?: ActivityLine; keeping?: Keeping; mergeRun?: MergeRun; ciFixes?: CiFix[];
+  /** The last batch, until the next one replaces it; `batchError` says why its file can't be used. */
+  batch?: BatchView; batchError?: string;
 };
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';
@@ -114,7 +140,7 @@ export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };
 export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string };
 /** `tokens` covers the last 7 days, as counted at `tokensAt`. */
 export type UsageState = { limits: ToolLimits[]; tokens: RepoTokens[]; tokensAt?: number };
-export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped';
+export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch';
 export type InboxAction =
   | { type: 'agents' }
   | { type: 'tools' }

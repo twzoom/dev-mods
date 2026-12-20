@@ -467,7 +467,7 @@ test('a live dashboard keeps an own branch current and logs updates and merges',
   await refresh.start(join(root, 'state'));
   await refresh.reconcile([checkout]);
   const state = () => refresh.state([checkout]).repos[0];
-  for (let tries = 0; !(state().activity?.length && state().prs?.[0].head === oid(name)) && tries < 300; tries++) {
+  for (let tries = 0; !(state().activity?.length && state().prs?.[0].head === oid(name) && !state().keeping?.updating) && tries < 300; tries++) {
     await setTimeout(50);
     await refresh.sessionList([checkout]);
     await refresh.reconcile([checkout]);

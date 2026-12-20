@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ago, DEFAULTS, mergeFirst, mergeQuestion, runTiming, sortedRows, tierText } from '../../../plugins/gh-status/hooks/gh';
+import { ActivitySection, BranchUpdates, useMergeReady, type ReadyActions } from './Branches';
 import { ChangesSection, type ChangeActions } from './Changes';
 import { stateName, sessionColor } from './Agents';
 import { CleanupDialog, type CleanupActions } from './Cleanup';
@@ -12,7 +13,7 @@ import { follow } from './follow';
 import { hostNames, saveHost, savedHost } from './host';
 import type { MergeResult, Repo, Session, SessionHost, StartAction, StartRequest, StartResult, WorkIssue } from './state';
 
-export type RepoActions = ChangeActions & CleanupActions & {
+export type RepoActions = ChangeActions & CleanupActions & ReadyActions & {
   merge: (folder: string, number: number, head: string) => Promise<MergeResult>;
   search: (folder: string, query: string) => Promise<WorkIssue[]>;
   start: (request: StartRequest) => Promise<StartResult>;
@@ -23,13 +24,14 @@ const runClass = { pass: 'passing', pending: 'running', fail: 'failing' } as con
 const mergeText = { ready: ['passing', '✓ ready to merge'], waiting: ['running', '● waiting'], blocked: ['failing', '✗ blocked'] } as const;
 const checkMark = { pass: ['passing', '✓'], pending: ['running', '●'], fail: ['failing', '✗'], none: ['muted', '–'] } as const;
 
-function Section({ title, count, recent, onSort, empty, children }: {
-  title: string; count: number; recent?: boolean; onSort?: () => void; empty: string; children: ReactNode;
+function Section({ title, count, recent, onSort, empty, control, children }: {
+  title: string; count: number; recent?: boolean; onSort?: () => void; empty: string; control?: ReactNode; children: ReactNode;
 }) {
   return <section className="section">
     <div className="section-head">
       <h2>{title} · {count}</h2>
-      {onSort && <button type="button" className="small" onClick={onSort}>Sort: {recent ? 'Most recent' : 'Lowest number'}</button>}
+      <div className="section-actions">{control}
+        {onSort && <button type="button" className="small" onClick={onSort}>Sort: {recent ? 'Most recent' : 'Lowest number'}</button>}</div>
     </div>
     {count ? <ul className="rows">{children}</ul> : <p className="empty">{empty}</p>}
   </section>;
@@ -77,6 +79,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
   const [cleaning, setCleaning] = useState(false);
   const [failure, setFailure] = useState('');
   const launch = useStart(actions.start, setNote, setFailure);
+  const ready = useMergeReady(repo, actions, setNote, setFailure);
   const sort = (section: string) => () => setRecent(current => ({ ...current, [section]: !current[section] }));
   const sorted = <T extends { number: number; updatedAt?: string }>(rows: T[], section: string) =>
     sortedRows(rows, recent[section]);
@@ -174,13 +177,14 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
         </li>)}
       </ul>
     </section>}
+    <BranchUpdates repo={repo} />
     {repo.fetchedAt === undefined ? <p className="empty">Waiting for GitHub…</p> : <>
       <Section title="CI" count={runs.length} empty="no runs">{runs.map(run => <li key={run.id}>
         <div><span className={runClass[run.state]}>{ciSymbols[runClass[run.state]]}</span>
           <a href={run.url} target="_blank" rel="noreferrer">{run.workflow}</a><span className="muted">{run.branch}</span></div>
         <div className="details muted">{runTiming(run, status.now)}</div>
       </li>)}</Section>
-      <Section title="Pull requests" count={prs.length} empty="none open" recent={recent.prs} onSort={sort('prs')}>
+      <Section title="Pull requests" count={prs.length} empty="none open" recent={recent.prs} onSort={sort('prs')} control={ready.control}>
         {sorted(prs, 'prs').map(pr => {
           const [checkClass, mark] = checkMark[pr.checks];
           const [mergeClass, text] = mergeText[pr.merge.state];
@@ -210,8 +214,10 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
         {sorted(listed, 'issues').map(issueRow)}
       </Section>
     </>}
+    <ActivitySection repo={repo} now={status.now} />
     </div>{pane && <SetupPane repo={repo} onClose={() => onPane(false)} />}</div>
     {launch.dialog}
+    {ready.dialog}
     {cleaning && <CleanupDialog folder={repo.folder} actions={actions} onClose={() => setCleaning(false)} />}
     {asking && <Confirm question={asking.question} answer={asking.answer} onAnswer={confirmed => {
       setAsking(undefined);

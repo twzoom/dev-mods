@@ -1,0 +1,147 @@
+// Merges the pull requests the owner pressed Merge ready for, one at a time, each tested on the newest default branch.
+import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
+import type { Pr } from '../../plugins/gh-status/types/index.d.ts';
+import { isManual } from '../queue.ts';
+import type { MergeResult, MergeRun, Repo } from '../types.ts';
+import { Refused, say } from './git.ts';
+import { slug, type GitHub } from './github.ts';
+import { bringCurrent, unmergeable, type Source } from './keep.ts';
+
+const POLL = 30_000;
+const LIMIT = 60 * 60_000;
+/** What GitHub may still say about a branch that was just updated. */
+const PASSING = ['behind base branch', 'required checks not finished', 'branch protection'];
+
+export type MergeSource = Source & {
+  github: Source['github'] & Pick<GitHub, 'headRuns' | 'fraction'>;
+  /** Merges in its turn, unless `hold` then says why not: `held` is that reason. */
+  merge: (repo: Repo, number: number, head: string, hold: () => Promise<string | undefined>) => Promise<MergeResult & { held?: string }>;
+  /** Whether a branch update of this dashboard made the commit. */
+  made: (repo: Repo, number: number, commit: string) => boolean;
+};
+/** A pull request as it was when the owner pressed. */
+export type Queued = Pick<Pr, 'number' | 'head' | 'checks' | 'branch'>;
+type Run = { repo: Repo; queue: Queued[]; step: string; stopping: boolean; wake: () => void; woken: Promise<void>; done?: Promise<void> };
+/** What one look at a pull request found: it is dealt with, the run has to stop, or it has to wait. */
+type Look = { next: true } | { stop: string } | { wait: string };
+
+export class MergeReady {
+  private runs = new Map<string, Run>();
+  private closed = false;
+  private readonly source: MergeSource;
+  private readonly now: () => number;
+  constructor(source: MergeSource, now = Date.now) {
+    this.source = { ...source, closed: () => this.closed || source.closed() };
+    this.now = now;
+  }
+
+  start(repo: Repo, prs: Queued[]) {
+    const key = slug(repo);
+    if (this.closed) throw new Refused('The dashboard is closing');
+    if (this.runs.has(key)) throw new Refused(`Merge ready is already running in ${repo.folder}`);
+    const { promise: woken, resolve: wake } = Promise.withResolvers<void>();
+    const run: Run = { repo, queue: [...prs].sort((a, b) => a.number - b.number), step: 'starting', stopping: false, wake, woken };
+    this.runs.set(key, run);
+    run.done = this.work(key, run).finally(() => { this.runs.delete(key); });
+    return { message: `Merge ready started: ${run.queue.map(pr => `#${pr.number}`).join(', ')}` };
+  }
+
+  /** A merge under way still finishes. */
+  stop(repo: Repo) {
+    const run = this.runs.get(slug(repo));
+    if (!run) throw new Refused(`Merge ready is not running in ${repo.folder}`);
+    run.stopping = true;
+    run.wake();
+    return { message: 'Merge ready stops before the next merge' };
+  }
+
+  state(key: string): MergeRun | undefined {
+    const run = this.runs.get(key);
+    return run && { queue: run.queue.map(pr => pr.number), step: run.step, stopping: run.stopping };
+  }
+
+  queued(key: string, number: number) { return this.runs.get(key)?.queue.some(pr => pr.number === number) ?? false; }
+
+  private async work(key: string, run: Run) {
+    while (run.queue.length) {
+      const seen = { ...run.queue[0] };
+      const error = await this.finish(key, run, seen);
+      if (run.stopping || this.closed) return;
+      if (error) {
+        await this.source.log(run.repo, { kind: 'stopped', via: 'merge-ready', branch: seen.branch, pr: seen.number, head: seen.head, error });
+        return;
+      }
+      run.queue.shift();
+    }
+  }
+
+  /** Merges one pull request, or says why the run has to stop. */
+  private async finish(key: string, run: Run, seen: Queued): Promise<string | undefined> {
+    const { github, sleep } = this.source;
+    const pressed = { ...seen };
+    const heads = new Set([pressed.head]);
+    let spent = 0;
+    while (!run.stopping && !this.closed) {
+      let look: Look;
+      try { look = await this.look(key, run, pressed, seen, heads); }
+      catch (error) { look = { stop: say((error as Error).message) || 'that did not work' }; }
+      const limited = github.pausedUntil(run.repo.host) !== undefined;
+      if ('stop' in look && limited) look = { wait: 'waiting for the GitHub limit to reset' };
+      if ('next' in look) return;
+      if ('stop' in look) return look.stop;
+      run.step = look.wait;
+      if (spent >= LIMIT) return `not ready after 60 minutes: ${look.wait}`;
+      const before = this.now();
+      await Promise.race([sleep(github.fraction(run.repo.host) < .2 ? 2 * POLL : POLL), run.woken]);
+      if (!limited) spent += this.now() - before;
+    }
+  }
+
+  private async look(key: string, run: Run, pressed: Queued, seen: Queued, heads: Set<string | undefined>): Promise<Look> {
+    const { source } = this;
+    const { repo } = run;
+    const { number } = pressed;
+    if (!await source.refreshed(key)) return { wait: 'waiting for GitHub' };
+    const context = source.context(key);
+    if (!context) return { wait: 'waiting for the checkout' };
+    const pr = context.prs.find(item => item.number === number);
+    // Merged, closed or handed over to the merge workflow in the meantime.
+    if (!pr || !isManual(pr.labels)) return { next: true };
+    Object.assign(seen, { head: pr.head, branch: pr.branch });
+    if (!heads.has(pr.head) && !source.made(repo, number, pr.head!)) return { stop: 'it changed after Merge ready was pressed' };
+    heads.add(pr.head);
+
+    const outcome = await source.serial(key, () => run.stopping
+      ? Promise.resolve({ state: 'gone' as const, head: '', reason: undefined, wait: false }) : bringCurrent(source, context, pr));
+    if (outcome.state === 'gone') return { next: true };
+    if (outcome.state === 'updated') {
+      heads.add(outcome.head);
+      return { wait: 'waiting for its checks on the newest ' + context.base };
+    }
+    if (outcome.state !== 'current') return outcome.wait ? { wait: outcome.reason! } : { stop: outcome.reason! };
+
+    const status = mergeStatus(pr);
+    const blocked = status.state === 'blocked' ? status.reasons.filter(reason => !PASSING.includes(reason)) : [];
+    if (blocked.length) return { stop: blocked.join(', ') };
+    const checking = { wait: 'waiting for its checks' };
+    // Right after a push there may be no check yet: one that had checks has to pass them again.
+    if (status.state !== 'ready' || (pressed.checks !== 'none' && pr.checks !== 'pass')) return checking;
+    const runs = await source.github.headRuns(repo, pr.head!);
+    if (runs.failed) return { stop: 'checks failing' };
+    if (runs.unfinished) return checking;
+    if (!runs.total && pr.head !== pressed.head && (await source.github.headRuns(repo, pressed.head!)).total) return checking;
+    run.step = 'merging';
+    // Its turn can come minutes later, after another merge or a slow push.
+    const halted = () => run.stopping || source.closed() ? 'stopping' : undefined;
+    const result = await source.merge(repo, number, pr.head!, async () => halted() ?? await unmergeable(source, context, pr) ?? halted());
+    if (result.held) return { wait: result.held };
+    return result.merged ? { next: true } : { stop: result.message };
+  }
+
+  async close() {
+    this.closed = true;
+    const runs = [...this.runs.values()];
+    for (const run of runs) run.wake();
+    await Promise.all(runs.map(run => run.done));
+  }
+}

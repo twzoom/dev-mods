@@ -13,10 +13,12 @@ import { paneFrom, parseRoute, repoFolder, repoPath, screens, solarFrom, type Ro
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
 import { Usage } from './Usage';
-import { actOn, changes, cleanupPlan, cleanupRun, commit, merge, push, search, setHomeView, setPlanet, startAgent, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, push, search, setHomeView, setPlanet, startAgent, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
+  mergeReady: () => Promise.reject(new Error('Could not start Merge ready')),
+  stopMergeReady: () => Promise.reject(new Error('Could not stop Merge ready')),
   search: () => Promise.reject(new Error('Could not search issues')),
   start: ({ number }) => Promise.reject(new Error(`Could not start #${number}`)),
   changes: () => Promise.reject(new Error('Could not read the changes')),
@@ -209,6 +211,8 @@ export function App() {
     <Dashboard state={state} error={error} actionError={actionError} route={route} now={now} view={pending} folder={folder} pane={pane}
       actions={{
         merge: (name, number, head) => merge(location.hash.slice(1), name, number, head),
+        mergeReady: (name, prs) => mergeReady(location.hash.slice(1), name, prs),
+        stopMergeReady: name => stopMergeReady(location.hash.slice(1), name),
         search: (name, query) => search(location.hash.slice(1), name, query),
         start: request => startAgent(location.hash.slice(1), request),
         changes: name => changes(location.hash.slice(1), name),

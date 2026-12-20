@@ -5,6 +5,8 @@ import type { Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Repo } from './repos.ts';
 import type { Quota } from '../types.ts';
 
+const VIEWER = 60 * 60_000;
+const PASSED = ['success', 'neutral', 'skipped'];
 type CommentMarker = { id: number; at: number; mockup: boolean; owner: boolean };
 type Page = { body: any; etag?: string; next?: string; markers?: CommentMarker[] };
 
@@ -29,6 +31,7 @@ export class GitHub {
   private quotas = new Map<string, Map<string, Quota>>();
   private pauses = new Map<string, number>();
   private queues = new Map<string, Promise<unknown>>();
+  private viewers = new Map<string, { login: string; at: number }>();
   private readonly runner: (repo: Repo) => Runner;
   private readonly now: () => number;
   constructor(runner: (repo: Repo) => Runner, now = Date.now) { this.runner = runner; this.now = now; }
@@ -166,6 +169,46 @@ export class GitHub {
     const { body } = await this.request(repo, endpoint, [], active, runner);
     if (typeof body.content !== 'string') throw Error('GitHub file unavailable');
     return Buffer.from(body.content, 'base64').toString('utf8');
+  }
+
+  /** The account `gh` is signed in to on this host, read again every hour as it can be switched. */
+  async viewer(repo: Repo): Promise<string> {
+    const known = this.viewers.get(repo.host);
+    if (known && this.now() - known.at < VIEWER) return known.login;
+    const { body } = await this.request(repo, 'user', [], () => true);
+    if (typeof body.login !== 'string' || !body.login) throw Error('GitHub account unavailable');
+    this.viewers.set(repo.host, { login: body.login, at: this.now() });
+    return body.login;
+  }
+
+  /** One pull request as it is now. `commit` is the commit its merge made. */
+  async pull(repo: Repo, number: number) {
+    const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/pulls/${number}`, [], () => true);
+    if (typeof body.head?.sha !== 'string' || typeof body.base?.ref !== 'string') throw Error('GitHub pull request unavailable');
+    return { open: body.state === 'open', head: body.head.sha as string, base: body.base.ref as string,
+      fork: body.head.repo?.full_name !== body.base.repo?.full_name,
+      commit: body.merged && typeof body.merge_commit_sha === 'string' ? body.merge_commit_sha as string : undefined };
+  }
+
+  /** Merges the base into a pull request's branch on GitHub, unless it moved on from `head`. */
+  async updateBranch(repo: Repo, number: number, head: string) {
+    await this.request(repo, `repos/${repo.owner}/${repo.name}/pulls/${number}/update-branch`,
+      ['-X', 'PUT', '-f', `expected_head_sha=${head}`], () => true);
+  }
+
+  /** How many workflow runs a commit has, how many have not finished, and how many workflows failed on their newest run. */
+  async headRuns(repo: Repo, head: string) {
+    const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/actions/runs?head_sha=${head}&per_page=50`,
+      [], () => true);
+    const runs: { id: number; workflow_id: number; event: string; status: string; conclusion: string | null }[] = body.workflow_runs;
+    // A newer run of the same workflow replaces one it cancelled.
+    const newest = new Map<string, typeof runs[number]>();
+    for (const run of runs) {
+      const key = `${run.workflow_id} ${run.event}`;
+      if (run.id > (newest.get(key)?.id ?? 0)) newest.set(key, run);
+    }
+    return { total: runs.length, unfinished: runs.filter(run => run.status !== 'completed').length,
+      failed: [...newest.values()].filter(run => run.status === 'completed' && !PASSED.includes(run.conclusion!)).length };
   }
 
   async checks(repo: Repo, ids: string[], active = () => true) {

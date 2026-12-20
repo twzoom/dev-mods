@@ -84,6 +84,7 @@ tbody tr:hover { background: var(--selected); }
 .secondary { color: var(--text-secondary); }
 .section { margin-bottom: 20px; }
 .section-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.section-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--grid) 8px; }
 button.small { min-height: 24px; padding: 0 8px; font-size: var(--font-secondary); }
 .issue-search { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 .issue-search input { flex: 1; max-width: 420px; min-height: var(--row-min); padding: 0 var(--row-padding); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 6px; }

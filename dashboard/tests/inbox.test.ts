@@ -65,3 +65,13 @@ test('conflict appears once and clears, with one fix for each applicable open is
   repo.flights!.conflicts = [];
   assert.deepEqual(conflicts(), []);
 });
+
+test('a stopped Merge ready run asks once, until its pull request moves on or a new run starts', () => {
+  const [, garden] = sampleSnapshot(now);
+  garden.mergeStopped = { v: 1, at: now, kind: 'stopped', via: 'merge-ready', branch: 'issue/6-watering', pr: 8, head: 'sample-8', error: 'checks failing' };
+  const found = (more = {}) => inboxItems({ repos: [{ ...garden, ...more }] }).filter(item => item.kind === 'merge-stopped');
+  assert.deepEqual(found(), [{ id: `merge-stopped:garden#8:${now}`, kind: 'merge-stopped', repo: 'garden', number: 8,
+    title: 'Merge ready stopped: checks failing', since: now, action: { type: 'repo', folder: 'garden' } }]);
+  for (const more of [{ mergeRun: { queue: [8], step: '' } }, { prs: [] }, { prs: undefined },
+    { prs: garden.prs!.map(pr => ({ ...pr, head: 'newer' })) }]) assert.deepEqual(found(more), []);
+});

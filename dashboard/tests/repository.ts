@@ -14,7 +14,8 @@ export async function identify(path: string) {
 /** A checkout of main that follows a bare remote, with `a.txt`, `gone.txt` and `half.txt` committed. */
 export async function repository(t: Context) {
   const root = await mkdtemp(join(tmpdir(), 'dashboard-git-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  // Windows keeps the folder busy while a git process of the test still ends.
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const remote = join(root, 'remote.git'), path = join(root, 'checkout');
   run(root, 'init', '-q', '--bare', '-b', 'main', remote);
   run(root, 'clone', '-q', remote, path);

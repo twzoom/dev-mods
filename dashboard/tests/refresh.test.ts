@@ -1,10 +1,13 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 import { join, resolve } from 'node:path';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { parsePrs } from '../../plugins/gh-status/hooks/gh.ts';
 import { GitHub, slug } from '../server/github.ts';
+import { Keeper } from '../server/keep.ts';
+import { MergeReady } from '../server/mergeReady.ts';
 import { Refresh } from '../server/refresh.ts';
 import { repository, run } from './repository.ts';
 
@@ -214,7 +217,7 @@ test('a comment limit keeps the previous snapshot and stops reads until expiry',
   refresh.touched(resolve('repo'));
   await refresh.action(repo, async () => {});
   await assert.rejects(refresh.search(repo, 'issue'), /limit reached/);
-  assert.throws(() => refresh.merge(repo, 1), /limit reached/);
+  assert.throws(() => refresh.merge(repo, 1, 'a'), /limit reached/);
   assert.throws(() => refresh.cleanupPlan(repo), /limit reached/);
   assert.throws(() => refresh.cleanupRun(repo, []), /limit reached/);
   now = 61999; await refresh.reconcile([repo]); await setImmediate();
@@ -236,7 +239,7 @@ test('merge verification rechecks the host pause after the merge command', async
       return { stdout: '', stderr: '', exitCode: 0 };
     }) as never);
   t.after(() => refresh.close());
-  await assert.rejects(refresh.merge(repo, 1), /limit reached/);
+  await assert.rejects(refresh.merge(repo, 1, 'a'), /limit reached/);
   assert.equal(calls, 1);
 });
 
@@ -422,4 +425,161 @@ test('branch checks retain a good scan on error and clear resolved conflicts on 
   await refresh.branches(checkout.folder);
   assert.deepEqual(current().flights?.conflicts, []);
   assert.deepEqual(current().issues?.[0].overlaps?.[0].branches, ['issue/2-edit']);
+});
+
+test('a live dashboard keeps an own branch current and logs updates and merges', async t => {
+  let refresh: Refresh;
+  let keeper: Keeper;
+  t.after(async () => { await keeper.close(); refresh.close(); });
+  const { path, root, remote } = await repository(t);
+  const checkout = { ...repo, folder: 'checkout' };
+  const name = 'issue/1-edit';
+  const oid = (ref: string) => run(remote, 'rev-parse', ref).trim();
+  run(path, 'checkout', '-qb', name);
+  run(path, 'commit', '-q', '--allow-empty', '-m', 'edit');
+  run(path, 'push', '-q', 'origin', name);
+  run(path, 'checkout', '-q', 'main');
+  run(path, 'worktree', 'add', '-q', join(root, 'tree'), name);
+  await writeFile(join(path, 'new.txt'), 'new');
+  run(path, 'add', '.');
+  run(path, 'commit', '-qm', 'main moves');
+  run(path, 'push', '-q', 'origin', 'main');
+  const before = oid(name);
+  let merged = false;
+  class Fake extends GitHub {
+    override async snapshot() {
+      return { ...initial, pending: [], defaultBranch: 'main', prs: merged ? [] : parsePrs(JSON.stringify([{ number: 5,
+        author: { login: 'me' }, headRefName: name, headRefOid: oid(name), baseRefName: 'main' }])) } as never;
+    }
+    override async viewer() { return 'me'; }
+    override async pull() { return { open: !merged, head: oid(name), base: 'main', fork: false, commit: merged ? 'landed' : undefined }; }
+  }
+  const commands: string[][] = [];
+  refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected request'); }), Date.now, undefined,
+    async () => {}, (() => async (args: string[]) => {
+      commands.push(args);
+      if (args[0] === 'claude') return { stdout: '[]', stderr: '', exitCode: 0 };
+      if (args[2] === 'merge' && args.at(-1) === oid(name)) merged = true;
+      // gh can't confirm the merge.
+      return { stdout: '', stderr: '', exitCode: args[2] === 'view' ? 1 : 0 };
+    }) as never);
+  keeper = refresh.keeper = new Keeper(refresh.source(async () => {}));
+  await refresh.start(join(root, 'state'));
+  await refresh.reconcile([checkout]);
+  const state = () => refresh.state([checkout]).repos[0];
+  for (let tries = 0; !(state().activity?.length && state().prs?.[0].head === oid(name)) && tries < 300; tries++) {
+    await setTimeout(50);
+    await refresh.sessionList([checkout]);
+    await refresh.reconcile([checkout]);
+  }
+  assert.notEqual(oid(name), before);
+  assert.equal(run(join(root, 'tree'), 'rev-parse', 'HEAD').trim(), oid(name));
+  assert.deepEqual(state().keeping, { updating: undefined, held: [], pull: [] });
+  // A commit that is no longer the newest one is not merged.
+  assert.deepEqual(await refresh.merge(checkout, 5, before),
+    { merged: false, message: '#5 changed since it was checked. Check it and merge again.' });
+  assert.deepEqual(await refresh.merge(checkout, 5, oid(name)), { merged: true, message: 'Merged #5' });
+  assert.deepEqual(commands.filter(args => args[2] === 'merge').map(args => args.slice(-2)),
+    [['--match-head-commit', before], ['--match-head-commit', oid(name)]]);
+  assert.deepEqual(state().activity!.map(({ kind, via, pr, head, commit }) => ({ kind, via, pr, head, commit })), [
+    { kind: 'merge', via: 'button', pr: 5, head: oid(name), commit: 'landed' },
+    { kind: 'update', via: 'worktree', pr: 5, head: before, commit: oid(name) },
+  ]);
+});
+
+/** Merge ready on the real queue and refresh: #5, from another machine, is current and has passed its checks. */
+async function readyRun(t: TestContext) {
+  let refresh: Refresh;
+  let runner: MergeReady;
+  t.after(async () => { await runner.close(); refresh.close(); });
+  const { path, root, remote } = await repository(t);
+  const checkout = { ...repo, folder: 'checkout' };
+  const name = 'issue/1-edit';
+  const oid = (ref: string) => run(remote, 'rev-parse', ref).trim();
+  run(path, 'push', '-q', 'origin', `main:${name}`);
+  /** A commit on a branch of origin, with `parents`. */
+  const commit = (branch: string, ...parents: string[]) => {
+    const made = run(path, 'commit-tree', `${oid('main')}^{tree}`, ...parents.flatMap(parent => ['-p', parent]), '-m', branch).trim();
+    run(path, 'push', '-q', 'origin', `${made}:refs/heads/${branch}`);
+    return made;
+  };
+  commit(name, oid('main'));
+  const state = { now: 1_000_000, checks: 'pass', unfinished: 0, merged: [] as { head: string; main: string }[], updates: 0, polls: 0,
+    onRuns: async () => {}, polled: async () => {}, waits: async () => {} };
+  class Fake extends GitHub {
+    override async snapshot() {
+      const prs = state.merged.length ? [] : parsePrs(JSON.stringify([{ number: 5, author: { login: 'me' }, headRefName: name,
+        headRefOid: oid(name), baseRefName: 'main', mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', labels: [{ name: 'merge:manual' }] }]));
+      const data = { ...initial, defaultBranch: 'main', prs: prs.map(pr => ({ ...pr, checks: state.checks })) };
+      await setTimeout(5);
+      return data as never;
+    }
+    override async checks() { state.polls++; await state.polled(); return true; }
+    override async viewer() { return 'me'; }
+    override async headRuns() { const { unfinished } = state; await state.onRuns(); return { total: 1, unfinished, failed: 0 }; }
+    override async pull() { return { open: !state.merged.length, head: oid(name), base: 'main', fork: false, commit: undefined }; }
+    override async updateBranch() { state.updates++; commit(name, oid(name), oid('main')); }
+  }
+  refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected request'); }), () => state.now, undefined,
+    async () => {}, (() => async (args: string[]) => {
+      if (args[0] === 'claude') return { stdout: '[]', stderr: '', exitCode: 0 };
+      if (args[2] === 'merge') state.merged.push({ head: args.at(-1)!, main: oid('main') });
+      return { stdout: state.merged.length ? 'MERGED' : 'OPEN', stderr: '', exitCode: 0 };
+    }) as never);
+  const source = refresh.source(async () => { state.now += 30_000; await state.waits(); });
+  runner = refresh.mergeReady = new MergeReady(source, () => state.now);
+  await refresh.start(join(root, 'state'));
+  await refresh.reconcile([checkout]);
+  const row = () => refresh.state([checkout]).repos[0];
+  for (let tries = 0; !(row().prs && row().branches) && tries < 300; tries++) await setTimeout(20);
+  await refresh.sessionList([checkout]);
+  const key = slug(checkout);
+  return { state, source, runner, refresh, checkout, key, commit, oid, row,
+    contains: (head: string, main: string) => run(remote, 'merge-base', head, main).trim() === main,
+    press: () => runner.start(checkout, row().prs!),
+    finished: async () => {
+      for (let tries = 0; runner.state(key) && tries < 1500; tries++) await setTimeout(10);
+      assert.equal(runner.state(key), undefined);
+    } };
+}
+
+test('Merge ready never decides on data from before a check poll under way', async t => {
+  const { state, refresh, checkout, press, finished, row } = await readyRun(t);
+  // One job passed and the next has no check yet, but its run is unfinished.
+  state.unfinished = 1;
+  state.waits = async () => {
+    state.waits = async () => {};
+    const { promise, resolve: answer } = Promise.withResolvers<void>();
+    state.polled = () => promise;
+    await refresh.reconcile([checkout]);
+    assert.equal(state.polls, 1);
+    state.checks = 'fail';
+    state.unfinished = 0;
+    void setTimeout(50).then(() => answer());
+  };
+  press();
+  await finished();
+  assert.deepEqual(state.merged, []);
+  assert.equal(row().mergeStopped?.error, 'checks failing');
+});
+
+test('Merge ready updates again when main moves right before the merge', async t => {
+  const { state, commit, oid, contains, press, finished, row } = await readyRun(t);
+  state.onRuns = async () => { state.onRuns = async () => {}; commit('main', oid('main')); };
+  press();
+  await finished();
+  assert.equal(state.updates, 1);
+  assert.equal(state.merged.length, 1);
+  assert.ok(contains(state.merged[0].head, state.merged[0].main));
+  assert.deepEqual(row().activity!.map(line => [line.kind, line.via]), [['merge', 'merge-ready'], ['update', 'github']]);
+});
+
+test('Stop also counts while the merge waits for its turn', async t => {
+  const { state, source, runner, key, checkout, press, finished, row } = await readyRun(t);
+  state.onRuns = async () => {
+    void source.serial(key, async () => { await setTimeout(50); runner.stop(checkout); });
+  };
+  press();
+  await finished();
+  assert.deepEqual([state.merged, row().mergeStopped], [[], undefined]);
 });

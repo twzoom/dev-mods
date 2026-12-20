@@ -8,6 +8,8 @@ import type { Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResu
   SessionHost, StartAction, ToolsState, UsageState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { inboxItems } from './inbox.ts';
+import type { Queued } from './mergeReady.ts';
+import { readyPrs } from '../queue.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
 import { isStyle, pickPlanet, type Planets } from '../planets.ts';
@@ -20,7 +22,9 @@ const types: Record<string, string> = {
 };
 
 export type Actions = {
-  merge: (repo: RepoSnapshot, number: number) => Promise<MergeResult>;
+  merge: (repo: RepoSnapshot, number: number, head: string) => Promise<MergeResult>;
+  /** Starts a run for these pull requests; without them it stops the one under way. */
+  mergeReady: (repo: RepoSnapshot, prs?: Queued[]) => Promise<{ message: string }>;
   search: (repo: RepoSnapshot, query: string) => Promise<WorkIssue[]>;
   changes: (repo: RepoSnapshot) => Promise<Changes>;
   commit: (repo: RepoSnapshot, request: CommitRequest) => Promise<WriteResult>;
@@ -138,11 +142,28 @@ export async function serve(options: {
     const key = `${repo.folder}#${pr.number}`;
     if (merging.has(key)) { answer(response, 409, { message: `#${pr.number} is already being merged` }); return; }
     merging.add(key);
-    try { answer(response, 200, await options.actions.merge(repo, pr.number)); }
+    try { answer(response, 200, await options.actions.merge(repo, pr.number, head)); }
     catch (error) {
       console.error('Dashboard merge:', (error as Error).message);
       answer(response, 502, { message: `Merge of #${pr.number} failed` });
     } finally { merging.delete(key); }
+  }
+  async function mergeReady(request: IncomingMessage, response: ServerResponse) {
+    const { folder, prs, stop } = await readJson(request, 16 * 1024) ?? {};
+    const asked = Array.isArray(prs) && prs.length > 0 && prs.length <= 50
+      && prs.every(pr => Number.isSafeInteger(pr?.number) && typeof pr.head === 'string') ? prs as { number: number; head: string }[] : undefined;
+    if (typeof folder !== 'string' || (stop === true ? prs !== undefined : stop !== undefined || !asked)) {
+      response.writeHead(400).end(); return;
+    }
+    await repository(response, folder, false, async (repo, actions) => {
+      const ready = readyPrs(repo);
+      const queue = asked?.map(({ number, head }) => {
+        const pr = ready.find(item => item.number === number);
+        if (pr?.head !== head) throw new Refused(`#${number} changed since this page showed it. Check it and try again.`);
+        return pr;
+      });
+      return actions.mergeReady(repo, queue && [...new Set(queue)]);
+    });
   }
   /** Repositories with a commit, push or clean up under way. */
   const writing = new Set<string>();
@@ -292,6 +313,7 @@ export async function serve(options: {
         await savePlanet(request, response); return;
       }
       if (request.method === 'POST' && pathname === '/api/merge') { await merge(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/merge-ready') { await mergeReady(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/search') { await search(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/changes') { await changes(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/commit') { await commit(request, response); return; }

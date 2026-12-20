@@ -340,7 +340,7 @@ test('merge asks the shared path and refuses blocked or changed PRs; search retu
   assert.deepEqual(merged, []);
   assert.deepEqual(await post('/api/merge', good), { status: 200, body: { merged: true, message: 'Merged #8' } });
   assert.deepEqual(merged, [8]);
-  assert.deepEqual(await sampleActions.merge(samples[1], 8), { merged: false, message: 'Sample data: nothing merged' });
+  assert.deepEqual(await sampleActions.merge(samples[1], 8, 'sample-8'), { merged: false, message: 'Sample data: nothing merged' });
 
   for (const query of ['', '  ', 'x'.repeat(257)]) {
     assert.equal((await post('/api/search', { folder: 'garden', query })).status, 400);
@@ -630,4 +630,47 @@ test('a saved planet swaps the sun on disk and keeps other settings', async t =>
   const saved = await loadSettings(directory, checkout);
   assert.deepEqual(saved.planets, { atlas: { style: 'sun' }, garden: { style: 'mars' } });
   assert.equal(saved.future, 42);
+});
+
+test('merge ready checks the request', async t => {
+  const web = await fixture(t);
+  const samples = sampleSnapshot(Date.now());
+  const started: (number[] | undefined)[] = [];
+  const app = await serve({
+    web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: samples }),
+    actions: { ...sampleActions, mergeReady: async (_repo, prs) => {
+      if (!prs) throw new Refused('Merge ready is not running in garden');
+      started.push(prs.map(pr => pr.number));
+      return { message: 'started' };
+    } },
+  });
+  t.after(app.close);
+  const post = async (body: object, token = app.token) => {
+    const response = await fetch(`http://127.0.0.1:${app.port}/api/merge-ready`, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
+    });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : undefined };
+  };
+  const good = { folder: 'garden', prs: [{ number: 8, head: 'sample-8' }] };
+  assert.equal((await post(good, '')).status, 403);
+  for (const bad of [{}, { folder: 'garden' }, { folder: 'garden', prs: [] }, { ...good, stop: true }, { ...good, stop: false },
+    { folder: 'garden', prs: [{ number: 8 }] }, { folder: 'garden', prs: [null] }]) assert.equal((await post(bad)).status, 400);
+  assert.equal((await post({ ...good, folder: 'none' })).status, 404);
+  // A draft, an unknown one, an old head and merge:auto.
+  for (const [number, head] of [[10, 'sample-10'], [99, 'x'], [8, 'old']]) {
+    assert.equal((await post({ folder: 'garden', prs: [{ number, head }] })).status, 409);
+  }
+  const { labels } = samples[1].prs![0];
+  samples[1].prs![0].labels = ['merge:auto'];
+  assert.equal((await post(good)).status, 409);
+  samples[1].prs![0].labels = labels;
+  samples[1].prs![0].author = 'dependabot';
+  assert.equal((await post(good)).status, 409);
+  samples[1].prs![0].author = 'sample';
+  assert.deepEqual(started, []);
+  assert.deepEqual(await post({ ...good, prs: [...good.prs, ...good.prs] }), { status: 200, body: { message: 'started' } });
+  assert.deepEqual(started, [[8]]);
+  assert.deepEqual(await post({ folder: 'garden', stop: true }), { status: 409, body: { message: 'Merge ready is not running in garden' } });
+  assert.deepEqual(await sampleActions.mergeReady(samples[1], []), { message: 'Sample data: nothing merged' });
 });

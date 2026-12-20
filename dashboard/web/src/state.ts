@@ -1,7 +1,7 @@
 import type { Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, WriteResult, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
   ToolsState, UsageState, WorkIssue } from '../../types';
 import type { Planets } from '../../planets';
-export type { IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
+export type { ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartChoice, StartResult, WorkIssue } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
@@ -89,6 +89,13 @@ async function post<T>(token: string, path: string, body: object, fallback: stri
 
 export const merge = (token: string, folder: string, number: number, head: string) =>
   post<MergeResult>(token, '/api/merge', { folder, number, head }, `Could not merge #${number}`);
+
+/** Starts a run for the pull requests as this page shows them. */
+export const mergeReady = (token: string, folder: string, prs: { number: number; head: string }[]) =>
+  post<{ message: string }>(token, '/api/merge-ready', { folder, prs }, 'Could not start Merge ready').then(data => data.message);
+
+export const stopMergeReady = (token: string, folder: string) =>
+  post<{ message: string }>(token, '/api/merge-ready', { folder, stop: true }, 'Could not stop Merge ready').then(data => data.message);
 
 export const search = (token: string, folder: string, query: string) =>
   post<{ issues: WorkIssue[] }>(token, '/api/search', { folder, query }, 'Could not search issues')

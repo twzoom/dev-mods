@@ -29,6 +29,14 @@ it('a failed update links to Tools', () => {
   expect(page).toContain('href="/tools#secret">Open Tools');
 });
 
+it('a stopped Merge ready run opens its repo', () => {
+  const stopped: InboxItem = { id: 's', kind: 'merge-stopped', repo: 'atlas', number: 4, title: 'Merge ready stopped: checks failing',
+    since: 1000, action: { type: 'repo', folder: 'atlas' } };
+  const page = render({ ...state, inbox: [stopped] }, 'inbox');
+  expect(page).toContain('<span class="chip failing">STOPPED</span>');
+  expect(page).toContain('href="/repos/atlas#secret">Open repo');
+});
+
 it('lists every item with its label and action, unknown kinds included', () => {
   const page = render(state, 'inbox');
   for (const [label, color] of [['ASKING', 'asking'], ['READY', 'passing'], ['FAILING', 'failing'], ['LATER-KIND', 'muted']]) {

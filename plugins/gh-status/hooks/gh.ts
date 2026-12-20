@@ -101,7 +101,7 @@ const DASHBOARD_PRS = `query($owner:String!, $name:String!, $cursor:String) {
   repository(owner:$owner,name:$name) { defaultBranchRef { name } pullRequests(first:50,states:OPEN,after:$cursor) {
     pageInfo { hasNextPage endCursor }
     nodes { id number title author { login } isDraft reviewDecision mergeStateStatus mergeable
-      isCrossRepository headRefName headRefOid url updatedAt labels(first:100) { nodes { name } }
+      isCrossRepository baseRefName headRefName headRefOid url updatedAt labels(first:100) { nodes { name } }
       closingIssuesReferences(first:100) { nodes { url } }
       commits(last:1) { nodes { commit { statusCheckRollup { contexts(first:100) { nodes {
         ... on CheckRun { name status conclusion } ... on StatusContext { context state }
@@ -193,6 +193,7 @@ export function parsePrs(text: string): Pr[] {
     isDraft: Boolean(r.isDraft),
     head: r.headRefOid ?? '',
     branch: r.headRefName ?? '',
+    base: r.baseRefName,
     url: r.url ?? '',
     review: r.reviewDecision ?? '',
     checks: rollup(r.statusCheckRollup),
@@ -384,9 +385,11 @@ export function workState(
   return { inWork, notes: [...status, ...who, ...signals] }
 }
 
-export function mergeArgv(number: number, method: string, deleteBranch: boolean): string[] {
+/** With `head`, GitHub refuses the merge when the PR has moved on from that commit. */
+export function mergeArgv(number: number, method: string, deleteBranch: boolean, head?: string): string[] {
   const argv = ['gh', 'pr', 'merge', String(number), `--${method}`]
   if (deleteBranch) argv.push('--delete-branch')
+  if (head) argv.push('--match-head-commit', head)
   return argv
 }
 
@@ -402,9 +405,9 @@ export function mergeQuestion(pr: Pr, method: string, deleteBranch: boolean):
 }
 
 /** Merges a confirmed PR and reports what GitHub says happened. */
-export async function mergePr(run: Runner, number: number, method: string, deleteBranch: boolean):
+export async function mergePr(run: Runner, number: number, method: string, deleteBranch: boolean, head?: string):
   Promise<{ merged: boolean; message: string }> {
-  const result = await run(mergeArgv(number, method, deleteBranch))
+  const result = await run(mergeArgv(number, method, deleteBranch, head))
   // gh can merge remotely and still fail to tidy a local branch: ask GitHub.
   const state = await run(['gh', 'pr', 'view', String(number), '--json', 'state', '-q', '.state'])
   if (state.stdout.trim() === 'MERGED') return { merged: true, message: `Merged #${number}` }

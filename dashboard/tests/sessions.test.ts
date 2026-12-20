@@ -361,3 +361,26 @@ test('a replayed idle notice keeps the turn or the question before it', async t 
   assert.deepEqual(watch.sessions().map(item => [item.id, item.event, item.at]).sort(),
     [['asks', 'waiting', 2], ['done', 'finished', 1]]);
 });
+
+test('presence tells which sessions work', async t => {
+  const { places, root } = await setup(t);
+  const tree = join(root, 'atlas', '.claude', 'worktrees', '12');
+  const hook = (id: string, event: 'started' | 'working' | 'waiting' | 'finished' | 'ended', more = {}) =>
+    ({ host: 'codex' as const, id, event, at: 1000, cwd: tree, ...more });
+  const hooks = [hook('started', 'started'), hook('working', 'working'), hook('waiting', 'waiting'), hook('finished', 'finished'),
+    hook('ended', 'ended'), hook('handed', 'ended', { terminal: true }), hook('main', 'working', { cwd: join(root, 'atlas') })];
+  const found = (notes: Parameters<typeof merge>[5] = []) => {
+    const rows = merge(hooks, undefined, places, 2000, [], notes);
+    const { places: seen } = presence(rows, hooks, [], [], true);
+    return Object.fromEntries(rows.map((row, index) => [row.id, seen[index]]));
+  };
+  const working = (notes?: Parameters<typeof merge>[5]) =>
+    Object.entries(found(notes)).filter(([, place]) => place.working).map(([id]) => id).sort();
+  assert.deepEqual(working(), ['handed', 'main', 'started', 'waiting', 'working']);
+  // A finished turn whose reviewer still runs is not idle.
+  assert.deepEqual(working([{ repo: 'github.com/example/atlas', number: 12, kind: 'code-review', at: 1500 }]),
+    ['finished', 'handed', 'main', 'started', 'waiting', 'working']);
+  const { finished, main } = found();
+  assert.deepEqual([finished.worktree, finished.issue, finished.busy], ['12', 12, true]);
+  assert.deepEqual([main.worktree, main.issue], [undefined, undefined]);
+});

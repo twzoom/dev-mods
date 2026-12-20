@@ -11,6 +11,8 @@ Do not use Git or GitHub commands for repository discovery or sample data.
 
 Writes and searches are token-protected JSON posts. `/api/merge` takes `folder`, `number` and the PR's `head`, refuses
 a blocked or changed PR (409), and merges with gh-status's `mergePr` and defaults in the repo's main checkout.
+`/api/merge-ready` takes `folder` and `prs` (`number` and `head` each) and starts a run that merges those `merge:manual` PRs one
+at a time, or `folder` and `stop: true` to stop it; a PR that changed or is not ready is a 409.
 `/api/search` takes `folder` and `query` (GitHub issue search). In sample mode nothing runs `gh`: merge answers
 `Sample data: nothing merged` and search matches title words.
 
@@ -41,7 +43,7 @@ The per-start token belongs only in the owner-only lock and opened URL fragment.
 carry the token in a header. Bind to loopback, validate Host and send no CORS headers.
 Verify the lock's process start time and challenge response before reopening a running instance.
 
-Put each kind of persistent data in its own subfolder, such as `events/pr-flow/`,
+Put each kind of persistent data in its own subfolder, such as `activity/`, `events/pr-flow/`,
 `events/sessions/`, `batches/`, `reviews/` and `builds/`. Every JSON line includes `"v": 1`.
 Use UTF-8 and node:path for filesystem operations.
 
@@ -98,6 +100,24 @@ Threads append named lines to `events/sessions/`, as Codex has no hook for an en
 `terminal: true` records a terminal joining. On reconnection, rejoin named sessions still loaded by the daemon.
 Session paths never go to the page. Never call `claude rm`: it can delete a worktree. The one
 exception is Clean up (below).
+
+## Branch updates and Merge ready
+
+`server/keep.ts` merges the default branch into open PRs written by the signed-in account, also for Merge ready, never into forks, stacked PRs or
+branches that conflict. The merge commit is built with `merge-tree` and `commit-tree`, so nothing moves until the last look
+at a fresh `claude agents`, the worktree's HEAD and its status. Then it is pushed and the worktree fast-forwarded. The push
+has a `--force-with-lease` on the old head, which the new commit descends from: it can't drop a commit, and a branch that
+was deleted meanwhile is not created again. After the push everything is checked again before the worktree moves. A file that
+only the worktree has, ignored ones included, holds the update when the default branch adds the same path. Never rebase, use `--no-verify` or move a branch under a working agent.
+Branches without a local worktree go through GitHub's update-branch API.
+
+`server/mergeReady.ts` keeps its runs in memory: one ends when the dashboard closes and never resumes by itself. It uses the
+same update, and merges only a commit whose own checks passed. In its turn, right before the merge, it asks again for Stop,
+working agents and the newest default branch. GitHub has no atomic check for the last one without strict branch protection,
+so a push to it within about a second of the merge goes unnoticed. Updates and merges of a repository take turns
+(`Refresh.serial`). Only `liveTools` creates both, so samples, previews and tests of `launch` never push or merge.
+
+`server/activity.ts` logs them, one `"v": 1` line each, in `~/.dev-mods/activity/<host>/<owner>/<name>.jsonl`.
 
 ## Changes on main and Clean up
 

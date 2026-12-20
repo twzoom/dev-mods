@@ -15,6 +15,7 @@ const labels: Record<string, [string, string]> = {
   'agent-waiting': ['ASKING', 'asking'], 'agent-resume': ['RESUME', 'asking'], mockups: ['MOCKUPS', 'asking'],
   'pr-ready': ['READY', 'passing'], 'ci-failing': ['FAILING', 'failing'],
   conflict: ['CONFLICT', 'failing'], 'update-failed': ['FAILED', 'failing'],
+  'merge-stopped': ['STOPPED', 'failing'],
 };
 
 export type Starts = { start: Launch; hosts: SessionHost[] };
@@ -88,6 +89,7 @@ export function InboxList({ items, now, hash, onGo, merging, onMerge, fix }: Row
   function action({ action, kind }: InboxItem) {
     if (action.type === 'conflict') return <FixButtons action={action} fix={fix} busy={merging} />;
     if (action.type === 'agents') return link('/agents', kind === 'agent-resume' ? 'Resume agent' : 'Open agent', 'button');
+    if (action.type === 'repo') return link(repoPath(action.folder), 'Open repo', 'button');
     if (action.type === 'tools') return link('/tools', 'Open Tools', 'button');
     if (action.type === 'link') return <a className="button" href={action.url} target="_blank" rel="noreferrer">{kind === 'mockups' ? 'Open mockups' : 'Open run'}</a>;
     if (action.type === 'merge') return <button type="button" disabled={merging} onClick={() => onMerge(action)}>Merge</button>;

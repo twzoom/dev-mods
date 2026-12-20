@@ -30,9 +30,10 @@ export type Target = { actions: SessionAction[]; short?: string; cwd?: string; t
 export type Agents = { rows: Agent[]; readAt: number; since: Map<string, number>;
   /** When each session's latest observed turn began. */
   turns?: Map<string, number> };
-/** For Clean up: where each session works and whether it may still run, and the stopped background Claude sessions. */
+/** For Clean up and branch updates: where each session works, and the stopped background Claude sessions. */
 export type Presence = {
-  places: { cwds: string[]; repo?: string; issue?: number; busy: boolean }[];
+  /** `busy`: it may still run. `working`: it is in a turn or a review, so its branch must not move. */
+  places: { cwds: string[]; repo?: string; issue?: number; worktree?: string; busy: boolean; working?: boolean }[];
   stopped: { short: string; name?: string; cwd: string }[];
   /** `claude agents` just answered; without that a new session may be missing. */
   fresh: boolean;
@@ -239,7 +240,11 @@ export function presence(rows: Session[], hooks: HookSession[], agents: Agent[],
     const hook = hooks.find(item => item.host === row.host && item.id === row.id);
     const agent = row.host === 'claude' ? agents.find(item => item.id === row.id) : undefined;
     const thread = row.host === 'codex' ? threads.find(item => item.id === row.id) : undefined;
+    // A thread a terminal took over says nothing until its next hook line.
+    const handed = row.state === 'ended' && Boolean(hook?.terminal);
     return { cwds: [thread?.cwd, hook?.cwd, agent?.cwd].filter(cwd => cwd !== undefined), repo: row.repo, issue: row.issue,
+      worktree: row.worktree, working: handed || ['started', 'working', 'waiting'].includes(row.state)
+        || ['plan-review', 'code-review'].includes(row.phase ?? ''),
       // An `ended` hook line may be older than what runs now, and a terminal may hold the session.
       busy: row.state !== 'ended' || Boolean(hook?.terminal) || Boolean(agent && !gone(agent)) || Boolean(thread) };
   });
@@ -416,14 +421,20 @@ export class Sessions {
   reread() { return this.agents.update(true); }
 
   /** Reads `claude agents` now and tells where each session works. */
-  async presence(places: Place[]): Promise<Presence> {
+  async presence(places: Place[], notes: FlowNote[] = []): Promise<Presence> {
     const started = this.now();
     await this.agents.update(true);
     await this.watch.reconcile().catch(() => {});
     const agents = this.agents.current();
     const hooks = this.watch.sessions();
-    this.rows = merge(hooks, agents, places, this.now(), this.threads());
+    this.rows = merge(hooks, agents, places, this.now(), this.threads(), notes);
     return presence(this.rows, hooks, agents?.rows ?? [], this.threads(), Boolean(agents && agents.readAt >= started));
+  }
+
+  /** As `presence`, from the last `list()` and without reading anything. */
+  known(): Presence {
+    const agents = this.agents.current();
+    return presence(this.rows, this.watch.sessions(), agents?.rows ?? [], this.threads(), Boolean(agents));
   }
 
   /** What an action on a session of the last `list()` needs. */

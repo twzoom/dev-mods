@@ -65,7 +65,7 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
   });
   const pr = (repo: Repo, number: number, title: string, branch: string, minutes: number, more: Partial<Pr> = {}) => {
     const row: Pr = { number, title, branch, updatedAt: at(minutes), head: `sample-${number}`, author: 'sample',
-      isDraft: false, url: url(repo, `pull/${number}`), review: '', checks: 'pass', fork: false, failures: [],
+      base: 'main', isDraft: false, url: url(repo, `pull/${number}`), review: '', checks: 'pass', fork: false, failures: [],
       conflicts: false, behind: false, mergeState: 'CLEAN', closes: [], labels: ['merge:auto'], ...more };
     return { ...row, merge: mergeStatus(row) };
   };
@@ -73,7 +73,7 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
     more: Partial<WorkIssue> = {}): WorkIssue => ({ number, title, labels, updatedAt: at(minutes), createdAt: at(minutes),
     url: url(repo, `issues/${number}`), assignees: [], milestone: '', status: '', inWork: false, notes: [], ...more });
   const page = (repo: Repo, more: Partial<RepoSnapshot>): RepoSnapshot => ({ ...repo, branch: 'main',
-    defaultBranch: 'main', ahead: 0, behind: 0, dirty: 0, branches: ['main'], fetchedAt: now, stale: false, ...more });
+    defaultBranch: 'main', viewer: 'sample', ahead: 0, behind: 0, dirty: 0, branches: ['main'], fetchedAt: now, stale: false, ...more });
   const [atlas, garden, workbench] = sampleRepos;
   return [
     page(atlas, {
@@ -94,9 +94,17 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
     }),
     page(garden, {
       ahead: 1, dirty: 3,
+      keeping: { held: [{ branch: 'issue/7-seed-list', pr: 10, reason: 'uncommitted changes in .claude/worktrees/7' }],
+        pull: [{ branch: 'issue/13-frost-dates', pr: 14 }] },
+      activity: [
+        { v: 1, at: now - 12 * 60000, kind: 'update', via: 'github', branch: 'issue/13-frost-dates', pr: 14, commit: '5e1f0c2a9b' },
+        { v: 1, at: now - 14 * 60000, kind: 'merge', via: 'merge-ready', branch: 'issue/11-compost', pr: 12, commit: 'a41c7d93e0' },
+        { v: 1, at: now - 40 * 60000, kind: 'update', via: 'worktree', branch: 'issue/6-watering', pr: 8, commit: '07bb3e6f1d' },
+      ],
       runs: [run(garden, 2, 'issue/7-seed-list', 'pending', 2), run(garden, 3, 'main', 'pass', 1440)],
       prs: [
         pr(garden, 8, 'Add the watering schedule', 'issue/6-watering', 30, { labels: ['merge:manual'] }),
+        pr(garden, 14, 'Show the frost dates', 'issue/13-frost-dates', 50, { checks: 'pending' }),
         pr(garden, 10, 'Import the seed list', 'issue/7-seed-list', 2,
           { isDraft: true, checks: 'fail', failures: ['Tests'] }),
       ],
@@ -119,6 +127,7 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
 /** Sample mode never runs gh. */
 export const sampleActions: Actions = {
   merge: async () => ({ merged: false, message: 'Sample data: nothing merged' }),
+  mergeReady: async () => ({ message: 'Sample data: nothing merged' }),
   search: async (repo, query) => {
     const words = query.toLowerCase().split(/\s+/);
     return (repo.issues ?? []).filter(issue => words.every(word => issue.title.toLowerCase().includes(word)));

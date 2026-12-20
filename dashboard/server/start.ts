@@ -12,9 +12,12 @@ import { serve } from './http.ts';
 import { acquire } from './lock.ts';
 import { build } from './build.ts';
 import { Refresh, setupReader } from './refresh.ts';
+import { Refused } from './git.ts';
 import { adapters, detect, liveSystem, updateRunner, type CodexAdapter } from './agents.ts';
 import { Agents, type AgentRequests } from './starts.ts';
 import { Threads } from './threads.ts';
+import { Keeper } from './keep.ts';
+import { MergeReady } from './mergeReady.ts';
 import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
 import { tokenReader, UsageReader } from './usage.ts';
@@ -31,7 +34,7 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-type Live = { updates: Updates; usage: UsageReader; agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
+type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
 
 /** Defer updates during a live turn, including when Codex is waiting for an approval. */
 export const busyWith = (refresh: Pick<Refresh, 'working'>, threads: Pick<Threads, 'busy'>) => (host: SessionHost) =>
@@ -67,7 +70,9 @@ function liveTools(refresh: Refresh, root: string): Live {
   const agents = new Agents({ root, system: context.system, threads,
     session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged(),
     available: host => refresh.github.assertAvailable(host) });
-  return { updates, usage, agents, threads };
+  const mergeReady = refresh.mergeReady = new MergeReady(refresh.source());
+  const keeper = refresh.keeper = new Keeper(refresh.source(), (key, number) => mergeReady.queued(key, number));
+  return { updates, usage, agents, threads, keeper, mergeReady };
 }
 
 const ASK_AGAIN = 10_000;
@@ -138,7 +143,11 @@ export async function launch(args: string[], options: Options = {
         usage: sampleUsage() }),
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
-        merge: (repo, number) => refresh!.merge(repo, number),
+        merge: (repo, number, head) => refresh!.merge(repo, number, head),
+        mergeReady: async (repo, prs) => {
+          if (!live?.mergeReady) throw new Refused('Merge ready is off');
+          return prs ? live.mergeReady.start(repo, prs) : live.mergeReady.stop(repo);
+        },
         search: (repo, query) => refresh!.search(repo, query),
         changes: repo => refresh!.changes(repo),
         commit: (repo, request) => refresh!.commit(repo, request),
@@ -167,6 +176,7 @@ export async function launch(args: string[], options: Options = {
     const stop = async () => {
       if (stopping) return;
       stopping = true;
+      await Promise.all([live?.mergeReady?.close(), live?.keeper?.close()]);
       // No new limit read may open the app-server again once the agents are stopped.
       await usage?.close();
       await live?.threads?.close();

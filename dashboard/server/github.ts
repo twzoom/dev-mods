@@ -8,6 +8,11 @@ import type { Quota } from '../types.ts';
 const VIEWER = 60 * 60_000;
 const PASSED = ['success', 'neutral', 'skipped'];
 type CommentMarker = { id: number; at: number; mockup: boolean; owner: boolean };
+/** An issue another one is linked to. `repo` is `owner/name`, which can be another repository. */
+export type LinkedIssue = { repo: string; number: number; open: boolean };
+/** Whether an issue has open blockers or open sub-issues. A host without these features says neither. */
+export type IssueLinks = { blocked: boolean; parts: boolean };
+export type Outcome = 'open' | 'merged' | 'closed';
 type Page = { body: any; etag?: string; next?: string; markers?: CommentMarker[] };
 
 export const slug = (repo: Repo) => `${repo.host}/${repo.owner}/${repo.name}`.toLowerCase();
@@ -159,8 +164,52 @@ export class GitHub {
     const parsedPrs = graphPrs(prs);
     const pending = dashboardPending(runs, prs);
     const issueBodies = new Map<number, string>(issues.map(r => [r.number, r.body ?? '']));
-    return { defaultBranch, runs: parsedRuns, prs: parsedPrs, issueBodies,
+    const issueLinks = new Map<number, IssueLinks>(issues.map(r => [r.number, {
+      blocked: r.issue_dependencies_summary?.blocked_by > 0,
+      parts: r.sub_issues_summary?.total > r.sub_issues_summary?.completed }]));
+    return { defaultBranch, runs: parsedRuns, prs: parsedPrs, issueBodies, issueLinks,
       ...parseOpenIssues(issues.map(r => JSON.stringify(r)).join('\n')), pending };
+  }
+
+  /** The issues that block this one, or its sub-issues. */
+  async linked(repo: Repo, number: number, kind: 'dependencies/blocked_by' | 'sub_issues'): Promise<LinkedIssue[]> {
+    const found: LinkedIssue[] = [];
+    let page = '1';
+    do {
+      const { body, next } = await this.request(repo,
+        `repos/${repo.owner}/${repo.name}/issues/${number}/${kind}?per_page=100&page=${page}`, [], () => true);
+      if (!Array.isArray(body)) throw Error('Invalid linked issues');
+      for (const row of body) {
+        const name = /\/repos\/([^/]+\/[^/]+)$/.exec(row?.repository_url)?.[1];
+        if (!name || !Number.isSafeInteger(row.number) || !['open', 'closed'].includes(row.state)) throw Error('Invalid linked issues');
+        found.push({ repo: name, number: row.number, open: row.state === 'open' });
+      }
+      if (next && Number(next) <= Number(page)) throw Error('Invalid pagination');
+      page = next ?? '';
+    } while (page);
+    return found;
+  }
+
+  /** Whether an issue or pull request of any repository on this host is open. */
+  async isOpen(repo: Repo, name: string, number: number): Promise<boolean> {
+    const { body } = await this.request(repo, `repos/${name}/issues/${number}`, [], () => true);
+    if (!['open', 'closed'].includes(body?.state)) throw Error('GitHub issue unavailable');
+    return body.state === 'open';
+  }
+
+  /** How an issue ended. It is `merged` only by a pull request into the default branch: `pr`, or one that closed it. */
+  async outcome(repo: Repo, number: number, base: string, pr?: number): Promise<Outcome> {
+    if (pr !== undefined) {
+      const known = await this.pull(repo, pr);
+      if (known.commit && known.base === base) return 'merged';
+    }
+    const query = `query { repository(owner: ${JSON.stringify(repo.owner)}, name: ${JSON.stringify(repo.name)}) { issue(number: ${number}) { state closedByPullRequestsReferences(first: 20, includeClosedPrs: true) { nodes { merged baseRefName repository { nameWithOwner } } } } } }`;
+    const issue = (await this.graph(repo, ['-f', `query=${query}`], () => true))?.repository?.issue;
+    if (!['OPEN', 'CLOSED'].includes(issue?.state)) throw Error('GitHub issue unavailable');
+    if (issue.state === 'OPEN') return 'open';
+    const own = `${repo.owner}/${repo.name}`.toLowerCase();
+    return issue.closedByPullRequestsReferences.nodes.some(node => node.merged && node.baseRefName === base
+      && node.repository.nameWithOwner.toLowerCase() === own) ? 'merged' : 'closed';
   }
 
   /** A file's text at a ref, read again only when it changed. */

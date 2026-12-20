@@ -76,23 +76,26 @@ async function resolveTips(run: Run, data: Snapshot, local: Heads, remote: Heads
 }
 
 /** Match whole repo-relative paths, including spaces and punctuation inside backticks. */
+export function namesPath(text: string, path: string) {
+  return text.includes(path) && new RegExp(`(?:^|[\\s\\x60"'(<\\[{:])(?:\\./)?${RegExp.escape(path)}`
+    + `(?=$|[\\s\\x60"')>\\]},;:!?]|\\.(?=\\s|$))`, 'u').test(text);
+}
+
+export const issueText = (data: Pick<Snapshot, 'issueBodies'>, issue: Pick<Issue, 'number' | 'title'>) =>
+  issue.title + '\n' + (data.issueBodies?.get(issue.number) ?? '');
+
 export function overlaps(data: Snapshot, flights: Flights, tracked: Set<string>) {
-  const paths = new Map<string, { match: RegExp; tips: Flights['branches'] }>();
+  const paths = new Map<string, Flights['branches']>();
   for (const tip of flights.branches) for (const path of tip.files) {
     if (!tracked.has(path)) continue;
-    if (!paths.has(path)) {
-      const literal = RegExp.escape(path);
-      const match = new RegExp(`(?:^|[\\s\\x60"'(<\\[{:])(?:\\./)?${literal}(?=$|[\\s\\x60"')>\\]},;:!?]|\\.(?=\\s|$))`, 'u');
-      paths.set(path, { match, tips: [] });
-    }
-    paths.get(path)!.tips.push(tip);
+    paths.set(path, [...paths.get(path) ?? [], tip]);
   }
   const warnings = new Map<number, FileOverlap[]>();
   for (const issue of data.issues) {
-    const text = issue.title + '\n' + (data.issueBodies?.get(issue.number) ?? '');
+    const text = issueText(data, issue);
     const hits: FileOverlap[] = [];
-    for (const [path, { match, tips }] of paths) {
-      if (!match.test(text)) continue;
+    for (const [path, tips] of paths) {
+      if (!namesPath(text, path)) continue;
       const branches = tips.filter(t => t.issue !== issue.number).map(t => t.name);
       if (branches.length) hits.push({ path, branches });
     }

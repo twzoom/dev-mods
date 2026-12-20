@@ -12,6 +12,19 @@ export type Flights = {
 export type WorkIssue = Issue & { inWork: boolean; notes: string[]; overlaps?: FileOverlap[] };
 export type MergePr = Pr & { merge: MergeStatus };
 export type MergeResult = { merged: boolean; message: string };
+/** One line of a repository's activity log: a branch update, a merge, or a Merge ready run that stopped. */
+export type ActivityLine = {
+  v: 1; at: number; kind: 'update' | 'merge' | 'stopped'; via: 'worktree' | 'github' | 'button' | 'merge-ready';
+  branch: string; pr: number;
+  /** The pull request's commit before, and the commit the update or merge made. */
+  head?: string; commit?: string; error?: string;
+};
+/** What the branch updates are doing. `pull` names branches updated on GitHub that another machine has to pull. */
+export type Keeping = {
+  updating?: string; held: { branch: string; pr: number; reason: string }[]; pull: { branch: string; pr: number }[];
+};
+/** A Merge ready run: the pull requests left, the first one being worked on. */
+export type MergeRun = { queue: number[]; step: string; stopping?: boolean };
 /** `differs` says how the item differs from py-flow. */
 export type SetupItem = { label: string; value: string; details?: string[]; differs?: string };
 export type SetupSection = { title: string; items: SetupItem[] };
@@ -22,6 +35,8 @@ export type RepoSnapshot = Repo & {
   defaultBranch?: string; runs?: Run[]; prs?: MergePr[]; issues?: WorkIssue[];
   flights?: Flights; flightError?: string; flightPending?: boolean;
   fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;
+  /** The newest lines of the log, newest first; `mergeStopped` is the last Merge ready run, if it stopped early. */
+  activity?: ActivityLine[]; mergeStopped?: ActivityLine; keeping?: Keeping; mergeRun?: MergeRun;
 };
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';

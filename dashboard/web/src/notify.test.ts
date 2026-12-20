@@ -12,3 +12,9 @@ it('announces new waiting agents and failing main only', () => {
   expect(announce(new Set(['a']), items).map(next => next.id)).toEqual(['b']);
   expect(notificationText(items[1])).toEqual({ title: 'atlas #3 is failing', body: 'Tests failed on main' });
 });
+
+it('an automatic CI fix under way is not announced', () => {
+  const fixing = { ...item('agent', 'ci-failing'), fixing: true };
+  expect(announce(new Set(), [fixing])).toEqual([]);
+  expect(announce(new Set(['agent']), [item('owner', 'ci-failing')]).map(next => next.id)).toEqual(['owner']);
+});

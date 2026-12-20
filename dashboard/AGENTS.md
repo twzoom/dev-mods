@@ -35,8 +35,8 @@ nothing is stored. A new kind adds a producer, its `InboxKind` in `types.ts` and
 
 State belongs in `~/.dev-mods/`. The settings file contains `root` (absolute path, default
 the checkout's parent), `ignore` (folder names), `enterpriseHosts` (custom GitHub Enterprise
-hostnames), `homeView` (`list`, the default, or `solar`), and objects `agents`, `updates` and
-`planets`. Unknown keys are preserved.
+hostnames), `homeView` (`list`, the default, or `solar`), and objects `agents`, `updates`,
+`planets` and the optional `ci` (`autoFix`, default true, and `attempts`, 0 to 10, default 2). Unknown keys are preserved.
 Future keys are `limits`, `cache`, `remote` and `voice`.
 Never store long-lived credentials. GitHub access goes through gh auth per host.
 The per-start token belongs only in the owner-only lock and opened URL fragment. API requests
@@ -44,7 +44,7 @@ carry the token in a header. Bind to loopback, validate Host and send no CORS he
 Verify the lock's process start time and challenge response before reopening a running instance.
 
 Put each kind of persistent data in its own subfolder, such as `activity/`, `events/pr-flow/`,
-`events/sessions/`, `batches/`, `reviews/` and `builds/`. Every JSON line includes `"v": 1`.
+`events/sessions/`, `ci/`, `batches/`, `reviews/` and `builds/`. Every JSON line includes `"v": 1`.
 Use UTF-8 and node:path for filesystem operations.
 
 The server reads GitHub through the gh-status runner and shared parsers. It refreshes on action
@@ -86,6 +86,12 @@ WebSocket handshake on loopback to the proxy, then closes the listener. Open ter
 `codex resume --remote unix:// <id>` to join that same thread. Keep the current turn, subscriptions and
 pending approvals intact. Only Stop or confirmed shutdown interrupts work. The first Ctrl+C names running
 Codex agents without terminals and a second one within 10 seconds stops them. Joined threads stay with the daemon.
+
+`server/ciFix.ts` makes the automatic CI fixes; only `liveTools` creates it, so samples and previews start nothing.
+On each scan, a failed Actions run on the head of an open PR tied to one issue starts Resume with the workflow and run
+in its context. It waits while the issue's agent works or waits for the owner or a run on the head is unfinished, and
+leaves forks and PRs labeled `ci:manual` alone. There is one start per head and `ci.attempts` per PR, counted from
+`~/.dev-mods/ci/<host>/<owner>/<name>.jsonl`. Before a start it reads the PR and `claude agents` again.
 
 Include the permission request for the exact verification command in the launcher context, before py-flow
 binds the ticket to the first prompt. Verification needs uv, Python, authenticated GitHub and a write under

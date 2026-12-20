@@ -132,3 +132,11 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   action.conflict.files = ['a\nb\u2028c' + '"'.repeat(400)];
   expect(conflictContext(action)).toMatch(/^[^\p{Cc}\u2028\u2029]{1,300}$/u);
 });
+
+it('a CI fix under way shows FAILING and Open agent', () => {
+  const fixing: InboxItem = { id: 'f', kind: 'ci-failing', repo: 'atlas', number: 3, title: 'Tests failed · Claude is fixing it',
+    since: 1000, fixing: true, action: { type: 'agents' } };
+  const page = render({ ...state, inbox: [fixing] }, 'inbox');
+  expect(page).toContain('FAILING');
+  expect(page).toContain('Open agent');
+});

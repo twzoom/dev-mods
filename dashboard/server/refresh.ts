@@ -11,7 +11,9 @@ import { scan } from './flights.ts';
 import { cleanupPlan, cleanupRun, type CleanupContext } from './cleanup.ts';
 import type { LiveThread } from './threads.ts';
 import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
-import type { RepoSetup } from '../types.ts';
+import type { ActivityLine, MergeResult, RepoSetup } from '../types.ts';
+import { Activity } from './activity.ts';
+import type { KeepContext, Keeper, Source } from './keep.ts';
 import type { Repo } from './repos.ts';
 import { populateTiers, type ModelComments } from './tierNotes.ts';
 
@@ -59,6 +61,10 @@ export class Refresh {
   private closed = false;
   /** The Codex threads of this dashboard, once there is something to start them. */
   threads: () => LiveThread[] = () => [];
+  /** Only a live dashboard has one: it pushes by itself. */
+  keeper?: Pick<Keeper, 'scanned' | 'look' | 'state'>;
+  private activity?: Activity;
+  private writes = new Map<string, Promise<unknown>>();
   private readonly root: string;
   readonly github: GitHub;
   private readonly now: () => number;
@@ -74,6 +80,7 @@ export class Refresh {
   }
 
   async start(directory: string) {
+    this.activity = new Activity(directory);
     this.notes = new NotesWatch(join(directory, 'events', 'pr-flow'), key => {
       const remote = this.remotes.get(key);
       if (remote) for (const note of this.notes?.notes() ?? []) {
@@ -159,6 +166,7 @@ export class Refresh {
       if (!this.remotes.has(key)) {
         this.remotes.set(key, { repo, stale: false, attempted: 0, checking: 0, again: false, deferred: false,
           turnPending: false, notes: new Map() });
+        void this.activity?.load(repo);
         void this.refresh(key);
       } else this.remotes.get(key)!.repo = repo;
       if (!this.locals.has(repo.folder)) {
@@ -182,6 +190,7 @@ export class Refresh {
         if (this.now() - remote.checking >= CHECK * factor) void this.poll(key, remote);
       }
     }
+    for (const key of this.remotes.keys()) await this.keeper?.look(key);
   }
 
   async local(folder: string) {
@@ -236,6 +245,46 @@ export class Refresh {
     })();
     await entry.scanning;
     entry.scanning = undefined;
+    if (active() && entry.scan && !entry.flightError) void this.keeper?.scanned(key);
+  }
+
+  private keeping(key: string): KeepContext | undefined {
+    const data = this.remotes.get(key)?.data;
+    const locals = [...this.locals.values()].filter(local => slug(local.repo) === key && local.data);
+    if (!data?.defaultBranch || !locals.length) return;
+    const base = data.defaultBranch;
+    const scan = locals.some(local => local.flightError) ? undefined : locals[0].scan;
+    const main = scan?.remote.get(base);
+    return { repo: locals[0].repo, base, prs: data.prs, checkouts: locals.map(({ repo, data }) =>
+      ({ folder: repo.folder, path: join(this.root, repo.folder), worktrees: data!.worktrees })),
+      scan: main ? { main, conflicts: new Set(scan!.flights.conflicts.filter(({ branches }) => branches[0] === base)
+        .map(({ branches }) => branches[1].replace(/^origin\//, ''))) } : undefined };
+  }
+
+  /** What branch updates and Merge ready work with. */
+  source(sleep: Source['sleep'] = ms => new Promise(done => { setTimeout(done, ms).unref(); })): Source {
+    return {
+      context: key => this.keeping(key), github: this.github, closed: () => this.closed, sleep,
+      sessions: async fresh => (fresh ? await this.presence() : this.sessions?.known()) ?? { places: [], stopped: [], fresh: false },
+      serial: (key, run) => this.serial(key, run),
+      refreshed: async key => { await this.refresh(key); return this.remotes.get(key)?.stale === false; },
+      log: (repo, line) => this.log(repo, line),
+    };
+  }
+
+  private presence() {
+    return this.sessions?.presence(this.places([...this.locals.values()].map(local => local.repo)), this.notes?.notes());
+  }
+
+  /** Branch updates and merges of one repository, one at a time. */
+  private serial<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const turn = (this.writes.get(key) ?? Promise.resolve()).then(run);
+    this.writes.set(key, turn.catch(() => {}));
+    return turn;
+  }
+
+  private async log(repo: Repo, line: Omit<ActivityLine, 'v' | 'at'>) {
+    await this.activity?.add(repo, { v: 1, at: this.now(), ...line });
   }
 
   /** Read the setup again when the main branch or what it is compared with has changed. */
@@ -366,13 +415,23 @@ export class Refresh {
     return issues.map(issue => ({ ...issue, ...workState(issue, snap), overlaps: warnings?.get(issue.number) }));
   }
 
-  merge(repo: Repo, number: number) {
+  /** Merges the pull request as long as `head` is still its newest commit. */
+  merge(repo: Repo, number: number, head: string, via: 'button' | 'merge-ready' = 'button'): Promise<MergeResult> {
     this.github.assertAvailable(repo.host);
     const run = this.runner(join(this.root, repo.folder));
-    return this.action(repo, () => mergePr(args => {
-      this.github.assertAvailable(repo.host);
-      return run(args);
-    }, number, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch));
+    return this.action(repo, () => this.serial(slug(repo), async () => {
+      const branch = this.remotes.get(slug(repo))?.data?.prs.find(pr => pr.number === number)?.branch ?? '';
+      const result = await mergePr(args => {
+        this.github.assertAvailable(repo.host);
+        return run(args);
+      }, number, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch, head);
+      const after = await this.github.pull(repo, number).catch(() => undefined);
+      if (result.merged) await this.log(repo, { kind: 'merge', via, branch, pr: number, head, commit: after?.commit });
+      else if (after?.open && after.head !== head) {
+        return { merged: false, message: `#${number} changed since it was checked. Check it and merge again.` };
+      }
+      return result;
+    }));
   }
 
   async search(repo: Repo, query: string) {
@@ -403,8 +462,7 @@ export class Refresh {
         if (args[0] === 'gh' || args[0] === 'uv') this.github.assertAvailable(repo.host);
         return this.runner(path, undefined, 5 * 60_000)(args);
       },
-      sessions: async () => this.sessions?.presence(this.places([...this.locals.values()].map(local => local.repo)))
-        ?? { places: [], stopped: [], fresh: false } };
+      sessions: async () => await this.presence() ?? { places: [], stopped: [], fresh: false } };
   }
 
   cleanupPlan(repo: Repo) {
@@ -431,12 +489,17 @@ export class Refresh {
       const local = entry?.data;
       const data = remote?.data;
       const prs = data?.prs.map(pr => ({ ...pr, merge: mergeStatus(pr) }));
+      // Until the branch moves on, the machine it is worked on is a merge behind.
+      const pull = prs?.filter(pr => this.activity?.lines(repo).some(line => line.via === 'github' && line.commit === pr.head))
+        .map(pr => ({ branch: pr.branch, pr: pr.number }));
       return { ...repo, ...local, defaultBranch: data?.defaultBranch, runs: data?.runs, prs,
         issues: data && this.work(repo, data.issues),
         flights: entry?.scan?.flights, flightError: entry?.flightError,
         flightPending: Boolean(entry?.scanning || (data && !entry?.scan && !entry?.flightError)),
         fetchedAt: remote?.fetchedAt, stale: remote?.stale ?? false,
-        setup: entry?.setup, setupError: entry?.setupError };
+        setup: entry?.setup, setupError: entry?.setupError,
+        activity: this.activity?.recent(repo), mergeStopped: this.activity?.stopped(repo),
+        keeping: this.keeper && { ...this.keeper.state(slug(repo)), pull: pull ?? [] } };
     }) };
   }
 

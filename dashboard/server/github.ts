@@ -29,6 +29,7 @@ export class GitHub {
   private quotas = new Map<string, Map<string, Quota>>();
   private pauses = new Map<string, number>();
   private queues = new Map<string, Promise<unknown>>();
+  private viewers = new Map<string, string>();
   private readonly runner: (repo: Repo) => Runner;
   private readonly now: () => number;
   constructor(runner: (repo: Repo) => Runner, now = Date.now) { this.runner = runner; this.now = now; }
@@ -166,6 +167,39 @@ export class GitHub {
     const { body } = await this.request(repo, endpoint, [], active, runner);
     if (typeof body.content !== 'string') throw Error('GitHub file unavailable');
     return Buffer.from(body.content, 'base64').toString('utf8');
+  }
+
+  /** The account `gh` is signed in to on this host. */
+  async viewer(repo: Repo): Promise<string> {
+    const known = this.viewers.get(repo.host);
+    if (known) return known;
+    const { body } = await this.request(repo, 'user', [], () => true);
+    if (typeof body.login !== 'string' || !body.login) throw Error('GitHub account unavailable');
+    this.viewers.set(repo.host, body.login);
+    return body.login;
+  }
+
+  /** One pull request as it is now. `commit` is the commit its merge made. */
+  async pull(repo: Repo, number: number) {
+    const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/pulls/${number}`, [], () => true);
+    if (typeof body.head?.sha !== 'string' || typeof body.base?.ref !== 'string') throw Error('GitHub pull request unavailable');
+    return { open: body.state === 'open', head: body.head.sha as string, base: body.base.ref as string,
+      fork: body.head.repo?.full_name !== body.base.repo?.full_name,
+      commit: body.merged && typeof body.merge_commit_sha === 'string' ? body.merge_commit_sha as string : undefined };
+  }
+
+  /** Merges the base into a pull request's branch on GitHub, unless it moved on from `head`. */
+  async updateBranch(repo: Repo, number: number, head: string) {
+    await this.request(repo, `repos/${repo.owner}/${repo.name}/pulls/${number}/update-branch`,
+      ['-X', 'PUT', '-f', `expected_head_sha=${head}`], () => true);
+  }
+
+  /** How many workflow runs a commit has, and how many of them have not finished. */
+  async headRuns(repo: Repo, head: string) {
+    const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/actions/runs?head_sha=${head}&per_page=50`,
+      [], () => true);
+    const runs: { status: string }[] = body.workflow_runs;
+    return { total: runs.length, unfinished: runs.filter(run => run.status !== 'completed').length };
   }
 
   async checks(repo: Repo, ids: string[], active = () => true) {

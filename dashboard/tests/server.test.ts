@@ -340,7 +340,7 @@ test('merge asks the shared path and refuses blocked or changed PRs; search retu
   assert.deepEqual(merged, []);
   assert.deepEqual(await post('/api/merge', good), { status: 200, body: { merged: true, message: 'Merged #8' } });
   assert.deepEqual(merged, [8]);
-  assert.deepEqual(await sampleActions.merge(samples[1], 8), { merged: false, message: 'Sample data: nothing merged' });
+  assert.deepEqual(await sampleActions.merge(samples[1], 8, 'sample-8'), { merged: false, message: 'Sample data: nothing merged' });
 
   for (const query of ['', '  ', 'x'.repeat(257)]) {
     assert.equal((await post('/api/search', { folder: 'garden', query })).status, 400);

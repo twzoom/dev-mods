@@ -19,12 +19,12 @@ export function output(result: GitResult) {
 const names = (text: string) => text.split('\0').filter(Boolean);
 
 /** Only exit 1 with a complete tree and paths is a conflict. Never parse human merge messages. */
-async function merge(run: Run, objects: string, left: Tip, right: Tip) {
-  const result = await run(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', left.oid, right.oid], objects);
+export async function merge(run: Run, left: string, right: string, objects?: string) {
+  const result = await run(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', left, right], objects);
   const [tree, ...files] = names(result.stdout);
   if (result.truncated || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree) || !result.stdout.endsWith('\0')
     || result.code !== (files.length ? 1 : 0)) throw Error('Could not test a merge');
-  return files;
+  return { tree, files };
 }
 
 /** Diff committed tips only. Direct even the temporary trees/blobs of a trial merge away from the checkout. */
@@ -38,7 +38,7 @@ export async function compare(run: Run, main: Tip, tips: Tip[], now: number, pre
     await writeFile(join(objects, 'info', 'alternates'), source + '\n');
     const touched = new Map<string, Tip[]>();
     async function check(left: Tip, right: Tip) {
-      const files = await merge(run, objects, left, right);
+      const { files } = await merge(run, left.oid, right.oid, objects);
       if (!files.length) return;
       const prior = previous?.conflicts.find(c => c.branches[0] === left.name && c.branches[1] === right.name);
       result.conflicts.push({ branches: [left.name, right.name], files, since: prior?.since ?? now });

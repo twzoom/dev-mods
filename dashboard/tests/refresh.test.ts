@@ -1,10 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { setImmediate } from 'node:timers/promises';
+import { setImmediate, setTimeout } from 'node:timers/promises';
 import { join, resolve } from 'node:path';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { parsePrs } from '../../plugins/gh-status/hooks/gh.ts';
 import { GitHub, slug } from '../server/github.ts';
+import { Keeper } from '../server/keep.ts';
 import { Refresh } from '../server/refresh.ts';
 import { repository, run } from './repository.ts';
 
@@ -214,7 +216,7 @@ test('a comment limit keeps the previous snapshot and stops reads until expiry',
   refresh.touched(resolve('repo'));
   await refresh.action(repo, async () => {});
   await assert.rejects(refresh.search(repo, 'issue'), /limit reached/);
-  assert.throws(() => refresh.merge(repo, 1), /limit reached/);
+  assert.throws(() => refresh.merge(repo, 1, 'a'), /limit reached/);
   assert.throws(() => refresh.cleanupPlan(repo), /limit reached/);
   assert.throws(() => refresh.cleanupRun(repo, []), /limit reached/);
   now = 61999; await refresh.reconcile([repo]); await setImmediate();
@@ -236,7 +238,7 @@ test('merge verification rechecks the host pause after the merge command', async
       return { stdout: '', stderr: '', exitCode: 0 };
     }) as never);
   t.after(() => refresh.close());
-  await assert.rejects(refresh.merge(repo, 1), /limit reached/);
+  await assert.rejects(refresh.merge(repo, 1, 'a'), /limit reached/);
   assert.equal(calls, 1);
 });
 
@@ -422,4 +424,63 @@ test('branch checks retain a good scan on error and clear resolved conflicts on 
   await refresh.branches(checkout.folder);
   assert.deepEqual(current().flights?.conflicts, []);
   assert.deepEqual(current().issues?.[0].overlaps?.[0].branches, ['issue/2-edit']);
+});
+
+test('a live dashboard keeps an own branch current and logs updates and merges', async t => {
+  let refresh: Refresh;
+  let keeper: Keeper;
+  t.after(async () => { await keeper.close(); refresh.close(); });
+  const { path, root, remote } = await repository(t);
+  const checkout = { ...repo, folder: 'checkout' };
+  const name = 'issue/1-edit';
+  const oid = (ref: string) => run(remote, 'rev-parse', ref).trim();
+  run(path, 'checkout', '-qb', name);
+  run(path, 'commit', '-q', '--allow-empty', '-m', 'edit');
+  run(path, 'push', '-q', 'origin', name);
+  run(path, 'checkout', '-q', 'main');
+  run(path, 'worktree', 'add', '-q', join(root, 'tree'), name);
+  await writeFile(join(path, 'new.txt'), 'new');
+  run(path, 'add', '.');
+  run(path, 'commit', '-qm', 'main moves');
+  run(path, 'push', '-q', 'origin', 'main');
+  const before = oid(name);
+  let merged = false;
+  class Fake extends GitHub {
+    override async snapshot() {
+      return { ...initial, pending: [], defaultBranch: 'main', prs: merged ? [] : parsePrs(JSON.stringify([{ number: 5,
+        author: { login: 'me' }, headRefName: name, headRefOid: oid(name), baseRefName: 'main' }])) } as never;
+    }
+    override async viewer() { return 'me'; }
+    override async pull() { return { open: !merged, head: oid(name), base: 'main', fork: false, commit: merged ? 'landed' : undefined }; }
+  }
+  const commands: string[][] = [];
+  refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected request'); }), Date.now, undefined,
+    async () => {}, (() => async (args: string[]) => {
+      commands.push(args);
+      if (args[0] === 'claude') return { stdout: '[]', stderr: '', exitCode: 0 };
+      if (args[2] === 'merge' && args.at(-1) === oid(name)) merged = true;
+      return { stdout: merged ? 'MERGED' : 'OPEN', stderr: '', exitCode: 0 };
+    }) as never);
+  keeper = refresh.keeper = new Keeper(refresh.source(async () => {}));
+  await refresh.start(join(root, 'state'));
+  await refresh.reconcile([checkout]);
+  const state = () => refresh.state([checkout]).repos[0];
+  for (let tries = 0; !(state().activity?.length && state().prs?.[0].head === oid(name)) && tries < 300; tries++) {
+    await setTimeout(50);
+    await refresh.sessionList([checkout]);
+    await refresh.reconcile([checkout]);
+  }
+  assert.notEqual(oid(name), before);
+  assert.equal(run(join(root, 'tree'), 'rev-parse', 'HEAD').trim(), oid(name));
+  assert.deepEqual(state().keeping, { updating: undefined, held: [], pull: [] });
+  // A commit that is no longer the newest one is not merged.
+  assert.deepEqual(await refresh.merge(checkout, 5, before),
+    { merged: false, message: '#5 changed since it was checked. Check it and merge again.' });
+  assert.deepEqual(await refresh.merge(checkout, 5, oid(name)), { merged: true, message: 'Merged #5' });
+  assert.deepEqual(commands.filter(args => args[2] === 'merge').map(args => args.slice(-2)),
+    [['--match-head-commit', before], ['--match-head-commit', oid(name)]]);
+  assert.deepEqual(state().activity!.map(({ kind, via, pr, head, commit }) => ({ kind, via, pr, head, commit })), [
+    { kind: 'merge', via: 'button', pr: 5, head: oid(name), commit: 'landed' },
+    { kind: 'update', via: 'worktree', pr: 5, head: before, commit: oid(name) },
+  ]);
 });

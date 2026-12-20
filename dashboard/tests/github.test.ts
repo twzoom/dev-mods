@@ -153,3 +153,29 @@ test('merged note identifies a pull request, whose branch and closing URLs ident
   } } } })}`, stderr: '', exitCode: 0 }));
   assert.deepEqual(await github.mergedIssues(repo, 50), [{ number: 13, at: 5000 }, { number: 12, at: 5000 }]);
 });
+
+test('reads and updates one pull request through the shared requests', async () => {
+  const calls: string[][] = [];
+  const answers: Record<string, unknown> = {
+    user: { login: 'me' },
+    'repos/example/repo/pulls/5': { state: 'closed', merged: true, merge_commit_sha: 'c', head: { sha: 'a', repo: { full_name: 'example/repo' } },
+      base: { ref: 'main', repo: { full_name: 'example/repo' } } },
+    'repos/example/repo/pulls/6': { state: 'open', merged: false, merge_commit_sha: 'trial', head: { sha: 'b', repo: null },
+      base: { ref: 'main', repo: { full_name: 'example/repo' } } },
+    'repos/example/repo/pulls/5/update-branch': { message: 'Updating' },
+  };
+  const row = { id: 1, name: 'CI', head_branch: 'b', html_url: 'u', created_at: '', updated_at: '', run_started_at: '', display_title: '', conclusion: null, check_suite_node_id: 'S_1' };
+  const github = new GitHub(() => async args => {
+    calls.push(args);
+    const body = args[5].includes('/actions/runs?') ? { workflow_runs: [{ ...row, status: 'completed', conclusion: 'success' }, { ...row, status: 'queued' }] }
+      : answers[args[5]];
+    return { stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(body)}`, stderr: '', exitCode: 0 };
+  });
+  assert.deepEqual([await github.viewer(repo), await github.viewer(repo)], ['me', 'me']);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(await github.pull(repo, 5), { open: false, head: 'a', base: 'main', fork: false, commit: 'c' });
+  assert.deepEqual(await github.pull(repo, 6), { open: true, head: 'b', base: 'main', fork: true, commit: undefined });
+  await github.updateBranch(repo, 5, 'a');
+  assert.deepEqual(calls.at(-1)!.slice(6), ['-X', 'PUT', '-f', 'expected_head_sha=a']);
+  assert.deepEqual(await github.headRuns(repo, 'a'), { total: 2, unfinished: 1 });
+});

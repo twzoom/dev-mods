@@ -20,7 +20,7 @@ const types: Record<string, string> = {
 };
 
 export type Actions = {
-  merge: (repo: RepoSnapshot, number: number) => Promise<MergeResult>;
+  merge: (repo: RepoSnapshot, number: number, head: string) => Promise<MergeResult>;
   search: (repo: RepoSnapshot, query: string) => Promise<WorkIssue[]>;
   changes: (repo: RepoSnapshot) => Promise<Changes>;
   commit: (repo: RepoSnapshot, request: CommitRequest) => Promise<WriteResult>;
@@ -138,7 +138,7 @@ export async function serve(options: {
     const key = `${repo.folder}#${pr.number}`;
     if (merging.has(key)) { answer(response, 409, { message: `#${pr.number} is already being merged` }); return; }
     merging.add(key);
-    try { answer(response, 200, await options.actions.merge(repo, pr.number)); }
+    try { answer(response, 200, await options.actions.merge(repo, pr.number, head)); }
     catch (error) {
       console.error('Dashboard merge:', (error as Error).message);
       answer(response, 502, { message: `Merge of #${pr.number} failed` });

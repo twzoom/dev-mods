@@ -17,10 +17,13 @@ function heads(text: string, prefix: string): Heads {
   return found;
 }
 
-/** Fetch by object ID, including fork PR heads. Leave remote-tracking refs and FETCH_HEAD alone. */
-async function remoteHeads(run: Run, prs: Pr[], known: Set<string>, available: () => void) {
+/** Origin's branches, all or the named ones, after fetching the commits that are missing here. Fetch by object ID,
+ * including fork PR heads. Leave remote-tracking refs and FETCH_HEAD alone. */
+export async function remoteHeads(run: Run, prs: Pr[], known: Set<string>, available: () => void, names: string[] = []) {
   available();
-  const remote = heads(output(await run(['ls-remote', '--heads', 'origin'])), 'refs/heads/');
+  const remote = heads(output(await run(['ls-remote', '--heads', 'origin', ...names.map(name => 'refs/heads/' + name)])),
+    'refs/heads/');
+  for (const name of remote.keys()) if (names.length && !names.includes(name)) remote.delete(name);
   const wanted = new Set(remote.values());
   for (const pr of prs) if (pr.head && oidPattern.test(pr.head)) wanted.add(pr.head);
   const missing = [];

@@ -29,7 +29,7 @@ function real(path: string) {
   catch { return path; }
 }
 const same = (a: string, b: string) => relative(real(a), real(b)) === '';
-function within(folder: string, path: string) {
+export function within(folder: string, path: string) {
   const rest = relative(real(folder), real(path));
   return rest === '' || !isAbsolute(rest) && rest !== '..' && !rest.startsWith('..' + sep);
 }
@@ -41,7 +41,7 @@ async function read(path: string, args: string[]) {
 }
 
 /** The main checkout is the first. */
-async function worktrees(path: string): Promise<Worktree[]> {
+export async function worktrees(path: string): Promise<Worktree[]> {
   return (await read(path, ['worktree', 'list', '--porcelain', '-z'])).split('\0\0').filter(Boolean).flatMap(record => {
     const fields = record.split('\0');
     const folder = fields.find(field => field.startsWith('worktree '))?.slice(9);

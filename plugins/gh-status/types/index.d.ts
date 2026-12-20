@@ -21,6 +21,8 @@ export type Pr = {
   author: string
   isDraft: boolean
   branch: string
+  /** The branch it merges into, when the query asks for it. */
+  base?: string
   url: string
   review: string
   checks: Check

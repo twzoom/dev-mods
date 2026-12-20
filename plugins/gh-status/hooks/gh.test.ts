@@ -48,6 +48,7 @@ test('merge status and argv', () => {
   )
   expect(mergeStatus(pr!)).toEqual({ state: 'blocked', reasons: ['draft', 'conflicts', 'checks failing'] })
   expect(mergeArgv(4, 'squash', true)).toEqual(['gh', 'pr', 'merge', '4', '--squash', '--delete-branch'])
+  expect(mergeArgv(4, 'squash', false, 'abc')).toEqual(['gh', 'pr', 'merge', '4', '--squash', '--match-head-commit', 'abc'])
 })
 
 test('fetchSnapshot reports gh failing in one line', async () => {
@@ -318,6 +319,10 @@ test('mergeQuestion and mergePr', async () => {
   // A failed local tidy-up after a remote merge still counts as merged.
   expect(await mergePr(runner('MERGED'), 4, 'squash', true)).toEqual({ merged: true, message: 'Merged #4' })
   expect(await mergePr(runner('OPEN'), 4, 'squash', true)).toEqual({ merged: false, message: 'Merge of #4 failed: nope' })
+  expect(pr({ baseRefName: 'trunk' }).base).toBe('trunk')
+  const calls: string[][] = []
+  await mergePr(async argv => { calls.push(argv); return { exitCode: 0, stdout: 'MERGED', stderr: '' } }, 4, 'squash', true, 'abc')
+  expect(calls[0]).toEqual(mergeArgv(4, 'squash', true, 'abc'))
   expect(dashboardDefaultBranch({ repository: { defaultBranchRef: { name: 'trunk' } } })).toBe('trunk')
   expect(dashboardDefaultBranch({ repository: { defaultBranchRef: null } })).toBe('')
 })

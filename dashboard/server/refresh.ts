@@ -5,9 +5,10 @@ import { GitHub, slug, liveGitHub } from './github.ts';
 import { RefWatch, NotesWatch } from './watch.ts';
 import type { Issue } from '../../plugins/gh-status/types/index.d.ts';
 import { Sessions, claudeAgents, locate, type Place } from './sessions.ts';
-import { changes, commit, push, type CommitRequest } from './git.ts';
-import { localGit } from './conflicts.ts';
-import { scan } from './flights.ts';
+import { changes, commit, push, Refused, type CommitRequest } from './git.ts';
+import { localGit, output } from './conflicts.ts';
+import { issueText, scan } from './flights.ts';
+import type { BatchInput, Look } from './batches.ts';
 import { cleanupPlan, cleanupRun, type CleanupContext } from './cleanup.ts';
 import type { LiveThread } from './threads.ts';
 import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
@@ -278,6 +279,30 @@ export class Refresh {
         line.kind === 'update' && line.pr === number && line.commit === commit) ?? false,
     };
   }
+
+  /** What a batch is ordered from, read from GitHub after this call; nothing when that did not work. */
+  async batchInput(repo: Repo): Promise<BatchInput | undefined> {
+    const key = slug(repo);
+    const data = await this.reread(key) ? this.remotes.get(key)?.data : undefined;
+    if (!data?.defaultBranch) return;
+    const commit = this.locals.get(repo.folder)?.scan?.remote.get(data.defaultBranch) ?? `refs/remotes/origin/${data.defaultBranch}`;
+    let tracked: string[];
+    try {
+      const run = localGit(join(this.root, repo.folder));
+      tracked = output(await run(['ls-tree', '-r', '--name-only', '-z', commit])).split('\0').filter(Boolean);
+    } catch { throw new Refused(`Could not list the files on ${data.defaultBranch}. Try again in a moment`); }
+    return { issues: data.issues.map(issue => ({ number: issue.number, title: issue.title, text: issueText(data, issue) })),
+      prs: new Set(data.prs.map(pr => pr.number)), links: data.issueLinks, tracked };
+  }
+
+  /** The sessions after asking `claude agents` again. */
+  async look(): Promise<Look> {
+    const presence = await this.presence();
+    return { read: presence?.fresh ?? false, sessions: await this.sessionList([...this.locals.values()].map(local => local.repo)) };
+  }
+
+  /** Whether `claude agents` has answered yet. */
+  agentsRead() { return this.sessions?.known().fresh ?? false; }
 
   private presence() {
     return this.sessions?.presence(this.places([...this.locals.values()].map(local => local.repo)), this.notes?.notes());

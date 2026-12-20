@@ -60,6 +60,8 @@ export type RepoSnapshot = Repo & {
   fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;
   /** The newest lines of the log, newest first; `mergeStopped` is the last Merge ready run, if it stopped early. */
   activity?: ActivityLine[]; mergeStopped?: ActivityLine; keeping?: Keeping; mergeRun?: MergeRun;
+  /** The last batch, until the next one replaces it; `batchError` says why its file can't be used. */
+  batch?: BatchView; batchError?: string;
 };
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';
@@ -121,7 +123,7 @@ export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };
 export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string };
 /** `tokens` covers the last 7 days, as counted at `tokensAt`. */
 export type UsageState = { limits: ToolLimits[]; tokens: RepoTokens[]; tokensAt?: number };
-export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped';
+export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch';
 export type InboxAction =
   | { type: 'agents' }
   | { type: 'tools' }

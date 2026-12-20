@@ -11,9 +11,9 @@ test('producers build each kind and drop gone causes', () => {
   const repos = sampleSnapshot(now);
   const items = inboxItems({ repos, sessions: sampleSessions(now) });
   assert.deepEqual(items.map(item => item.kind),
-    ['conflict', 'agent-waiting', 'agent-resume', 'mockups', 'pr-ready', 'ci-failing']);
+    ['conflict', 'agent-waiting', 'agent-resume', 'batch', 'mockups', 'pr-ready', 'batch', 'ci-failing']);
   assert.deepEqual(items.map(item => item.since), [...items.map(item => item.since)].sort((a, b) => b - a));
-  const [, , , , pr, ci] = items;
+  const [, , , , , pr, , ci] = items;
   assert.deepEqual(pr.action, { type: 'merge', folder: 'garden', number: 8, head: 'sample-8' });
   assert.equal(pr.title, 'Add the watering schedule');
   assert.deepEqual([ci.id, ci.repo, ci.title], ['ci-failing:atlas:1', 'atlas', 'Tests failed on main']);
@@ -21,6 +21,7 @@ test('producers build each kind and drop gone causes', () => {
   atlas.runs!.push({ ...atlas.runs![0], id: 9, state: 'pass', createdAt: new Date(now).toISOString() });
   garden.prs![0].labels = ['merge:auto'];
   atlas.flights!.conflicts = [];
+  garden.batch = undefined;
   assert.deepEqual(inboxItems({ repos, sessions: [] }), []);
 });
 
@@ -42,6 +43,7 @@ test('merged sessions give one ask per cause beside manual merge and CI, and the
   const [atlas, garden] = sampleSnapshot(now);
   atlas.flights = undefined;
   garden.flights = undefined;
+  garden.batch = undefined;
   const kinds = (current: import('../server/threads.ts').LiveThread, flow = notes) => inboxItems({ repos: [atlas, garden],
     sessions: merge([], undefined, [place], 600, [current, { ...current, id: 'two' }], flow) }).map(item => item.kind).sort();
   assert.deepEqual(kinds(thread), ['ci-failing', 'mockups', 'pr-ready']);
@@ -74,4 +76,21 @@ test('a stopped Merge ready run asks once, until its pull request moves on or a 
     title: 'Merge ready stopped: checks failing', since: now, action: { type: 'repo', folder: 'garden' } }]);
   for (const more of [{ mergeRun: { queue: [8], step: '' } }, { prs: [] }, { prs: undefined },
     { prs: garden.prs!.map(pr => ({ ...pr, head: 'newer' })) }]) assert.deepEqual(found(more), []);
+});
+
+test('a stuck batch issue names what waits for it', () => {
+  const [, garden] = sampleSnapshot(now);
+  const { batch } = garden;
+  const items = (more: object = {}) => inboxItems({ repos: [{ ...garden, prs: [], runs: [], batch, ...more }] });
+  assert.deepEqual(items().map(({ id, title, number, since, action }) => ({ id, title, number, since, action })), [
+    { id: 'batch:sample#4:stopped:-', title: 'Its agent stopped without a pull request · #18 waits for it', number: 4,
+      since: now - 9 * 60000, action: { type: 'repo', folder: 'garden' } },
+    { id: 'batch:sample#15:failed:-', title: 'Has no model label. Choose the model for this start.', number: 15,
+      since: now - 94 * 60000, action: { type: 'repo', folder: 'garden' } }]);
+  // Everything behind it waits too; without any, the agent's own item is enough.
+  const issues = batch!.issues.map(issue => issue.number === 17 ? { ...issue, after: [{ number: 18, why: 'link' as const }] } : issue);
+  const [last] = issues.splice(issues.findIndex(issue => issue.number === 17), 1);
+  assert.match(items({ batch: { ...batch, issues: [...issues, last] } })[0].title, /#18 and #17 wait for it$/);
+  assert.deepEqual(items({ batch: { ...batch, issues: issues.filter(issue => issue.number !== 18) } }).map(item => item.number), [15]);
+  assert.deepEqual(items({ batch: undefined, batchError: 'No' }).map(({ id, title }) => [id, title]), [['batch-file:garden', 'No']]);
 });

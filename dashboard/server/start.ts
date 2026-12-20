@@ -18,6 +18,7 @@ import { Agents, type AgentRequests } from './starts.ts';
 import { Threads } from './threads.ts';
 import { Keeper } from './keep.ts';
 import { MergeReady } from './mergeReady.ts';
+import { Batches } from './batches.ts';
 import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
 import { tokenReader, UsageReader } from './usage.ts';
@@ -34,7 +35,7 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
+type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; batches?: Batches; agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
 
 /** Defer updates during a live turn, including when Codex is waiting for an approval. */
 export const busyWith = (refresh: Pick<Refresh, 'working'>, threads: Pick<Threads, 'busy'>) => (host: SessionHost) =>
@@ -72,7 +73,17 @@ function liveTools(refresh: Refresh, root: string): Live {
     available: host => refresh.github.assertAvailable(host) });
   const mergeReady = refresh.mergeReady = new MergeReady(refresh.source());
   const keeper = refresh.keeper = new Keeper(refresh.source(), (key, number) => mergeReady.queued(key, number));
-  return { updates, usage, agents, threads, keeper, mergeReady };
+  const batches = new Batches(directory, {
+    input: repo => refresh.batchInput(repo), github: refresh.github, look: () => refresh.look(),
+    start: request => agents.start(request),
+    unavailable: host => {
+      const name = { claude: 'Claude', codex: 'Codex' }[host];
+      if (updates.updating(host)) return `${name} is being updated`;
+      return updates.state().rows.find(row => row.id === host)?.state === 'on' ? undefined : `${name} is off or was not found yet. See Tools`;
+    },
+    atOnce: async () => (await loadSettings(directory, checkout)).batch?.atOnce,
+  });
+  return { updates, usage, agents, threads, keeper, mergeReady, batches };
 }
 
 const ASK_AGAIN = 10_000;
@@ -136,7 +147,10 @@ export async function launch(args: string[], options: Options = {
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
-        return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos), tools: updates?.state(),
+        const state = refresh!.state(repos);
+        const sessions = await refresh!.sessionList(repos);
+        return { ...state, repos: await live?.batches?.scan(state.repos, { sessions, read: refresh!.agentsRead() }) ?? state.repos,
+          sessions, tools: updates?.state(),
           usage: await usage?.state(
             repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) }))) };
       } : async () => ({ repos: samples, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(),
@@ -147,6 +161,12 @@ export async function launch(args: string[], options: Options = {
         mergeReady: async (repo, prs) => {
           if (!live?.mergeReady) throw new Refused('Merge ready is off');
           return prs ? live.mergeReady.start(repo, prs) : live.mergeReady.stop(repo);
+        },
+        batch: async (repo, request) => {
+          if (!live?.batches) throw new Refused('Batches are off');
+          if (!request) return live.batches.stop(repo);
+          const { numbers, host, preview } = request;
+          return preview ? live.batches.preview(repo, numbers) : live.batches.start(repo, numbers, host);
         },
         search: (repo, query) => refresh!.search(repo, query),
         changes: repo => refresh!.changes(repo),
@@ -176,7 +196,7 @@ export async function launch(args: string[], options: Options = {
     const stop = async () => {
       if (stopping) return;
       stopping = true;
-      await Promise.all([live?.mergeReady?.close(), live?.keeper?.close()]);
+      await Promise.all([live?.mergeReady?.close(), live?.keeper?.close(), live?.batches?.close()]);
       // No new limit read may open the app-server again once the agents are stopped.
       await usage?.close();
       await live?.threads?.close();

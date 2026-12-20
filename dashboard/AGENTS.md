@@ -13,6 +13,8 @@ Writes and searches are token-protected JSON posts. `/api/merge` takes `folder`,
 a blocked or changed PR (409), and merges with gh-status's `mergePr` and defaults in the repo's main checkout.
 `/api/merge-ready` takes `folder` and `prs` (`number` and `head` each) and starts a run that merges those `merge:manual` PRs one
 at a time, or `folder` and `stop: true` to stop it; a PR that changed or is not ready is a 409.
+`/api/batch` takes `folder`, `numbers` (1 to 50 open issues), `host` and optionally `preview: true`, which answers the order and
+starts nothing, or `folder` and `stop: true`. A refusal is a 409; its `add` lists issues whose picking would lift it.
 `/api/search` takes `folder` and `query` (GitHub issue search). In sample mode nothing runs `gh`: merge answers
 `Sample data: nothing merged` and search matches title words.
 
@@ -36,7 +38,8 @@ nothing is stored. A new kind adds a producer, its `InboxKind` in `types.ts` and
 State belongs in `~/.dev-mods/`. The settings file contains `root` (absolute path, default
 the checkout's parent), `ignore` (folder names), `enterpriseHosts` (custom GitHub Enterprise
 hostnames), `homeView` (`list`, the default, or `solar`), and objects `agents`, `updates` and
-`planets`. Unknown keys are preserved.
+`planets`, and `batch` with `atOnce`, how many batch issues may be in work at once (1 to 100, no limit without it).
+Unknown keys are preserved.
 Future keys are `limits`, `cache`, `remote` and `voice`.
 Never store long-lived credentials. GitHub access goes through gh auth per host.
 The per-start token belongs only in the owner-only lock and opened URL fragment. API requests
@@ -118,6 +121,23 @@ so a push to it within about a second of the merge goes unnoticed. Updates and m
 (`Refresh.serial`). Only `liveTools` creates both, so samples, previews and tests of `launch` never push or merge.
 
 `server/activity.ts` logs them, one `"v": 1` line each, in `~/.dev-mods/activity/<host>/<owner>/<name>.jsonl`.
+
+## Batches
+
+`server/batchOrder.ts` orders picked issues without any I/O: GitHub's blocked-by links, sub-issues (a parent waits for its
+open parts, unless a part waits for the parent through links), lines that start with "Depends on" or "Blocked by", and then
+pairs that name the same file on the default branch, as `namesPath` in `flights.ts` defines it. A loop, an open issue outside
+the batch or a link that can't be read refuses the batch. The order never changes after the start.
+
+`server/batches.ts` keeps one batch per repository in `batches/<host>/<owner>/<name>.json`, replaced as a whole, until the next
+one takes its place. Every scan first takes over what happened (an agent or pull request on an issue, whoever started it; how
+an issue ended) and then starts the lowest issue that is free, one launch at a time per repository. An issue is free once
+every one it waits for is `merged`: a pull request landed on the default branch. Closed without that, it asks the owner.
+
+A launch asks for the sessions again and saves `starting` before it begins. After a crash that start is never repeated: an
+agent or pull request makes it `started`, else it is `failed` after two minutes. Nothing starts on stale GitHub data, while the
+host is paused, the file can't be read or written, settings.json is not valid or the CLI is off or being updated. A batch never
+retries, resumes an agent or picks a model; the owner's own start is taken over. Only `liveTools` creates `Batches`.
 
 ## Changes on main and Clean up
 

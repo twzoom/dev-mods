@@ -14,6 +14,8 @@ export type Settings = {
   agents: Record<string, unknown>;
   updates: Record<string, unknown>;
   planets: Planets;
+  /** `atOnce` is how many batch issues may be in work at once; without it there is no limit. */
+  batch?: { atOnce?: number };
   [key: string]: unknown;
 };
 
@@ -46,6 +48,11 @@ export function validate(value: unknown, checkout: string): Settings {
   }
   for (const [folder, planet] of Object.entries(settings.planets)) {
     if (!object(planet) || typeof planet.style !== 'string') invalid(`planets.${folder}`);
+  }
+  if (settings.batch !== undefined) {
+    if (!object(settings.batch)) invalid('batch');
+    const { atOnce } = settings.batch;
+    if (atOnce !== undefined && !(Number.isInteger(atOnce) && atOnce >= 1 && atOnce <= 100)) invalid('batch.atOnce');
   }
   if (!homeViews.includes(settings.homeView as HomeView)) invalid('homeView');
   return settings;

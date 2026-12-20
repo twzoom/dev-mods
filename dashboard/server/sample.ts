@@ -1,7 +1,8 @@
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
-import type { RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../types.ts';
+import type { BatchIssueView, BatchView, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
+import { lanes, order, type Link } from './batchOrder.ts';
 import type { Actions } from './http.ts';
 import type { AgentRequests } from './starts.ts';
 import type { Repo } from './repos.ts';
@@ -54,6 +55,29 @@ export function sampleSetup(repo: Repo, baseline: Baseline): RepoSetup {
 }
 
 export const sampleBudgets = { 'github.com': { core: { remaining: 4250, limit: 5000, reset: 0 } } };
+
+/** A batch with an issue in every state. */
+function sampleBatch(now: number): BatchView {
+  const ago = (minutes: number) => now - minutes * 60000;
+  const issue = (number: number, title: string, lane: number, more: Pick<BatchIssueView, 'state' | 'status' | 'reason'> & Partial<BatchIssueView>):
+    BatchIssueView => ({ number, title, lane, after: [], at: ago(90), ...more });
+  return { id: 'sample', folder: 'garden', host: 'claude', at: ago(95), issues: [
+    issue(7, 'Import the seed list', 0, { state: 'started', status: 'running', reason: 'Claude is working', pr: 10 }),
+    issue(11, 'Turn the compost', 0, { state: 'merged', status: 'done', reason: 'merged', pr: 12 }),
+    issue(15, 'Share a garden by link', 0, { state: 'failed', status: 'asks', at: ago(94),
+      reason: 'has no model label. Choose the model for this start.', ask: { kind: 'failed', since: ago(94) } }),
+    issue(4, 'Export the planting calendar', 1, { after: [{ number: 11, why: 'link' }], state: 'started', status: 'asks', at: ago(14),
+      reason: 'its agent stopped without a pull request', ask: { kind: 'stopped', since: ago(9), elsewhere: true } }),
+    issue(17, 'Sort the seed list', 1, { after: [{ number: 7, why: 'files', files: ['src/garden/seeds.py'] }], state: 'waiting',
+      status: 'waiting', reason: 'waits for #7', at: undefined }),
+    issue(18, 'Plan the whole season', 2, { after: [{ number: 4, why: 'part' }], state: 'waiting', status: 'waiting',
+      reason: 'waits for #4', at: undefined }),
+  ] };
+}
+
+const sampleLinks: Record<string, Map<number, Link[]>> = {
+  atlas: new Map([[16, [{ number: 2, open: true, why: 'link' }]]]),
+};
 
 /** Made-up pages of each repository, with times relative to `now`. */
 export function sampleSnapshot(now: number): RepoSnapshot[] {
@@ -113,7 +137,11 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
           { milestone: 'Spring', notes: [], coding: { tier: 'balanced', label: 'model:balanced+plan', plan: 'approved' } }),
         issue(garden, 7, 'Import the seed list', ['model:balanced', 'merge:auto'], 2, { inWork: true, notes: ['PR #10'] }),
         issue(garden, 9, 'Fix the season picker on small screens', ['merge:auto'], 3000),
+        issue(garden, 15, 'Share a garden by link', ['merge:auto'], 2900),
+        issue(garden, 17, 'Sort the seed list', ['model:balanced', 'merge:auto'], 2800),
+        issue(garden, 18, 'Plan the whole season', ['model:balanced', 'merge:auto'], 2700),
       ],
+      batch: sampleBatch(now),
     }),
     page(workbench, {
       dirty: 2,
@@ -128,6 +156,15 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
 export const sampleActions: Actions = {
   merge: async () => ({ merged: false, message: 'Sample data: nothing merged' }),
   mergeReady: async () => ({ message: 'Sample data: nothing merged' }),
+  batch: async (repo, request) => {
+    if (!request) return { message: 'Sample data: nothing stopped' };
+    const picked = (repo.issues ?? []).filter(issue => request.numbers.includes(issue.number))
+      .map(({ number, title }) => ({ number, title, text: title }));
+    const issues = order(picked, sampleLinks[repo.folder] ?? new Map(), []);
+    const lane = lanes(issues);
+    return request.preview ? { issues: issues.map(issue => ({ ...issue, lane: lane.get(issue.number)! })) }
+      : { message: 'Sample data: nothing started' };
+  },
   search: async (repo, query) => {
     const words = query.toLowerCase().split(/\s+/);
     return (repo.issues ?? []).filter(issue => words.every(word => issue.title.toLowerCase().includes(word)));

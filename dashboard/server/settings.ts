@@ -16,6 +16,7 @@ export type Settings = {
   planets: Planets;
   /** `atOnce` is how many batch issues may be in work at once; without it there is no limit. */
   batch?: { atOnce?: number };
+  ci?: { autoFix?: boolean; attempts?: number; [key: string]: unknown };
   [key: string]: unknown;
 };
 
@@ -54,9 +55,21 @@ export function validate(value: unknown, checkout: string): Settings {
     const { atOnce } = settings.batch;
     if (atOnce !== undefined && !(Number.isInteger(atOnce) && atOnce >= 1 && atOnce <= 100)) invalid('batch.atOnce');
   }
+  const { ci } = settings as { ci?: unknown };
+  if (ci !== undefined) {
+    if (!object(ci)) invalid('ci');
+    if (!['boolean', 'undefined'].includes(typeof ci.autoFix)) invalid('ci.autoFix');
+    const { attempts } = ci;
+    if (attempts !== undefined && !(Number.isSafeInteger(attempts) && (attempts as number) >= 0 && (attempts as number) <= 10)) {
+      invalid('ci.attempts');
+    }
+  }
   if (!homeViews.includes(settings.homeView as HomeView)) invalid('homeView');
   return settings;
 }
+
+/** The automatic CI fixes: on, with two attempts per pull request, unless the file says otherwise. */
+export const ciSettings = ({ ci }: Pick<Settings, 'ci'>) => ({ autoFix: ci?.autoFix ?? true, attempts: ci?.attempts ?? 2 });
 
 export async function saveSettings(directory: string, settings: Settings, checkout: string) {
   const checked = validate(settings, checkout);

@@ -19,6 +19,19 @@ export type ActivityLine = {
   /** The pull request's commit before, and the commit the update or merge made. */
   head?: string; commit?: string; error?: string;
 };
+/** One line of a repository's CI log: a Resume the dashboard started for a failed run. `at` is when it was asked for. */
+export type CiStart = {
+  v: 1; at: number; repo: string; pr: number; head: string; run: number; issue: number; host: SessionHost;
+};
+/**
+ * Where the automatic fix of a failing issue pull request stands. `checking`, `pending`, `held`, `starting` and `fixing`
+ * are under way; `off`, `skipped`, `used`, `out` and `failed` leave the failure to the owner.
+ */
+export type CiStage = 'checking' | 'pending' | 'held' | 'starting' | 'fixing' | 'off' | 'skipped' | 'used' | 'out' | 'failed';
+export type CiFix = {
+  pr: number; head: string; issue: number; stage: CiStage; attempts: number; limit: number;
+  workflow?: string; url?: string; host?: SessionHost; reason?: string;
+};
 /** What the branch updates are doing. `pull` names branches updated on GitHub that another machine has to pull. */
 export type Keeping = {
   updating?: string; held: { branch: string; pr: number; reason: string }[]; pull: { branch: string; pr: number }[];
@@ -59,14 +72,14 @@ export type RepoSnapshot = Repo & {
   flights?: Flights; flightError?: string; flightPending?: boolean;
   fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;
   /** The newest lines of the log, newest first; `mergeStopped` is the last Merge ready run, if it stopped early. */
-  activity?: ActivityLine[]; mergeStopped?: ActivityLine; keeping?: Keeping; mergeRun?: MergeRun;
+  activity?: ActivityLine[]; mergeStopped?: ActivityLine; keeping?: Keeping; mergeRun?: MergeRun; ciFixes?: CiFix[];
   /** The last batch, until the next one replaces it; `batchError` says why its file can't be used. */
   batch?: BatchView; batchError?: string;
 };
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';
 export type SessionGroup = 'needs-input' | 'review' | 'working' | 'completed';
-export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'pr-open' | 'done' | 'idle' | 'unknown';
+export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'pr-open' | 'done' | 'idle' | 'unknown';
 export type Session = {
   host: SessionHost; id: string; state: SessionState; group: SessionGroup; last: string; at: number;
   repo?: string; issue?: number; branch?: string; worktree?: string; folder?: string;
@@ -81,7 +94,8 @@ export type SessionAction = 'terminal' | 'stop' | 'transcript' | 'dismiss';
 export type StartAction = 'work' | 'resume';
 /** A launch that needs the owner to pick a model first, bound to the preview it came from. */
 export type StartChoice = { key: string; choices: { model: string; effort: string }[] };
-export type StartResult = { message: string } & Partial<StartChoice>;
+/** `maybe` marks a start that failed to answer and may still happen. */
+export type StartResult = { message: string; maybe?: boolean } & Partial<StartChoice>;
 export type ToolId = 'claude' | 'codex' | 'antigravity';
 export type InstallMethod = 'native' | 'npm' | 'homebrew' | 'winget' | 'standalone' | 'unknown';
 /** One line of `updates.jsonl`: one CLI in one run. */
@@ -136,6 +150,8 @@ export type InboxItem = {
   id: string; kind: InboxKind; title: string; since: number; action: InboxAction;
   /** A discovered repository's folder; `place` names a session's folder outside one. */
   repo?: string; place?: string; number?: number;
+  /** An agent is on it, so it asks nothing of the owner yet. */
+  fixing?: boolean;
 };
 export type Quota = { remaining: number; limit: number; reset: number };
 export type Budgets = Record<string, Record<string, Quota>>;

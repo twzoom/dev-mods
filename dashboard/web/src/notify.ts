@@ -5,7 +5,7 @@ const notifyKinds = ['agent-waiting', 'mockups', 'ci-failing'];
 
 /** The items to notify: new since the previous state. The first state announces nothing. */
 export function announce(previous: ReadonlySet<string> | undefined, items: InboxItem[]): InboxItem[] {
-  return previous ? items.filter(item => notifyKinds.includes(item.kind) && !previous.has(item.id)) : [];
+  return previous ? items.filter(item => notifyKinds.includes(item.kind) && !item.fixing && !previous.has(item.id)) : [];
 }
 
 export function notificationText(item: InboxItem) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defaults, loadSettings, savePlanet, saveSettings } from '../server/settings.ts';
+import { ciSettings, defaults, loadSettings, savePlanet, saveSettings } from '../server/settings.ts';
 import { discover, parseRepo } from '../server/repos.ts';
 import { sampleRepos, sampleSnapshot, sampleActions, sampleAgents, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
 import { inboxItems } from '../server/inbox.ts';
@@ -391,7 +391,7 @@ test('inbox follows each scan', async t => {
   const headers = { 'X-Dashboard-Token': app.token };
   const url = `http://127.0.0.1:${app.port}`;
   const first = await (await fetch(url + '/api/state', { headers })).json() as State;
-  assert.deepEqual(first.inbox.map(item => item.kind), ['conflict', 'batch', 'pr-ready', 'batch', 'ci-failing']);
+  assert.deepEqual(first.inbox.map(item => item.kind), ['conflict', 'ci-failing', 'batch', 'pr-ready', 'batch', 'ci-failing']);
   repos = [];
   const events = (await fetch(url + '/api/events', { headers })).body!.getReader();
   await until(events, state => state.inbox.length === 0);
@@ -727,4 +727,33 @@ test('sample batches start nothing', async () => {
   assert.deepEqual(await sampleActions.batch(atlas, { ...request, preview: false }), { message: 'Sample data: nothing started' });
   assert.deepEqual(await sampleActions.batch(garden), { message: 'Sample data: nothing stopped' });
   assert.deepEqual(new Set(garden.batch!.issues.map(issue => issue.status)), new Set(['running', 'done', 'asks', 'waiting']));
+});
+
+test('ci settings default, validate and keep unknown keys', async t => {
+  const directory = await fixture(t);
+  const save = (ci: unknown) => saveSettings(directory, { ...defaults(directory), ci } as never, directory);
+  assert.deepEqual(ciSettings(defaults(directory)), { autoFix: true, attempts: 2 });
+  assert.equal('ci' in defaults(directory), false);
+  await save({ autoFix: false, attempts: 0, later: 1 });
+  const loaded = await loadSettings(directory, directory);
+  assert.deepEqual(loaded.ci, { autoFix: false, attempts: 0, later: 1 });
+  assert.deepEqual(ciSettings(loaded), { autoFix: false, attempts: 0 });
+  for (const [ci, key] of [[1, 'ci'], [{ autoFix: 'no' }, 'ci.autoFix'], [{ attempts: 11 }, 'ci.attempts'],
+    [{ attempts: 1.5 }, 'ci.attempts']] as const) {
+    await assert.rejects(save(ci), new RegExp(`Invalid settings.json key: ${key.replace('.', '\\.')}$`));
+  }
+});
+
+test('sample mode starts no CI fix', async t => {
+  const checkout = await fixture(t);
+  let made = 0;
+  const app = await launch(['--sample', '--port', '4187'], { checkout, directory: join(checkout, 'data'),
+    build: async () => {}, browser: () => {}, tools: () => { made++; throw Error('No tools in sample mode'); } });
+  assert.ok(app);
+  t.after(app.close);
+  const state = await (await fetch(`http://127.0.0.1:${app.port}/api/state`,
+    { headers: { 'X-Dashboard-Token': app.token } })).json() as State;
+  assert.equal(made, 0);
+  // Only the made-up fix that shows what one looks like.
+  assert.deepEqual(state.repos.flatMap(repo => repo.ciFixes ?? []).map(fix => [fix.pr, fix.stage]), [[10, 'fixing']]);
 });

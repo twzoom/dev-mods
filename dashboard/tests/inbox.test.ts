@@ -11,15 +11,16 @@ test('producers build each kind and drop gone causes', () => {
   const repos = sampleSnapshot(now);
   const items = inboxItems({ repos, sessions: sampleSessions(now) });
   assert.deepEqual(items.map(item => item.kind),
-    ['conflict', 'agent-waiting', 'agent-resume', 'batch', 'mockups', 'pr-ready', 'batch', 'ci-failing']);
+    ['conflict', 'agent-waiting', 'ci-failing', 'agent-resume', 'batch', 'mockups', 'pr-ready', 'batch', 'ci-failing']);
   assert.deepEqual(items.map(item => item.since), [...items.map(item => item.since)].sort((a, b) => b - a));
-  const [, , , , , pr, , ci] = items;
+  const [, , , , , , pr, , ci] = items;
   assert.deepEqual(pr.action, { type: 'merge', folder: 'garden', number: 8, head: 'sample-8' });
   assert.equal(pr.title, 'Add the watering schedule');
   assert.deepEqual([ci.id, ci.repo, ci.title], ['ci-failing:atlas:1', 'atlas', 'Tests failed on main']);
   const [atlas, garden] = repos;
   atlas.runs!.push({ ...atlas.runs![0], id: 9, state: 'pass', createdAt: new Date(now).toISOString() });
   garden.prs![0].labels = ['merge:auto'];
+  garden.prs!.find(item => item.number === 10)!.checks = 'pass';
   atlas.flights!.conflicts = [];
   garden.batch = undefined;
   assert.deepEqual(inboxItems({ repos, sessions: [] }), []);
@@ -44,6 +45,8 @@ test('merged sessions give one ask per cause beside manual merge and CI, and the
   atlas.flights = undefined;
   garden.flights = undefined;
   garden.batch = undefined;
+  // Its own failing PR item is tested apart.
+  garden.prs!.find(item => item.number === 10)!.checks = 'pass';
   const kinds = (current: import('../server/threads.ts').LiveThread, flow = notes) => inboxItems({ repos: [atlas, garden],
     sessions: merge([], undefined, [place], 600, [current, { ...current, id: 'two' }], flow) }).map(item => item.kind).sort();
   assert.deepEqual(kinds(thread), ['ci-failing', 'mockups', 'pr-ready']);
@@ -93,4 +96,23 @@ test('a stuck batch issue names what waits for it', () => {
   assert.match(items({ batch: { ...batch, issues: [...issues, last] } })[0].title, /#18 and #17 wait for it$/);
   assert.deepEqual(items({ batch: { ...batch, issues: issues.filter(issue => issue.number !== 18) } }).map(item => item.number), [15]);
   assert.deepEqual(items({ batch: undefined, batchError: 'No' }).map(({ id, title }) => [id, title]), [['batch-file:garden', 'No']]);
+});
+
+test('a failing issue PR asks the owner only when no automatic fix is under way', () => {
+  const [, garden] = sampleSnapshot(now);
+  const found = (stage?: import('../types.ts').CiStage) => {
+    const fix = stage && { pr: 10, head: 'sample-10', issue: 7, stage, attempts: 2, limit: 2, workflow: 'Tests',
+      host: 'claude' as const, reason: 'no model', url: 'https://example.test/actions/runs/1' };
+    return inboxItems({ repos: [{ ...garden, ciFixes: fix ? [fix] : undefined }] }).find(item => item.kind === 'ci-failing')!;
+  };
+  const fixing = found('fixing');
+  assert.deepEqual([fixing.title, fixing.fixing, fixing.action, fixing.id],
+    ['Tests failed · Claude is fixing it', true, { type: 'agents' }, 'ci-failing:garden#10:sample-10:agent']);
+  for (const stage of ['checking', 'pending', 'held', 'starting'] as const) assert.equal(found(stage).fixing, true);
+  const out = found('out');
+  assert.deepEqual([out.title, out.fixing, out.id, out.action.type],
+    ['Tests failed on #10 · the automatic fixes ran out (2 of 2)', undefined, 'ci-failing:garden#10:sample-10:owner', 'link']);
+  assert.match(found('used').title, /ended without a new commit/);
+  assert.match(found('failed').title, /did not start: no model/);
+  assert.deepEqual(found().action, { type: 'link', url: 'https://github.com/example/garden/pull/10' });
 });

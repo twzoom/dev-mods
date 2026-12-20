@@ -118,6 +118,7 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
     }),
     page(garden, {
       ahead: 1, dirty: 3,
+      ciFixes: [{ pr: 10, head: 'sample-10', issue: 7, stage: 'fixing', attempts: 1, limit: 2, workflow: 'Tests', host: 'claude' }],
       keeping: { held: [{ branch: 'issue/7-seed-list', pr: 10, reason: 'uncommitted changes in .claude/worktrees/7' }],
         pull: [{ branch: 'issue/13-frost-dates', pr: 14 }] },
       activity: [
@@ -223,6 +224,8 @@ export function sampleSessions(now = Date.now()): Session[] {
       repo: 'atlas', issue: 2, limited: false, actions: ['terminal', 'stop'] },
     { host: 'claude', id: 'sample-10', state: 'finished', group: 'completed', phase: 'done', last: 'finished', at: ago(60),
       repo: 'garden', issue: 2, limited: false, actions: ['terminal', 'stop'] },
+    { host: 'claude', id: 'sample-11', state: 'working', group: 'working', phase: 'fixing-ci', last: 'working', at: ago(2),
+      name: 'garden-7', repo: 'garden', issue: 7, limited: false, actions: ['terminal', 'stop'] },
     { host: 'claude', id: 'sample-5', state: 'ended', group: 'completed', last: 'ended', at: ago(190),
       folder: 'notes', limited: false, actions: ['terminal', 'transcript'] },
     { host: 'claude', id: 'sample-6', state: asks ? 'waiting' : 'working', group: asks ? 'needs-input' : 'working',

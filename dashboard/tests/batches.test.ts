@@ -8,7 +8,7 @@ import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { Batches, type BatchSource } from '../server/batches.ts';
 import { Refused } from '../server/git.ts';
 import type { LinkedIssue, Outcome } from '../server/github.ts';
-import type { Batch, RepoSnapshot, Session } from '../types.ts';
+import type { Batch, CiStage, RepoSnapshot, Session } from '../types.ts';
 
 const repo = { folder: 'checkout', host: 'github.com', owner: 'o', name: 'r' };
 const MINUTE = 60_000;
@@ -171,7 +171,7 @@ test('closed without a merge keeps later issues waiting', async t => {
 });
 
 test('a stuck issue holds the later ones and says why', async t => {
-  const { world, batches, settle, session, pr, later, merge, reason } = await setup(t, { 1: '', 2: 'Depends on #1' });
+  const { world, batches, settle, session, pr, later, merge, reason, scan, snapshot } = await setup(t, { 1: '', 2: 'Depends on #1' });
   world.replies.set(1, { status: 409, message: '#1 has no model label. Choose the model for this start.' });
   await batches().start(repo, [1, 2], 'claude');
   const first = async () => {
@@ -203,6 +203,18 @@ test('a stuck issue holds the later ones and says why', async t => {
   assert.equal(await first(), 'started');
   world.prs = [pr(30, 1, { behind: true, conflicts: true })];
   assert.equal(await first(), 'asks: PR #30 is blocked: conflicts, behind base branch');
+  // A failed check is the owner's only when no automatic fix is under way.
+  world.prs = [pr(30, 1, { checks: 'fail' })];
+  const failing = async (stage?: CiStage) => {
+    const ciFixes = stage && [{ pr: 30, head: 'h', issue: 1, stage, attempts: 1, limit: 2 }];
+    const { status, ask } = (await scan([{ ...snapshot(), ciFixes }])).batch!.issues[0];
+    return ask ? [status, ask.kind, ask.elsewhere] : [status];
+  };
+  for (const stage of ['checking', 'pending', 'held', 'starting', 'fixing'] as const) assert.deepEqual(await failing(stage), ['running']);
+  for (const stage of [undefined, 'off', 'skipped', 'used', 'out', 'failed'] as const) assert.deepEqual(await failing(stage), ['asks', 'pr', true]);
+  // A conflict needs the owner either way.
+  world.prs = [pr(30, 1, { checks: 'fail', conflicts: true })];
+  assert.deepEqual(await failing('fixing'), ['asks', 'pr', false]);
   // Closed without a merge, with the issue still open.
   world.prs = [];
   world.outcomes.set(1, 'open');

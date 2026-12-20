@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { fixOf, isFixing, isFor, issuePr } from '../ci.ts';
 import { isManual } from '../queue.ts';
 import type { Batch, BatchIssue, BatchIssueView, BatchPlan, BatchView, Repo, RepoSnapshot, Session, SessionHost } from '../types.ts';
 import { lanes, order, textLinks, type Link, type Picked } from './batchOrder.ts';
@@ -252,8 +253,7 @@ export class Batches {
   }
 
   private pr(repo: RepoSnapshot, number: number) {
-    const url = `https://${slug(repo)}/issues/${number}`;
-    return repo.prs?.find(pr => pr.closes.some(close => close.toLowerCase() === url) || (!pr.fork && pr.branch.startsWith(`issue/${number}-`)));
+    return repo.prs?.find(pr => isFor(pr, { number, url: `https://${slug(repo)}/issues/${number}` }));
   }
 
   /** Takes over what happened since the last scan, whoever did it. */
@@ -329,7 +329,7 @@ export class Batches {
 
     const agents = this.agents(sessions, issue.number);
     const working = agents.find(session => session.state === 'started' || session.state === 'working'
-      || session.phase === 'plan-review' || session.phase === 'code-review');
+      || ['plan-review', 'code-review', 'fixing-ci'].includes(session.phase ?? ''));
     if (working) return running(`${names[working.host]} is working`, issue.pr === undefined);
     const asking = agents.find(session => session.state === 'waiting' || session.phase === 'mockups');
     if (asking) {
@@ -346,7 +346,10 @@ export class Batches {
       if (state !== 'blocked' || reasons.every(reason => PASSING.includes(reason))) {
         return running(`PR #${pr.number} ${reasons.length ? `waits: ${reasons.join(', ')}` : 'is about to merge'}`);
       }
-      return asks('pr', `PR #${pr.number} is blocked: ${reasons.join(', ')}`, since);
+      const onlyCi = pr.checks === 'fail' && reasons.every(reason => reason === 'checks failing' || PASSING.includes(reason));
+      if (onlyCi && isFixing(fixOf(repo, pr))) return running(`PR #${pr.number} failed CI and is being fixed automatically`);
+      // The Inbox already has a row for a failing pull request of a single issue.
+      return asks('pr', `PR #${pr.number} is blocked: ${reasons.join(', ')}`, since, onlyCi && issuePr(repo, pr) !== undefined);
     }
     const last = Math.max(at, ...sessions.filter(session => session.issue === issue.number).map(session => session.at));
     if (this.now() - Math.max(at, entry.boot) < SETTLE) return running('was just started', true);

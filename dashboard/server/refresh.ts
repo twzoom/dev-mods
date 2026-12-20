@@ -12,8 +12,9 @@ import type { BatchInput, Look } from './batches.ts';
 import { cleanupPlan, cleanupRun, type CleanupContext } from './cleanup.ts';
 import type { LiveThread } from './threads.ts';
 import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
-import type { ActivityLine, MergeResult, RepoSetup } from '../types.ts';
+import type { ActivityLine, CiStart, MergeResult, RepoSetup } from '../types.ts';
 import { Activity } from './activity.ts';
+import { CiLog } from './ciLog.ts';
 import type { KeepContext, Keeper, Source } from './keep.ts';
 import type { MergeReady, MergeSource } from './mergeReady.ts';
 import type { Repo } from './repos.ts';
@@ -69,6 +70,7 @@ export class Refresh {
   keeper?: Pick<Keeper, 'scanned' | 'look' | 'state'>;
   mergeReady?: Pick<MergeReady, 'state'>;
   private activity?: Activity;
+  private ciLog?: CiLog;
   private writes = new Map<string, Promise<unknown>>();
   private readonly root: string;
   readonly github: GitHub;
@@ -86,6 +88,7 @@ export class Refresh {
 
   async start(directory: string) {
     this.activity = new Activity(directory);
+    this.ciLog = new CiLog(directory);
     this.notes = new NotesWatch(join(directory, 'events', 'pr-flow'), key => {
       const remote = this.remotes.get(key);
       if (remote) for (const note of this.notes?.notes() ?? []) {
@@ -110,7 +113,7 @@ export class Refresh {
       }
       return { repo, path: join(this.root, repo.folder), worktrees: this.locals.get(repo.folder)?.data?.worktrees ?? [],
         issues: remote?.data?.issues, prs: remote?.data?.prs, fetchedAt: remote?.fetchedAt,
-        stale: remote?.stale, merged: remote?.merged, mockups };
+        stale: remote?.stale, merged: remote?.merged, mockups, fixes: this.ciLog?.lines(repo) };
     });
   }
 
@@ -172,6 +175,7 @@ export class Refresh {
         this.remotes.set(key, { repo, stale: false, attempted: 0, checking: 0, again: false, deferred: false,
           begun: 0, shown: 0, turnPending: false, notes: new Map() });
         void this.activity?.load(repo);
+        this.ciLog?.read(repo).catch(() => {});
         void this.refresh(key);
       } else this.remotes.get(key)!.repo = repo;
       if (!this.locals.has(repo.folder)) {
@@ -318,6 +322,11 @@ export class Refresh {
   private async log(repo: Repo, line: Omit<ActivityLine, 'v' | 'at'>) {
     await this.activity?.add(repo, { v: 1, at: this.now(), ...line });
   }
+
+  /** The automatic CI starts of a repository, read from its log first. */
+  async ciStarts(repo: Repo) { return await this.ciLog?.read(repo) ?? []; }
+
+  async recordCiStart(repo: Repo, line: CiStart) { await this.ciLog?.add(repo, line); }
 
   /** Read the setup again when the main branch or what it is compared with has changed. */
   async setup(folder: string) {

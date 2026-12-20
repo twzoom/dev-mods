@@ -13,7 +13,9 @@ const LIMIT = 60 * 60_000;
 const PASSING = ['behind base branch', 'required checks not finished', 'branch protection'];
 
 export type MergeSource = Source & {
-  github: Source['github'] & Pick<GitHub, 'headRuns' | 'fraction'>;
+  github: Source['github'] & Pick<GitHub, 'fraction'> & {
+    headRuns: (repo: Repo, head: string) => Promise<Omit<Awaited<ReturnType<GitHub['headRuns']>>, 'failures'>>;
+  };
   /** Merges in its turn, unless `hold` then says why not: `held` is that reason. */
   merge: (repo: Repo, number: number, head: string, hold: () => Promise<string | undefined>) => Promise<MergeResult & { held?: string }>;
   /** Whether a branch update of this dashboard made the commit. */

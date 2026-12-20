@@ -165,7 +165,8 @@ export class Agents implements AgentRequests {
       if (failure.slow) {
         // The launcher's own process can outlive the wait.
         this.recent.set(`${repo.folder}#${issue.number}`, this.now());
-        return { status: 502, body: { message: `#${issue.number} took too long and may still start. Look at the Agents screen first.` } };
+        return { status: 502, body: { maybe: true,
+          message: `#${issue.number} took too long and may still start. Look at the Agents screen first.` } };
       }
       return { status: 502, body: { message:
         `#${issue.number} did not start: ${explain(failure.text, 'check gh, uv and the py-flow plugin')}` } };

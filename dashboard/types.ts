@@ -25,6 +25,27 @@ export type Keeping = {
 };
 /** A Merge ready run: the pull requests left, the first one being worked on. */
 export type MergeRun = { queue: number[]; step: string; stopping?: boolean };
+/** What a batch issue waits for: an issue it depends on (`link`), its own sub-issue (`part`) or one that names the same files. */
+export type BatchAfter = { number: number; why: 'link' | 'part' | 'files'; files?: string[] };
+/** `merged` is final. `at` is when the issue got its state, which is missing while it never left `waiting`. */
+export type BatchIssue = {
+  number: number; title: string; after: BatchAfter[];
+  state: 'waiting' | 'starting' | 'started' | 'failed' | 'merged' | 'closed'; at?: number; pr?: number; error?: string;
+};
+/** One repository's batch as its file holds it. `repo` is `host/owner/name`. */
+export type Batch = {
+  v: 1; id: string; repo: string; folder: string; host: SessionHost; at: number; stopped?: number; finished?: number;
+  issues: BatchIssue[];
+};
+/** Why a batch issue needs the owner. `elsewhere`: another Inbox item already asks it. */
+export type BatchAsk = { kind: 'agent' | 'stopped' | 'pr' | 'failed' | 'closed'; since: number; elsewhere?: boolean };
+/** An issue's column: 0 waits for nothing, any other is one after the last it waits for. */
+export type BatchIssueView = BatchIssue & {
+  lane: number; status: 'waiting' | 'running' | 'asks' | 'done'; reason: string; ask?: BatchAsk;
+};
+export type BatchView = Omit<Batch, 'v' | 'repo' | 'issues'> & { issues: BatchIssueView[]; error?: string };
+/** What a batch would do. `atOnce` is the machine's cap. */
+export type BatchPlan = { issues: (BatchIssue & { lane: number })[]; atOnce?: number };
 /** `differs` says how the item differs from py-flow. */
 export type SetupItem = { label: string; value: string; details?: string[]; differs?: string };
 export type SetupSection = { title: string; items: SetupItem[] };

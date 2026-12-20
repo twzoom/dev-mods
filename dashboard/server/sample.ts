@@ -94,9 +94,17 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
     }),
     page(garden, {
       ahead: 1, dirty: 3,
+      keeping: { held: [{ branch: 'issue/7-seed-list', pr: 10, reason: 'uncommitted changes in .claude/worktrees/7' }],
+        pull: [{ branch: 'issue/13-frost-dates', pr: 14 }] },
+      activity: [
+        { v: 1, at: now - 12 * 60000, kind: 'update', via: 'github', branch: 'issue/13-frost-dates', pr: 14, commit: '5e1f0c2a9b' },
+        { v: 1, at: now - 14 * 60000, kind: 'merge', via: 'merge-ready', branch: 'issue/11-compost', pr: 12, commit: 'a41c7d93e0' },
+        { v: 1, at: now - 40 * 60000, kind: 'update', via: 'worktree', branch: 'issue/6-watering', pr: 8, commit: '07bb3e6f1d' },
+      ],
       runs: [run(garden, 2, 'issue/7-seed-list', 'pending', 2), run(garden, 3, 'main', 'pass', 1440)],
       prs: [
         pr(garden, 8, 'Add the watering schedule', 'issue/6-watering', 30, { labels: ['merge:manual'] }),
+        pr(garden, 14, 'Show the frost dates', 'issue/13-frost-dates', 50, { checks: 'pending' }),
         pr(garden, 10, 'Import the seed list', 'issue/7-seed-list', 2,
           { isDraft: true, checks: 'fail', failures: ['Tests'] }),
       ],

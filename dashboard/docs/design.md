@@ -102,11 +102,23 @@ The Branches column counts open branches and shows conflicts in the failing colo
 screen lists conflicts first, then shared paths with the branches that change them. Expand a branch to see its files.
 Shared paths alone do not trigger the red crack in Solar system.
 
+Branch updates, below it and hidden when empty, lists the branch being updated (the running color), own pull requests
+that are behind the default branch with the reason they were not updated, and, with "Pull" in the changes color, branches
+updated on GitHub that the machine they are worked on has to pull. Activity, the last section and hidden when empty, shows
+the last 10 updates, merges and stopped runs, newest first, with their commit and age.
+
+## Merge ready
+
+The Pull requests head of a repo has a "Merge ready · N" button, hidden at zero, for the merge:manual pull requests that
+are ready. It asks first and lists them in order, lowest number first. While a run is on, the running color names the pull
+request, what it waits for and what comes next, beside a Stop button, which stops before the next merge.
+
 ## Inbox
 
 From the approved mockups for [#111](https://github.com/twzoom/dev-mods/issues/111). One row per item, newest first:
 a label, the repo and issue or PR, what happened, its age and its main action. ASKING, RESUME and MOCKUPS use asking pink,
-READY (the passing color) is a merge:manual PR ready to merge, FAILING (the failing color) is CI on main;
+READY (the passing color) is a merge:manual PR ready to merge, FAILING (the failing color) is CI on main, STOPPED (the
+failing color) is a Merge ready run that could not go on, with Open repo;
 a kind without a label shows its name, muted. The actions are Open agent (the Agents screen), Merge (asks first) and
 Open run, Resume agent and Open mockups. The empty screen says "Nothing needs you right now." The header's "Notifications: on/off" button asks the
 browser's permission the first time; the choice stays in that browser. The sidebar count is hidden at zero.
@@ -121,6 +133,7 @@ Home's List view shows the same rows under "Needs you" above the repos, and leav
 | pr-ready | Manual merge PR ready to merge | No longer ready or PR closes | Yes |
 | ci-failing | Latest relevant main run failed | Passing or newer run | Yes |
 | update-failed | Latest attempted tool update failed | Successful update | Yes |
+| merge-stopped | A Merge ready run stopped early | Its PR closes or gets a new commit, or a new run starts | Yes |
 | conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
 
 CONFLICT rows name both branches and the affected files. Fix conflict offers each linked open issue and asks

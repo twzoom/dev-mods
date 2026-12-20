@@ -30,6 +30,10 @@ export type BatchSource = {
   /** Asks for the sessions again. */
   look: () => Promise<Look>;
   start: AgentRequests['start'];
+  /** Whether Claude agents may be running here, so that they have to be listed before anything starts. */
+  claudeOn: () => boolean;
+  /** Whether an agent here starts without a model label. */
+  anyModel: (repo: Repo, host: SessionHost) => Promise<boolean>;
   /** Why this CLI can't start an agent now. */
   unavailable: (host: SessionHost) => string | undefined;
   atOnce: () => Promise<number | undefined>;
@@ -177,11 +181,13 @@ export class Batches {
     return order(picked, links, input.tracked, number => open.has(number));
   }
 
-  async preview(repo: Repo, numbers: number[]): Promise<BatchPlan> {
+  async preview(repo: Repo, numbers: number[], host: SessionHost): Promise<BatchPlan> {
     const issues = await this.order(repo, numbers);
     const lane = lanes(issues);
-    return { issues: issues.map(issue => ({ ...issue, lane: lane.get(issue.number)! })),
-      atOnce: await this.source.atOnce().catch(() => undefined) };
+    const atOnce = await this.source.atOnce().catch(() => undefined);
+    const active = [...this.entries.values()].reduce((sum, entry) => sum + entry.active, 0);
+    return { issues: issues.map(issue => ({ ...issue, lane: lane.get(issue.number)! })), anyModel: await this.source.anyModel(repo, host),
+      ...atOnce !== undefined && { atOnce, free: Math.max(0, atOnce - active) } };
   }
 
   async start(repo: Repo, numbers: number[], host: SessionHost) {
@@ -234,7 +240,9 @@ export class Batches {
       if (!repo.stale && repo.fetchedAt !== undefined) this.advance(entry, repo, sessions);
       this.judge(entry, repo, sessions, look.read);
     }
-    for (const { entry, repo } of all) this.launchNext(entry, repo, atOnce, all.reduce((sum, item) => sum + item.entry.active, 0));
+    for (const { entry, repo } of all) {
+      this.launchNext(entry, repo, atOnce, all.reduce((sum, item) => sum + item.entry.active, 0), look.read);
+    }
     const views = new Map(all.map(({ entry }) => [slug(entry.repo), this.view(entry)]));
     return repos.map(repo => ({ ...repo, ...views.get(slug(repo)) }));
   }
@@ -353,7 +361,7 @@ export class Batches {
     }
     const last = Math.max(at, ...sessions.filter(session => session.issue === issue.number).map(session => session.at));
     if (this.now() - Math.max(at, entry.boot) < SETTLE) return running('was just started', true);
-    if (repo.stale || (repo.fetchedAt ?? 0) < last || (batch.host === 'claude' && !read)) return running('is being checked');
+    if (repo.stale || (repo.fetchedAt ?? 0) < last || !this.listed(batch, read)) return running('is being checked');
     if (issue.state === 'starting') {
       const error = 'may not have started, as the dashboard closed. Look at the Agents screen, then start it again';
       void this.change(entry, batch.id, issue.number, { state: 'failed', at: this.now(), error }).catch(() => {});
@@ -361,6 +369,9 @@ export class Batches {
     }
     return asks('stopped', 'its agent stopped without a pull request', last, agents.some(session => session.resume));
   }
+
+  /** Whether the Claude agents are known. Any of them may already work on an issue, also on one of a Codex batch. */
+  private listed(batch: Batch, read: boolean) { return read || (batch.host !== 'claude' && !this.source.claudeOn()); }
 
   /** Why nothing may start in this repository now. */
   private held(entry: Entry, batch: Batch, repo: RepoSnapshot, atOnce: { limit?: number } | undefined, active: number) {
@@ -372,7 +383,7 @@ export class Batches {
     return this.source.unavailable(batch.host);
   }
 
-  private launchNext(entry: Entry, repo: RepoSnapshot, atOnce: { limit?: number } | undefined, active: number) {
+  private launchNext(entry: Entry, repo: RepoSnapshot, atOnce: { limit?: number } | undefined, active: number, read: boolean) {
     const { batch } = entry;
     if (!batch || batch.stopped || batch.finished || entry.error || this.closed) return;
     const state = new Map(batch.issues.map(issue => [issue.number, issue.state]));
@@ -380,7 +391,9 @@ export class Batches {
       && repo.issues?.some(item => item.number === issue.number)).map(issue => issue.number).sort((a, b) => a - b);
     if (!due.length) return;
     const held = this.held(entry, batch, repo, atOnce, active);
-    if (held) entry.views = entry.views?.map(view => due.includes(view.number) ? { ...view, reason: held } : view);
+    // A launch asks for the list again, so an old answer holds nothing back.
+    const reason = held ?? (this.listed(batch, read) ? undefined : 'waits for the list of Claude agents');
+    if (reason) entry.views = entry.views?.map(view => due.includes(view.number) ? { ...view, reason } : view);
     if (held || entry.launching || this.now() < entry.retryAt) return;
     const number = due[0];
     entry.launching = number;
@@ -394,7 +407,7 @@ export class Batches {
   private async launch(entry: Entry, batch: Batch, repo: RepoSnapshot, number: number) {
     const look = await this.source.look();
     const folder = new Set([repo.folder, batch.folder]);
-    if (batch.host === 'claude' && !look.read) { entry.retryAt = this.now() + RETRY; return; }
+    if (!this.listed(batch, look.read)) { entry.retryAt = this.now() + RETRY; return; }
     if (this.agents(look.sessions.filter(session => session.repo !== undefined && folder.has(session.repo)), number).length) return;
     const allowed = () => !this.closed && entry.batch?.id === batch.id && !entry.batch.stopped;
     if (!allowed()) return;
@@ -406,7 +419,8 @@ export class Batches {
     const reply = await this.source.start({ repo, issue, action: issue.inWork ? 'resume' : 'work', host: batch.host })
       .catch(error => ({ status: 500, body: { message: (error as Error).message } }));
     if (reply.status === 200) await this.change(entry, batch.id, number, { state: 'started', at: this.now() });
-    else if (this.source.github.pausedUntil(repo.host)) await this.change(entry, batch.id, number, waiting);
+    // A start that gave no answer may still happen, so it is never repeated.
+    else if (!reply.body.maybe && this.source.github.pausedUntil(repo.host)) await this.change(entry, batch.id, number, waiting);
     else {
       await this.change(entry, batch.id, number, { state: 'failed', at: this.now(),
         error: reply.body.message.replace(new RegExp(`^#${number} `), '') });

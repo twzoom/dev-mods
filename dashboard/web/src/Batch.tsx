@@ -59,9 +59,9 @@ export function PlanView({ plan, repo, sessions, host, busy, onStart, onClose }:
   const open = new Map(repo.issues?.map(issue => [issue.number, issue]));
   const begun = new Set(plan.issues.map(({ number }) => number).filter(number => liveAgent(sessions, repo.folder, number)
     || (open.has(number) && hasPr(repo, open.get(number)!))));
-  const unlabeled = (number: number) => open.has(number) && tierText(open.get(number)!).startsWith('choose tier');
+  const unlabeled = (number: number) => !plan.anyModel && open.has(number) && tierText(open.get(number)!).startsWith('choose tier');
   const free = plan.issues.filter(issue => issue.lane === 0 && !begun.has(issue.number)).map(issue => issue.number).sort((a, b) => a - b);
-  const starts = free.filter(number => !unlabeled(number)).slice(0, plan.atOnce);
+  const starts = free.filter(number => !unlabeled(number)).slice(0, plan.free);
   return <>
     <p className="note">An issue starts once the pull requests it waits for have merged. {hostNames[host]} agents run in the background and use tokens.
       {plan.atOnce !== undefined && ` At most ${plan.atOnce} at once, as set in settings.json.`}</p>
@@ -203,7 +203,7 @@ export function BatchSection({ repo, sessions, now, busy, hash, onGo, onStop, on
   }
   const idle = batch.issues.filter(issue => issue.state === 'waiting' || issue.state === 'failed').map(issue => issue.number);
   return <section className="section" aria-label="Batch"><details className="past">
-    <summary>{batch.finished ? <><span className="passing">✓</span> Batch finished · {merged} · {ago(batch.finished, now)}</>
+    <summary>{batch.finished ? <>{batch.issues.every(issue => issue.state === 'merged') && <span className="passing">✓ </span>}Batch finished · {merged} · {ago(batch.finished, now)}</>
       : <>Batch stopped · {merged}{idle.length > 0 && ` · ${list(idle)} did not start`}</>}</summary>
     {lanes}
   </details></section>;

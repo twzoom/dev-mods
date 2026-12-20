@@ -142,9 +142,9 @@ every one it waits for is `merged`: a pull request landed on the default branch.
 
 A launch asks for the sessions again and saves `starting` before it begins. After a crash that start is never repeated: an
 agent or pull request makes it `started`, else it is `failed` after two minutes. Nothing starts on stale GitHub data, while the
-host is paused, the file can't be read or written, settings.json is not valid or the CLI is off or being updated. A batch never
-retries, resumes an agent or picks a model; the owner's own start is taken over. A failing pull request counts as running while
-`server/ciFix.ts` works on it, which is why `start.ts` scans the fixes first. Only `liveTools` creates `Batches`.
+host is paused, the Claude agents can't be listed (for a Codex batch too, unless Claude is off), the file can't be read or
+written, settings.json is not valid or the CLI is off or being updated. A batch never retries, resumes an agent or picks a
+model; the owner's own start is taken over. A failing pull request counts as running while `server/ciFix.ts` works on it, which is why `start.ts` scans the fixes first. Only `liveTools` creates `Batches`.
 
 ## Changes on main and Clean up
 

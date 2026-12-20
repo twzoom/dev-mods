@@ -8,19 +8,53 @@ export type Link = { repo?: string; number: number; open: boolean; why: 'link' |
 /** `text` is the title and the body. */
 export type Picked = { number: number; title: string; text: string };
 
-const LINE = /^[\s>*_+-]*(?:\[[ x]\]\s*)?[*_]*(?:depends on|blocked by)\b[\s*_]*:?[\s*_]*(.*)$/i;
-const REFERENCE = /^[\s,;&*_]*(?:and\s+)?(?:([\w.-]+\/[\w.-]+))?#(\d{1,9})\b(?:\s*\([^)]*\))?/i;
+const FENCE = /^\s*(`{3,}|~{3,})/;
+const LINE = /^(?:[\s>*_+-]|\d{1,9}[.)]\s)*(?:\[[ x]\][\s*_]*)?(?:depends on|blocked by)\b(.*)/i;
+/** What may stand between those words and the first issue. */
+const FIRST = /^[\s,;:*_]*(?:issues?\s+)?\[?(?:[\w.-]+\/[\w.-]+)?#\d/i;
+const ISSUE_URL = /https?:\/\/[\w.:-]+\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d{1,9})\b/g;
 
-/** The issues that lines starting with "Depends on" or "Blocked by" list. */
-export function textLinks(body: string): { repo?: string; number: number }[] {
-  const text = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replace(/^ {0,3}(`{3,}|~{3,})[\s\S]*?(?:^ {0,3}\1|(?![\s\S]))/gm, '');
-  return text.split(/\r?\n/).flatMap(line => {
-    let rest = LINE.exec(line)?.[1] ?? '';
-    const found = [];
-    for (let match; (match = REFERENCE.exec(rest)); rest = rest.slice(match[0].length)) {
-      found.push({ repo: match[1], number: Number(match[2]) });
+/** The lines of a Markdown text that show, without fenced code, inline code and comments. */
+function shown(body: string): string[] {
+  const lines: string[] = [];
+  let fence: string | undefined;
+  let comment = false;
+  for (let line of body.split(/\r?\n/)) {
+    if (fence) {
+      const end = FENCE.exec(line);
+      if (end?.[1].startsWith(fence) && !line.slice(end[0].length).trim()) fence = undefined;
+      continue;
     }
-    return found;
+    if (comment) {
+      const end = line.indexOf('-->');
+      if (end < 0) continue;
+      line = line.slice(end + 3);
+      comment = false;
+    }
+    fence = FENCE.exec(line)?.[1];
+    if (fence) continue;
+    line = line.replace(/`[^`]*`/g, '');
+    for (let start, end; (start = line.indexOf('<!--')) >= 0 && (end = line.indexOf('-->', start + 4)) >= 0;) {
+      line = line.slice(0, start) + line.slice(end + 3);
+    }
+    // Only a comment that begins its line hides the ones after it. Text after any other stays, to miss no link.
+    comment = /^\s*<!--/.test(line);
+    if (!comment) lines.push(line);
+  }
+  return lines;
+}
+
+/** The issues that lines starting with "Depends on" or "Blocked by" list. Text in parentheses does not count. */
+export function textLinks(body: string): { repo?: string; number: number }[] {
+  return shown(body).flatMap(line => {
+    const rest = (LINE.exec(line)?.[1] ?? '').replace(/\([^()]*\)/g, ' ').replace(ISSUE_URL, '$1#$2');
+    if (!FIRST.test(rest)) return [];
+    return [...rest.matchAll(/#(\d{1,9})\b/g)].flatMap(match => {
+      // The longest name GitHub allows is 39 + 1 + 100 characters.
+      const before = rest.slice(Math.max(0, match.index - 140), match.index);
+      const repo = /[\w.-]+\/[\w.-]+$/.exec(before)?.[0];
+      return repo || !/[\w&]$/.test(before) ? [{ repo, number: Number(match[1]) }] : [];
+    });
   });
 }
 

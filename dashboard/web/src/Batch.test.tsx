@@ -65,10 +65,13 @@ it('shows what starts now, what waits and why', () => {
   const page = view();
   for (const part of ['Codex agents run in the background and use tokens', 'Starts first · 4', 'Then · 1', 'needs a model first', 'already in work',
     'waits for #1, #3, and #4', '#1: both name a, b and 1 more · #3: depends on it · #4 is its sub-issue', 'Start 2 agents now']) expect(page).toContain(part);
-  const capped = view({ atOnce: 1 });
-  expect(capped).toContain('At most 1 at once');
+  const capped = view({ atOnce: 3, free: 1 });
+  expect(capped).toContain('At most 3 at once');
   expect(capped).toContain('Start 1 agent now');
   expect(capped).toContain('waits for a free place');
+  // Without py-flow in the repo there is no label to ask for.
+  expect(view({ anyModel: true })).not.toContain('needs a model first');
+  expect(view({ anyModel: true })).toContain('Start 3 agents now');
 });
 
 const card = (number: number, more: Partial<BatchIssueView>): BatchIssueView => ({ number, title: `Issue ${number}`, after: [], lane: 0, state: 'started',
@@ -92,7 +95,9 @@ it('folds a batch that is over, and shows a file that can not be read', () => {
   const stopped = section({ batch: { ...batch, stopped: 5 } });
   expect(stopped).toContain('<summary>Batch stopped · 1 of 5 merged · #3 and #2 did not start</summary>');
   expect(stopped).not.toContain('Stop batch');
-  expect(section({ batch: { ...batch, issues: [batch.issues[0]], finished: 1 } })).toContain('Batch finished · 1 of 1 merged · 39 min ago');
+  expect(section({ batch: { ...batch, issues: [batch.issues[0]], finished: 1 } })).toContain('✓ </span>Batch finished · 1 of 1 merged · 39 min ago');
+  const partly = section({ batch: { ...batch, issues: [batch.issues[0], card(8, { state: 'closed' })], finished: 1 } });
+  expect(partly).toContain('<summary>Batch finished · 1 of 2 merged');
   expect(section({ batchError: 'can\'t be read' })).toContain('can&#x27;t be read');
   expect(section({})).toBe('');
 });

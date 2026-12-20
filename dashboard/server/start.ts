@@ -77,7 +77,9 @@ function liveTools(refresh: Refresh, root: string): Live {
   const keeper = refresh.keeper = new Keeper(refresh.source(), (key, number) => mergeReady.queued(key, number));
   const batches = new Batches(directory, {
     input: repo => refresh.batchInput(repo), github: refresh.github, look: () => refresh.look(),
-    start: request => agents.start(request),
+    start: request => agents.start(request), anyModel: (repo, host) => agents.anyModel(repo, host),
+    // Until the tools are read, Claude may be there.
+    claudeOn: () => { const tool = updates.tool('claude'); return !tool || (tool.on && tool.found !== undefined); },
     unavailable: host => {
       const name = { claude: 'Claude', codex: 'Codex' }[host];
       if (updates.updating(host)) return `${name} is being updated`;
@@ -173,7 +175,7 @@ export async function launch(args: string[], options: Options = {
           if (!live?.batches) throw new Refused('Batches are off');
           if (!request) return live.batches.stop(repo);
           const { numbers, host, preview } = request;
-          return preview ? live.batches.preview(repo, numbers) : live.batches.start(repo, numbers, host);
+          return preview ? live.batches.preview(repo, numbers, host) : live.batches.start(repo, numbers, host);
         },
         search: (repo, query) => refresh!.search(repo, query),
         changes: repo => refresh!.changes(repo),

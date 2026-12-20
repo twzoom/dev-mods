@@ -19,10 +19,10 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
   t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const file = join(directory, 'batches', 'github.com', 'o', 'r.json');
   const world = { now: 1_000_000_000, fetchedAt: 1_000_000_000, stale: false, read: true, paused: false, fresh: true, limit: undefined as number | undefined,
-    off: undefined as string | undefined, settings: true, open: new Set(Object.keys(bodies).map(Number)), inWork: new Set<number>(),
+    claude: true, off: undefined as string | undefined, settings: true, open: new Set(Object.keys(bodies).map(Number)), inWork: new Set<number>(),
     prs: [] as NonNullable<RepoSnapshot['prs']>, sessions: [] as Session[], outcomes: new Map<number, Outcome>(),
     blocked: new Map<number, LinkedIssue[]>(), parts: new Map<number, LinkedIssue[]>(), asked: [] as number[],
-    launched: [] as string[], replies: new Map<number, { status: number; message: string }>(),
+    launched: [] as string[], replies: new Map<number, { status: number; message: string; maybe?: boolean }>(),
     /** Runs while an agent is being started. */
     during: async (_number: number) => {} };
   const session = (issue: number, more: Partial<Session> = {}): Session => ({ host: 'claude', id: `s${issue}`, state: 'working', group: 'working',
@@ -58,11 +58,11 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
       world.launched.push(`${action} ${number} ${host}`);
       await world.during(number);
       const reply = world.replies.get(number);
-      if (reply) return { status: reply.status, body: { message: reply.message } };
+      if (reply) return { status: reply.status, body: { message: reply.message, maybe: reply.maybe } };
       world.sessions.push(session(number));
       return { status: 200, body: { message: 'started' } };
     },
-    unavailable: () => world.off,
+    unavailable: () => world.off, claudeOn: () => world.claude, anyModel: async () => false,
     atOnce: async () => { if (!world.settings) throw Error('Invalid settings.json key: batch'); return world.limit; },
   };
   let batches = new Batches(directory, source, () => world.now);
@@ -139,7 +139,7 @@ test('what can not be ordered or read starts and saves nothing', async t => {
   world.fresh = false;
   await assert.rejects(start(6), refused(/no new data/));
   world.fresh = true;
-  assert.deepEqual((await batches().preview(repo, [4, 6])).issues.map(issue => [issue.number, issue.lane, issue.after]), [[4, 0, []], [6, 0, []]]);
+  assert.deepEqual((await batches().preview(repo, [4, 6], 'claude')).issues.map(issue => [issue.number, issue.lane, issue.after]), [[4, 0, []], [6, 0, []]]);
   assert.equal((await scan()).batch, undefined);
   await assert.rejects(readFile(file), { code: 'ENOENT' });
   assert.deepEqual(world.launched, []);
@@ -266,7 +266,7 @@ test('nothing starts on missing or old data', async t => {
   await held('waits, as settings.json is not valid');
   world.settings = true;
   world.read = false;
-  await held('starts next');
+  await held('waits for the list of Claude agents');
   world.read = true;
   const text = await readFile(file, 'utf8');
   await restart();
@@ -302,6 +302,42 @@ test('a batch that can not be saved starts nothing until it can', async t => {
   assert.deepEqual(await settle(), { 1: 'started' });
 });
 
+test('a Codex batch also needs the list of Claude agents, unless Claude is off', async t => {
+  const { world, batches, settle, reason } = await setup(t, { 1: '' });
+  world.read = false;
+  await batches().start(repo, [1], 'codex');
+  assert.deepEqual(await settle(), { 1: 'waiting' });
+  assert.equal(await reason(1), 'waits for the list of Claude agents');
+  assert.deepEqual(world.launched, []);
+  world.claude = false;
+  world.now += MINUTE;
+  assert.deepEqual(await settle(), { 1: 'started' });
+  assert.deepEqual(world.launched, ['work 1 codex']);
+});
+
+test('a start that may still happen is never repeated', async t => {
+  const { world, batches, settle, session } = await setup(t, { 1: '', 2: '' });
+  world.replies.set(1, { status: 502, message: '#1 took too long and may still start. Look at the Agents screen first.', maybe: true });
+  world.replies.set(2, { status: 409, message: 'GitHub limit reached' });
+  // The limit is reached while the agent is being started.
+  world.during = async () => { world.paused = true; };
+  await batches().start(repo, [1, 2], 'claude');
+  await settle();
+  world.paused = false;
+  world.now += MINUTE;
+  const states = await settle();
+  assert.match(states[1], /^asks: took too long and may still start/);
+  assert.equal(world.launched.filter(line => line === 'work 1 claude').length, 1);
+  // A start that GitHub's limit refused comes again.
+  world.during = async () => {};
+  world.replies.delete(2);
+  world.paused = false;
+  world.now += MINUTE;
+  assert.equal((await settle())[2], 'started');
+  world.sessions.push(session(1));
+  assert.equal((await settle())[1], 'started');
+});
+
 test('the cap counts every batch', async t => {
   const { world, batches, snapshot, pr, source } = await setup(t, { 1: '', 2: '' });
   const other = { ...repo, folder: 'other', name: 'other' };
@@ -320,6 +356,8 @@ test('the cap counts every batch', async t => {
   };
   const held = 'waits for a free place, with 2 at once';
   assert.deepEqual(await rounds(), [['started', held], ['started', held]]);
+  const { atOnce, free } = await batches().preview(repo, [2], 'claude');
+  assert.deepEqual([atOnce, free], [2, 0]);
   // An open pull request frees its place.
   world.prs = [pr(30, 1)];
   world.sessions[0].state = 'finished';

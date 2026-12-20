@@ -57,8 +57,11 @@ export type BatchIssueView = BatchIssue & {
   lane: number; status: 'waiting' | 'running' | 'asks' | 'done'; reason: string; ask?: BatchAsk;
 };
 export type BatchView = Omit<Batch, 'v' | 'repo' | 'issues'> & { issues: BatchIssueView[]; error?: string };
-/** What a batch would do. `atOnce` is the machine's cap. */
-export type BatchPlan = { issues: (BatchIssue & { lane: number })[]; atOnce?: number };
+/**
+ * What a batch would do. `atOnce` is the machine's cap and `free` how many of its places are left. With `anyModel` an
+ * issue without a model label starts too.
+ */
+export type BatchPlan = { issues: (BatchIssue & { lane: number })[]; atOnce?: number; free?: number; anyModel?: boolean };
 /** `differs` says how the item differs from py-flow. */
 export type SetupItem = { label: string; value: string; details?: string[]; differs?: string };
 export type SetupSection = { title: string; items: SetupItem[] };

@@ -16,6 +16,21 @@ test('text links need a line of their own', () => {
   assert.deepEqual(numbers('This depends on #1.\nDepends on the weather, see #2\nDependson #3'), []);
   assert.deepEqual(numbers('<!--\nDepends on #1\n-->\n```md\nDepends on #2\n```\nDepends on #3'), ['#3']);
   assert.deepEqual(numbers('~~~\nDepends on #2'), []);
+  // A marker in code hides nothing after it.
+  assert.deepEqual(numbers('Markers such as `<!--` are kept.\nDepends on #5'), ['#5']);
+  assert.deepEqual(numbers('```html\n<!-- start\n```\nDepends on #5'), ['#5']);
+  assert.deepEqual(numbers('````\n```\nDepends on #4\n````\nText <!-- note --> <!-- open\nDepends on #5'), ['#5']);
+  assert.deepEqual(numbers('<!-- open\n\nDepends on #5'), []);
+  assert.deepEqual(numbers('1. Depends on #5\n2) Blocked by issue #6'), ['#5', '#6']);
+  assert.deepEqual(numbers('Depends on [#5](https://github.com/o/r/issues/5#x), https://github.com/a/b/issues/6'), ['#5', 'a/b#6']);
+  assert.deepEqual(numbers('Depends on #5 for the parser, #6 / #7 for tests (like #8) and C#9'), ['#5', '#6', '#7']);
+  // Anyone can write an issue: long lines stay cheap.
+  const begun = performance.now();
+  for (const part of ['*', ' ', '1. ', '(', '<!--', '<!---->', 'a', '#1', 'a/', '`', 'https://']) {
+    numbers(part.repeat(60_000 / part.length));
+    numbers('Depends on #1 ' + part.repeat(60_000 / part.length));
+  }
+  assert.ok(performance.now() - begun < 2000);
 });
 
 test('a chain gets one lane each and closed or own links count for nothing', () => {

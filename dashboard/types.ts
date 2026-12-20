@@ -98,12 +98,13 @@ export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };
 export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string };
 /** `tokens` covers the last 7 days, as counted at `tokensAt`. */
 export type UsageState = { limits: ToolLimits[]; tokens: RepoTokens[]; tokensAt?: number };
-export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict';
+export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped';
 export type InboxAction =
   | { type: 'agents' }
   | { type: 'tools' }
   | { type: 'conflict'; folder: string; conflict: BranchConflict; issues: number[] }
   | { type: 'merge'; folder: string; number: number; head: string }
+  | { type: 'repo'; folder: string }
   | { type: 'link'; url: string };
 /** Something that needs the owner. The id stays the same as long as its cause does. */
 export type InboxItem = {

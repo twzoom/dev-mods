@@ -14,6 +14,7 @@ import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
 import type { ActivityLine, MergeResult, RepoSetup } from '../types.ts';
 import { Activity } from './activity.ts';
 import type { KeepContext, Keeper, Source } from './keep.ts';
+import type { MergeReady, MergeSource } from './mergeReady.ts';
 import type { Repo } from './repos.ts';
 import { populateTiers, type ModelComments } from './tierNotes.ts';
 
@@ -63,6 +64,7 @@ export class Refresh {
   threads: () => LiveThread[] = () => [];
   /** Only a live dashboard has one: it pushes by itself. */
   keeper?: Pick<Keeper, 'scanned' | 'look' | 'state'>;
+  mergeReady?: Pick<MergeReady, 'state'>;
   private activity?: Activity;
   private writes = new Map<string, Promise<unknown>>();
   private readonly root: string;
@@ -262,13 +264,16 @@ export class Refresh {
   }
 
   /** What branch updates and Merge ready work with. */
-  source(sleep: Source['sleep'] = ms => new Promise(done => { setTimeout(done, ms).unref(); })): Source {
+  source(sleep: Source['sleep'] = ms => new Promise(done => { setTimeout(done, ms).unref(); })): MergeSource {
     return {
       context: key => this.keeping(key), github: this.github, closed: () => this.closed, sleep,
       sessions: async fresh => (fresh ? await this.presence() : this.sessions?.known()) ?? { places: [], stopped: [], fresh: false },
       serial: (key, run) => this.serial(key, run),
       refreshed: async key => { await this.refresh(key); return this.remotes.get(key)?.stale === false; },
       log: (repo, line) => this.log(repo, line),
+      merge: (repo, number, head) => this.merge(repo, number, head, 'merge-ready'),
+      made: (repo, number, commit) => this.activity?.lines(repo).some(line =>
+        line.kind === 'update' && line.pr === number && line.commit === commit) ?? false,
     };
   }
 
@@ -499,7 +504,8 @@ export class Refresh {
         fetchedAt: remote?.fetchedAt, stale: remote?.stale ?? false,
         setup: entry?.setup, setupError: entry?.setupError,
         activity: this.activity?.recent(repo), mergeStopped: this.activity?.stopped(repo),
-        keeping: this.keeper && { ...this.keeper.state(slug(repo)), pull: pull ?? [] } };
+        keeping: this.keeper && { ...this.keeper.state(slug(repo)), pull: pull ?? [] },
+        mergeRun: this.mergeReady?.state(slug(repo)) };
     }) };
   }
 

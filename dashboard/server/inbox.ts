@@ -1,4 +1,5 @@
 import { failingRun } from '../ci.ts';
+import { isManual } from '../queue.ts';
 import type { InboxItem, InboxKind, RepoSnapshot, Session, ToolsState } from '../types.ts';
 
 type Input = { repos: RepoSnapshot[]; sessions?: Session[]; tools?: ToolsState };
@@ -30,12 +31,17 @@ const producers: ((input: Input) => InboxItem[])[] = [
     return [[item.id, item] as const];
   })).values()],
   ({ repos }) => repos.flatMap(repo => (repo.prs ?? [])
-    .filter(pr => pr.merge.state === 'ready' && pr.labels.some(label => label.toLowerCase() === 'merge:manual'))
+    .filter(pr => pr.merge.state === 'ready' && isManual(pr.labels))
     .map(pr => ({
       id: `pr-ready:${repo.folder}#${pr.number}`, kind: 'pr-ready' as const, repo: repo.folder, number: pr.number,
       title: pr.title, since: Date.parse(pr.updatedAt ?? '') || 0,
       action: { type: 'merge' as const, folder: repo.folder, number: pr.number, head: pr.head ?? '' },
     }))),
+  ({ repos }) => repos.flatMap(({ folder, prs, mergeRun, mergeStopped: stopped }) =>
+    stopped && !mergeRun && prs?.some(pr => pr.number === stopped.pr && pr.head === stopped.head) ? [{
+      id: `merge-stopped:${folder}#${stopped.pr}:${stopped.at}`, kind: 'merge-stopped' as const, repo: folder, number: stopped.pr,
+      title: `Merge ready stopped: ${stopped.error}`, since: stopped.at, action: { type: 'repo' as const, folder },
+    }] : []),
   ({ repos }) => repos.flatMap(repo => {
     const run = failingRun(repo);
     return run ? [{

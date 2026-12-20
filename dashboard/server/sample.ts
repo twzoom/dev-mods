@@ -65,7 +65,7 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
   });
   const pr = (repo: Repo, number: number, title: string, branch: string, minutes: number, more: Partial<Pr> = {}) => {
     const row: Pr = { number, title, branch, updatedAt: at(minutes), head: `sample-${number}`, author: 'sample',
-      isDraft: false, url: url(repo, `pull/${number}`), review: '', checks: 'pass', fork: false, failures: [],
+      base: 'main', isDraft: false, url: url(repo, `pull/${number}`), review: '', checks: 'pass', fork: false, failures: [],
       conflicts: false, behind: false, mergeState: 'CLEAN', closes: [], labels: ['merge:auto'], ...more };
     return { ...row, merge: mergeStatus(row) };
   };
@@ -119,6 +119,7 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
 /** Sample mode never runs gh. */
 export const sampleActions: Actions = {
   merge: async () => ({ merged: false, message: 'Sample data: nothing merged' }),
+  mergeReady: async () => ({ message: 'Sample data: nothing merged' }),
   search: async (repo, query) => {
     const words = query.toLowerCase().split(/\s+/);
     return (repo.issues ?? []).filter(issue => words.every(word => issue.title.toLowerCase().includes(word)));

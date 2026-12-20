@@ -152,6 +152,12 @@ async function attempt(source: Source, context: KeepContext, pr: Pr): Promise<Ou
       const next = (await github.pull(repo, pr.number)).head;
       if (next !== head) made = next;
     }
+    if (made) {
+      // Someone may have pushed on top since: only a merge into the old head is this update.
+      await remoteHeads(run, [], new Set(), () => github.assertAvailable(repo.host), [branch]);
+      const parents = (await git(path, ['show', '-s', '--format=%P', made])).stdout.trim().split(' ');
+      if (parents.length !== 2 || parents[0] !== head) made = undefined;
+    }
     await source.log(repo, { kind: 'update', via: 'github', branch, pr: pr.number, head, commit: made });
     return { state: 'updated', head: made ?? head };
   }

@@ -1,0 +1,180 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parsePrs } from '../../plugins/gh-status/hooks/gh.ts';
+import { Keeper } from '../server/keep.ts';
+import { MergeReady, type MergeSource } from '../server/mergeReady.ts';
+import { slug } from '../server/github.ts';
+import type { ActivityLine } from '../types.ts';
+import { identify, repository, run } from './repository.ts';
+
+const repo = { folder: 'checkout', host: 'github.com', owner: 'o', name: 'r' };
+const key = slug(repo);
+type Check = 'pass' | 'fail' | 'pending' | 'none';
+
+/** Two pull requests from another machine, #4 and #7, with passing checks. GitHub is a bare repository. */
+async function setup(t: TestContext) {
+  const { root, path, remote } = await repository(t);
+  const other = join(root, 'other');
+  run(root, 'clone', '-q', '-c', 'core.autocrlf=false', remote, other);
+  await identify(other);
+  const oid = (ref: string) => run(remote, 'rev-parse', ref).trim();
+  const commit = async (branch: string, file: string, text = file) => {
+    run(other, 'fetch', '-q', 'origin');
+    run(other, 'checkout', '-q', '-B', branch, run(remote, 'branch', '--list', branch) ? `origin/${branch}` : 'origin/main');
+    await writeFile(join(other, file), text);
+    run(other, 'add', '.');
+    run(other, 'commit', '-qm', `change ${file}`);
+    run(other, 'push', '-q', 'origin', branch);
+    return oid(branch);
+  };
+  const names: Record<number, string> = { 4: 'issue/1-four', 7: 'issue/2-seven' };
+  for (const [number, name] of Object.entries(names)) await commit(name, `${number}.txt`);
+
+  const checks = new Map<string, Check[]>([4, 7].map(number => [oid(names[number]), ['pass']]));
+  const state = { merged: [] as string[], log: [] as string[], lines: [] as Omit<ActivityLine, 'v' | 'at'>[], now: 0, sleeps: 0,
+    labels: { 4: 'merge:manual', 7: 'merge:manual' } as Record<number, string>, runs: new Map<string, number>(),
+    /** Runs at each wait. */
+    waits: async (_step: string) => {}, limited: false };
+  // A commit's next check state shows on each read; the last one stays.
+  const check = (head: string) => {
+    const left = checks.get(head) ?? ['none', 'pending', 'pass'];
+    checks.set(head, left.length > 1 ? left.slice(1) : left);
+    return left[0];
+  };
+  const open = (number: number) => run(remote, 'branch', '--list', names[number]).trim() !== '';
+  const read = () => [4, 7].filter(open).map(number => ({
+    ...parsePrs(JSON.stringify([{ number, headRefName: names[number], headRefOid: oid(names[number]), baseRefName: 'main',
+      mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', labels: [{ name: state.labels[number] }], author: { login: 'me' } }]))[0],
+    checks: check(oid(names[number])) }));
+  let prs = read();
+  const contains = (head: string) => run(remote, 'merge-base', head, 'main').trim() === oid('main');
+  const source: MergeSource = {
+    context: () => ({ repo, base: 'main', prs, checkouts: [{ folder: 'checkout', path, worktrees: [] }],
+      scan: { main: oid('main'), conflicts: new Set() } }),
+    sessions: async () => ({ fresh: true, stopped: [], places: [] }),
+    serial: (_key, work) => work(), refreshed: async () => { prs = read(); return true; },
+    log: async (_repo, line) => { state.lines.push(line); },
+    closed: () => false, made: (_repo, number, made) => state.lines.some(line => line.pr === number && line.commit === made),
+    sleep: async ms => { state.now += ms; state.sleeps++; await state.waits(runner.state(key)?.step ?? ''); },
+    merge: async (_repo, number, head) => {
+      const name = names[number];
+      assert.equal(oid(name), head);
+      state.log.push(`merge ${number} ${contains(head) ? 'current' : 'behind'} ${checks.get(head)}`);
+      run(other, 'fetch', '-q', 'origin');
+      run(other, 'checkout', '-q', '-B', 'main', 'origin/main');
+      run(other, 'merge', '-q', '--no-ff', '-m', `merge ${name}`, `origin/${name}`);
+      run(other, 'push', '-q', 'origin', 'main', `:${name}`);
+      state.lines.push({ kind: 'merge', via: 'merge-ready', branch: name, pr: number, head });
+      return { merged: true, message: '' };
+    },
+    github: {
+      viewer: async () => 'me', assertAvailable: () => {}, fraction: () => 1,
+      pausedUntil: () => state.limited ? state.now + 1 : undefined,
+      headRuns: async (_repo, head) => ({ total: 1, unfinished: state.runs.get(head) ?? 0 }),
+      pull: async (_repo, number) => ({ open: open(number), head: oid(names[number]), base: 'main', fork: false, commit: undefined }),
+      updateBranch: async (_repo, number) => {
+        state.log.push(`update ${number}`);
+        run(other, 'fetch', '-q', 'origin');
+        run(other, 'checkout', '-q', '-B', 'update', `origin/${names[number]}`);
+        run(other, 'merge', '-q', '--no-edit', 'origin/main');
+        run(other, 'push', '-q', 'origin', `update:${names[number]}`);
+      },
+    },
+  };
+  const runner = new MergeReady(source, () => state.now);
+  return { state, source, runner, commit, names, checks, oid,
+    press: () => runner.start(repo, prs.map(({ number, head, checks, branch }) => ({ number, head, checks, branch })).reverse()),
+    finished: async () => { while (runner.state(key)) await new Promise(done => { setImmediate(done); }); } };
+}
+
+test('merges one at a time after checks pass', async t => {
+  const { state, runner, source, press, finished } = await setup(t);
+  const keeper = new Keeper(source, (at, number) => runner.queued(at, number));
+  assert.equal(press().message, 'Merge ready started: #4, #7');
+  assert.throws(press, /already running/);
+  assert.deepEqual(runner.state(key)?.queue, [4, 7]);
+  const queues: number[][] = [];
+  state.waits = async () => {
+    queues.push(runner.state(key)!.queue);
+    // The automatic updates leave a queued pull request to the run.
+    await keeper.scanned(key);
+  };
+  await finished();
+  // #7 waits out "no checks yet" and "pending" on its new commit.
+  assert.deepEqual(state.log, ['merge 4 current pass', 'update 7', 'merge 7 current pass']);
+  assert.deepEqual(queues.at(-1), [7]);
+  assert.deepEqual(state.lines.map(line => [line.kind, line.pr]), [['merge', 4], ['update', 7], ['merge', 7]]);
+  assert.equal(runner.state(key), undefined);
+});
+
+test('passing checks are not enough while a workflow run is unfinished', async t => {
+  const { state, names, oid, press, finished } = await setup(t);
+  const head = oid(names[4]);
+  state.runs.set(head, 1);
+  state.waits = async () => {
+    assert.ok(state.sleeps > 1 || !state.log.length);
+    state.runs.set(head, 0);
+  };
+  press();
+  await finished();
+  assert.equal(state.log.length, 3);
+});
+
+test('stops and tells the Inbox', async t => {
+  const failing = await setup(t);
+  failing.checks.set(failing.oid(failing.names[4]), ['fail']);
+  failing.press();
+  await failing.finished();
+  assert.deepEqual(failing.state.log, []);
+  assert.deepEqual(failing.state.lines, [{ kind: 'stopped', via: 'merge-ready', branch: 'issue/1-four', pr: 4,
+    head: failing.oid('issue/1-four'), error: 'checks failing' }]);
+
+  const conflict = await setup(t);
+  await conflict.commit('main', '7.txt', 'main');
+  conflict.press();
+  await conflict.finished();
+  assert.deepEqual(conflict.state.log, ['update 4', 'merge 4 current pass']);
+  assert.equal(conflict.state.lines.at(-1)!.error, 'conflicts with main in 7.txt');
+
+  const foreign = await setup(t);
+  await foreign.commit('main', 'new.txt');
+  foreign.state.waits = async () => { foreign.state.waits = async () => {}; await foreign.commit(foreign.names[4], 'theirs.txt'); };
+  foreign.press();
+  await foreign.finished();
+  assert.deepEqual(foreign.state.log, ['update 4']);
+  assert.equal(foreign.state.lines.at(-1)!.error, 'it changed after Merge ready was pressed');
+});
+
+test('a pull request that never gets ready ends the run, a GitHub limit does not count', async t => {
+  const { state, checks, oid, names, press, finished } = await setup(t);
+  checks.set(oid(names[4]), ['pending']);
+  state.limited = true;
+  state.waits = async () => { if (state.now >= 3 * 60 * 60_000) state.limited = false; };
+  press();
+  await finished();
+  assert.equal(state.lines.at(-1)!.error, 'not ready after 60 minutes: waiting for its checks');
+  assert.equal(state.now, 4 * 60 * 60_000);
+});
+
+test('leaves merge:auto alone and can be stopped', async t => {
+  const { state, runner, press, finished } = await setup(t);
+  // Handed over to the merge workflow after the press.
+  state.labels[4] = 'merge:auto';
+  state.waits = async () => { runner.stop(repo); assert.equal(runner.state(key)?.stopping, true); };
+  press();
+  await finished();
+  assert.deepEqual(state.log, ['merge 7 current pass']);
+  assert.throws(() => runner.stop(repo), /not running/);
+
+  const stopped = await setup(t);
+  stopped.state.waits = async () => { stopped.runner.stop(repo); };
+  stopped.press();
+  await stopped.finished();
+  assert.deepEqual(stopped.state.log, ['merge 4 current pass', 'update 7']);
+  assert.ok(!stopped.state.lines.some(line => line.kind === 'stopped'));
+  stopped.press();
+  await stopped.runner.close();
+  assert.equal(stopped.state.log.length, 2);
+});

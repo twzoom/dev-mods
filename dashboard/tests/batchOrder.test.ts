@@ -47,7 +47,7 @@ test('a loop and an open outside dependency are refused by name', () => {
     }
   };
   assert.deepEqual(refusal([pick(3), pick(5), pick(6)], new Map([[3, [link(5)]], [5, [link(3)]], [6, [link(3)]]]), []),
-    ['These issues wait for each other: #3 → #5 → #3', undefined]);
+    ['These issues wait for each other: #3 → #5 → #3. Remove one of these links on GitHub, or leave one issue out', undefined]);
   const links = new Map([[12, [link(9), link(10), link(8, { open: false }), link(4, { repo: 'other/repo' })]]]);
   assert.deepEqual(refusal([pick(12)], links, [], number => number !== 10), ['#12 depends on other/repo#4, which is open and not '
     + 'in the batch. #12 depends on #9, which is open and not in the batch. #12 depends on #10, which is open and not in the batch', [9]]);

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { paneFrom, parseRoute, repoFolder, repoPath, solarFrom } from './routes';
+import { paneFrom, parseRoute, pickFrom, repoFolder, repoPath, solarFrom } from './routes';
 
 it('parses routes', () => {
   expect(['/', '/index.html', '/inbox', '/repos', '/repos/', '/agents', '/usage', '/tools', '/nope'].map(parseRoute))
@@ -14,6 +14,10 @@ it('parses routes', () => {
 it('reads the pane from the query', () => {
   expect(['?pane=setup', '?x=1&pane=setup', '?pane=other', ''].map(paneFrom))
     .toEqual(['setup', 'setup', undefined, undefined]);
+});
+
+it('reads whether to pick issues from the query', () => {
+  expect(['?pick=batch', '?pick=x', ''].map(pickFrom)).toEqual([true, false, false]);
 });
 
 it('solar address', () => {

@@ -126,7 +126,7 @@ test('what can not be ordered or read starts and saves nothing', async t => {
   const { world, batches, scan, file } = await setup(t, { 1: 'Blocked by #2', 2: 'Blocked by #1', 3: 'Depends on o/open#7', 4: 'Depends on o/done#7, #99',
     5: 'Depends on #1', 6: '' });
   const start = (...numbers: number[]) => batches().start(repo, numbers, 'claude');
-  await assert.rejects(start(1, 2), refused('These issues wait for each other: #1 → #2 → #1'));
+  await assert.rejects(start(1, 2), refused(/^These issues wait for each other: #1 → #2 → #1\. /));
   await assert.rejects(start(3), refused('#3 depends on o/open#7, which is open and not in the batch'));
   await assert.rejects(start(5), error => refused(/^#5 depends on #1, /)(error) && (assert.deepEqual((error as Refused).add, [1]), true));
   await assert.rejects(start(8), refused('#8 is not an open issue'));

@@ -1,7 +1,7 @@
-import type { Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, WriteResult, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
+import type { BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, WriteResult, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
   ToolsState, UsageState, WorkIssue } from '../../types';
 import type { Planets } from '../../planets';
-export type { ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
+export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartChoice, StartResult, WorkIssue } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
@@ -96,6 +96,20 @@ export const mergeReady = (token: string, folder: string, prs: { number: number;
 
 export const stopMergeReady = (token: string, folder: string) =>
   post<{ message: string }>(token, '/api/merge-ready', { folder, stop: true }, 'Could not stop Merge ready').then(data => data.message);
+
+/** Why a batch can't start. Picking the issues in `add` too would lift it. */
+export type BatchRefusal = { message: string; add?: number[] };
+
+/** The order of these issues. Nothing starts. */
+export const batchPlan = (token: string, folder: string, numbers: number[], host: SessionHost) =>
+  post<BatchPlan | BatchRefusal>(token, '/api/batch', { folder, numbers, host, preview: true }, 'Could not order the issues',
+    data => 'message' in data);
+
+export const startBatch = (token: string, folder: string, numbers: number[], host: SessionHost) =>
+  post<{ message: string }>(token, '/api/batch', { folder, numbers, host }, 'Could not start the batch').then(data => data.message);
+
+export const stopBatch = (token: string, folder: string) =>
+  post<{ message: string }>(token, '/api/batch', { folder, stop: true }, 'Could not stop the batch').then(data => data.message);
 
 export const search = (token: string, folder: string, query: string) =>
   post<{ issues: WorkIssue[] }>(token, '/api/search', { folder, query }, 'Could not search issues')

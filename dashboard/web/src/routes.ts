@@ -32,6 +32,9 @@ export function parseRoute(pathname: string): Route {
 export const paneFrom = (search: string) =>
   new URLSearchParams(search).get('pane') === 'setup' ? 'setup' as const : undefined;
 
+/** Whether a `/repos/<folder>?pick=batch` address opens the repo with issues to pick. */
+export const pickFrom = (search: string) => new URLSearchParams(search).get('pick') === 'batch';
+
 /** What a `/?view=solar` address opens: the solar view without saving it, an agent style and a planet's panel. */
 export function solarFrom(search: string) {
   const query = new URLSearchParams(search);

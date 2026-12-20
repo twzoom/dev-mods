@@ -1,0 +1,112 @@
+import { expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { BatchRepos, BatchSection, PlanView, useBatch, type BatchActions } from './Batch';
+import { RepoDetail, type RepoActions } from './RepoDetail';
+import type { BatchIssueView, BatchPlan, Repo, Session, WorkIssue } from './state';
+
+const issue = (number: number, more: Partial<WorkIssue> = {}): WorkIssue => ({ number, title: `Issue ${number}`, url: `https://github.com/o/r/issues/${number}`,
+  labels: ['model:balanced'], assignees: [], milestone: '', createdAt: '', status: '', inWork: false, notes: [], ...more });
+const repo: Repo = { folder: 'garden', host: 'github.com', owner: 'o', name: 'r', fetchedAt: 1000,
+  issues: [issue(1), issue(2), issue(3, { labels: [] }), issue(4, { inWork: true }), issue(5)] };
+const session: Session = { host: 'claude', id: 'a', state: 'working', group: 'working', last: 'working', at: 0, repo: 'garden', issue: 4, limited: false };
+const text = (node: ReactNode) => renderToStaticMarkup(node).replaceAll('<!-- -->', '');
+const waiting = { state: 'waiting' as const };
+const plan: BatchPlan = { issues: [
+  { number: 1, title: 'One', after: [], lane: 0, ...waiting }, { number: 3, title: 'Three', after: [], lane: 0, ...waiting },
+  { number: 4, title: 'Four', after: [], lane: 0, ...waiting }, { number: 5, title: 'Five', after: [], lane: 0, ...waiting },
+  { number: 2, title: 'Two', lane: 1, after: [{ number: 1, why: 'files', files: ['a', 'b', 'c'] }, { number: 3, why: 'link' }, { number: 4, why: 'part' }], ...waiting }] };
+const section = (more: object, sessions: Session[] = []) => text(<BatchSection repo={{ ...repo, ...more }} sessions={sessions} now={2_400_000} busy={false}
+  hash="#secret" onGo={() => {}} onStop={() => {}} onStart={() => {}} />);
+
+/** Runs the step while rendering, so no DOM is needed, and returns what the hook then shows. */
+function use(step: (batch: ReturnType<typeof useBatch>) => void, more: { actions?: Partial<BatchActions>; repo?: Repo; picking?: boolean } = {}) {
+  let done = false;
+  const spies = { onPick: vi.fn(), onNote: vi.fn(), onFailure: vi.fn() };
+  let shown: ReturnType<typeof useBatch> | undefined;
+  function Harness() {
+    shown = useBatch({ repo, sessions: [session], host: 'codex', picking: true, ...more, actions: more.actions as BatchActions, ...spies });
+    if (!done) { done = true; step(shown); }
+    return <>{shown.control}{shown.bar}{shown.dialog}</>;
+  }
+  return { page: text(<Harness />), shown: shown!, ...spies };
+}
+
+it('picks issues and names how many', () => {
+  const { page } = use(batch => { batch.toggle(2); batch.toggle(1); batch.toggle(5); batch.toggle(5); batch.toggle(99); });
+  expect(page).toContain('2 issues picked');
+  expect(page).toContain('>Cancel</button>');
+  expect(use(() => {}).page).toMatch(/class="primary" disabled="">Start batch…/);
+  expect(use(() => {}, { picking: false }).page).toContain('>Start batch</button>');
+  const batch = { id: 'x', folder: 'garden', host: 'claude' as const, at: 1, issues: [] };
+  expect(use(() => {}, { picking: false, repo: { ...repo, batch } }).page).toContain('disabled=""');
+  expect(use(() => {}, { picking: false, repo: { ...repo, batch: { ...batch, stopped: 2 } } }).page).not.toContain('disabled=""');
+});
+
+it('orders with the chosen agent before it starts, and reports a failure', async () => {
+  const actions = { batchPlan: vi.fn(async () => plan), startBatch: vi.fn(async () => 'Batch started') };
+  const { shown, onNote, onPick } = use(() => {}, { actions });
+  await shown.order([1, 2]);
+  expect(actions.batchPlan).toHaveBeenCalledExactlyOnceWith('garden', [1, 2], 'codex');
+  expect(actions.startBatch).not.toHaveBeenCalled();
+  await shown.start([1, 2]);
+  expect(actions.startBatch).toHaveBeenCalledExactlyOnceWith('garden', [1, 2], 'codex');
+  expect(onNote).toHaveBeenLastCalledWith('Batch started');
+  expect(onPick).toHaveBeenCalledWith(false);
+  const failed = use(() => {}, { actions: { startBatch: async () => { throw new Error('The batch could not be saved'); } } });
+  await failed.shown.start([1]);
+  expect(failed.onFailure).toHaveBeenLastCalledWith('The batch could not be saved');
+  expect(failed.onPick).not.toHaveBeenCalled();
+});
+
+it('shows what starts now, what waits and why', () => {
+  const view = (more: Partial<BatchPlan> = {}) => text(<PlanView plan={{ ...plan, ...more }} repo={repo} sessions={[session]} host="codex" busy={false}
+    onStart={() => {}} onClose={() => {}} />);
+  const page = view();
+  for (const part of ['Codex agents run in the background and use tokens', 'Starts first · 4', 'Then · 1', 'needs a model first', 'already in work',
+    'waits for #1, #3, and #4', '#1: both name a, b and 1 more · #3: depends on it · #4 is its sub-issue', 'Start 2 agents now']) expect(page).toContain(part);
+  const capped = view({ atOnce: 1 });
+  expect(capped).toContain('At most 1 at once');
+  expect(capped).toContain('Start 1 agent now');
+  expect(capped).toContain('waits for a free place');
+});
+
+const card = (number: number, more: Partial<BatchIssueView>): BatchIssueView => ({ number, title: `Issue ${number}`, after: [], lane: 0, state: 'started',
+  status: 'running', reason: 'Claude is working', ...more });
+const batch = { id: 'x', folder: 'garden', host: 'claude' as const, at: 1, issues: [
+  card(9, { state: 'merged', status: 'done', reason: 'merged', pr: 31 }), card(4, {}),
+  card(3, { state: 'failed', status: 'asks', reason: 'has no model label. Choose the model for this start.', ask: { kind: 'failed', since: 0 } }),
+  card(5, { status: 'asks', reason: 'PR #32 is blocked: conflicts', pr: 32, ask: { kind: 'pr', since: 0 } }),
+  card(2, { lane: 1, state: 'waiting', status: 'waiting', reason: 'waits for #3', after: [{ number: 9, why: 'link' }, { number: 3, why: 'files', files: ['a.py'] }] })] };
+
+it('shows a running batch in lanes with each issue\'s state and action', () => {
+  const page = section({ batch }, [session]);
+  for (const part of ['Batch · 1 of 5 merged · started 39 min ago', '>Stop batch</button>', '✓ merged · <a href="https://github.com/o/r/pull/31"',
+    '● Claude is working', 'href="/agents#secret">Open agent</a>', '<span class="failing">✗ has no model label</span>', 'Choose the model for this start.',
+    '>PR #32</a>', '>both name a.py</div>']) expect(page).toContain(part);
+  expect(page.match(/>Start…<\/button>/g)).toHaveLength(1);
+  expect(page.match(/class="card wait"/g)).toHaveLength(1);
+});
+
+it('folds a batch that is over, and shows a file that can not be read', () => {
+  const stopped = section({ batch: { ...batch, stopped: 5 } });
+  expect(stopped).toContain('<summary>Batch stopped · 1 of 5 merged · #3 and #2 did not start</summary>');
+  expect(stopped).not.toContain('Stop batch');
+  expect(section({ batch: { ...batch, issues: [batch.issues[0]], finished: 1 } })).toContain('Batch finished · 1 of 1 merged · 39 min ago');
+  expect(section({ batchError: 'can\'t be read' })).toContain('can&#x27;t be read');
+  expect(section({})).toBe('');
+});
+
+it('the repo screen shows checkboxes instead of Work while issues are picked', () => {
+  const detail = (picking: boolean) => text(<RepoDetail repo={repo} actions={{} as RepoActions} status={{ now: 1, error: '' }} picking={picking} />);
+  expect(detail(true).match(/type="checkbox"/g)).toHaveLength(5);
+  expect(detail(true)).not.toMatch(/>(Work|Resume)<\/button>/);
+  expect(detail(false)).not.toContain('type="checkbox"');
+});
+
+it('asks for a repo first when a batch starts from Home', () => {
+  const page = text(<BatchRepos repos={[repo, { ...repo, folder: 'atlas', batch }, { ...repo, folder: 'empty', issues: [] }]} onPick={() => {}} onClose={() => {}} />);
+  expect(page).toContain('5 open issues');
+  expect(page).toContain('a batch is running');
+  expect(page).not.toContain('empty');
+});

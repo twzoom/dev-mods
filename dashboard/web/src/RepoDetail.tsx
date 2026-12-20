@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ago, DEFAULTS, mergeFirst, mergeQuestion, runTiming, sortedRows, tierText } from '../../../plugins/gh-status/hooks/gh';
 import { ActivitySection, BranchUpdates, useMergeReady, type ReadyActions } from './Branches';
 import { ChangesSection, type ChangeActions } from './Changes';
-import { stateName, sessionColor } from './Agents';
+import { liveAgent, stateName, sessionColor } from './Agents';
+import { BatchSection, useBatch, type BatchActions } from './Batch';
 import { CleanupDialog, type CleanupActions } from './Cleanup';
 import { Confirm } from './Confirm';
 import { Header, type Status } from './Header';
@@ -13,7 +14,7 @@ import { follow } from './follow';
 import { hostNames, saveHost, savedHost } from './host';
 import type { MergeResult, Repo, Session, SessionHost, StartAction, StartRequest, StartResult, WorkIssue } from './state';
 
-export type RepoActions = ChangeActions & CleanupActions & ReadyActions & {
+export type RepoActions = ChangeActions & CleanupActions & ReadyActions & BatchActions & {
   merge: (folder: string, number: number, head: string) => Promise<MergeResult>;
   search: (folder: string, query: string) => Promise<WorkIssue[]>;
   start: (request: StartRequest) => Promise<StartResult>;
@@ -39,18 +40,17 @@ function Section({ title, count, recent, onSort, empty, control, children }: {
 
 const Link = ({ url }: { url: string }) => <a href={url} target="_blank" rel="noreferrer">Link</a>;
 
-/** The session that already works on an issue. A Codex session from elsewhere never reports its end. */
-export const liveAgent = (sessions: Session[], folder: string, number: number) => sessions.find(session =>
-  session.repo === folder && session.issue === number && !session.limited && session.state !== 'ended');
-
+/** The checkbox of a row while issues are picked for a batch. */
+type Pick = { checked: boolean; onToggle: () => void };
 type Starts = { host: SessionHost; busy: boolean; agentsLink: (session: Session) => ReactNode; onStart: (issue: WorkIssue, action: StartAction) => void };
 
-function IssueRow({ issue, agent, host, busy, agentsLink, onStart }: { issue: WorkIssue; agent?: Session } & Starts) {
+function IssueRow({ issue, agent, pick, host, busy, agentsLink, onStart }: { issue: WorkIssue; agent?: Session; pick?: Pick } & Starts) {
   const button = (action: StartAction, label: string, what: string) =>
     <button type="button" className="small" disabled={busy} onClick={() => onStart(issue, action)}
       title={`${what} #${issue.number} with a background ${hostNames[host]} agent. This uses tokens.`}>{label}</button>;
   return <li>
-    <div>{agent ? agentsLink(agent) : <>
+    <div>{pick && <input type="checkbox" checked={pick.checked} onChange={pick.onToggle} aria-label={`Pick #${issue.number}`} />}
+      {agent ? agentsLink(agent) : !pick && <>
       {issue.inWork ? button('resume', 'Resume', 'Resume') : button('work', 'Work', 'Start work on')}</>}
       <Link url={issue.url} /><span className="secondary">[{tierText(issue)}]</span><span>#{issue.number} · {issue.title}</span></div>
     <div className="details">
@@ -61,8 +61,9 @@ function IssueRow({ issue, agent, host, busy, agentsLink, onStart }: { issue: Wo
   </li>;
 }
 
-export function RepoDetail({ repo, status, actions, pane = false, onPane = () => {}, sessions = [], hosts = ['claude'], hash = '', onGo = () => {} }: {
+export function RepoDetail({ repo, status, actions, pane = false, onPane = () => {}, picking = false, onPick = () => {}, sessions = [], hosts = ['claude'], hash = '', onGo = () => {} }: {
   repo: Repo; status: Status; actions: RepoActions; pane?: boolean; onPane?: (open: boolean) => void;
+  picking?: boolean; onPick?: (picking: boolean) => void;
   sessions?: Session[]; hosts?: SessionHost[]; hash?: string; onGo?: (path: string) => void;
 }) {
   const [preferred, setPreferred] = useState(savedHost);
@@ -80,6 +81,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
   const [failure, setFailure] = useState('');
   const launch = useStart(actions.start, setNote, setFailure);
   const ready = useMergeReady(repo, actions, setNote, setFailure);
+  const batch = useBatch({ repo, sessions, host, actions, picking, onPick, onNote: setNote, onFailure: setFailure });
   const sort = (section: string) => () => setRecent(current => ({ ...current, [section]: !current[section] }));
   const sorted = <T extends { number: number; updatedAt?: string }>(rows: T[], section: string) =>
     sortedRows(rows, recent[section]);
@@ -128,14 +130,17 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
     }
   }
 
+  function startAgent(picked: WorkIssue, action: StartAction, agent: SessionHost) {
+    const current = repo.issues?.find(item => item.number === picked.number) ?? picked;
+    launch.start({ folder: repo.folder, number: picked.number, action, host: agent }, action === 'work' ? workWarning(current, repo) : undefined);
+  }
+
   const issueRow = (issue: WorkIssue) => <IssueRow key={issue.number} issue={issue} host={host} busy={launch.busy}
+    pick={picking ? { checked: batch.picked.includes(issue.number), onToggle: () => batch.toggle(issue.number) } : undefined}
     agent={liveAgent(sessions, repo.folder, issue.number)}
     agentsLink={session => <a className={sessionColor(session)} href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>
       {hostNames[session.host]} {session.phase ? stateName(session) : session.group === 'working' ? 'is working' : session.group === 'review' ? 'idle' : 'needs you'}</a>}
-    onStart={(picked, action) => {
-      const current = repo.issues?.find(item => item.number === picked.number) ?? picked;
-      launch.start({ folder: repo.folder, number: picked.number, action, host }, action === 'work' ? workWarning(current, repo) : undefined);
-    }} />;
+    onStart={(picked, action) => startAgent(picked, action, host)} />;
 
   function search() {
     const text = query.trim();
@@ -160,6 +165,8 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
       </button>
     </Header>
     <div className={pane ? 'split' : undefined}><div>
+    <BatchSection repo={repo} sessions={sessions} now={status.now} busy={batch.busy || launch.busy} hash={hash} onGo={onGo} onStop={batch.stop}
+      onStart={issue => startAgent(issue, issue.inWork ? 'resume' : 'work', repo.batch!.host)} />
     <ChangesSection repo={repo} actions={actions} onNote={setNote} onFailure={setFailure} />
     {repo.flights && repo.flights.branches.length > 0 && <section className="section">
       <div className="section-head"><h2>Files in flight · {repo.flights.branches.length} branches</h2></div>
@@ -210,14 +217,16 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
         <button type="button" onClick={() => { setQuery(''); clear(); }}>Clear</button>
       </form>
       <Section title={found ? `Issues matching "${found.query}"` : 'Issues'} count={listed.length}
-        empty={found ? 'no matches' : 'none waiting'} recent={recent.issues} onSort={sort('issues')}>
+        empty={found ? 'no matches' : 'none waiting'} recent={recent.issues} onSort={sort('issues')} control={batch.control}>
         {sorted(listed, 'issues').map(issueRow)}
       </Section>
+      {batch.bar}
     </>}
     <ActivitySection repo={repo} now={status.now} />
     </div>{pane && <SetupPane repo={repo} onClose={() => onPane(false)} />}</div>
     {launch.dialog}
     {ready.dialog}
+    {batch.dialog}
     {cleaning && <CleanupDialog folder={repo.folder} actions={actions} onClose={() => setCleaning(false)} />}
     {asking && <Confirm question={asking.question} answer={asking.answer} onAnswer={confirmed => {
       setAsking(undefined);

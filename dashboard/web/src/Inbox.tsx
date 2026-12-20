@@ -15,7 +15,7 @@ const labels: Record<string, [string, string]> = {
   'agent-waiting': ['ASKING', 'asking'], 'agent-resume': ['RESUME', 'asking'], mockups: ['MOCKUPS', 'asking'],
   'pr-ready': ['READY', 'passing'], 'ci-failing': ['FAILING', 'failing'],
   conflict: ['CONFLICT', 'failing'], 'update-failed': ['FAILED', 'failing'],
-  'merge-stopped': ['STOPPED', 'failing'],
+  'merge-stopped': ['STOPPED', 'failing'], batch: ['BATCH', 'asking'],
 };
 
 export type Starts = { start: Launch; hosts: SessionHost[] };

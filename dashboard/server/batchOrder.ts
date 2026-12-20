@@ -103,7 +103,8 @@ export function order(issues: Picked[], links: Map<number, Link[]>, tracked: str
   }));
   const edges: Edges = new Map([...after].map(([number, list]) => [number, list.map(item => item.number)]));
   const loop = findLoop(edges);
-  if (loop) throw new Refused(`These issues wait for each other: ${loop.map(number => `#${number}`).join(' → ')}`);
+  if (loop) throw new Refused(`These issues wait for each other: ${loop.map(number => `#${number}`).join(' → ')}. `
+    + 'Remove one of these links on GitHub, or leave one issue out');
 
   const files = new Map(issues.map(issue => [issue.number, new Set(tracked.filter(path => namesPath(issue.text, path)))]));
   const line = sorted(numbers, edges);

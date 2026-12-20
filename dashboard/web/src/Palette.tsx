@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { filterCommands, laterTitle, type Command } from './commands';
+import { filterCommands, type Command } from './commands';
 
 export function Palette({ commands, onClose }: { commands: Command[]; onClose: () => void }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const found = filterCommands(commands, query);
-  const enabled = found.filter(command => !command.disabled);
-  const current = enabled[Math.min(active, enabled.length - 1)];
+  const current = found[Math.min(active, found.length - 1)];
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -19,7 +18,6 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
   }, [current?.id]);
 
   function run(command: Command) {
-    if (command.disabled) return;
     onClose();
     command.run();
   }
@@ -33,7 +31,7 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
         onKeyDown={event => {
           if (event.key === 'Enter' && current) run(current);
           const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
-          if (step && enabled.length) setActive((enabled.indexOf(current) + step + enabled.length) % enabled.length);
+          if (step && found.length) setActive((found.indexOf(current) + step + found.length) % found.length);
           // The input is the dialog's only focusable element, so Tab stays on it.
           if (step || event.key === 'Tab' || event.key === 'Enter') event.preventDefault();
         }} />
@@ -43,8 +41,7 @@ export function Palette({ commands, onClose }: { commands: Command[]; onClose: (
           return items.length > 0 && <div key={group} role="group" aria-label={group}>
             <h2 aria-hidden="true">{group}</h2>
             {items.map(command => <div key={command.id} id={`option-${command.id}`} role="option"
-              aria-selected={command === current} aria-disabled={command.disabled || undefined}
-              title={command.disabled ? laterTitle : undefined}
+              aria-selected={command === current}
               onMouseDown={event => event.preventDefault()} onClick={() => run(command)}>
               <span>{command.label}</span>
               {command.key && <kbd>{command.key}</kbd>}

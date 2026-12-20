@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import type { CiStart, Repo } from '../types.ts';
 import { slug } from './github.ts';
 
+// Attempts are counted from these lines: a pull request older than 200 later starts counts anew after a restart.
 const KEPT = 200;
 
 function parse(text: string): CiStart | undefined {

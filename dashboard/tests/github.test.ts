@@ -182,8 +182,8 @@ test('reads and updates one pull request through the shared requests', async () 
   answers.user = { login: 'other' };
   now += 60 * 60_000;
   assert.equal(await github.viewer(repo), 'other');
-  assert.deepEqual(await github.pull(repo, 5), { open: false, head: 'a', base: 'main', fork: false, commit: 'c' });
-  assert.deepEqual(await github.pull(repo, 6), { open: true, head: 'b', base: 'main', fork: true, commit: undefined });
+  assert.deepEqual(await github.pull(repo, 5), { open: false, head: 'a', base: 'main', fork: false, labels: [], commit: 'c' });
+  assert.deepEqual(await github.pull(repo, 6), { open: true, head: 'b', base: 'main', fork: true, labels: [], commit: undefined });
   await github.updateBranch(repo, 5, 'a');
   assert.deepEqual(calls.at(-1)!.slice(6), ['-X', 'PUT', '-f', 'expected_head_sha=a']);
   const { failures, ...counts } = await github.headRuns(repo, 'a');

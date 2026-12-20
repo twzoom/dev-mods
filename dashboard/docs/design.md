@@ -121,7 +121,7 @@ a label, the repo and issue or PR, what happened, its age and its main action. A
 READY (the passing color) is a merge:manual PR ready to merge, FAILING (the failing color) is CI on main or on an issue's PR, STOPPED (the
 failing color) is a Merge ready run that could not go on, with Open repo;
 a kind without a label shows its name, muted. The actions are Open agent (the Agents screen), Merge (asks first) and
-Open run, Resume agent and Open mockups. The empty screen says "Nothing needs you right now." The header's "Notifications: on/off" button asks the
+Open run, Open PR (a failing issue PR without a run link), Resume agent and Open mockups. The empty screen says "Nothing needs you right now." The header's "Notifications: on/off" button asks the
 browser's permission the first time; the choice stays in that browser. The sidebar count is hidden at zero.
 
 Home's List view shows the same rows under "Needs you" above the repos, and leaves the section out when empty.

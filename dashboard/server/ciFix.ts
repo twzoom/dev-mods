@@ -8,11 +8,13 @@ import type { CiFix, CiStart, MergePr, Repo, RepoSnapshot, Session, SessionHost,
 
 /** A pull request with this label is the owner's to fix. */
 export const SKIP_LABEL = 'ci:manual';
+const skipped = (labels: string[]) => labels.some(label => label.toLowerCase() === SKIP_LABEL);
 /** The longest context the dashboard's start takes. */
 const CONTEXT = 300;
 
 type HeadRuns = Awaited<ReturnType<GitHub['headRuns']>>;
 type Failure = HeadRuns['failures'][number];
+type Head = { head: string; fetchedAt?: number; runs?: HeadRuns; current: boolean };
 
 type Options = {
   refresh: {
@@ -50,8 +52,8 @@ export class CiFixer {
   private readonly options: Options;
   private readonly now: () => number;
   private fixes = new Map<string, CiFix[]>();
-  /** The runs of each pull request's head, as read for one snapshot. */
-  private heads = new Map<string, { head: string; fetchedAt?: number; runs?: HeadRuns }>();
+  /** The runs of each pull request's head. `current` says they were read for the snapshot at `fetchedAt`. */
+  private heads = new Map<string, Head>();
   private reading = new Set<string>();
   /** One start at a time per repository, and the head it is for. */
   private starting = new Map<string, { pr: number; head: string }>();
@@ -107,8 +109,10 @@ export class CiFixer {
     const onIssue = sessions.filter(session => session.repo === repo.folder && session.issue === issue.number)
       .sort((a, b) => b.at - a.at);
     const held = onIssue.some(session => session.phase !== 'done' && holds(session));
-    const known = this.heads.get(key);
-    const runs = known?.head === head ? known.runs : undefined;
+    const last = this.heads.get(key);
+    const known = last?.head === head ? last : undefined;
+    // Until the new read is back, the last answer for this head stands: an owner's failure must not flicker.
+    const runs = known?.runs;
     const failure = runs?.failures.find(run => run.conclusion === 'failure');
     const started = own.find(start => start.head === head);
     const fix = (stage: CiFix['stage'], more: Partial<CiFix> = {}): CiFix => ({ pr: pr.number, head, issue: issue.number,
@@ -117,7 +121,7 @@ export class CiFixer {
 
     if (!autoFix || limit === 0) return fix('off');
     if (pr.fork) return fix('skipped', { reason: 'it comes from a fork' });
-    if (pr.labels.some(label => label.toLowerCase() === SKIP_LABEL)) return fix('skipped', { reason: `labeled ${SKIP_LABEL}` });
+    if (skipped(pr.labels)) return fix('skipped', { reason: `labeled ${SKIP_LABEL}` });
     const inFlight = this.starting.get(slug(repo));
     if (inFlight?.pr === pr.number && inFlight.head === head) return fix('starting');
     if (started) {
@@ -128,19 +132,19 @@ export class CiFixer {
     if (refused?.head === head) return fix('failed', { reason: refused.reason });
     if (own.length >= limit) return fix('out');
     if (held) return fix('held');
-    if (!known || known.head !== head || known.fetchedAt !== repo.fetchedAt) {
-      this.read(repo, key, head);
-      return fix('checking');
-    }
-    if (!runs) return fix('checking');
-    if (runs.unfinished) return fix('pending');
-    if (!failure) return fix('skipped', { reason: 'no failed workflow run' });
-    if (this.starting.has(slug(repo)) || this.options.github.pausedUntil(repo.host)) return fix('checking');
-    if (this.deferred.has(key) && this.deferred.get(key) === repo.fetchedAt) return fix('checking');
-
     const enabled = (id: SessionHost) => (settings.agents[id] as { enabled?: boolean } | undefined)?.enabled === true;
     const host = onIssue[0]?.host ?? (['claude', 'codex'] as const).find(enabled);
     if (!host) return fix('failed', { reason: 'Enable Claude or Codex in Tools first' });
+    if (!known || known.fetchedAt !== repo.fetchedAt) this.read(repo, key, head);
+    if (!runs) return fix('checking');
+    if (runs.unfinished) return fix('pending');
+    if (!failure) return fix('skipped', { reason: 'no failed workflow run' });
+    // A start takes runs read for this snapshot, not the last answer.
+    const entry = this.heads.get(key);
+    if (!entry?.current || entry.fetchedAt !== repo.fetchedAt) return fix('checking');
+    if (this.starting.has(slug(repo)) || this.options.github.pausedUntil(repo.host)) return fix('checking');
+    if (this.deferred.has(key) && this.deferred.get(key) === repo.fetchedAt) return fix('checking');
+
     this.starting.set(slug(repo), { pr: pr.number, head });
     void this.start(repo, pr, issue, host, failure, enabled('claude'))
       .catch(error => {
@@ -155,10 +159,11 @@ export class CiFixer {
     const name = slug(repo);
     if (this.reading.has(name)) return;
     this.reading.add(name);
-    const entry: { head: string; fetchedAt?: number; runs?: HeadRuns } = { head, fetchedAt: repo.fetchedAt };
+    const last = this.heads.get(key);
+    const entry: Head = { head, fetchedAt: repo.fetchedAt, runs: last?.head === head ? last.runs : undefined, current: false };
     this.heads.set(key, entry);
-    // A failed read leaves no runs, and the next snapshot reads again.
-    void this.options.github.headRuns(repo, head).then(runs => { entry.runs = runs; })
+    // After a failed read the next snapshot reads again.
+    void this.options.github.headRuns(repo, head).then(runs => { entry.runs = runs; entry.current = true; })
       .catch(error => this.complain((error as Error).message))
       .finally(() => { this.reading.delete(name); });
   }
@@ -168,10 +173,10 @@ export class CiFixer {
     const later = () => { this.deferred.set(key, repo.fetchedAt); };
     // The snapshot can be minutes old, and the last scan seconds: both are looked at again.
     const now = await this.options.github.pull(repo, pr.number).catch(() => undefined);
-    if (!now?.open || now.head !== pr.head || now.fork) return later();
+    if (!now?.open || now.head !== pr.head || now.fork || skipped(now.labels)) return later();
     const presence = await this.options.sessions();
     if ((claude || host === 'claude') && !presence.fresh) return later();
-    if (presence.places.some(place => place.repo === repo.folder && place.issue === issue.number && place.working)) return;
+    if (presence.places.some(place => place.repo === repo.folder && place.issue === issue.number && place.working)) return later();
 
     const at = this.now();
     const reply = await this.options.agents.start({ repo, issue, action: 'resume', host,

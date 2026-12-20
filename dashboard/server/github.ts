@@ -187,6 +187,7 @@ export class GitHub {
     if (typeof body.head?.sha !== 'string' || typeof body.base?.ref !== 'string') throw Error('GitHub pull request unavailable');
     return { open: body.state === 'open', head: body.head.sha as string, base: body.base.ref as string,
       fork: body.head.repo?.full_name !== body.base.repo?.full_name,
+      labels: ((body.labels ?? []) as { name: string }[]).map(label => label.name),
       commit: body.merged && typeof body.merge_commit_sha === 'string' ? body.merge_commit_sha as string : undefined };
   }
 

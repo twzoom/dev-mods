@@ -20,7 +20,7 @@ async function fixture(t: import('node:test').TestContext) {
   delete garden.ciFixes;
   const state = {
     now: NOW, unfinished: 0, conclusion: 'failure', sessions: [] as Session[], starts: [] as StartRequest[], working: false,
-    pull: { open: true, head: 'sample-10', base: 'main', fork: false, commit: undefined },
+    pull: { open: true, head: 'sample-10', base: 'main', fork: false, labels: [] as string[], commit: undefined },
     reply: { status: 200, body: { message: 'started' } as StartResult },
     settings: { ...defaults(directory), agents: { claude: { enabled: true } } } as Settings,
   };
@@ -156,8 +156,8 @@ test('starts nothing when off, for a fork, a skip label or a changed PR', async 
   state.conclusion = 'cancelled';
   assert.equal((await settle(fixer())).stage, 'skipped');
   state.conclusion = 'failure';
-  for (const changed of [{ open: false }, { head: 'newer' }, { fork: true }]) {
-    state.pull = { ...state.pull, open: true, head: 'sample-10', fork: false, ...changed };
+  for (const changed of [{ open: false }, { head: 'newer' }, { fork: true }, { labels: ['ci:manual'] }]) {
+    state.pull = { ...state.pull, open: true, head: 'sample-10', fork: false, labels: [], ...changed };
     await settle(fixer());
   }
   assert.equal(state.starts.length, 0);
@@ -189,4 +189,18 @@ test('picks the last host, else an enabled CLI', async t => {
   const fix = await settle(none);
   assert.deepEqual([fix.stage, fix.reason, none.state.starts.length], ['failed', 'Enable Claude or Codex in Tools first', 0]);
   function settle(made: Awaited<ReturnType<typeof fixture>>) { return made.settle(made.fixer()); }
+});
+
+test('an owner failure stays the owner\'s while its runs are read again', async t => {
+  const { garden, state, fixer, settle } = await fixture(t);
+  state.conclusion = 'cancelled';
+  const ci = fixer();
+  assert.equal((await settle(ci)).stage, 'skipped');
+  garden.fetchedAt = NOW + 1;
+  await ci.scan([garden], state.sessions);
+  assert.equal(ci.state('garden')![0].stage, 'skipped');
+  state.settings.agents = {};
+  garden.fetchedAt = NOW + 2;
+  await ci.scan([garden], state.sessions);
+  assert.equal(ci.state('garden')![0].stage, 'failed');
 });

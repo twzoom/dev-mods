@@ -66,6 +66,7 @@ it('offers only the actions of each session', () => {
 it('names each phase in its group and color', () => {
   const rows: [Session['phase'], Session['group'], string, string][] = [
     ['plan-review', 'working', 'running', 'Plan review'], ['code-review', 'working', 'running', 'Code review'],
+    ['fixing-ci', 'working', 'running', 'Fixing CI'],
     ['mockups', 'needs-input', 'asking', 'Mockup review'], ['pr-open', 'review', 'muted', 'PR open'],
     ['done', 'completed', 'muted', 'Done'], ['idle', 'review', 'muted', 'Idle'],
     ['unknown', 'review', 'muted', 'Activity unknown'],

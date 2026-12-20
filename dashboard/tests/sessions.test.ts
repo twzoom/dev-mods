@@ -384,3 +384,17 @@ test('presence tells which sessions work', async t => {
   assert.deepEqual([finished.worktree, finished.issue, finished.busy], ['12', 12, true]);
   assert.deepEqual([main.worktree, main.issue], [undefined, undefined]);
 });
+
+test('a session the dashboard resumed for a failed run shows Fixing CI', async t => {
+  const { places, root } = await setup(t);
+  const fix = { v: 1 as const, at: 1000, repo: 'github.com/example/atlas', pr: 3, head: 'a', run: 1, issue: 12, host: 'codex' as const };
+  Object.assign(places[0], { issues: [openIssue(12)], fetchedAt: 100, fixes: [fix] });
+  const row = (turnAt: number) => {
+    const thread = { id: 'one', name: 'atlas-12', cwd: join(root, 'atlas'), state: 'working' as const, at: turnAt, turnAt };
+    const rows = merge([], undefined, places, turnAt, [thread]);
+    return { row: rows[0], seen: presence(rows, [], [], [thread], true).places[0] };
+  };
+  const fixing = row(2000);
+  assert.deepEqual([fixing.row.phase, fixing.row.group, fixing.seen.working], ['fixing-ci', 'working', true]);
+  assert.equal(row(1000 + 6 * 60_000).row.phase, undefined);
+});

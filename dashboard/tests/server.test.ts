@@ -665,6 +665,9 @@ test('merge ready checks the request', async t => {
   samples[1].prs![0].labels = ['merge:auto'];
   assert.equal((await post(good)).status, 409);
   samples[1].prs![0].labels = labels;
+  samples[1].prs![0].author = 'dependabot';
+  assert.equal((await post(good)).status, 409);
+  samples[1].prs![0].author = 'sample';
   assert.deepEqual(started, []);
   assert.deepEqual(await post({ ...good, prs: [...good.prs, ...good.prs] }), { status: 200, body: { message: 'started' } });
   assert.deepEqual(started, [[8]]);

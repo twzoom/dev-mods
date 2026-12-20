@@ -73,7 +73,7 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
     more: Partial<WorkIssue> = {}): WorkIssue => ({ number, title, labels, updatedAt: at(minutes), createdAt: at(minutes),
     url: url(repo, `issues/${number}`), assignees: [], milestone: '', status: '', inWork: false, notes: [], ...more });
   const page = (repo: Repo, more: Partial<RepoSnapshot>): RepoSnapshot => ({ ...repo, branch: 'main',
-    defaultBranch: 'main', ahead: 0, behind: 0, dirty: 0, branches: ['main'], fetchedAt: now, stale: false, ...more });
+    defaultBranch: 'main', viewer: 'sample', ahead: 0, behind: 0, dirty: 0, branches: ['main'], fetchedAt: now, stale: false, ...more });
   const [atlas, garden, workbench] = sampleRepos;
   return [
     page(atlas, {

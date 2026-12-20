@@ -5,6 +5,8 @@ import type { Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Repo } from './repos.ts';
 import type { Quota } from '../types.ts';
 
+const VIEWER = 60 * 60_000;
+const PASSED = ['success', 'neutral', 'skipped'];
 type CommentMarker = { id: number; at: number; mockup: boolean; owner: boolean };
 type Page = { body: any; etag?: string; next?: string; markers?: CommentMarker[] };
 
@@ -29,7 +31,7 @@ export class GitHub {
   private quotas = new Map<string, Map<string, Quota>>();
   private pauses = new Map<string, number>();
   private queues = new Map<string, Promise<unknown>>();
-  private viewers = new Map<string, string>();
+  private viewers = new Map<string, { login: string; at: number }>();
   private readonly runner: (repo: Repo) => Runner;
   private readonly now: () => number;
   constructor(runner: (repo: Repo) => Runner, now = Date.now) { this.runner = runner; this.now = now; }
@@ -169,13 +171,13 @@ export class GitHub {
     return Buffer.from(body.content, 'base64').toString('utf8');
   }
 
-  /** The account `gh` is signed in to on this host. */
+  /** The account `gh` is signed in to on this host, read again every hour as it can be switched. */
   async viewer(repo: Repo): Promise<string> {
     const known = this.viewers.get(repo.host);
-    if (known) return known;
+    if (known && this.now() - known.at < VIEWER) return known.login;
     const { body } = await this.request(repo, 'user', [], () => true);
     if (typeof body.login !== 'string' || !body.login) throw Error('GitHub account unavailable');
-    this.viewers.set(repo.host, body.login);
+    this.viewers.set(repo.host, { login: body.login, at: this.now() });
     return body.login;
   }
 
@@ -194,12 +196,19 @@ export class GitHub {
       ['-X', 'PUT', '-f', `expected_head_sha=${head}`], () => true);
   }
 
-  /** How many workflow runs a commit has, and how many of them have not finished. */
+  /** How many workflow runs a commit has, how many have not finished, and how many workflows failed on their newest run. */
   async headRuns(repo: Repo, head: string) {
     const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/actions/runs?head_sha=${head}&per_page=50`,
       [], () => true);
-    const runs: { status: string }[] = body.workflow_runs;
-    return { total: runs.length, unfinished: runs.filter(run => run.status !== 'completed').length };
+    const runs: { id: number; workflow_id: number; event: string; status: string; conclusion: string | null }[] = body.workflow_runs;
+    // A newer run of the same workflow replaces one it cancelled.
+    const newest = new Map<string, typeof runs[number]>();
+    for (const run of runs) {
+      const key = `${run.workflow_id} ${run.event}`;
+      if (run.id > (newest.get(key)?.id ?? 0)) newest.set(key, run);
+    }
+    return { total: runs.length, unfinished: runs.filter(run => run.status !== 'completed').length,
+      failed: [...newest.values()].filter(run => run.status === 'completed' && !PASSED.includes(run.conclusion!)).length };
   }
 
   async checks(repo: Repo, ids: string[], active = () => true) {

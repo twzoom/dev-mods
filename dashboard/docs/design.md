@@ -109,8 +109,8 @@ the last 10 updates, merges and stopped runs, newest first, with their commit an
 
 ## Merge ready
 
-The Pull requests head of a repo has a "Merge ready · N" button, hidden at zero, for the merge:manual pull requests that
-are ready. It asks first and lists them in order, lowest number first. While a run is on, the running color names the pull
+The Pull requests head of a repo has a "Merge ready · N" button, hidden at zero, for the signed-in account's merge:manual
+pull requests that are ready. It asks first and lists them in order, lowest number first. While a run is on, the running color names the pull
 request, what it waits for and what comes next, beside a Stop button, which stops before the next merge.
 
 ## Inbox

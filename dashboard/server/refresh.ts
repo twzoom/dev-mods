@@ -25,6 +25,8 @@ type RemoteData = Awaited<ReturnType<GitHub['snapshot']>>;
 type LocalData = Awaited<ReturnType<typeof localState>>;
 type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolean; attempted: number;
   checking: number; busy?: Promise<void>; again: boolean; deferred: boolean;
+  /** Counts the snapshots begun, and which of them `data` is. */
+  begun: number; shown: number; viewer?: string;
   lastTurn?: number; turnPending: boolean; notes: Map<number, { updatedAt: string; comments: ModelComments }>;
   merged?: Map<number, number>; resolvedMerges?: Set<number> };
 type Local = { repo: Repo; watch: RefWatch; data?: LocalData; busy?: Promise<void>; again: boolean;
@@ -167,7 +169,7 @@ export class Refresh {
       const key = slug(repo);
       if (!this.remotes.has(key)) {
         this.remotes.set(key, { repo, stale: false, attempted: 0, checking: 0, again: false, deferred: false,
-          turnPending: false, notes: new Map() });
+          begun: 0, shown: 0, turnPending: false, notes: new Map() });
         void this.activity?.load(repo);
         void this.refresh(key);
       } else this.remotes.get(key)!.repo = repo;
@@ -269,9 +271,9 @@ export class Refresh {
       context: key => this.keeping(key), github: this.github, closed: () => this.closed, sleep,
       sessions: async fresh => (fresh ? await this.presence() : this.sessions?.known()) ?? { places: [], stopped: [], fresh: false },
       serial: (key, run) => this.serial(key, run),
-      refreshed: async key => { await this.refresh(key); return this.remotes.get(key)?.stale === false; },
+      refreshed: key => this.reread(key),
       log: (repo, line) => this.log(repo, line),
-      merge: (repo, number, head) => this.merge(repo, number, head, 'merge-ready'),
+      merge: (repo, number, head, hold) => this.merge(repo, number, head, 'merge-ready', hold),
       made: (repo, number, commit) => this.activity?.lines(repo).some(line =>
         line.kind === 'update' && line.pr === number && line.commit === commit) ?? false,
     };
@@ -318,6 +320,16 @@ export class Refresh {
     entry.setupBusy = undefined;
   }
 
+  /** Waits for a snapshot that begins after this call: one under way, or a check poll, may have missed what just changed. */
+  private async reread(key: string) {
+    const entry = this.remotes.get(key);
+    if (!entry) return false;
+    const before = entry.begun;
+    const active = () => !this.closed && this.remotes.get(key) === entry;
+    while (entry.begun === before && active() && this.github.fraction(entry.repo.host) > 0) await this.refresh(key);
+    return active() && entry.shown > before && !entry.stale;
+  }
+
   async refresh(key: string) {
     const entry = this.remotes.get(key);
     if (!entry || this.closed) return;
@@ -331,6 +343,7 @@ export class Refresh {
         if (entry.turnPending) entry.lastTurn = this.now();
         entry.turnPending = false;
         entry.attempted = this.now();
+        const begun = ++entry.begun;
         try {
           const data = await this.github.snapshot(entry.repo, active);
           if (!active()) return;
@@ -348,9 +361,11 @@ export class Refresh {
               await this.enrich(entry, data.issues, active);
             } catch { /* Optional hints must not hide issues. */ }
           }
+          // Merge ready takes only this account's pull requests.
+          if (data.prs.length) entry.viewer = await this.github.viewer(entry.repo).catch(() => entry.viewer);
           if (!active()) return;
           this.github.assertAvailable(entry.repo.host);
-          entry.data = data;
+          entry.data = data; entry.shown = begun;
           entry.fetchedAt = this.now(); entry.stale = false; entry.checking = this.now();
         } catch {
           entry.stale = true;
@@ -420,19 +435,26 @@ export class Refresh {
     return issues.map(issue => ({ ...issue, ...workState(issue, snap), overlaps: warnings?.get(issue.number) }));
   }
 
-  /** Merges the pull request as long as `head` is still its newest commit. */
-  merge(repo: Repo, number: number, head: string, via: 'button' | 'merge-ready' = 'button'): Promise<MergeResult> {
+  /** Merges the pull request as long as `head` is still its newest commit and `hold`, asked right before, gives no reason not to. */
+  merge(repo: Repo, number: number, head: string, via: 'button' | 'merge-ready' = 'button',
+    hold?: () => Promise<string | undefined>): Promise<MergeResult & { held?: string }> {
     this.github.assertAvailable(repo.host);
     const run = this.runner(join(this.root, repo.folder));
     return this.action(repo, () => this.serial(slug(repo), async () => {
       const branch = this.remotes.get(slug(repo))?.data?.prs.find(pr => pr.number === number)?.branch ?? '';
+      const held = await hold?.();
+      if (held) return { merged: false, message: held, held };
       const result = await mergePr(args => {
         this.github.assertAvailable(repo.host);
         return run(args);
       }, number, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch, head);
       const after = await this.github.pull(repo, number).catch(() => undefined);
-      if (result.merged) await this.log(repo, { kind: 'merge', via, branch, pr: number, head, commit: after?.commit });
-      else if (after?.open && after.head !== head) {
+      // The merge can land and gh still fail to confirm it.
+      if (result.merged || (after?.commit && after.head === head)) {
+        await this.log(repo, { kind: 'merge', via, branch, pr: number, head, commit: after?.commit });
+        return { merged: true, message: `Merged #${number}` };
+      }
+      if (after?.open && after.head !== head) {
         return { merged: false, message: `#${number} changed since it was checked. Check it and merge again.` };
       }
       return result;
@@ -497,7 +519,7 @@ export class Refresh {
       // Until the branch moves on, the machine it is worked on is a merge behind.
       const pull = prs?.filter(pr => this.activity?.lines(repo).some(line => line.via === 'github' && line.commit === pr.head))
         .map(pr => ({ branch: pr.branch, pr: pr.number }));
-      return { ...repo, ...local, defaultBranch: data?.defaultBranch, runs: data?.runs, prs,
+      return { ...repo, ...local, defaultBranch: data?.defaultBranch, viewer: remote?.viewer, runs: data?.runs, prs,
         issues: data && this.work(repo, data.issues),
         flights: entry?.scan?.flights, flightError: entry?.flightError,
         flightPending: Boolean(entry?.scanning || (data && !entry?.scan && !entry?.flightError)),

@@ -8,8 +8,8 @@ const pr = (number: number, more = {}) => ({ number, title: `Change ${number}`, 
   url: `https://example.test/pull/${number}`, head: `head-${number}`, author: 'me', review: '', checks: 'pass' as const, isDraft: false,
   conflicts: false, behind: false, mergeState: 'CLEAN', closes: [], labels: ['merge:manual'],
   merge: { state: 'ready' as const, reasons: [] }, ...more });
-const repo: Repo = { folder: 'garden', host: 'github.com', owner: 'example', name: 'garden', branch: 'main', defaultBranch: 'main',
-  fetchedAt: 1000, prs: [pr(9), pr(4), pr(5, { labels: ['merge:auto'] }), pr(6, { base: 'issue/4-x' }), pr(7, { fork: true }),
+const repo: Repo = { folder: 'garden', host: 'github.com', owner: 'example', name: 'garden', branch: 'main', defaultBranch: 'main', viewer: 'me',
+  fetchedAt: 1000, prs: [pr(9), pr(4), pr(5, { labels: ['merge:auto'] }), pr(6, { base: 'issue/4-x' }), pr(7, { fork: true }), pr(10, { author: 'dependabot' }),
     pr(8, { merge: { state: 'waiting', reasons: ['checks running'] } })] };
 const render = (more: Partial<Repo> = {}) => renderToStaticMarkup(<RepoDetail repo={{ ...repo, ...more }} actions={{} as RepoActions}
   status={{ now: 121000, error: '' }} />).replaceAll('<!-- -->', '');
@@ -27,6 +27,7 @@ function use(step: (ready: ReturnType<typeof useMergeReady>) => void, actions: P
 
 it('Merge ready counts the ready manual pull requests, asks first and lists the order', async () => {
   expect(render()).toContain('>Merge ready · 2</button>');
+  expect(render({ viewer: undefined })).not.toContain('Merge ready');
   expect(render({ prs: [pr(5, { labels: ['merge:auto'] })] })).not.toContain('Merge ready');
   const mergeReady = vi.fn(async () => 'started');
   const dialog = use(ready => ready.ask(), { mergeReady });

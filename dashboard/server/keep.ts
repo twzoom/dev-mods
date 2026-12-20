@@ -1,7 +1,7 @@
 // Keeps the owner's open pull requests up to date with the default branch by merging it in, never under a working agent.
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { relative } from 'node:path';
+import { lstat, readFile } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import { isIssueBranch } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr } from '../../plugins/gh-status/types/index.d.ts';
 import type { ActivityLine, Keeping, Repo } from '../types.ts';
@@ -29,7 +29,7 @@ export type Source = {
   sessions: (fresh: boolean) => Promise<Presence>;
   /** One write at a time on a repository. */
   serial: <T>(key: string, run: () => Promise<T>) => Promise<T>;
-  /** Reads GitHub again; false when that failed. */
+  /** Reads GitHub again, starting after this call; false when that failed. */
   refreshed: (key: string) => Promise<boolean>;
   log: (repo: Repo, line: Omit<ActivityLine, 'v' | 'at'>) => Promise<void>;
   github: Pick<GitHub, 'viewer' | 'pull' | 'updateBranch' | 'assertAvailable' | 'pausedUntil'>;
@@ -83,11 +83,27 @@ async function uncommitted(tree: string) {
   return false;
 }
 
+/** A file only this worktree has, where the new commit brings its own. `git status` doesn't list ignored ones. */
+async function inTheWay(tree: string, from: string, to: string) {
+  const added = (await read(tree, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=A', from, to])).split('\0').filter(Boolean);
+  const present: string[] = [];
+  for (const file of added) if (await lstat(join(tree, file)).catch(() => undefined)) present.push(file);
+  for (let start = 0; start < present.length; start += 50) {
+    const [found] = (await read(tree, ['ls-files', '--others', '-z', '--', ...present.slice(start, start + 50)])).split('\0');
+    if (found) return found;
+  }
+}
+
+/** Moves a worktree on. Killing a slow checkout would leave it half written, and by default Git overwrites ignored files. */
+const forward = (tree: string, commit: string) => git(tree, ['merge', '--ff-only', '--no-overwrite-ignore', '--quiet', commit], PUSH);
+
 async function attempt(source: Source, context: KeepContext, pr: Pr): Promise<Outcome> {
   const { github } = source;
   const { repo, base } = context;
   const branch = pr.branch, head = pr.head ?? '';
   const held = (reason: string, wait = false): Outcome => ({ state: 'held', head, reason, wait });
+  // No caller may push to someone else's branch.
+  if (pr.author !== await github.viewer(repo)) return { state: 'gone', head };
   const { path, tree, detached } = await find(context, branch);
   const where = tree && (relative(path, tree).replaceAll('\\', '/') || context.checkouts.find(item => item.path === path)!.folder);
   if (tree && !existsSync(tree)) return held(`its worktree ${where} is missing`);
@@ -136,28 +152,32 @@ async function attempt(source: Source, context: KeepContext, pr: Pr): Promise<Ou
   // The last look before anything moves: an agent may have started since.
   const late = await unready(true);
   if (late) return late;
-  if (tree && (await read(tree, ['rev-parse', 'HEAD']) !== local
-    || (await git(tree, ['symbolic-ref', '--quiet', 'HEAD'])).stdout.trim() !== `refs/heads/${branch}`)) return moved;
+  const inPlace = async () => await read(tree!, ['rev-parse', 'HEAD']) === local
+    && (await git(tree!, ['symbolic-ref', '--quiet', 'HEAD'])).stdout.trim() === `refs/heads/${branch}`;
+  if (tree && !await inPlace()) return moved;
+  const obstacle = tree && await inTheWay(tree, local!, commit);
+  if (obstacle) return held(`${obstacle} in ${where} is not in Git and would be overwritten`);
   if (source.closed()) return held('the dashboard is closing');
 
   if (contains) {
-    await read(tree!, ['merge', '--ff-only', '--quiet', head]);
+    const caught = await forward(tree!, head);
+    if (caught.code) throw Error(say(caught.stderr) || 'git merge failed');
     return { state: 'current', head };
   }
   if (!tree) {
     await github.updateBranch(repo, pr.number, head);
+    // GitHub answers before it has made the commit, and may never make it.
     let made: string | undefined;
     for (let tries = 0; !made && tries < 10 && !source.closed(); tries++) {
       await source.sleep(3000);
       const next = (await github.pull(repo, pr.number)).head;
       if (next !== head) made = next;
     }
-    if (made) {
-      // Someone may have pushed on top since: only a merge into the old head is this update.
-      await remoteHeads(run, [], new Set(), () => github.assertAvailable(repo.host), [branch]);
-      const parents = (await git(path, ['show', '-s', '--format=%P', made])).stdout.trim().split(' ');
-      if (parents.length !== 2 || parents[0] !== head) made = undefined;
-    }
+    if (!made) throw Error('GitHub has not updated the branch yet');
+    // Someone may have pushed on top since: only a merge into the old head is this update.
+    await remoteHeads(run, [], new Set(), () => github.assertAvailable(repo.host), [branch]);
+    const parents = (await git(path, ['show', '-s', '--format=%P', made])).stdout.trim().split(' ');
+    if (parents.length !== 2 || parents[0] !== head) made = undefined;
     await source.log(repo, { kind: 'update', via: 'github', branch, pr: pr.number, head, commit: made });
     return { state: 'updated', head: made ?? head };
   }
@@ -165,10 +185,15 @@ async function attempt(source: Source, context: KeepContext, pr: Pr): Promise<Ou
   const pushed = await git(tree, ['push', '--no-follow-tags', '--recurse-submodules=no',
     `--force-with-lease=refs/heads/${branch}:${head}`, 'origin', `${commit}:refs/heads/${branch}`], PUSH);
   if (pushed.code) throw Error(say(pushed.stderr) || 'git push failed');
-  // A push hook can take minutes. A worktree left behind is caught up on a later pass.
-  const woken = await unready(false);
-  const forward = woken ? undefined : await git(tree, ['merge', '--ff-only', '--quiet', commit]);
-  const error = woken?.reason ?? (forward?.code ? say(forward.stderr) || 'git merge failed' : undefined);
+  // A push hook can take minutes, so look again. A worktree left behind is caught up on a later pass.
+  async function follow() {
+    const woken = await unready(true);
+    if (woken) return woken.reason;
+    if (!await inPlace()) return 'it moved during the push';
+    const moving = await forward(tree!, commit);
+    if (moving.code) return say(moving.stderr) || 'git merge failed';
+  }
+  const error = await follow().catch(problem => say((problem as Error).message) || 'git failed');
   await source.log(repo, { kind: 'update', via: 'worktree', branch, pr: pr.number, head, commit,
     ...error && { error: `${where} was not moved: ${error}` } });
   return { state: 'updated', head: commit };
@@ -182,6 +207,19 @@ export async function bringCurrent(source: Source, context: KeepContext, pr: Pr)
     return source.github.pausedUntil(context.repo.host) ? { state: 'held', head: pr.head ?? '', reason, wait: true }
       : { state: 'failed', head: pr.head ?? '', reason };
   }
+}
+
+/** Why a pull request can't be merged this moment, from new reads: it was current and idle a while ago. */
+export async function unmergeable(source: Source, context: KeepContext, pr: Pr): Promise<string | undefined> {
+  const { path, tree } = await find(context, pr.branch);
+  const presence = await source.sessions(true);
+  if (!presence.fresh) return 'the agent sessions could not be read';
+  if (agentOn(context, pr, presence, tree)) return 'its agent is working';
+  // Last, as GitHub can't merge on the condition that the default branch did not move.
+  const remote = await remoteHeads(localGit(path), [], new Set(), () => source.github.assertAvailable(context.repo.host),
+    [context.base, pr.branch]);
+  const main = remote.get(context.base);
+  if (!main || remote.get(pr.branch) !== pr.head || !await ancestor(path, main, pr.head!)) return `waiting for the newest ${context.base}`;
 }
 
 type Held = { branch: string; pr: number; reason: string };

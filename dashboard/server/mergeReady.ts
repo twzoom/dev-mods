@@ -5,7 +5,7 @@ import { isManual } from '../queue.ts';
 import type { MergeResult, MergeRun, Repo } from '../types.ts';
 import { Refused, say } from './git.ts';
 import { slug, type GitHub } from './github.ts';
-import { bringCurrent, type Source } from './keep.ts';
+import { bringCurrent, unmergeable, type Source } from './keep.ts';
 
 const POLL = 30_000;
 const LIMIT = 60 * 60_000;
@@ -14,7 +14,8 @@ const PASSING = ['behind base branch', 'required checks not finished', 'branch p
 
 export type MergeSource = Source & {
   github: Source['github'] & Pick<GitHub, 'headRuns' | 'fraction'>;
-  merge: (repo: Repo, number: number, head: string) => Promise<MergeResult>;
+  /** Merges in its turn, unless `hold` then says why not: `held` is that reason. */
+  merge: (repo: Repo, number: number, head: string, hold: () => Promise<string | undefined>) => Promise<MergeResult & { held?: string }>;
   /** Whether a branch update of this dashboard made the commit. */
   made: (repo: Repo, number: number, commit: string) => boolean;
 };
@@ -126,11 +127,14 @@ export class MergeReady {
     // Right after a push there may be no check yet: one that had checks has to pass them again.
     if (status.state !== 'ready' || (pressed.checks !== 'none' && pr.checks !== 'pass')) return checking;
     const runs = await source.github.headRuns(repo, pr.head!);
+    if (runs.failed) return { stop: 'checks failing' };
     if (runs.unfinished) return checking;
     if (!runs.total && pr.head !== pressed.head && (await source.github.headRuns(repo, pressed.head!)).total) return checking;
-    if (run.stopping || this.closed) return { next: true };
     run.step = 'merging';
-    const result = await source.merge(repo, number, pr.head!);
+    // Its turn can come minutes later, after another merge or a slow push.
+    const halted = () => run.stopping || source.closed() ? 'stopping' : undefined;
+    const result = await source.merge(repo, number, pr.head!, async () => halted() ?? await unmergeable(source, context, pr) ?? halted());
+    if (result.held) return { wait: result.held };
     return result.merged ? { next: true } : { stop: result.message };
   }
 

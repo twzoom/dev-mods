@@ -32,6 +32,8 @@ export type RepoSetup = { branch: string; revision: string; sections: SetupSecti
 export type RepoSnapshot = Repo & {
   branch?: string; ahead?: number; behind?: number; dirty?: number; branches?: string[]; revision?: string;
   worktrees?: { folder?: string; branch?: string; revision?: string }[];
+  /** The account `gh` is signed in to. */
+  viewer?: string;
   defaultBranch?: string; runs?: Run[]; prs?: MergePr[]; issues?: WorkIssue[];
   flights?: Flights; flightError?: string; flightPending?: boolean;
   fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;

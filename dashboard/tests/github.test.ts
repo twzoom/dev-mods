@@ -165,17 +165,26 @@ test('reads and updates one pull request through the shared requests', async () 
     'repos/example/repo/pulls/5/update-branch': { message: 'Updating' },
   };
   const row = { id: 1, name: 'CI', head_branch: 'b', html_url: 'u', created_at: '', updated_at: '', run_started_at: '', display_title: '', conclusion: null, check_suite_node_id: 'S_1' };
+  const done = (id: number, workflow_id: number, conclusion: string) => ({ ...row, id, workflow_id, event: 'push', status: 'completed', conclusion });
+  // Workflow 1 was cancelled by its newer run; workflow 2 failed and 3 was skipped.
+  const runs = [{ ...row, id: 9, workflow_id: 4, event: 'push', status: 'queued' }, done(5, 1, 'success'), done(4, 1, 'cancelled'),
+    done(3, 2, 'failure'), done(2, 3, 'skipped')];
+  let now = 0;
   const github = new GitHub(() => async args => {
     calls.push(args);
-    const body = args[5].includes('/actions/runs?') ? { workflow_runs: [{ ...row, status: 'completed', conclusion: 'success' }, { ...row, status: 'queued' }] }
+    const body = args[5].includes('/actions/runs?') ? { workflow_runs: runs }
       : answers[args[5]];
     return { stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(body)}`, stderr: '', exitCode: 0 };
-  });
+  }, () => now);
   assert.deepEqual([await github.viewer(repo), await github.viewer(repo)], ['me', 'me']);
   assert.equal(calls.length, 1);
+  // The account can be switched.
+  answers.user = { login: 'other' };
+  now += 60 * 60_000;
+  assert.equal(await github.viewer(repo), 'other');
   assert.deepEqual(await github.pull(repo, 5), { open: false, head: 'a', base: 'main', fork: false, commit: 'c' });
   assert.deepEqual(await github.pull(repo, 6), { open: true, head: 'b', base: 'main', fork: true, commit: undefined });
   await github.updateBranch(repo, 5, 'a');
   assert.deepEqual(calls.at(-1)!.slice(6), ['-X', 'PUT', '-f', 'expected_head_sha=a']);
-  assert.deepEqual(await github.headRuns(repo, 'a'), { total: 2, unfinished: 1 });
+  assert.deepEqual(await github.headRuns(repo, 'a'), { total: 5, unfinished: 1, failed: 1 });
 });

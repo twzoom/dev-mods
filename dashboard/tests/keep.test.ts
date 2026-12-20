@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { parsePrs } from '../../plugins/gh-status/hooks/gh.ts';
-import { Keeper, type KeepContext, type Source } from '../server/keep.ts';
+import { bringCurrent, Keeper, type KeepContext, type Source } from '../server/keep.ts';
 import type { ActivityLine } from '../types.ts';
 import { identify, repository, run } from './repository.ts';
 
@@ -41,7 +41,7 @@ async function setup(t: TestContext, { worktree = true, name = 'issue/1-map' } =
 
   const state = {
     now: 1_000_000, author: 'me', more: {} as object, working: [] as Working[], fresh: true, puts: [] as string[], conflicts: new Set<string>(),
-    lines: [] as Omit<ActivityLine, 'v' | 'at'>[], refreshed: 0, closed: false,
+    lines: [] as Omit<ActivityLine, 'v' | 'at'>[], refreshed: 0, closed: false, stuck: false,
     /** Runs at the forced read of the agents, right before anything moves. */
     late: async () => {},
   };
@@ -66,6 +66,7 @@ async function setup(t: TestContext, { worktree = true, name = 'issue/1-map' } =
       pull: async () => ({ open: true, head: oid(remote, name), base: 'main', fork: false, commit: undefined }),
       updateBranch: async (_repo, number, head) => {
         state.puts.push(`${number} ${head}`);
+        if (state.stuck) return;
         run(other, 'fetch', '-q', 'origin');
         run(other, 'checkout', '-q', '-B', name, `origin/${name}`);
         run(other, 'merge', '-q', '--no-edit', 'origin/main');
@@ -161,6 +162,20 @@ test('uses update-branch without a worktree', async t => {
   assert.equal(state.puts.length, 1);
 });
 
+test('an update GitHub never makes is not logged and waits before it is asked for again', async t => {
+  const { state, pass, head } = await setup(t, { worktree: false });
+  const before = head();
+  state.stuck = true;
+  const held = [{ branch: 'issue/1-map', pr: 5, reason: 'the update failed: GitHub has not updated the branch yet' }];
+  for (let passes = 0; passes < 3; passes++) assert.deepEqual((await pass()).held, held);
+  assert.deepEqual([state.puts.length, state.lines.length, state.refreshed], [1, 0, 0]);
+  state.now += 10 * 60_000;
+  state.stuck = false;
+  assert.deepEqual((await pass()).held, []);
+  assert.notEqual(head(), before);
+  assert.deepEqual([state.puts.length, state.lines.length], [2, 1]);
+});
+
 test('never recreates or overwrites a remote branch', async t => {
   const { state, commit, remote, pass, here, name, head } = await setup(t);
   const before = here();
@@ -249,4 +264,61 @@ test('closing stops before the push', async t => {
   assert.equal(head(), before);
   await pass();
   assert.equal(head(), before);
+});
+
+/** Runs a script in the worktree while the update is being pushed. */
+async function whilePushing(path: string, script: string) {
+  run(path, 'config', 'core.hooksPath', join(path, '.git', 'hooks'));
+  await writeFile(join(path, '.git', 'hooks', 'pre-push'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+}
+
+test('an ignored file is never overwritten', async t => {
+  const { state, path, tree, pass, head, here, commit } = await setup(t);
+  const before = head();
+  await writeFile(join(path, '.git', 'info', 'exclude'), '.claude/\n*.cfg\n');
+  await writeFile(join(tree, 'local.cfg'), 'mine');
+  // The other clone doesn't ignore it.
+  await commit('main', 'local.cfg', 'theirs');
+  assert.equal((await pass()).held[0].reason, 'local.cfg in .claude/worktrees/1 is not in Git and would be overwritten');
+  assert.deepEqual([head(), here(), state.lines.length], [before, before, 0]);
+  assert.equal(await readFile(join(tree, 'local.cfg'), 'utf8'), 'mine');
+
+  // It appears after the last look.
+  run(tree, 'clean', '-qfdx');
+  await whilePushing(path, 'printf mine > local.cfg');
+  await pass();
+  assert.notEqual(head(), before);
+  assert.equal(here(), before);
+  assert.equal(await readFile(join(tree, 'local.cfg'), 'utf8'), 'mine');
+  assert.match(state.lines[0].error!, /^\.claude\/worktrees\/1 was not moved: .*local\.cfg/s);
+});
+
+test('a worktree that switched to another branch during the push stays there', async t => {
+  const { state, path, remote, tree, pass, head } = await setup(t);
+  const before = head(), main = oid(remote, 'main');
+  await whilePushing(path, `git checkout -q -b other ${main}`);
+  await pass();
+  assert.notEqual(head(), before);
+  assert.deepEqual([oid(tree, 'other'), oid(tree, 'HEAD'), oid(path, 'issue/1-map')], [main, main, before]);
+  assert.equal(state.lines[0].error, '.claude/worktrees/1 was not moved: it moved during the push');
+});
+
+test('an agent that wakes during the push keeps its worktree as it is', async t => {
+  const { state, tree, pass, head, here } = await setup(t);
+  const before = head();
+  let looks = 0;
+  state.late = async () => { if (++looks === 2) state.working = [{ cwds: [tree] }]; };
+  await pass();
+  assert.notEqual(head(), before);
+  assert.equal(here(), before);
+  assert.equal(state.lines[0].error, '.claude/worktrees/1 was not moved: its agent is working');
+});
+
+test("no caller can update someone else's branch", async t => {
+  const { state, source, head } = await setup(t);
+  const before = head();
+  const context = source.context('key')!;
+  context.prs[0].author = 'dependabot';
+  assert.equal((await bringCurrent(source, context, context.prs[0])).state, 'gone');
+  assert.deepEqual([head(), state.lines.length], [before, 0]);
 });

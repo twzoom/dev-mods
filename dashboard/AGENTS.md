@@ -103,15 +103,18 @@ exception is Clean up (below).
 
 ## Branch updates and Merge ready
 
-`server/keep.ts` merges the default branch into open PRs written by the signed-in account, never into forks, stacked PRs or
+`server/keep.ts` merges the default branch into open PRs written by the signed-in account, also for Merge ready, never into forks, stacked PRs or
 branches that conflict. The merge commit is built with `merge-tree` and `commit-tree`, so nothing moves until the last look
 at a fresh `claude agents`, the worktree's HEAD and its status. Then it is pushed and the worktree fast-forwarded. The push
 has a `--force-with-lease` on the old head, which the new commit descends from: it can't drop a commit, and a branch that
-was deleted meanwhile is not created again. Never rebase, use `--no-verify` or move a branch under a working agent.
+was deleted meanwhile is not created again. After the push everything is checked again before the worktree moves. A file that
+only the worktree has, ignored ones included, holds the update when the default branch adds the same path. Never rebase, use `--no-verify` or move a branch under a working agent.
 Branches without a local worktree go through GitHub's update-branch API.
 
 `server/mergeReady.ts` keeps its runs in memory: one ends when the dashboard closes and never resumes by itself. It uses the
-same update, and merges only a commit whose own checks passed. Updates and merges of a repository take turns
+same update, and merges only a commit whose own checks passed. In its turn, right before the merge, it asks again for Stop,
+working agents and the newest default branch. GitHub has no atomic check for the last one without strict branch protection,
+so a push to it within about a second of the merge goes unnoticed. Updates and merges of a repository take turns
 (`Refresh.serial`). Only `liveTools` creates both, so samples, previews and tests of `launch` never push or merge.
 
 `server/activity.ts` logs them, one `"v": 1` line each, in `~/.dev-mods/activity/<host>/<owner>/<name>.jsonl`.

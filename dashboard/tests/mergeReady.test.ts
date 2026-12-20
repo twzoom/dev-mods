@@ -34,7 +34,7 @@ async function setup(t: TestContext) {
 
   const checks = new Map<string, Check[]>([4, 7].map(number => [oid(names[number]), ['pass']]));
   const state = { merged: [] as string[], log: [] as string[], lines: [] as Omit<ActivityLine, 'v' | 'at'>[], now: 0, sleeps: 0,
-    labels: { 4: 'merge:manual', 7: 'merge:manual' } as Record<number, string>, runs: new Map<string, number>(),
+    labels: { 4: 'merge:manual', 7: 'merge:manual' } as Record<number, string>, runs: new Map<string, number>(), failed: 0, working: false,
     /** Runs at each wait. */
     waits: async (_step: string) => {}, limited: false };
   // A commit's next check state shows on each read; the last one stays.
@@ -53,12 +53,15 @@ async function setup(t: TestContext) {
   const source: MergeSource = {
     context: () => ({ repo, base: 'main', prs, checkouts: [{ folder: 'checkout', path, worktrees: [] }],
       scan: { main: oid('main'), conflicts: new Set() } }),
-    sessions: async () => ({ fresh: true, stopped: [], places: [] }),
+    sessions: async fresh => ({ fresh: true, stopped: [],
+      places: fresh && state.working ? [{ busy: true, working: true, cwds: [], repo: 'checkout', issue: 1 }] : [] }),
     serial: (_key, work) => work(), refreshed: async () => { prs = read(); return true; },
     log: async (_repo, line) => { state.lines.push(line); },
     closed: () => false, made: (_repo, number, made) => state.lines.some(line => line.pr === number && line.commit === made),
     sleep: async ms => { state.now += ms; state.sleeps++; await state.waits(runner.state(key)?.step ?? ''); },
-    merge: async (_repo, number, head) => {
+    merge: async (_repo, number, head, hold) => {
+      const held = await hold();
+      if (held) return { merged: false, message: held, held };
       const name = names[number];
       assert.equal(oid(name), head);
       state.log.push(`merge ${number} ${contains(head) ? 'current' : 'behind'} ${checks.get(head)}`);
@@ -72,7 +75,7 @@ async function setup(t: TestContext) {
     github: {
       viewer: async () => 'me', assertAvailable: () => {}, fraction: () => 1,
       pausedUntil: () => state.limited ? state.now + 1 : undefined,
-      headRuns: async (_repo, head) => ({ total: 1, unfinished: state.runs.get(head) ?? 0 }),
+      headRuns: async (_repo, head) => ({ total: 1, unfinished: state.runs.get(head) ?? 0, failed: state.failed }),
       pull: async (_repo, number) => ({ open: open(number), head: oid(names[number]), base: 'main', fork: false, commit: undefined }),
       updateBranch: async (_repo, number) => {
         state.log.push(`update ${number}`);
@@ -177,4 +180,25 @@ test('leaves merge:auto alone and can be stopped', async t => {
   stopped.press();
   await stopped.runner.close();
   assert.equal(stopped.state.log.length, 2);
+});
+
+test('a failed workflow run stops the run even when the checks still say pass', async t => {
+  const { state, press, finished } = await setup(t);
+  state.failed = 1;
+  press();
+  await finished();
+  assert.deepEqual(state.log, []);
+  assert.equal(state.lines.at(-1)!.error, 'checks failing');
+});
+
+test('an agent that woke since the last scan holds the merge', async t => {
+  const { state, runner, press, finished } = await setup(t);
+  state.working = true;
+  const steps: string[] = [];
+  state.waits = async step => { steps.push(step); assert.deepEqual(state.log, []); state.working = false; state.waits = async () => {}; };
+  press();
+  await finished();
+  assert.deepEqual(steps, ['its agent is working']);
+  assert.equal(state.log[0], 'merge 4 current pass');
+  assert.equal(runner.state(key), undefined);
 });

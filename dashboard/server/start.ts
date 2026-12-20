@@ -18,6 +18,7 @@ import { Agents, type AgentRequests } from './starts.ts';
 import { Threads } from './threads.ts';
 import { Keeper } from './keep.ts';
 import { MergeReady } from './mergeReady.ts';
+import { CiFixer } from './ciFix.ts';
 import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
 import { tokenReader, UsageReader } from './usage.ts';
@@ -34,7 +35,7 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
+type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
 
 /** Defer updates during a live turn, including when Codex is waiting for an approval. */
 export const busyWith = (refresh: Pick<Refresh, 'working'>, threads: Pick<Threads, 'busy'>) => (host: SessionHost) =>
@@ -72,7 +73,9 @@ function liveTools(refresh: Refresh, root: string): Live {
     available: host => refresh.github.assertAvailable(host) });
   const mergeReady = refresh.mergeReady = new MergeReady(refresh.source());
   const keeper = refresh.keeper = new Keeper(refresh.source(), (key, number) => mergeReady.queued(key, number));
-  return { updates, usage, agents, threads, keeper, mergeReady };
+  const ciFixer = new CiFixer({ refresh, agents, github: refresh.github,
+    sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout) });
+  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer };
 }
 
 const ASK_AGAIN = 10_000;
@@ -136,7 +139,11 @@ export async function launch(args: string[], options: Options = {
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
-        return { ...refresh!.state(repos), sessions: await refresh!.sessionList(repos), tools: updates?.state(),
+        const state = refresh!.state(repos);
+        const sessions = await refresh!.sessionList(repos);
+        await live?.ciFixer?.scan(state.repos, sessions);
+        return { ...state, repos: state.repos.map(repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder) })), sessions,
+          tools: updates?.state(),
           usage: await usage?.state(
             repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) }))) };
       } : async () => ({ repos: samples, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(),

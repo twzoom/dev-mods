@@ -71,6 +71,7 @@ For a live Codex session, the title of Open terminal explains that joining keeps
 | Working | Working, running | Starting or running a turn | No |
 | Plan review | Working, running | Current turn's plan reviewer is active | No |
 | Code review | Working, running | Current turn's code reviewer is active | No |
+| Fixing CI | Working, running | The dashboard resumed it for a failed run on its PR, current turn | No |
 | Waiting for permission / Asking a question / Waiting for you | Needs input, asking | Actual approval or input request | Yes |
 | Mockup review | Needs input, asking | Current mockup post awaits an owner reply | Yes |
 | Idle | Needs input, asking | Confirmed idle, open issue, resumable session, no other phase | Yes, resume |
@@ -117,10 +118,10 @@ request, what it waits for and what comes next, beside a Stop button, which stop
 
 From the approved mockups for [#111](https://github.com/twzoom/dev-mods/issues/111). One row per item, newest first:
 a label, the repo and issue or PR, what happened, its age and its main action. ASKING, RESUME and MOCKUPS use asking pink,
-READY (the passing color) is a merge:manual PR ready to merge, FAILING (the failing color) is CI on main, STOPPED (the
+READY (the passing color) is a merge:manual PR ready to merge, FAILING (the failing color) is CI on main or on an issue's PR, STOPPED (the
 failing color) is a Merge ready run that could not go on, with Open repo;
 a kind without a label shows its name, muted. The actions are Open agent (the Agents screen), Merge (asks first) and
-Open run, Resume agent and Open mockups. The empty screen says "Nothing needs you right now." The header's "Notifications: on/off" button asks the
+Open run, Open PR (a failing issue PR without a run link), Resume agent and Open mockups. The empty screen says "Nothing needs you right now." The header's "Notifications: on/off" button asks the
 browser's permission the first time; the choice stays in that browser. The sidebar count is hidden at zero.
 
 Home's List view shows the same rows under "Needs you" above the repos, and leaves the section out when empty.
@@ -131,10 +132,15 @@ Home's List view shows the same rows under "Needs you" above the repos, and leav
 | agent-resume | Confirmed idle agent with open unfinished work and available terminal | New turn, review, PR open or completion | Yes |
 | mockups | Current mockup comment awaiting owner reply | Owner replies, next turn or phase clears | Yes |
 | pr-ready | Manual merge PR ready to merge | No longer ready or PR closes | Yes |
-| ci-failing | Latest relevant main run failed | Passing or newer run | Yes |
+| ci-failing | Latest relevant main run failed, or an issue PR's head failed | Passing or newer run, or a new head | Yes, unless an automatic fix is under way |
 | update-failed | Latest attempted tool update failed | Successful update | Yes |
 | merge-stopped | A Merge ready run stopped early | Its PR closes or gets a new commit, or a new run starts | Yes |
 | conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
+
+When CI fails on the head of an issue's open PR, the dashboard resumes that issue's agent by itself: once per head and,
+unless `ci.attempts` says otherwise, twice per PR. Meanwhile the row says who is on it, offers Open agent and sends no
+notification. Once the failure is the owner's (the fixes ran out, the fix ended without a new commit, it did not start,
+`ci.autoFix` is off, the PR comes from a fork or is labeled `ci:manual`), the row says why and notifies.
 
 CONFLICT rows name both branches and the affected files. Fix conflict offers each linked open issue and asks
 before resuming its agent, naming the tool and the token cost. A conflict without a linked issue has no fix button.

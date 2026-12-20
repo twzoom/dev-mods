@@ -3,7 +3,8 @@ import { mkdir, open, readdir, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import type { LiveThread } from './threads.ts';
-import type { Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
+import { FIX_WINDOW } from '../ci.ts';
+import type { CiStart, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
 import type { FlowNote } from './watch.ts';
 import type { Issue, Pr } from '../../plugins/gh-status/types/index.d.ts';
 
@@ -42,7 +43,9 @@ export type Presence = {
 export type Place = { repo: Repo; path: string; worktrees: { folder?: string; branch?: string }[];
   issues?: Issue[]; prs?: Pr[]; fetchedAt?: number; stale?: boolean;
   mockups?: Map<number, { url: string; at: number; answered: boolean }>;
-  merged?: Map<number, number> };
+  merged?: Map<number, number>;
+  /** The dashboard's automatic CI starts. */
+  fixes?: readonly CiStart[] };
 
 const text = (value: unknown) => typeof value === 'string' && value ? value : undefined;
 
@@ -244,7 +247,7 @@ export function presence(rows: Session[], hooks: HookSession[], agents: Agent[],
     const handed = row.state === 'ended' && Boolean(hook?.terminal);
     return { cwds: [thread?.cwd, hook?.cwd, agent?.cwd].filter(cwd => cwd !== undefined), repo: row.repo, issue: row.issue,
       worktree: row.worktree, working: handed || ['started', 'working', 'waiting'].includes(row.state)
-        || ['plan-review', 'code-review'].includes(row.phase ?? ''),
+        || ['plan-review', 'code-review', 'fixing-ci'].includes(row.phase ?? ''),
       // An `ended` hook line may be older than what runs now, and a terminal may hold the session.
       busy: row.state !== 'ended' || Boolean(hook?.terminal) || Boolean(agent && !gone(agent)) || Boolean(thread) };
   });
@@ -364,6 +367,10 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
       session.phase = 'mockups'; session.group = 'needs-input'; session.mockupsUrl = mockup?.url; return;
     }
   }
+  if ((session.state === 'started' || session.state === 'working') &&
+    place?.fixes?.some(fix => fix.issue === number && turnAt >= fix.at && turnAt <= fix.at + FIX_WINDOW)) {
+    session.phase = 'fixing-ci'; session.group = 'working'; return;
+  }
   if (pr) { session.phase = 'pr-open'; session.group = 'review'; return; }
   if (session.limited) { session.phase = 'unknown'; session.group = 'review'; return; }
   if (session.state === 'finished') {
@@ -377,7 +384,7 @@ function offerResume(rows: Session[]) {
   const issues = Map.groupBy(rows.filter(row => row.repo && row.issue), row => `${row.repo}#${row.issue}`);
   for (const sessions of issues.values()) {
     const held = sessions.some(row => !row.limited && row.phase !== 'done' && (['started', 'working', 'waiting'].includes(row.state)
-      || ['plan-review', 'code-review', 'mockups'].includes(row.phase ?? '')));
+      || ['plan-review', 'code-review', 'mockups', 'fixing-ci'].includes(row.phase ?? '')));
     const [offered] = held ? [] : sessions.filter(row => row.resume).sort((a, b) => b.at - a.at);
     for (const row of sessions) if (row.resume) row.resume = row === offered;
     if (offered) offered.group = 'needs-input';

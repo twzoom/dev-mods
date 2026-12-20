@@ -1,6 +1,6 @@
-import { failingRun } from '../ci.ts';
+import { failingRun, issuePr } from '../ci.ts';
 import { isManual } from '../queue.ts';
-import type { InboxItem, InboxKind, RepoSnapshot, Session, ToolsState } from '../types.ts';
+import type { CiFix, InboxItem, InboxKind, MergePr, RepoSnapshot, Session, ToolsState } from '../types.ts';
 
 type Input = { repos: RepoSnapshot[]; sessions?: Session[]; tools?: ToolsState };
 
@@ -9,6 +9,28 @@ function agents(input: Input, include: (session: Session) => boolean, kind: Inbo
     id: `${kind}:${session.host}:${session.id}`, kind, repo: session.repo, place: session.folder, number: session.issue,
     title: `${session.host === 'codex' ? 'Codex' : 'Claude'} ${state}`, since: session.at, action: { type: 'agents' },
   }));
+}
+
+const hostName = { claude: 'Claude', codex: 'Codex' } as const;
+
+/** A failing issue pull request: quiet while an automatic fix is under way, else the owner's. */
+function failingPr(folder: string, pr: MergePr, issue: number, fix: CiFix | undefined): InboxItem {
+  const what = `${fix?.workflow || pr.failures?.[0] || 'CI'} failed`;
+  const fixing = `${what} · ${fix?.host ? hostName[fix.host] : 'an agent'} is fixing it`;
+  const quiet = fix && {
+    checking: `${what} · checking the runs`, pending: `${what} · a fix starts when the other runs finish`,
+    held: `${what} · a fix starts when the agent on #${issue} stops`, starting: fixing, fixing,
+  }[fix.stage as string];
+  const owner = fix?.stage === 'out' ? `${what} on #${pr.number} · the automatic fixes ran out (${fix.attempts} of ${fix.limit})`
+    : fix?.stage === 'used' ? `${what} on #${pr.number} · the automatic fix ended without a new commit`
+    : fix?.stage === 'failed' ? `${what} on #${pr.number} · the automatic fix did not start: ${fix.reason}`
+    : `${what} on #${pr.number}`;
+  return {
+    // The id changes when the failure passes to the owner, so that it is announced.
+    id: `ci-failing:${folder}#${pr.number}:${pr.head}:${quiet ? 'agent' : 'owner'}`, kind: 'ci-failing', repo: folder,
+    number: pr.number, title: quiet || owner, since: Date.parse(pr.updatedAt ?? '') || 0,
+    ...quiet ? { fixing: true, action: { type: 'agents' } } : { action: { type: 'link', url: fix?.url || pr.url } },
+  };
 }
 
 /** One producer per kind. A new kind adds its producer here and its label on the screen. */
@@ -50,6 +72,11 @@ const producers: ((input: Input) => InboxItem[])[] = [
       action: { type: 'link' as const, url: run.url },
     }] : [];
   }),
+  ({ repos }) => repos.flatMap(repo => (repo.prs ?? []).flatMap(pr => {
+    const issue = pr.checks === 'fail' ? issuePr(repo, pr) : undefined;
+    const fix = repo.ciFixes?.find(item => item.pr === pr.number && item.head === pr.head);
+    return issue ? [failingPr(repo.folder, pr, issue.number, fix)] : [];
+  })),
   ({ tools }) => (tools?.rows ?? []).flatMap(row => row.failure ? [{
     id: `update-failed:${row.id}:${row.failure.at}`, kind: 'update-failed' as const, place: 'Tools',
     title: `${row.name} update failed: ${row.failure.error}`, since: row.failure.at, action: { type: 'tools' as const },

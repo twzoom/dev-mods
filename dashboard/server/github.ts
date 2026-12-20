@@ -187,6 +187,7 @@ export class GitHub {
     if (typeof body.head?.sha !== 'string' || typeof body.base?.ref !== 'string') throw Error('GitHub pull request unavailable');
     return { open: body.state === 'open', head: body.head.sha as string, base: body.base.ref as string,
       fork: body.head.repo?.full_name !== body.base.repo?.full_name,
+      labels: ((body.labels ?? []) as { name: string }[]).map(label => label.name),
       commit: body.merged && typeof body.merge_commit_sha === 'string' ? body.merge_commit_sha as string : undefined };
   }
 
@@ -196,19 +197,22 @@ export class GitHub {
       ['-X', 'PUT', '-f', `expected_head_sha=${head}`], () => true);
   }
 
-  /** How many workflow runs a commit has, how many have not finished, and how many workflows failed on their newest run. */
+  /** A commit's workflow runs: how many there are, how many have not finished, and the newest runs that did not pass. */
   async headRuns(repo: Repo, head: string) {
     const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/actions/runs?head_sha=${head}&per_page=50`,
       [], () => true);
-    const runs: { id: number; workflow_id: number; event: string; status: string; conclusion: string | null }[] = body.workflow_runs;
+    const runs: { id: number; workflow_id: number; event: string; status: string; conclusion: string | null;
+      name?: string; html_url?: string }[] = body.workflow_runs;
     // A newer run of the same workflow replaces one it cancelled.
     const newest = new Map<string, typeof runs[number]>();
     for (const run of runs) {
       const key = `${run.workflow_id} ${run.event}`;
       if (run.id > (newest.get(key)?.id ?? 0)) newest.set(key, run);
     }
+    const failures = [...newest.values()].filter(run => run.status === 'completed' && !PASSED.includes(run.conclusion!))
+      .map(run => ({ id: run.id, workflow: run.name ?? '', url: run.html_url ?? '', conclusion: run.conclusion ?? '' }));
     return { total: runs.length, unfinished: runs.filter(run => run.status !== 'completed').length,
-      failed: [...newest.values()].filter(run => run.status === 'completed' && !PASSED.includes(run.conclusion!)).length };
+      failed: failures.length, failures };
   }
 
   async checks(repo: Repo, ids: string[], active = () => true) {

@@ -91,7 +91,7 @@ export function InboxList({ items, now, hash, onGo, merging, onMerge, fix }: Row
     if (action.type === 'agents') return link('/agents', kind === 'agent-resume' ? 'Resume agent' : 'Open agent', 'button');
     if (action.type === 'repo') return link(repoPath(action.folder), 'Open repo', 'button');
     if (action.type === 'tools') return link('/tools', 'Open Tools', 'button');
-    if (action.type === 'link') return <a className="button" href={action.url} target="_blank" rel="noreferrer">{kind === 'mockups' ? 'Open mockups' : 'Open run'}</a>;
+    if (action.type === 'link') return <a className="button" href={action.url} target="_blank" rel="noreferrer">{kind === 'mockups' ? 'Open mockups' : action.url.includes('/pull/') ? 'Open PR' : 'Open run'}</a>;
     if (action.type === 'merge') return <button type="button" disabled={merging} onClick={() => onMerge(action)}>Merge</button>;
     return null;
   }

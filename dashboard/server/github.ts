@@ -10,8 +10,8 @@ const PASSED = ['success', 'neutral', 'skipped'];
 type CommentMarker = { id: number; at: number; mockup: boolean; owner: boolean };
 /** An issue another one is linked to. `repo` is `owner/name`, which can be another repository. */
 export type LinkedIssue = { repo: string; number: number; open: boolean };
-/** Whether an issue has open blockers or open sub-issues. A host without these features says neither. */
-export type IssueLinks = { blocked: boolean; parts: boolean };
+/** Whether an issue has open blockers or open sub-issues. `undefined`: the list did not say, so ask for them. */
+export type IssueLinks = { blocked: boolean | undefined; parts: boolean | undefined };
 export type Outcome = 'open' | 'merged' | 'closed';
 type Page = { body: any; etag?: string; next?: string; markers?: CommentMarker[] };
 
@@ -165,8 +165,8 @@ export class GitHub {
     const pending = dashboardPending(runs, prs);
     const issueBodies = new Map<number, string>(issues.map(r => [r.number, r.body ?? '']));
     const issueLinks = new Map<number, IssueLinks>(issues.map(r => [r.number, {
-      blocked: r.issue_dependencies_summary?.blocked_by > 0,
-      parts: r.sub_issues_summary?.total > r.sub_issues_summary?.completed }]));
+      blocked: Number.isFinite(r.issue_dependencies_summary?.blocked_by) ? r.issue_dependencies_summary.blocked_by > 0 : undefined,
+      parts: Number.isFinite(r.sub_issues_summary?.total) ? r.sub_issues_summary.total > r.sub_issues_summary.completed : undefined }]));
     return { defaultBranch, runs: parsedRuns, prs: parsedPrs, issueBodies, issueLinks,
       ...parseOpenIssues(issues.map(r => JSON.stringify(r)).join('\n')), pending };
   }

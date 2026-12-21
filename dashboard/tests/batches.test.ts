@@ -21,7 +21,7 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
   const world = { now: 1_000_000_000, fetchedAt: 1_000_000_000, stale: false, read: true, paused: false, fresh: true, limit: undefined as number | undefined,
     claude: true, off: undefined as string | undefined, settings: true, open: new Set(Object.keys(bodies).map(Number)), inWork: new Set<number>(),
     prs: [] as NonNullable<RepoSnapshot['prs']>, sessions: [] as Session[], outcomes: new Map<number, Outcome>(),
-    blocked: new Map<number, LinkedIssue[]>(), parts: new Map<number, LinkedIssue[]>(), asked: [] as number[],
+    blocked: new Map<number, LinkedIssue[]>(), parts: new Map<number, LinkedIssue[]>(), asked: [] as number[], unsaid: false,
     launched: [] as string[], replies: new Map<number, { status: number; message: string; maybe?: boolean }>(),
     /** Runs while an agent is being started. */
     during: async (_number: number) => {} };
@@ -39,11 +39,12 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
   const source: BatchSource = {
     input: async () => world.fresh ? { tracked: ['src/a.py'], prs: new Set(world.prs.map(item => item.number)),
       issues: [...world.open].map(number => ({ number, title: `Issue ${number}`, text: `Issue ${number}\n${bodies[number]}` })),
-      links: new Map([...world.open].map(number => [number, { blocked: world.blocked.has(number), parts: world.parts.has(number) }])) } : undefined,
+      links: new Map([...world.open].map(number => [number, world.unsaid ? { blocked: undefined, parts: undefined }
+        : { blocked: world.blocked.has(number), parts: world.parts.has(number) }])) } : undefined,
     github: { pausedUntil: () => world.paused ? world.now + 1 : undefined,
       linked: async (_repo, number, kind) => {
-        const found = (kind === 'sub_issues' ? world.parts : world.blocked).get(number)!;
-        if (!found.length) throw Error('GitHub request failed');
+        const found = (kind === 'sub_issues' ? world.parts : world.blocked).get(number) ?? (world.unsaid ? [] : undefined)!;
+        if (!found.length && !world.unsaid) throw Error('GitHub request failed');
         return found;
       },
       isOpen: async (_repo, name) => name === 'o/open',
@@ -113,6 +114,19 @@ test('a chain starts one after another, each after a merge', async t => {
   merge(3);
   await settle();
   assert.ok((await stored()).finished);
+});
+
+test('links are read when the issue list does not say whether there are any', async t => {
+  for (const kind of ['blocked', 'parts'] as const) {
+    const { world, batches, settle } = await setup(t, { 1: '', 2: '' });
+    world.unsaid = true;
+    world[kind].set(2, [{ repo: 'O/R', number: 1, open: true }]);
+    world[kind].set(1, [{ repo: 'O/R', number: 9, open: false }]);
+    const plan = await batches().preview(repo, [1, 2], 'claude');
+    assert.deepEqual(plan.issues.map(issue => [issue.number, issue.lane]), [[1, 0], [2, 1]]);
+    await batches().start(repo, [1, 2], 'claude');
+    assert.deepEqual(Object.values(await settle()).sort(), ['started', 'waiting']);
+  }
 });
 
 test('independent issues start at once', async t => {

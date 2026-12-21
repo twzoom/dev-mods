@@ -160,14 +160,15 @@ export class Batches {
       const add = (name: string | undefined, number: number, isOpen: boolean, why: Link['why']) =>
         found.push({ number, open: isOpen, why, ...name && name.toLowerCase() !== own && { repo: name } });
       try {
-        if (input.links.get(issue.number)?.blocked) {
+        // `undefined`: the list did not say whether there are any, so ask.
+        if (input.links.get(issue.number)?.blocked !== false) {
           for (const link of await this.source.github.linked(repo, issue.number, 'dependencies/blocked_by')) add(link.repo, link.number, link.open, 'link');
         }
         for (const { repo: name, number } of textLinks(issue.text)) {
           add(name, number, name && name.toLowerCase() !== own ? await this.source.github.isOpen(repo, name, number)
             : open.has(number) || input.prs.has(number), 'link');
         }
-        if (parts && input.links.get(issue.number)?.parts) {
+        if (parts && input.links.get(issue.number)?.parts !== false) {
           for (const link of await this.source.github.linked(repo, issue.number, 'sub_issues')) add(link.repo, link.number, link.open, 'part');
         }
       } catch { throw new Refused(`Could not read what #${issue.number} waits for. Try again in a moment`); }

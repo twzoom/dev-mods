@@ -226,7 +226,7 @@ test('issue links and outcomes', async () => {
   graph = { data: { repository: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false } } } } };
   // A host without dependencies and sub-issues leaves the fields out.
   assert.deepEqual([...(await github.snapshot(repo)).issueLinks], [[1, { blocked: true, parts: false }],
-    [2, { blocked: false, parts: true }], [3, { blocked: false, parts: false }]]);
+    [2, { blocked: false, parts: true }], [3, { blocked: undefined, parts: undefined }]]);
   assert.deepEqual(await github.linked(repo, 1, 'dependencies/blocked_by'), [{ repo: 'example/repo', number: 9, open: false },
     { repo: 'example/other', number: 4, open: true }]);
   await assert.rejects(github.linked(repo, 2, 'sub_issues'), /Invalid linked issues/);

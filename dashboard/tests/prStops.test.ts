@@ -4,7 +4,7 @@ import { PrStops } from '../server/prStops.ts';
 import type { ActivityLine, RepoSnapshot, Session } from '../types.ts';
 
 const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas' } as RepoSnapshot;
-const row = (more: Partial<Session> = {}): Session => ({ host: 'claude', id: 'one', state: 'working', group: 'completed', last: 'working',
+const row = (more: Partial<Session> = {}): Session => ({ host: 'claude', id: 'one', state: 'finished', group: 'completed', last: 'finished',
   at: 1, repo: 'atlas', issue: 12, name: 'atlas-12', phase: 'pr-closed', closedPr: { number: 30, merged: true, branch: 'issue/12-map' },
   limited: false, actions: ['terminal', 'stop'], ...more });
 
@@ -60,4 +60,32 @@ test('a failed stop is logged once and not tried again; a stale Claude read wait
   await failing.stops.scan([repo], sessions);
   await failing.stops.scan([repo], sessions);
   assert.deepEqual([failing.stopped.length, failing.lines.length, failing.lines[0].error], [1, 1, 'Claude did not stop: no answer']);
+});
+
+test('waits for the turn to end, and stops a session that was ineligible for a moment', async () => {
+  const working = row({ id: 'w', state: 'working' });
+  const { stops, stopped } = setup([working, row({ id: 'x', limited: true, host: 'codex' })]);
+  await stops.scan([repo], [working]);
+  assert.deepEqual(stopped, []);
+  const finished = [row({ id: 'w' }), row({ id: 'x', host: 'codex', limited: true })];
+  const later = setup(finished);
+  await later.stops.scan([repo], finished);
+  assert.deepEqual(later.stopped, ['claude:w']);
+  // The limited one becomes eligible and is stopped on a later scan.
+  finished[1].limited = false;
+  await later.stops.scan([repo], finished);
+  assert.deepEqual(later.stopped, ['claude:w', 'codex:x']);
+});
+
+test('a busy or changed session is decided again on the next scan', async () => {
+  const sessions = [row()];
+  let status = 409;
+  const lines: unknown[] = [];
+  const stops = new PrStops({ look: async () => ({ read: true, sessions }), log: async (_repo, line) => { lines.push(line); },
+    act: async () => ({ status, body: { message: 'Still busy with that agent' } }), inTerminal: () => false });
+  await stops.scan([repo], sessions);
+  assert.deepEqual(lines, []);
+  status = 200;
+  await stops.scan([repo], sessions);
+  assert.equal(lines.length, 1);
 });

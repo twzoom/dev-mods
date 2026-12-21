@@ -79,7 +79,7 @@ For a live Codex session, the title of Open terminal explains that joining keeps
 | PR open | Inactive, muted | Matched open PR, absent an explicit ask or active review | PR's own items |
 | PR merged / PR closed | Completed, muted | The issue's pull request closed after the current turn began; the dashboard stops the agent unless a terminal has it | No |
 | Activity unknown | Inactive, muted | Limited Codex session without current turn evidence | No |
-| Done | Completed, muted | Issue closed or matched PR merged | No |
+| Done | Completed, muted | Issue closed, or its PR merged before the dashboard saw it close | No |
 | Session ended / Moved to terminal | Completed, muted | Host ended or handed off session | No |
 
 Open terminal, Stop, Open transcript folder and Dismiss depend on the host's actual session state and available controls.

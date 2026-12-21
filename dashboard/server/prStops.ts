@@ -25,6 +25,8 @@ export class PrStops {
   /** Whether the dashboard started the session, and nobody has taken it over. */
   private eligible(session: Session, repo: Pick<Repo, 'name'>) {
     if (session.phase !== 'pr-closed' || !session.closedPr || session.issue === undefined) return false;
+    // A turn in progress may be the agent's own merge and cleanup: it is stopped once the turn ends.
+    if (session.state === 'started' || session.state === 'working') return false;
     if (session.limited || session.terminal || this.options.inTerminal(session.host, session.id)) return false;
     if (!session.actions?.includes('stop')) return false;
     // The launcher names its Claude sessions `<repo>-<issue>`.
@@ -51,12 +53,14 @@ export class PrStops {
       if (!repo || session.phase !== 'pr-closed' || this.tried.has(key)) continue;
       // Without a fresh answer from `claude agents` a Claude session may be stale: the next scan asks again.
       if (session.host === 'claude' && !read) continue;
-      this.tried.add(key);
       if (!this.eligible(session, repo)) continue;
+      this.tried.add(key);
       const { number, merged, branch } = session.closedPr!;
       let error: string | undefined;
       try {
         const reply = await this.options.act(session.host, session.id);
+        // The owner's own action on it, or a change since the look: the next scan decides again.
+        if (reply.status === 404 || reply.status === 409) { this.tried.delete(key); continue; }
         if (reply.status !== 200) error = reply.body.message;
       } catch (problem) { error = (problem as Error).message; }
       await this.options.log(repo, { kind: 'agent-stop', via: 'pr-closed', branch, pr: number, issue: session.issue,

@@ -18,7 +18,7 @@ it('shows Merge enabled only when ready, else disabled with the reasons', () => 
   expect(button({ state: 'waiting', reasons: ['checks running'] })).toContain('Can&#x27;t merge yet: checks running');
 });
 
-it('asks first, and refuses a pull request that is gone', () => {
+it('asks first before it merges, and refuses a pull request that is gone', () => {
   const repos = [{ folder: 'garden', prs: [pr({ state: 'ready', reasons: [] })] } as unknown as Repo];
   const merge = vi.fn<Merge>();
   const failures: string[] = [];
@@ -30,5 +30,18 @@ it('asks first, and refuses a pull request that is gone', () => {
   }
   renderToStaticMarkup(<Harness number={9} />);
   expect(failures).toEqual(['#9 is no longer open']);
+  expect(merge).not.toHaveBeenCalled();
+});
+
+it('shows the question for a ready pull request and merges nothing until it is answered', () => {
+  const repos = [{ folder: 'garden', prs: [pr({ state: 'ready', reasons: [] })] } as unknown as Repo];
+  const merge = vi.fn<Merge>();
+  let asked = false;
+  function Harness() {
+    const merger = useMerge(repos, merge, () => {}, () => {});
+    if (!asked) { asked = true; merger.ask({ folder: 'garden', number: 4 }); }
+    return merger.dialog || null;
+  }
+  expect(renderToStaticMarkup(<Harness />)).toContain('Change');
   expect(merge).not.toHaveBeenCalled();
 });

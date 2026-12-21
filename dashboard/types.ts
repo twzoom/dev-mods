@@ -93,7 +93,7 @@ export type Session = {
   repo?: string; issue?: number; branch?: string; worktree?: string; folder?: string;
   notification?: string; name?: string;
   phase?: SessionPhase; mockupsUrl?: string; resume?: boolean;
-  /** The open pull request of its issue, in `pr-open`. */
+  /** The open pull request of its issue, whenever it has one. */
   pr?: number;
   /** In `pr-closed`: the issue's pull request, and whether it was merged. */
   closedPr?: { number: number; merged: boolean; branch: string };

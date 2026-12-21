@@ -120,7 +120,7 @@ or "PR #n closed") unless a turn began after the close or another pull request i
 
 `server/prStops.ts` stops those agents, once per session and pull request: `claude stop` or `Threads.stop`, through
 `Agents.act`. It leaves alone `limited` sessions, sessions a terminal took over (Codex's `terminal`; for Claude, the ones this
-run opened with Open terminal, as `claude agents` shows no attach) and Claude sessions not named `<repo>-<issue>`. Before
+run opened with Open terminal, as `claude agents` shows no attach) and Claude sessions not named `<repo>-<issue>`. A session in a turn (it may be running its own merge and cleanup) is stopped when the turn ends. Before
 stopping it asks `claude agents` again. Each attempt appends an `agent-stop` line (`via: pr-closed`, `issue`, `host`,
 `merged`, and `error` when it failed) to the activity file. Only `liveTools` creates it, so samples and previews stop nothing.
 

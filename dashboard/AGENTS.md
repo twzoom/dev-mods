@@ -68,6 +68,9 @@ Fix conflict uses the existing Resume action with quoted branch and file names i
 Agent sessions come from the agent-events hook's files in `events/sessions/`, one per session, merged with
 `claude agents --json --all` (read at most every 15 seconds). A `finished` or `waiting` line refreshes that
 session's repository, coalescing GitHub reads within two minutes while updating local Git state immediately.
+Rows are grouped Needs input, Working, Inactive, Completed, newest first. A hook line whose ID `claude agents` does not list
+joins the one listed agent in its folder when both are alone there. Sessions of one `<repo>-<issue>` agent on one host are one
+row, the newest; older ones stay only while they need the owner or a terminal holds them.
 `Refresh.working({ repo, host })` says whether a repository or CLI has a session working,
 as of the last scan.
 

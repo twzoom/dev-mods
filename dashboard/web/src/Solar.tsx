@@ -117,8 +117,8 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
     }
     return link(repoPath(repo.folder), 'Open repo', 'button primary');
   }
-  const groups: [SessionGroup, string][] = [['needs-input', 'asking'], ['review', 'inactive'],
-    ['working', 'working']];
+  const groups: [SessionGroup, string][] = [['needs-input', 'asking'], ['working', 'working'],
+    ['review', 'inactive']];
   const busy = groups.map(([group, word]) => [agents.filter(session => session.group === group).length, word] as const)
     .filter(([count]) => count > 0).map(([count, word]) => `${count} ${word}`).join(', ');
   return <aside className="planet-panel" aria-label="Planet">

@@ -11,7 +11,7 @@ import type { Issue, Pr } from '../../plugins/gh-status/types/index.d.ts';
 const AGENTS_EVERY = 15000;
 const HIDE_AFTER = 7 * 24 * 3600000;
 const EVENTS: SessionState[] = ['started', 'working', 'waiting', 'finished', 'ended'];
-const GROUPS: SessionGroup[] = ['needs-input', 'review', 'working', 'completed'];
+const GROUPS: SessionGroup[] = ['needs-input', 'working', 'review', 'completed'];
 const FILE = /^(claude|codex)-([\w-]{1,128})\.jsonl$/;
 
 export type HookSession = {
@@ -287,6 +287,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
   threads: LiveThread[] = [], notes: FlowNote[] = []): Session[] {
   const live = new Map(threads.map(thread => [thread.id, thread]));
   const listed = new Map(agents?.rows.map(row => [row.id, row]));
+  const claimed = sameFolder(hooks, listed);
   const rows: Session[] = [];
   const add = (row: Omit<Session, 'group' | 'limited' | 'terminal' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder' | 'actions'>,
     cwd?: string, has: { short?: string; transcript?: string; terminal?: boolean; turnAt?: number; confirmedIdle?: boolean } = {}) => {
@@ -305,8 +306,8 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
   }
   for (const hook of hooks) {
     if (hook.host === 'codex' && live.has(hook.id)) continue;
-    const agent = hook.host === 'claude' ? listed.get(hook.id) : undefined;
-    if (hook.host === 'claude') listed.delete(hook.id);
+    const agent = hook.host === 'claude' ? listed.get(claimed.get(hook.id) ?? hook.id) : undefined;
+    if (agent) listed.delete(agent.id);
     let state = hook.event;
     let last: string = hook.event === 'ended' && hook.terminal ? 'moved to a terminal' : hook.event;
     let at = hook.at;
@@ -339,8 +340,43 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd,
       { ...agent, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle' });
   }
-  offerResume(rows);
-  return rows.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || b.at - a.at);
+  const kept = oneRowPerAgent(rows, places);
+  offerResume(kept);
+  return kept.sort((a, b) => GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group) || b.at - a.at);
+}
+
+/** A hook line whose session ID `claude agents` does not list belongs to the one listed agent in its folder, if both are alone there. */
+function sameFolder(hooks: HookSession[], listed: Map<string, Agent>) {
+  const claimed = new Map<string, string>();
+  const unmatched = hooks.filter(hook => hook.host === 'claude' && hook.cwd && !listed.has(hook.id));
+  for (const hook of unmatched) {
+    const agents = [...listed.values()].filter(agent => agent.cwd === hook.cwd);
+    const hooked = unmatched.filter(other => other.cwd === hook.cwd);
+    if (agents.length === 1 && hooked.length === 1 && !hooks.some(other => other.host === 'claude' && other.id === agents[0].id)) {
+      claimed.set(hook.id, agents[0].id);
+    }
+  }
+  return claimed;
+}
+
+/**
+ * Sessions of one named agent (`<repo>-<issue>`, same host) are one row: the newest. Older ones stay only while they
+ * still need the owner or a terminal holds them, and a session that may still run is never hidden.
+ */
+function oneRowPerAgent(rows: Session[], places: Place[]) {
+  const key = (row: Session) => {
+    const repo = places.find(place => place.repo.folder === row.repo)?.repo.name;
+    return repo && row.issue && row.name === `${repo}-${row.issue}` ? `${row.host}|${row.repo}|${row.issue}` : undefined;
+  };
+  const newest = new Map<string, Session>();
+  for (const row of rows) {
+    const id = key(row);
+    if (id && (!newest.has(id) || row.at > newest.get(id)!.at)) newest.set(id, row);
+  }
+  return rows.filter(row => {
+    const id = key(row);
+    return !id || newest.get(id) === row || row.group === 'needs-input' || row.terminal || row.state !== 'ended' && row.group === 'working';
+  });
 }
 
 function classify(session: Session, place: Place | undefined, notes: FlowNote[], turnAt: number, confirmedIdle: boolean) {

@@ -4,7 +4,7 @@
 
 ## Layout
 
-- `hooks/register.tsx`: the plugin entry. Atoms (`snapshot`, `collapsed`, `note`, `query`, `started`), event hooks, the `ui.render` pane, and the actions (`startWork` for Work, Resume and Plan, with `localOptions` and `isRunnable`; `merge`, `openWeb`).
+- `hooks/register.tsx`: the plugin entry. Atoms (`snapshot`, `collapsed`, `recent`, `note`, `query`), event hooks, the `ui.render` pane, and the actions (`startWork` for Work, Resume and Plan, with `localOptions` and `isRunnable`; `merge`, `openWeb`).
 - `hooks/register.test.tsx`: tests for the hooks in `register.tsx`.
 - `types/index.d.ts`: `Snapshot` types and the `PluginState` declaration for the atoms. Add a new atom here too.
 - `.claude-plugin/plugin.json`: manifest and `userConfig` options. A new option goes here, in `register()`'s `cfg`, and in the README table.

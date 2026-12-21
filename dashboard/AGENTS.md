@@ -77,8 +77,9 @@ as of the last scan.
 
 The setup pane (`server/setup.ts`) compares each repo with the templates in this checkout's
 `plugins/py-flow/`. It reads the files at the main branch's commit with `rev-parse`, `symbolic-ref`,
-`ls-tree` and `cat-file` only, fsmonitor off, plus `enabledPlugins` from the user's and the checkout's local
-`settings.json`. It is kept in memory and read again when the commit, the templates or those settings change.
+`ls-tree` and `cat-file` only, fsmonitor off, plus `enabledPlugins` from the user's `settings.json` and the
+checkout's `.claude/settings.local.json`. It is kept in memory and read again when the commit, the templates or
+those settings change.
 Sample repos go through the same analyzer from in-memory files. A preview's `/?open=<path>` opens a screen
 address, which a screenshot step names as `path`.
 
@@ -102,8 +103,8 @@ leaves forks and PRs labeled `ci:manual` alone. There is one start per head and 
 
 Leave sandbox settings and approval decisions to Codex and the owner.
 
-App-server threads run trusted plugin hooks. On Windows, Codex 0.179 reported the agent-events SessionStart
-and Stop hooks and the py-flow PreToolUse hooks completing during a shell command. Codex skips
+App-server threads run trusted plugin hooks, on Windows too (confirmed with Codex 0.179 for agent-events'
+SessionStart and Stop and py-flow's PreToolUse). Codex skips
 untrusted hooks. After each Codex plugin update, `setup/update.py` runs `setup/trust-hooks.ts` through the
 same client to review the installed versions and verify new trust entries from a fresh server.
 
@@ -201,10 +202,9 @@ A console program started by a process without a console opens a window, unless 
 `CREATE_NO_WINDOW`). Start background console commands hidden, and never detached: a detached process has no console for
 its children. Windows meant for the owner (`server/terminal.ts`) and the browser start are the exceptions.
 
-The windows that flashed (#149) came from `agy usage --json`, not from an agent. When the last update check is over 15
-minutes old it starts `agy --bg-updater` without a console, which runs `agy --version` in a window. The usage read
-turns that updater off, and the daily job updates the CLI instead. The owner's own `agy usage` can
-probably still flash one.
+Run `agy usage --json` with `AGY_CLI_DISABLE_AUTO_UPDATE=true`, as the usage read does. Otherwise, when its last update
+check is over 15 minutes old, it starts `agy --bg-updater` without a console, which runs `agy --version` in a window.
+The daily job updates the CLI instead. The owner's own `agy usage` can probably still flash one.
 
 Claude's background service and the Codex daemon run without a console by their own choice, so the dashboard can't give
 them one. Both start hooks and tool calls hidden, so the hooks need no `uvw`. From Codex's source, not seen in the logs:

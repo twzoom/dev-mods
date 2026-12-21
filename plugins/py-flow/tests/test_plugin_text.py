@@ -265,6 +265,16 @@ def test_issue_plan_follows_the_issue_work_steps() -> None:
     assert "pr-flow start" not in text
 
 
+def test_finished_plan_without_review_is_approved_without_asking() -> None:
+    text = _flat(_read(ISSUE_WORK))
+    plan_step = text[text.index("2. **Plan.**") : text.index("3. **Worktree.**")]
+
+    assert "**Approve.**" in plan_step
+    assert "no plan review is required" in plan_step
+    assert "mark `<plan>` `Status: approved at <sha>` yourself" in plan_step
+    assert "keeps its owner gate" in plan_step
+
+
 def test_approved_plan_skips_planning() -> None:
     text = _flat(_read(ISSUE_WORK))
     plan_step = text[text.index("0. **Plan.**") : text.index("1. **Issue.**")]

@@ -14,8 +14,11 @@ export type MergePr = Pr & { merge: MergeStatus };
 export type MergeResult = { merged: boolean; message: string };
 /** One line of a repository's activity log: a branch update, a merge, or a Merge ready run that stopped. */
 export type ActivityLine = {
-  v: 1; at: number; kind: 'update' | 'merge' | 'stopped'; via: 'worktree' | 'github' | 'button' | 'merge-ready';
+  v: 1; at: number; kind: 'update' | 'merge' | 'stopped' | 'agent-stop';
+  via: 'worktree' | 'github' | 'button' | 'merge-ready' | 'pr-closed';
   branch: string; pr: number;
+  /** An `agent-stop`: the issue whose agent was stopped, its CLI, and whether the pull request was merged. */
+  issue?: number; host?: SessionHost; merged?: boolean;
   /** The pull request's commit before, and the commit the update or merge made. */
   head?: string; commit?: string; error?: string;
 };
@@ -82,12 +85,20 @@ export type RepoSnapshot = Repo & {
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';
 export type SessionGroup = 'needs-input' | 'review' | 'working' | 'completed';
-export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'pr-open' | 'done' | 'idle' | 'unknown';
+export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'pr-open' | 'pr-closed' | 'done' | 'idle' | 'unknown';
+/** A pull request that left the open list: when it was merged or closed, and which of the two. */
+export type ClosedPr = { pr: number; branch: string; merged: boolean; at: number };
 export type Session = {
   host: SessionHost; id: string; state: SessionState; group: SessionGroup; last: string; at: number;
   repo?: string; issue?: number; branch?: string; worktree?: string; folder?: string;
   notification?: string; name?: string;
   phase?: SessionPhase; mockupsUrl?: string; resume?: boolean;
+  /** The open pull request of its issue, whenever it has one. */
+  pr?: number;
+  /** In `pr-closed`: the issue's pull request, and whether it was merged. */
+  closedPr?: { number: number; merged: boolean; branch: string };
+  /** A terminal joined the session. */
+  terminal?: boolean;
   /** The host reports only start and stop, so the session never shows as waiting. */
   limited: boolean;
   /** What the owner can do with it here. */

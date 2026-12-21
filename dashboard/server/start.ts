@@ -20,6 +20,7 @@ import { Keeper } from './keep.ts';
 import { MergeReady } from './mergeReady.ts';
 import { Batches } from './batches.ts';
 import { CiFixer } from './ciFix.ts';
+import { PrStops } from './prStops.ts';
 import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
 import { tokenReader, UsageReader } from './usage.ts';
@@ -36,8 +37,8 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; batches?: Batches;
-  agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
+type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; prStops?: PrStops; batches?: Batches;
+  agents?: AgentRequests & { pending?: () => string[]; inTerminal?: Agents['inTerminal'] }; threads?: Threads };
 
 /** Defer updates during a live turn, including when Codex is waiting for an approval. */
 export const busyWith = (refresh: Pick<Refresh, 'working'>, threads: Pick<Threads, 'busy'>) => (host: SessionHost) =>
@@ -89,7 +90,9 @@ function liveTools(refresh: Refresh, root: string): Live {
   });
   const ciFixer = new CiFixer({ refresh, agents, github: refresh.github,
     sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout) });
-  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, batches };
+  const prStops = new PrStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
+    log: refresh.source().log, inTerminal: (host, id) => agents.inTerminal(host, id) });
+  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches };
 }
 
 const ASK_AGAIN = 10_000;
@@ -156,6 +159,7 @@ export async function launch(args: string[], options: Options = {
         const state = refresh!.state(repos);
         const sessions = await refresh!.sessionList(repos);
         await live?.ciFixer?.scan(state.repos, sessions);
+        void live?.prStops?.scan(state.repos, sessions);
         // The batches read where the automatic fixes stand.
         const found = state.repos.map(repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder) }));
         return { ...state, repos: await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() }) ?? found,

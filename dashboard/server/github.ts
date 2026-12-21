@@ -230,14 +230,15 @@ export class GitHub {
     return body.login;
   }
 
-  /** One pull request as it is now. `commit` is the commit its merge made. */
+  /** One pull request as it is now. `commit` is the commit its merge made, `closedAt` when it was merged or closed. */
   async pull(repo: Repo, number: number) {
     const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/pulls/${number}`, [], () => true);
     if (typeof body.head?.sha !== 'string' || typeof body.base?.ref !== 'string') throw Error('GitHub pull request unavailable');
     return { open: body.state === 'open', head: body.head.sha as string, base: body.base.ref as string,
       fork: body.head.repo?.full_name !== body.base.repo?.full_name,
       labels: ((body.labels ?? []) as { name: string }[]).map(label => label.name),
-      commit: body.merged && typeof body.merge_commit_sha === 'string' ? body.merge_commit_sha as string : undefined };
+      commit: body.merged && typeof body.merge_commit_sha === 'string' ? body.merge_commit_sha as string : undefined,
+      ...Number.isFinite(Date.parse(body.closed_at)) && { closedAt: Date.parse(body.closed_at) } };
   }
 
   /** Merges the base into a pull request's branch on GitHub, unless it moved on from `head`. */

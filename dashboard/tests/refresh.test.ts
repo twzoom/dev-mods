@@ -467,7 +467,8 @@ test('a live dashboard keeps an own branch current and logs updates and merges',
   await refresh.start(join(root, 'state'));
   await refresh.reconcile([checkout]);
   const state = () => refresh.state([checkout]).repos[0];
-  for (let tries = 0; !(state().activity?.length && state().prs?.[0].head === oid(name) && !state().keeping?.updating) && tries < 300; tries++) {
+  for (let tries = 0; !(state().activity?.length && state().prs?.[0].head === oid(name) && !state().keeping?.updating &&
+    !state().keeping?.held.length) && tries < 300; tries++) {
     await setTimeout(50);
     await refresh.sessionList([checkout]);
     await refresh.reconcile([checkout]);
@@ -610,4 +611,41 @@ test('a batch is ordered from a new snapshot and the files on the default branch
   assert.ok(reads > before);
   fail = true;
   assert.equal(await refresh.batchInput(checkout), undefined);
+});
+
+test('a pull request that leaves the open list is read once to tell merged from closed', async t => {
+  const prs = (...numbers: number[]) => numbers.map(number => ({ number, branch: number === 7 ? 'topic' : `issue/${number + 5}-x`,
+    closes: number === 7 ? ['https://github.com/example/repo/issues/9', 'https://github.com/other/repo/issues/9'] : [], fork: false }));
+  let open = prs(5, 6, 7);
+  const reads: number[] = [];
+  let failing = false;
+  const answers: Record<number, { open: boolean; commit?: string; closedAt?: number }> = {
+    5: { open: false, commit: 'landed', closedAt: 4000 }, 6: { open: true }, 7: { open: false, closedAt: 3000 } };
+  class Fake extends GitHub {
+    override async snapshot() { return { ...initial, pending: [], prs: open } as never; }
+    override async pull(_repo: unknown, number: number) {
+      reads.push(number);
+      if (failing) throw Error('Unavailable');
+      return { head: 'a', base: 'main', fork: false, labels: [], ...answers[number] } as never;
+    }
+  }
+  const refresh = new Refresh('.', new Fake(() => async () => { throw Error('unexpected command'); }), () => 9000,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }), async () => {});
+  t.after(() => refresh.close());
+  const closed = () => [...(refresh as never as { remotes: Map<string, { closed: Map<number, unknown> }> })
+    .remotes.get(slug(repo))!.closed];
+  await refresh.reconcile([repo]); await setImmediate();
+  // The first snapshot has no predecessor.
+  assert.deepEqual(reads, []);
+  open = prs();
+  failing = true;
+  await refresh.refresh(slug(repo));
+  assert.deepEqual(closed(), []);
+  failing = false;
+  await refresh.refresh(slug(repo));
+  assert.deepEqual(closed(), [
+    [10, { pr: 5, branch: 'issue/10-x', merged: true, at: 4000 }], [9, { pr: 7, branch: 'topic', merged: false, at: 3000 }]]);
+  await refresh.refresh(slug(repo));
+  // A failed read is tried again; once read, a pull request is not read again. One still open is only dropped.
+  assert.deepEqual(reads, [5, 6, 7, 5, 6, 7]);
 });

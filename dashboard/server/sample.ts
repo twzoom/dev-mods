@@ -221,7 +221,11 @@ export function sampleSessions(now = Date.now()): Session[] {
     { host: 'claude', id: 'sample-8', state: 'finished', group: 'needs-input', phase: 'mockups', last: 'finished', at: ago(10),
       repo: 'garden', issue: 9, limited: false, mockupsUrl: 'https://github.com/example/garden/issues/9#issuecomment-1' },
     { host: 'codex', id: 'sample-9', state: 'finished', group: 'review', phase: 'pr-open', last: 'finished', at: ago(5),
-      repo: 'atlas', issue: 2, limited: false, actions: ['terminal', 'stop'] },
+      repo: 'atlas', issue: 2, pr: 3, limited: false, actions: ['terminal', 'stop'] },
+    // A terminal has this one, so the dashboard left it running.
+    { host: 'codex', id: 'sample-12', state: 'working', group: 'completed', phase: 'pr-closed', last: 'working', at: ago(20),
+      name: 'garden-5', repo: 'garden', issue: 5, terminal: true, closedPr: { number: 6, merged: true, branch: 'issue/5-x' },
+      limited: false, actions: ['terminal'] },
     { host: 'claude', id: 'sample-10', state: 'finished', group: 'completed', phase: 'done', last: 'finished', at: ago(60),
       repo: 'garden', issue: 2, limited: false, actions: ['terminal', 'stop'] },
     { host: 'claude', id: 'sample-11', state: 'working', group: 'working', phase: 'fixing-ci', last: 'working', at: ago(2),

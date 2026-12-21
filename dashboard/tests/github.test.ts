@@ -183,6 +183,9 @@ test('reads and updates one pull request through the shared requests', async () 
   now += 60 * 60_000;
   assert.equal(await github.viewer(repo), 'other');
   assert.deepEqual(await github.pull(repo, 5), { open: false, head: 'a', base: 'main', fork: false, labels: [], commit: 'c' });
+  answers['repos/example/repo/pulls/5'] = { ...answers['repos/example/repo/pulls/5'] as object, closed_at: '1970-01-01T00:00:05Z' };
+  assert.equal((await github.pull(repo, 5)).closedAt, 5000);
+  answers['repos/example/repo/pulls/5'] = { ...answers['repos/example/repo/pulls/5'] as object, closed_at: undefined };
   assert.deepEqual(await github.pull(repo, 6), { open: true, head: 'b', base: 'main', fork: true, labels: [], commit: undefined });
   await github.updateBranch(repo, 5, 'a');
   assert.deepEqual(calls.at(-1)!.slice(6), ['-X', 'PUT', '-f', 'expected_head_sha=a']);

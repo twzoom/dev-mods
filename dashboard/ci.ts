@@ -18,6 +18,18 @@ export function issuePr(repo: Pick<RepoSnapshot, 'issues'>, pr: Named) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+/** The numbers of the issues of `repo` that a pull request closes, or that its own repository's branch names. */
+export function prIssues(repo: { host: string; owner: string; name: string }, pr: Named): number[] {
+  const prefix = `https://${repo.host}/${repo.owner}/${repo.name}/issues/`.toLowerCase();
+  const numbers = pr.closes.flatMap(url => {
+    const lower = url.toLowerCase();
+    return lower.startsWith(prefix) && /^[1-9]\d{0,8}$/.test(lower.slice(prefix.length)) ? [Number(lower.slice(prefix.length))] : [];
+  });
+  const branch = !pr.fork && /^issue\/([1-9]\d{0,8})-/.exec(pr.branch);
+  if (branch) numbers.push(Number(branch[1]));
+  return [...new Set(numbers)];
+}
+
 /** The automatic fix of a pull request's head. */
 export const fixOf = (repo: Pick<RepoSnapshot, 'ciFixes'>, pr: Pick<Pr, 'number' | 'head'>) =>
   repo.ciFixes?.find(fix => fix.pr === pr.number && fix.head === pr.head);

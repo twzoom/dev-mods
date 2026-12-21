@@ -166,6 +166,8 @@ test('opens, stops and shows only what a session offers', async t => {
   assert.equal((await claude.agents.act('claude', 'one', 'transcript')).status, 404);
   assert.equal((await claude.agents.act('claude', 'one', 'terminal')).status, 200);
   assert.deepEqual(claude.opened[0].args.slice(-3), ['C:\\bin\\claude.exe', 'attach', '6c509b42']);
+  // Claude tells nothing of an attach, so this run remembers its own.
+  assert.deepEqual([claude.agents.inTerminal('claude', 'one'), claude.agents.inTerminal('claude', 'two'), claude.agents.inTerminal('codex', 'one')], [true, false, false]);
   const mac = await setup(t, { target: { ...target, cwd: '/grove' }, platform: 'darwin' });
   await mac.agents.act('claude', 'one', 'terminal');
   assert.match(mac.opened[0].args.at(-1)!, /^cd '\/grove' && exec '\/bin\/claude' 'attach' '6c509b42'$/);

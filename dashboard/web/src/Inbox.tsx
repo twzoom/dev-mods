@@ -1,14 +1,14 @@
 import { useState } from 'react';
-import { ago, DEFAULTS, mergeQuestion } from '../../../plugins/gh-status/hooks/gh';
-import { Confirm } from './Confirm';
+import { ago } from '../../../plugins/gh-status/hooks/gh';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
 import { repoPath } from './routes';
 import { hostNames, savedHost } from './host';
 import { conflictContext, useStart, type ConflictAction, type Launch } from './Start';
-import type { InboxItem, MergeResult, Repo, SessionHost } from './state';
+import { useMerge, type Merge } from './Merge';
+import type { InboxItem, Repo, SessionHost } from './state';
 
-export type Merge = (folder: string, number: number, head: string) => Promise<MergeResult>;
+export type { Merge };
 type MergeAction = Extract<InboxItem['action'], { type: 'merge' }>;
 
 const labels: Record<string, [string, string]> = {
@@ -32,8 +32,6 @@ export function FixButtons({ action, fix, busy, primary }: {
 
 /** Confirm writes and report the result in the current screen's header. */
 export function useInboxMerge(repos: Repo[], merge: Merge, starts: Starts) {
-  const [asking, setAsking] = useState<{ action: MergeAction; question: string; answer: string }>();
-  const [merging, setMerging] = useState(false);
   const [note, setNote] = useState('');
   const [failure, setFailure] = useState('');
 
@@ -47,35 +45,9 @@ export function useInboxMerge(repos: Repo[], merge: Merge, starts: Starts) {
       `Resume #${number} in ${action.folder} with ${hostNames[host]}? This uses tokens. ${context}`, 'Fix conflict');
   }
 
-  function ask(action: MergeAction) {
-    const pr = repos.find(repo => repo.folder === action.folder)?.prs?.find(item => item.number === action.number);
-    if (!pr) { setFailure(`#${action.number} is no longer open`); return; }
-    const asked = mergeQuestion(pr, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch);
-    setFailure('blocked' in asked ? asked.blocked : '');
-    if (!('blocked' in asked)) setAsking({ action, ...asked });
-  }
-
-  async function run({ folder, number, head }: MergeAction) {
-    setMerging(true);
-    setNote(`Merging #${number}…`);
-    setFailure('');
-    try {
-      const result = await merge(folder, number, head);
-      setNote(result.merged ? result.message : '');
-      if (!result.merged) setFailure(result.message);
-    } catch (problem) {
-      setNote('');
-      setFailure((problem as Error).message);
-    } finally {
-      setMerging(false);
-    }
-  }
-
-  const dialog = launch.dialog ?? (asking && <Confirm question={asking.question} answer={asking.answer} onAnswer={confirmed => {
-    setAsking(undefined);
-    if (confirmed) void run(asking.action);
-  }} />);
-  return { ask, fix, merging: merging || launch.busy, note, failure, dialog };
+  const merger = useMerge(repos, merge, setNote, setFailure);
+  const dialog = launch.dialog ?? merger.dialog;
+  return { ask: (action: MergeAction) => merger.ask(action), fix, merging: merger.merging || launch.busy, note, failure, dialog };
 }
 
 type Rows = { items: InboxItem[]; now: number; hash: string; onGo: (path: string) => void };

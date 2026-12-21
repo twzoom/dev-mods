@@ -117,7 +117,9 @@ it('repo detail matches the pane', () => {
   for (const heading of ['CI · 1', 'Pull requests · 2', 'In work · 1', 'Issues · 1']) expect(page).toContain(heading);
   expect(page).toContain('example/atlas · main ↑1 ~2 · GitHub data 5s ago');
   expect(page).toContain('GitHub refresh failed; showing the last data');
-  expect(page.match(/>Merge<\/button>/g)).toHaveLength(1);
+  // Every pull request has one; the blocked one is disabled and says why.
+  expect(page.match(/>Merge<\/button>/g)).toHaveLength(2);
+  expect(page).toContain('title="Can&#x27;t merge yet: draft"');
   expect(page).toContain('✓ ready to merge');
   expect(page).toContain('✗ blocked: draft');
   expect(page.indexOf('merge:manual')).toBeLessThan(page.indexOf('>bug<'));

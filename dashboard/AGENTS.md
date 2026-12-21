@@ -182,15 +182,18 @@ tests of `launch` and sample previews never run a CLI.
 ### Console windows on Windows
 
 A console program started by a process without a console opens a window, unless it is started hidden (`windowsHide`,
-`CREATE_NO_WINDOW`). Start everything hidden, and never detached: a detached process has no console for its children.
+`CREATE_NO_WINDOW`). Start background console commands hidden, and never detached: a detached process has no console for
+its children. Windows meant for the owner (`server/terminal.ts`) and the browser start are the exceptions.
 
 The windows that flashed (#149) came from `agy usage --json`, not from an agent. When the last update check is over 15
 minutes old it starts `agy --bg-updater` without a console, which runs `agy --version` in a window. The usage read
-turns that updater off, and the daily job updates the CLI instead. An `agy` the owner runs can still flash one.
+turns that updater off, and the daily job updates the CLI instead. The owner's own `agy usage` can
+probably still flash one.
 
-Claude's background service and the Codex daemon detach themselves, so the dashboard can't give them a console. Both
-start hooks and tool calls hidden, so the hooks need no `uvw`. Codex before 0.179 ran some Git commands in a window, and
-0.179 still runs one check unhidden when its own updater restarts the daemon. The workaround is to keep Codex current.
+Claude's background service and the Codex daemon run without a console by their own choice, so the dashboard can't give
+them one. Both start hooks and tool calls hidden, so the hooks need no `uvw`. From Codex's source, not seen in the logs:
+versions before 0.179 ran some Git commands unhidden (keep Codex current), and 0.179 still runs one check unhidden when
+its own updater restarts the daemon, which has no workaround here.
 
 ## Checks
 

@@ -122,12 +122,9 @@ it('asks for an update of one tool and reports a refusal', async () => {
   vi.unstubAllGlobals();
 });
 
-it('a start that needs a model is an answer, any other refusal an error', async () => {
+it('a refused start is an error', async () => {
   const reply = (status: number, body: object) => vi.stubGlobal('fetch', async () => new Response(JSON.stringify(body), { status }));
   const request = { folder: 'atlas', number: 9, action: 'work' as const, host: 'claude' as const };
-  const asked = { message: '#9 has no model label', key: 'k', choices: [{ model: 'opus', effort: 'high' }] };
-  reply(409, asked);
-  expect(await startAgent('t', request)).toEqual(asked);
   reply(409, { message: 'Already started' });
   await expect(startAgent('t', request)).rejects.toThrow('Already started');
   reply(200, { message: 'Started' });

@@ -61,10 +61,10 @@ export type BatchIssueView = BatchIssue & {
 };
 export type BatchView = Omit<Batch, 'v' | 'repo' | 'issues'> & { issues: BatchIssueView[]; error?: string };
 /**
- * What a batch would do. `atOnce` is the machine's cap and `free` how many of its places are left. With `anyModel` an
- * issue without a model label starts too.
+ * What a batch would do. `atOnce` is the machine's cap and `free` how many of its places are left. `warnings` name open
+ * dependencies outside the batch, which hold nothing up, and `add` the ones that can be picked too.
  */
-export type BatchPlan = { issues: (BatchIssue & { lane: number })[]; atOnce?: number; free?: number; anyModel?: boolean };
+export type BatchPlan = { issues: (BatchIssue & { lane: number })[]; atOnce?: number; free?: number; warnings?: string[]; add?: number[] };
 /** `differs` says how the item differs from py-flow. */
 export type SetupItem = { label: string; value: string; details?: string[]; differs?: string };
 export type SetupSection = { title: string; items: SetupItem[] };
@@ -106,10 +106,8 @@ export type Session = {
 };
 export type SessionAction = 'terminal' | 'stop' | 'transcript' | 'dismiss';
 export type StartAction = 'work' | 'resume';
-/** A launch that needs the owner to pick a model first, bound to the preview it came from. */
-export type StartChoice = { key: string; choices: { model: string; effort: string }[] };
 /** `maybe` marks a start that failed to answer and may still happen. */
-export type StartResult = { message: string; maybe?: boolean } & Partial<StartChoice>;
+export type StartResult = { message: string; maybe?: boolean };
 export type ToolId = 'claude' | 'codex' | 'antigravity';
 export type InstallMethod = 'native' | 'npm' | 'homebrew' | 'winget' | 'standalone' | 'unknown';
 /** One line of `updates.jsonl`: one CLI in one run. */

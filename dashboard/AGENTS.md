@@ -14,7 +14,8 @@ a blocked or changed PR (409), and merges with gh-status's `mergePr` and default
 `/api/merge-ready` takes `folder` and `prs` (`number` and `head` each) and starts a run that merges those `merge:manual` PRs one
 at a time, or `folder` and `stop: true` to stop it; a PR that changed or is not ready is a 409.
 `/api/batch` takes `folder`, `numbers` (1 to 50 open issues), `host` and optionally `preview: true`, which answers the order and
-starts nothing, or `folder` and `stop: true`. A refusal is a 409; its `add` lists issues whose picking would lift it.
+starts nothing, or `folder` and `stop: true`. A refusal is a 409. The order's `warnings`
+name open dependencies outside the batch, and its `add` lists the ones that can be picked too.
 `/api/search` takes `folder` and `query` (GitHub issue search). In sample mode nothing runs `gh`: merge answers
 `Sample data: nothing merged` and search matches title words.
 
@@ -23,8 +24,8 @@ starts nothing, or `folder` and `stop: true`. A refusal is a 409; its `add` list
 previous planet. Sample mode keeps the choice in memory.
 
 `/api/start` takes `folder`, `number`, `action` (`work`, `resume`), `host` (`claude`, `codex`) and optionally
-`context` (one line, at most 300 characters, added to the prompt). It starts one agent without a window. Without a
-clear model label it starts nothing and answers 409 with `key` and `choices`; send the `key` and a `choice` index back.
+`context` (one line, at most 300 characters, added to the prompt). It starts one agent without a window,
+with the balanced tier when the issue has no clear model label.
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
 `dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
 
@@ -83,8 +84,8 @@ address, which a screenshot step names as `path`.
 
 ## Starting agents
 
-`server/starts.ts` calls py-flow's launcher through gh-status's `coding()`, with its preview, key and ticket checks.
-Never build an agent command here. Agents start in the main checkout, because verification needs it, and are named
+`server/starts.ts` calls py-flow's launcher through gh-status's `coding()`, with its preview and key checks.
+Never build an agent command here. Agents start in the main checkout and are named
 `<repo>-<issue>`, which tells the Agents screen their issue. Claude runs as a background session of its own
 service and outlives the dashboard. Codex runs on the local Codex daemon. Start it with
 `codex app-server daemon start` and connect via `codex app-server proxy`. The dashboard bridges one private
@@ -99,12 +100,10 @@ in its context. It waits while the issue's agent works or waits for the owner or
 leaves forks and PRs labeled `ci:manual` alone. There is one start per head and `ci.attempts` per PR, counted from
 `~/.dev-mods/ci/<host>/<owner>/<name>.jsonl`. Before a start it reads the PR and `claude agents` again.
 
-Include the permission request for the exact verification command in the launcher context, before py-flow
-binds the ticket to the first prompt. Verification needs uv, Python, authenticated GitHub and a write under
-`.git/py-flow-launches`. Leave sandbox settings and approval decisions to Codex and the owner.
+Leave sandbox settings and approval decisions to Codex and the owner.
 
 App-server threads run trusted plugin hooks. On Windows, Codex 0.179 reported the agent-events SessionStart
-and Stop hooks and all three py-flow PreToolUse hooks completing during a shell command. Codex skips
+and Stop hooks and the py-flow PreToolUse hooks completing during a shell command. Codex skips
 untrusted hooks. After each Codex plugin update, `setup/update.py` runs `setup/trust-hooks.ts` through the
 same client to review the installed versions and verify new trust entries from a fresh server.
 
@@ -149,8 +148,8 @@ so a push to it within about a second of the merge goes unnoticed. Updates and m
 
 `server/batchOrder.ts` orders picked issues without any I/O: GitHub's blocked-by links, sub-issues (a parent waits for its
 open parts, unless a part waits for the parent through links), lines that start with "Depends on" or "Blocked by", and then
-pairs that name the same file on the default branch, as `namesPath` in `flights.ts` defines it. A loop, an open issue outside
-the batch or a link that can't be read refuses the batch. The order never changes after the start.
+pairs that name the same file on the default branch, as `namesPath` in `flights.ts` defines it. A loop or a link that can't be read
+refuses the batch. An open issue outside the batch only warns: nothing waits for it. The order never changes after the start.
 
 `server/batches.ts` keeps one batch per repository in `batches/<host>/<owner>/<name>.json`, replaced as a whole, until the next
 one takes its place. Every scan first takes over what happened (an agent or pull request on an issue, whoever started it; how
@@ -160,8 +159,8 @@ every one it waits for is `merged`: a pull request landed on the default branch.
 A launch asks for the sessions again and saves `starting` before it begins. After a crash that start is never repeated: an
 agent or pull request makes it `started`, else it is `failed` after two minutes. Nothing starts on stale GitHub data, while the
 host is paused, the Claude agents can't be listed (for a Codex batch too, unless Claude is off), the file can't be read or
-written, settings.json is not valid or the CLI is off or being updated. A batch never retries, resumes an agent or picks a
-model; the owner's own start is taken over. A failing pull request counts as running while `server/ciFix.ts` works on it, which is why `start.ts` scans the fixes first. Only `liveTools` creates `Batches`.
+written, settings.json is not valid or the CLI is off or being updated. A batch never retries or resumes an agent;
+the owner's own start is taken over. A failing pull request counts as running while `server/ciFix.ts` works on it, which is why `start.ts` scans the fixes first. Only `liveTools` creates `Batches`.
 
 ## Changes on main and Clean up
 

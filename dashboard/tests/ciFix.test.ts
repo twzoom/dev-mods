@@ -163,9 +163,9 @@ test('starts nothing when off, for a fork, a skip label or a changed PR', async 
   assert.equal(state.starts.length, 0);
 });
 
-test('a start that needs a model or fails is not retried for that head', async t => {
+test('a start that fails is not retried for that head', async t => {
   const { state, fixer, settle } = await fixture(t);
-  state.reply = { status: 409, body: { message: '#7 has no model label. Choose the model for this start.' } };
+  state.reply = { status: 409, body: { message: '#7 did not start: Workspace not trusted. Run claude there once.' } };
   const ci = fixer();
   const fix = await settle(ci);
   await settle(ci);

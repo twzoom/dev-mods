@@ -5,7 +5,7 @@ import { Refused } from '../server/git.ts';
 
 const pick = (number: number, text = '') => ({ number, title: `Issue ${number}`, text });
 const link = (number: number, more: Partial<Link> = {}): Link => ({ number, open: true, why: 'link', ...more });
-const after = (...args: Parameters<typeof order>) => Object.fromEntries(order(...args).map(issue =>
+const after = (...args: Parameters<typeof order>) => Object.fromEntries(order(...args).issues.map(issue =>
   [issue.number, issue.after.map(item => `${item.number} ${item.why}`)]));
 
 test('text links need a line of their own', () => {
@@ -35,7 +35,7 @@ test('text links need a line of their own', () => {
 
 test('a chain gets one lane each and closed or own links count for nothing', () => {
   const links = new Map([[1, [link(1), link(9, { open: false })]], [2, [link(1), link(1)]], [3, [link(2)]], [4, []]]);
-  const issues = order([pick(3), pick(1), pick(4), pick(2)], links, []);
+  const { issues } = order([pick(3), pick(1), pick(4), pick(2)], links, []);
   assert.deepEqual(issues.map(issue => issue.number), [1, 2, 3, 4]);
   assert.deepEqual(issues.map(issue => issue.after.map(item => item.number)), [[], [1], [2], []]);
   assert.deepEqual([...lanes(issues)], [[1, 0], [2, 1], [3, 2], [4, 0]]);
@@ -49,24 +49,29 @@ test('sub-issues go before their parent unless a link says otherwise', () => {
   assert.deepEqual(after([pick(1), pick(2), pick(3)], reversed, []), { 1: [], 2: ['1 link'], 3: ['2 link'] });
   // The same holds for parts left out of the batch.
   assert.deepEqual(after([pick(1)], reversed, []), { 1: [] });
-  assert.throws(() => order([pick(1), pick(2)], new Map([[1, parts]]), []),
-    /^Error: #1 waits for its sub-issue #3, which is open and not in the batch$/);
+  const { issues, warnings, add } = order([pick(1), pick(2)], new Map([[1, parts]]), []);
+  assert.deepEqual(issues.map(issue => [issue.number, issue.after]), [[2, []], [1, [{ number: 2, why: 'part' }]]]);
+  assert.deepEqual([warnings, add], [['#1 waits for its sub-issue #3, which is open and not in the batch'], [3]]);
   assert.deepEqual(after([pick(1), pick(2)], new Map([[1, [link(2), link(2, { why: 'part' })]]]), []), { 1: ['2 link'], 2: [] });
 });
 
-test('a loop and an open outside dependency are refused by name', () => {
-  const refusal = (...args: Parameters<typeof order>) => {
-    try { order(...args); } catch (error) {
-      assert.ok(error instanceof Refused);
-      return [error.message, error.add];
-    }
-  };
-  assert.deepEqual(refusal([pick(3), pick(5), pick(6)], new Map([[3, [link(5)]], [5, [link(3)]], [6, [link(3)]]]), []),
-    ['These issues wait for each other: #3 → #5 → #3. Remove one of these links on GitHub, or leave one issue out', undefined]);
-  const links = new Map([[12, [link(9), link(10), link(8, { open: false }), link(4, { repo: 'other/repo' })]]]);
-  assert.deepEqual(refusal([pick(12)], links, [], number => number !== 10), ['#12 depends on other/repo#4, which is open and not '
-    + 'in the batch. #12 depends on #9, which is open and not in the batch. #12 depends on #10, which is open and not in the batch', [9]]);
-  assert.equal(refusal([pick(12)], new Map([[12, [link(9, { open: false })]]]), []), undefined);
+test('a loop is refused by name', () => {
+  assert.throws(() => order([pick(3), pick(5), pick(6)], new Map([[3, [link(5)]], [5, [link(3)]], [6, [link(3)]]]), []), error => {
+    assert.ok(error instanceof Refused);
+    assert.equal(error.message, 'These issues wait for each other: #3 → #5 → #3. Remove one of these links on GitHub, or leave one issue out');
+    return true;
+  });
+});
+
+test('an open dependency outside the batch warns and holds nothing up', () => {
+  const links = new Map([[12, [link(9), link(10), link(8, { open: false }), link(4, { repo: 'other/repo' })]], [13, [link(12)]]]);
+  const { issues, warnings, add } = order([pick(12), pick(13)], links, [], number => number !== 10);
+  assert.deepEqual([...lanes(issues)], [[12, 0], [13, 1]]);
+  assert.deepEqual(issues.map(issue => issue.after), [[], [{ number: 12, why: 'link' }]]);
+  assert.deepEqual(warnings, ['#12 depends on other/repo#4, which is open and not in the batch',
+    '#12 depends on #9, which is open and not in the batch', '#12 depends on #10, which is open and not in the batch']);
+  assert.deepEqual(add, [9]);
+  assert.deepEqual(order([pick(12)], new Map([[12, [link(9, { open: false })]]]), []).warnings, []);
 });
 
 test('issues naming the same tracked file run one after another', () => {
@@ -76,5 +81,5 @@ test('issues naming the same tracked file run one after another', () => {
   // A link turns the pair around, and no second edge closes a loop.
   assert.deepEqual(after(same.slice(0, 2), new Map([[1, [link(2)]]]), tracked), { 1: ['2 link'], 2: [] });
   assert.deepEqual(after(same.slice(0, 3), new Map([[1, [link(3)]]]), tracked), { 1: ['3 link'], 2: [], 3: ['2 files'] });
-  assert.deepEqual(order(same.slice(0, 2), new Map(), tracked)[1].after, [{ number: 1, why: 'files', files: ['src/a.py'] }]);
+  assert.deepEqual(order(same.slice(0, 2), new Map(), tracked).issues[1].after, [{ number: 1, why: 'files', files: ['src/a.py'] }]);
 });

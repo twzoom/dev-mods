@@ -94,8 +94,8 @@ is in review.
 On a repo's screen each issue has a Work button, or Resume for an issue in work. One click starts a background agent.
 While an agent is working, needs you, idle or has a PR open, the issue appears under In work and a link to the Agents
 screen shows its state. The header has a Claude and Codex switch, kept in that browser, when both are
-on. The result shows in the header. Only an issue without a clear model label opens a dialog, with one button per
-model and effort. Work asks first if branch checks are incomplete or the issue names files another branch
+on. The result shows in the header. An issue without a clear model label starts
+with the balanced tier. Work asks first if branch checks are incomplete or the issue names files another branch
 changes, listing the known paths and branches.
 
 ## Batch
@@ -105,8 +105,9 @@ palette asks for the repo first. The Issues head of a repo has the same button, 
 Work and Resume into checkboxes, also under In work, with a bar that counts the picked issues, Pick all and Start batch….
 
 Before anything starts, a dialog shows the order: one column per step (Starts first, Then, After that), where each card says
-that it starts now, is already in work, needs a model first or which issues it waits for and why. Its main button names how many
-agents start. A batch that can't run says why; Add #N picks the open issues it misses.
+that it starts now, is already in work or which issues it waits for and why. Its main button names how many
+agents start. An asking-pink line names open issues outside the batch that picked ones depend on; the batch does not wait
+for them, and Add #N picks them too. A batch that can't run says why.
 
 A running batch is the first section of the repo screen: how many have merged, its age, Stop batch (asks first) and the same
 columns. A card that has not started has a dashed border.
@@ -116,7 +117,7 @@ columns. A card that has not started has a dashed border.
 | ✓ merged | passing | its PR |
 | ● agent works, PR waits for checks or an automatic CI fix, being started | running | Open agent, or its PR |
 | Agent asks, mockups, agent stopped without a PR, PR ready or blocked, closed without a merge | asking | Open agent, its PR, or Start… |
-| ✗ did not start | failing | Start…, which asks for a missing model |
+| ✗ did not start | failing | Start… |
 | waits for #N, a free place, GitHub | muted, dashed | none |
 
 A stopped or finished batch is one line that opens to show its columns, until the next batch replaces it. Below 720px the

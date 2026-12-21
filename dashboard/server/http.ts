@@ -191,7 +191,7 @@ export async function serve(options: {
     if (writes) writing.add(repo.folder);
     try { answer(response, 200, await run(repo, options.actions)); }
     catch (error) {
-      if (error instanceof Refused) { answer(response, 409, { message: error.message, add: error.add }); return; }
+      if (error instanceof Refused) { answer(response, 409, { message: error.message }); return; }
       console.error('Dashboard git:', (error as Error).message);
       answer(response, 502, { message: say((error as Error).message) || 'That did not work' });
     } finally { if (writes) writing.delete(repo.folder); }
@@ -248,13 +248,11 @@ export async function serve(options: {
     }
   }
   async function start(request: IncomingMessage, response: ServerResponse) {
-    const { folder, number, context, key, choice, ...body } = await readJson(request) ?? {};
+    const { folder, number, context, ...body } = await readJson(request) ?? {};
     const action = startActions.find(item => item === body.action);
     const host = hosts.find(item => item === body.host);
-    const picked = typeof key === 'string' && /^[a-f0-9]{64}$/.test(key) && Number.isSafeInteger(choice) && Number(choice) >= 0;
     if (typeof folder !== 'string' || !Number.isSafeInteger(number) || !action || !host
-      || (context !== undefined && !(typeof context === 'string' && CONTEXT.test(context)))
-      || ((key !== undefined || choice !== undefined) && !picked)) {
+      || (context !== undefined && !(typeof context === 'string' && CONTEXT.test(context)))) {
       response.writeHead(400).end(); return;
     }
     const repo = state.repos.find(item => item.folder === folder);
@@ -265,8 +263,7 @@ export async function serve(options: {
       && session.state !== 'ended')) {
       answer(response, 409, { message: `An agent already works on #${number}. Open it on the Agents screen.` }); return;
     }
-    const reply = await options.agents.start({ repo, issue, action, host, context: context as string | undefined,
-      ...picked && { key, choice: Number(choice) } });
+    const reply = await options.agents.start({ repo, issue, action, host, context: context as string | undefined });
     answer(response, reply.status, reply.body);
   }
   async function act(request: IncomingMessage, response: ServerResponse) {

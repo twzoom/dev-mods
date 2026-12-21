@@ -61,31 +61,32 @@ it('orders with the chosen agent before it starts, and reports a failure', async
 
 it('shows what starts now, what waits and why', () => {
   const view = (more: Partial<BatchPlan> = {}) => text(<PlanView plan={{ ...plan, ...more }} repo={repo} sessions={[session]} host="codex" busy={false}
-    onStart={() => {}} onClose={() => {}} />);
+    onStart={() => {}} onAdd={() => {}} onClose={() => {}} />);
   const page = view();
-  for (const part of ['Codex agents run in the background and use tokens', 'Starts first · 4', 'Then · 1', 'needs a model first', 'already in work',
-    'waits for #1, #3, and #4', '#1: both name a, b and 1 more · #3: depends on it · #4 is its sub-issue', 'Start 2 agents now']) expect(page).toContain(part);
+  for (const part of ['Codex agents run in the background and use tokens', 'Starts first · 4', 'Then · 1', 'already in work',
+    'waits for #1, #3, and #4', '#1: both name a, b and 1 more · #3: depends on it · #4 is its sub-issue', 'Start 3 agents now']) expect(page).toContain(part);
   const capped = view({ atOnce: 3, free: 1 });
   expect(capped).toContain('At most 3 at once');
   expect(capped).toContain('Start 1 agent now');
   expect(capped).toContain('waits for a free place');
-  // Without py-flow in the repo there is no label to ask for.
-  expect(view({ anyModel: true })).not.toContain('needs a model first');
-  expect(view({ anyModel: true })).toContain('Start 3 agents now');
+  expect(page).not.toContain('does not wait for');
+  const warned = view({ warnings: ['#1 depends on #9, which is open and not in the batch'], add: [9] });
+  for (const part of ['#1 depends on #9, which is open and not in the batch. The batch does not wait for it.', '>Add #9</button>',
+    'Start 3 agents now']) expect(warned).toContain(part);
 });
 
 const card = (number: number, more: Partial<BatchIssueView>): BatchIssueView => ({ number, title: `Issue ${number}`, after: [], lane: 0, state: 'started',
   status: 'running', reason: 'Claude is working', ...more });
 const batch = { id: 'x', folder: 'garden', host: 'claude' as const, at: 1, issues: [
   card(9, { state: 'merged', status: 'done', reason: 'merged', pr: 31 }), card(4, {}),
-  card(3, { state: 'failed', status: 'asks', reason: 'has no model label. Choose the model for this start.', ask: { kind: 'failed', since: 0 } }),
+  card(3, { state: 'failed', status: 'asks', reason: 'did not start: Workspace not trusted. Run claude there once.', ask: { kind: 'failed', since: 0 } }),
   card(5, { status: 'asks', reason: 'PR #32 is blocked: conflicts', pr: 32, ask: { kind: 'pr', since: 0 } }),
   card(2, { lane: 1, state: 'waiting', status: 'waiting', reason: 'waits for #3', after: [{ number: 9, why: 'link' }, { number: 3, why: 'files', files: ['a.py'] }] })] };
 
 it('shows a running batch in lanes with each issue\'s state and action', () => {
   const page = section({ batch }, [session]);
   for (const part of ['Batch · 1 of 5 merged · started 39 min ago', '>Stop batch</button>', '✓ merged · <a href="https://github.com/o/r/pull/31"',
-    '● Claude is working', 'href="/agents#secret">Open agent</a>', '<span class="failing">✗ has no model label</span>', 'Choose the model for this start.',
+    '● Claude is working', 'href="/agents#secret">Open agent</a>', '<span class="failing">✗ did not start: Workspace not trusted</span>', 'Run claude there once.',
     '>PR #32</a>', '>both name a.py</div>']) expect(page).toContain(part);
   expect(page.match(/>Start…<\/button>/g)).toHaveLength(1);
   expect(page.match(/class="card wait"/g)).toHaveLength(1);

@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
-import { conflictContext, modelChoice, type ConflictAction, type Launch } from './Start';
+import { conflictContext, type ConflictAction, type Launch } from './Start';
 import { InboxList, useInboxMerge, type Merge } from './Inbox';
 import type { Route } from './routes';
 import type { InboxItem, State } from './state';
@@ -128,7 +128,6 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   const context = 'Resolve the merge conflict between "issue/2-map" and "issue/3-navigation" in "src/map.py"';
   const request = { folder: 'atlas', number: 3, action: 'resume', host: 'codex', context };
   expect(start).toHaveBeenCalledExactlyOnceWith(request);
-  expect(modelChoice(start.mock.calls[0][0], 'key', 1)).toEqual({ ...request, key: 'key', choice: 1 });
   action.conflict.files = ['a\nb\u2028c' + '"'.repeat(400)];
   expect(conflictContext(action)).toMatch(/^[^\p{Cc}\u2028\u2029]{1,300}$/u);
 });

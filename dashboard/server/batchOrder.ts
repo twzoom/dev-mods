@@ -102,11 +102,12 @@ function sorted(numbers: number[], edges: Edges) {
 }
 
 /**
- * What each issue waits for. `links` also holds the links of open sub-issues outside the batch. Refuses a loop and an
- * open dependency outside the batch. `isIssue` tells which of those can be picked too.
+ * What each issue waits for. `links` also holds the links of open sub-issues outside the batch. Refuses a loop. An open
+ * dependency outside the batch holds nothing up: `warnings` names it and `add` holds the ones that can be picked too,
+ * as `isIssue` tells.
  */
 export function order(issues: Picked[], links: Map<number, Link[]>, tracked: string[],
-  isIssue: (number: number) => boolean = () => true): BatchIssue[] {
+  isIssue: (number: number) => boolean = () => true): { issues: BatchIssue[]; warnings: string[]; add: number[] } {
   const numbers = issues.map(issue => issue.number);
   const picked = new Set(numbers);
   const own = (number: number, why: Link['why']) => (links.get(number) ?? [])
@@ -115,10 +116,10 @@ export function order(issues: Picked[], links: Map<number, Link[]>, tracked: str
   // A part that says it waits for its parent comes after it.
   const parts = (number: number) => own(number, 'part').filter(part => !reach(explicit, part).has(number));
 
-  const outside: string[] = [];
+  const warnings = new Set<string>();
   const add = new Set<number>();
   for (const number of numbers) {
-    const missing = (name: string, why: Link['why']) => outside.push(why === 'link'
+    const missing = (name: string, why: Link['why']) => warnings.add(why === 'link'
       ? `#${number} depends on ${name}, which is open and not in the batch`
       : `#${number} waits for its sub-issue ${name}, which is open and not in the batch`);
     for (const link of links.get(number) ?? []) if (link.open && link.repo) missing(`${link.repo}#${link.number}`, link.why);
@@ -128,12 +129,11 @@ export function order(issues: Picked[], links: Map<number, Link[]>, tracked: str
       if (isIssue(other)) add.add(other);
     }
   }
-  if (outside.length) throw Object.assign(new Refused([...new Set(outside)].join('. ')), { add: [...add] });
 
   const after = new Map<number, BatchAfter[]>(numbers.map(number => {
-    const depends = new Set(own(number, 'link'));
+    const depends = new Set(own(number, 'link').filter(other => picked.has(other)));
     return [number, [...[...depends].map(other => ({ number: other, why: 'link' as const })),
-      ...[...new Set(parts(number))].filter(other => !depends.has(other)).map(other => ({ number: other, why: 'part' as const }))]];
+      ...[...new Set(parts(number))].filter(other => picked.has(other) && !depends.has(other)).map(other => ({ number: other, why: 'part' as const }))]];
   }));
   const edges: Edges = new Map([...after].map(([number, list]) => [number, list.map(item => item.number)]));
   const loop = findLoop(edges);
@@ -151,8 +151,8 @@ export function order(issues: Picked[], links: Map<number, Link[]>, tracked: str
       edges.get(number)!.push(earlier);
     }
   }
-  return line.map(number => ({ number, title: issues.find(issue => issue.number === number)!.title,
-    after: after.get(number)!, state: 'waiting' }));
+  return { warnings: [...warnings], add: [...add], issues: line.map(number => ({ number,
+    title: issues.find(issue => issue.number === number)!.title, after: after.get(number)!, state: 'waiting' })) };
 }
 
 /** The column of each issue: 0 waits for nothing, any other is one after the last it waits for. */

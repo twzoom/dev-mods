@@ -87,57 +87,42 @@ test('one click previews and launches the recommendation in the background', asy
   assert.deepEqual(log, ['changed']);
 });
 
-test('without a recommendation nothing starts until a model is picked', async t => {
-  const { start, calls } = await setup(t, { preview: { ready: false, status: 'conflict' } });
-  const asked = await start();
-  assert.equal(asked.status, 409);
-  assert.match(asked.body.message, /#7 has more than one model label/);
-  assert.deepEqual(asked.body.choices, [{ model: 'opus', effort: 'high' }, { model: 'sonnet', effort: 'medium' }]);
-  assert.equal(calls.length, 1);
-  assert.equal((await start({ key: asked.body.key, choice: 1 })).status, 200);
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1][calls[1].indexOf('--choice') + 1], '1');
-});
-
-test('changed requirements start the agent, which reassesses itself', async t => {
-  const { start, calls } = await setup(t, { preview: { ready: false, status: 'changed' } });
-  const result = await start();
-  assert.equal(result.status, 200);
-  assert.match(result.body.message, /started on #7/);
-  assert.equal(calls.length, 2);
+test('an issue starts whatever its model label says', async t => {
+  for (const status of ['missing', 'removed', 'conflict', 'legacy', 'interrupted', 'changed']) {
+    const { start, calls } = await setup(t, { preview: { ready: false, status } });
+    assert.equal((await start()).status, 200, status);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1][calls[1].indexOf('--choice') + 1], '0');
+  }
 });
 
 test('own prompts and py-flow off are passed on as in gh-status', async t => {
-  const { start, home, local, save, calls, context, clock, agents } = await setup(t, { preview: { ready: false, status: 'missing' } });
-  const anyModel = (host: 'claude' | 'codex') => agents.anyModel(repo, host);
-  assert.equal(await anyModel('claude'), false);
+  const { start, home, local, save, calls, context, clock } = await setup(t, { preview: { ready: false, status: 'missing' } });
   const options = (workPrompt: string) => ({ 'gh-status@claude-mods': { options: { workPrompt } } });
   await save(home, { pluginConfigs: options('User #{number}') });
-  await start({ key, choice: 0 });
+  await start();
   assert.equal(context(), 'User #7');
   assert.ok(!calls.at(-1)!.includes('--workflow'));
   clock.now += 60_000;
   await save(local, { pluginConfigs: options('/do-issue {number}') });
-  await start({ key, choice: 0 });
+  await start();
   assert.equal(context(), '/do-issue 7');
   assert.equal(calls.at(-1)![calls.at(-1)!.indexOf('--workflow') + 1], 'prompt');
   clock.now += 60_000;
   await save(local, { pluginConfigs: options('/do-issue {number}'), enabledPlugins: { 'py-flow@claude-mods': false } });
   assert.equal((await start()).status, 200);
   assert.equal(calls.at(-1)![calls.at(-1)!.indexOf('--workflow') + 1], 'off');
-  assert.deepEqual([await anyModel('claude'), await anyModel('codex')], [true, false]);
   clock.now += 60_000;
   await save(local, { pluginConfigs: options(' ') });
   assert.match((await start({ context: 'x' })).body.message, /set workPrompt/);
 });
 
-test('Codex requests permission for verification in the original ticket-bound prompt for every action', async t => {
+test('Codex gets only the context of the start for every action', async t => {
   for (const action of ['work', 'resume'] as const) {
     const { start, log, context, calls } = await setup(t);
     assert.equal((await start({ host: 'codex', action, context: 'Read the review' })).status, 200);
     assert.deepEqual(log, ['start orchard-7', 'changed']);
-    assert.match(context(), /exact pr-flow verification command with sandbox_permissions=require_escalated/);
-    assert.match(context(), /Context: Read the review$/);
+    assert.equal(context(), 'Context: Read the review');
     assert.ok(!calls.at(-1)!.includes('--workflow'));
   }
 });

@@ -485,7 +485,7 @@ test('starts and agent actions check the request, the issue and a live agent', a
   const good = { folder: 'garden', number: 9, action: 'work', host: 'claude' };
   assert.equal((await post('/api/start', good, '')).status, 403);
   for (const bad of [{ action: 'delete' }, { action: 'plan' }, { host: 'agy' }, { number: '9' }, { context: 'a\nb' }, { context: 'x'.repeat(301) },
-    { context: '' }, { key: 'x', choice: 0 }, { key: 'a'.repeat(64) }, { choice: 1 }]) {
+    { context: '' }]) {
     assert.equal((await post('/api/start', { ...good, ...bad })).status, 400, JSON.stringify(bad));
   }
   assert.equal((await post('/api/start', { ...good, folder: 'none' })).status, 404);
@@ -495,27 +495,22 @@ test('starts and agent actions check the request, the issue and a live agent', a
   assert.equal((await post('/api/start', { ...good, number: 4 })).status, 409);
   assert.deepEqual(asked, []);
   assert.equal((await post('/api/start', { ...good, context: 'Read the review' })).status, 200);
-  const key = 'a'.repeat(64);
-  assert.equal((await post('/api/start', { ...good, action: 'resume', host: 'codex', key, choice: 1 })).status, 200);
+  assert.equal((await post('/api/start', { ...good, action: 'resume', host: 'codex' })).status, 200);
   assert.equal((await post('/api/start', { ...good, context: 'break' })).status, 500);
   assert.equal((await post('/api/agent', { host: 'claude', id: 'one', action: 'rm' })).status, 400);
   assert.equal((await post('/api/agent', { host: 'claude', id: 'one', action: 'stop' }, '')).status, 403);
   assert.deepEqual(await post('/api/agent', { host: 'claude', id: 'one', action: 'stop' }), { status: 200, body: { message: 'Done' } });
   assert.deepEqual(asked, [
     ['garden', 9, { action: 'work', host: 'claude', context: 'Read the review' }],
-    ['garden', 9, { action: 'resume', host: 'codex', context: undefined, key, choice: 1 }],
+    ['garden', 9, { action: 'resume', host: 'codex', context: undefined }],
     ['claude', 'one', 'stop'],
   ]);
 });
 
-test('sample mode starts nothing and asks for a missing model', async () => {
+test('sample mode starts nothing', async () => {
   const [, garden] = sampleSnapshot(Date.now());
-  const start = (number: number, more = {}) => sampleAgents.start({ repo: garden, action: 'work', host: 'claude',
-    issue: garden.issues!.find(issue => issue.number === number)!, ...more });
-  assert.deepEqual(await start(4), { status: 200, body: { message: 'Sample data: nothing started' } });
-  const asked = await start(9);
-  assert.equal(asked.status, 409);
-  assert.equal((await start(9, { key: asked.body.key, choice: 0 })).status, 200);
+  assert.deepEqual(await sampleAgents.start({ repo: garden, action: 'work', host: 'claude', issue: garden.issues![0] }),
+    { status: 200, body: { message: 'Sample data: nothing started' } });
 });
 
 test('Ctrl+C names running Codex agents before it stops them', () => {
@@ -692,7 +687,7 @@ test('batch checks the request', async t => {
     actions: { ...sampleActions, batch: async (repo, request) => {
       asked.push([repo.folder, request]);
       if (!request) return { message: 'stopped' };
-      throw Object.assign(new Refused('#9 depends on #4'), { add: [4] });
+      throw new Refused('These issues wait for each other');
     } },
   });
   t.after(app.close);
@@ -711,7 +706,7 @@ test('batch checks the request', async t => {
   }
   assert.equal((await post({ ...good, folder: 'none' })).status, 404);
   assert.deepEqual(asked, []);
-  assert.deepEqual(await post(good), { status: 409, body: { message: '#9 depends on #4', add: [4] } });
+  assert.deepEqual(await post(good), { status: 409, body: { message: 'These issues wait for each other' } });
   await post({ ...good, preview: true });
   assert.deepEqual(await post({ folder: 'garden', stop: true }), { status: 200, body: { message: 'stopped' } });
   assert.deepEqual(asked, [['garden', { numbers: [9], host: 'codex', preview: false }], ['garden', { numbers: [9], host: 'codex', preview: true }],
@@ -723,7 +718,8 @@ test('sample batches start nothing', async () => {
   const request = { numbers: [2, 16], host: 'claude' as const, preview: true };
   const plan = await sampleActions.batch(atlas, request);
   assert.deepEqual('issues' in plan && plan.issues.map(issue => [issue.number, issue.lane]), [[2, 0], [16, 1]]);
-  await assert.rejects(sampleActions.batch(atlas, { ...request, numbers: [16] }), Refused);
+  const alone = await sampleActions.batch(atlas, { ...request, numbers: [16] });
+  assert.deepEqual('issues' in alone && [alone.warnings, alone.add], [['#16 depends on #2, which is open and not in the batch'], [2]]);
   assert.deepEqual(await sampleActions.batch(atlas, { ...request, preview: false }), { message: 'Sample data: nothing started' });
   assert.deepEqual(await sampleActions.batch(garden), { message: 'Sample data: nothing stopped' });
   assert.deepEqual(new Set(garden.batch!.issues.map(issue => issue.status)), new Set(['running', 'done', 'asks', 'waiting']));

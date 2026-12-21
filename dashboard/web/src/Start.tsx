@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Choose } from './Choose';
 import { Confirm } from './Confirm';
 import { hostNames } from './host';
-import type { InboxItem, Repo, StartChoice, StartRequest, StartResult, WorkIssue } from './state';
+import type { InboxItem, Repo, StartRequest, StartResult, WorkIssue } from './state';
 
 export type Launch = (request: StartRequest) => Promise<StartResult>;
 export type ConflictAction = Extract<InboxItem['action'], { type: 'conflict' }>;
@@ -26,23 +25,16 @@ export function conflictContext({ conflict }: ConflictAction) {
   return prefix + quote(conflict.files.join(', '), 300 - prefix.length);
 }
 
-export function modelChoice(request: StartRequest, key: string, choice: number) {
-  return { ...request, key, choice };
-}
-
 export function useStart(launch: Launch, note: (text: string) => void, fail: (text: string) => void) {
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<{ request: StartRequest; question: string; answer: string }>();
-  const [choosing, setChoosing] = useState<{ request: StartRequest; question: string } & StartChoice>();
 
   async function run(request: StartRequest) {
     setBusy(true);
     note(`Starting ${hostNames[request.host]} on #${request.number}…`);
     fail('');
     try {
-      const { message, key, choices } = await launch(request);
-      note(choices ? '' : message);
-      if (choices && key) setChoosing({ request, question: message, key, choices });
+      note((await launch(request)).message);
     } catch (problem) {
       note('');
       fail((problem as Error).message);
@@ -57,9 +49,6 @@ export function useStart(launch: Launch, note: (text: string) => void, fail: (te
   const dialog = asking ? <Confirm question={asking.question} answer={asking.answer} onAnswer={confirmed => {
     setAsking(undefined);
     if (confirmed) void run(asking.request);
-  }} /> : choosing && <Choose question={choosing.question} choices={choosing.choices} onAnswer={choice => {
-    setChoosing(undefined);
-    if (choice !== undefined) void run(modelChoice(choosing.request, choosing.key, choice));
-  }} />;
+  }} /> : undefined;
   return { start, busy, dialog };
 }

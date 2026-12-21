@@ -2,7 +2,7 @@ import type { BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem
   ToolsState, UsageState, WorkIssue } from '../../types';
 import type { Planets } from '../../planets';
 export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
-  RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartChoice, StartResult, WorkIssue } from '../../types';
+  RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
@@ -97,8 +97,8 @@ export const mergeReady = (token: string, folder: string, prs: { number: number;
 export const stopMergeReady = (token: string, folder: string) =>
   post<{ message: string }>(token, '/api/merge-ready', { folder, stop: true }, 'Could not stop Merge ready').then(data => data.message);
 
-/** Why a batch can't start. Picking the issues in `add` too would lift it. */
-export type BatchRefusal = { message: string; add?: number[] };
+/** Why a batch can't start. */
+export type BatchRefusal = { message: string };
 
 /** The order of these issues. Nothing starts. */
 export const batchPlan = (token: string, folder: string, numbers: number[], host: SessionHost) =>
@@ -120,12 +120,10 @@ export const update = (token: string, tool?: string) =>
   post<{ message: string }>(token, '/api/update', { tool }, 'Could not start the update')
     .then(data => data.message);
 
-export type StartRequest = { folder: string; number: number; action: StartAction; host: SessionHost; context?: string }
-  & Partial<{ key: string; choice: number }>;
+export type StartRequest = { folder: string; number: number; action: StartAction; host: SessionHost; context?: string };
 
-/** Starts an agent. An answer with `choices` started nothing: it needs a model first. */
 export const startAgent = (token: string, request: StartRequest) =>
-  post<StartResult>(token, '/api/start', request, `Could not start #${request.number}`, data => Boolean(data.choices));
+  post<StartResult>(token, '/api/start', request, `Could not start #${request.number}`);
 
 export const actOn = (token: string, session: Session, action: SessionAction) =>
   post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action }, 'Could not reach that agent')

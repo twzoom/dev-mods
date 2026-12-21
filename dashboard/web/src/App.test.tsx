@@ -2,7 +2,6 @@ import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
 import { buildCommands } from './commands';
-import { Choose } from './Choose';
 import { Confirm } from './Confirm';
 import { useStart, workWarning, type Launch } from './Start';
 import { Palette } from './Palette';
@@ -196,12 +195,6 @@ it('names a review on the repo row and offers no second start on finished work',
   const done = detail({ phase: 'done', group: 'completed' });
   expect(done).toMatch(/<a class="muted" href="\/agents">Claude Done<\/a>/);
   expect(done).not.toContain('>Work</button>');
-});
-
-it('asks for a model with the launcher\'s choices', () => {
-  const page = renderToStaticMarkup(<Choose question="#9 has no model label." onAnswer={() => {}}
-    choices={[{ model: 'sonnet', effort: 'medium' }, { model: 'opus', effort: 'high' }]} />).replaceAll('<!-- -->', '');
-  expect(page).toMatch(/role="alertdialog".*>Cancel<\/button>.*>sonnet \/ medium<\/button>.*>opus \/ high<\/button>/);
 });
 
 it('shows overlaps and warns before Work even if shared files merge cleanly', () => {

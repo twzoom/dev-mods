@@ -405,3 +405,26 @@ test('a session the dashboard resumed for a failed run shows Fixing CI', async t
   assert.equal(offered([idle]).resume, true);
   assert.deepEqual([offered([idle, fixer]).resume, offered([idle, fixer]).group === 'needs-input'], [false, false]);
 });
+
+test('a closed pull request marks its issue\'s sessions PR closed', async t => {
+  const { places, root } = await setup(t);
+  const place = places[0];
+  const url = 'https://github.com/example/atlas/issues/12';
+  place.issues = [{ number: 12, url, title: 'Map', labels: [], assignees: [], milestone: '', status: '' }];
+  place.fetchedAt = 500;
+  const thread = { id: 'one', name: 'atlas-12', cwd: join(root, 'atlas'), state: 'working' as const, at: 300, turnAt: 100,
+    terminal: true };
+  const row = (current: import('../server/threads.ts').LiveThread = thread) => merge([], undefined, places, 600, [current])[0];
+  assert.equal(row().phase, undefined);
+  place.closed = new Map([[12, { pr: 50, branch: 'issue/12-map', merged: true, at: 200 }]]);
+  assert.deepEqual([row().phase, row().group, row().closedPr, row().terminal], ['pr-closed', 'completed', { number: 50, merged: true }, true]);
+  assert.equal(row({ ...thread, state: 'finished' }).resume, undefined);
+  // A turn that began after the close, or another open pull request, keeps the old phase.
+  assert.equal(row({ ...thread, turnAt: 250 }).phase, undefined);
+  place.prs = [{ number: 51, branch: 'issue/12-map', closes: [], title: 'Map', author: '', url: '', isDraft: false,
+    review: '', checks: 'pass', conflicts: false, behind: false, mergeState: 'CLEAN', labels: [] }];
+  assert.deepEqual([row().phase, row().pr], ['pr-open', 51]);
+  // An ended session has nothing to show.
+  place.prs = [];
+  assert.equal(row({ ...thread, state: 'ended' }).phase, undefined);
+});

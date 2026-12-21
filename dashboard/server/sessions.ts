@@ -4,7 +4,7 @@ import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import type { LiveThread } from './threads.ts';
 import { FIX_WINDOW } from '../ci.ts';
-import type { CiStart, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
+import type { CiStart, ClosedPr, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
 import type { FlowNote } from './watch.ts';
 import type { Issue, Pr } from '../../plugins/gh-status/types/index.d.ts';
 
@@ -44,6 +44,8 @@ export type Place = { repo: Repo; path: string; worktrees: { folder?: string; br
   issues?: Issue[]; prs?: Pr[]; fetchedAt?: number; stale?: boolean;
   mockups?: Map<number, { url: string; at: number; answered: boolean }>;
   merged?: Map<number, number>;
+  /** Per issue, its newest pull request that was merged or closed. */
+  closed?: Map<number, ClosedPr>;
   /** The dashboard's automatic CI starts. */
   fixes?: readonly CiStart[] };
 
@@ -286,14 +288,14 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
   const live = new Map(threads.map(thread => [thread.id, thread]));
   const listed = new Map(agents?.rows.map(row => [row.id, row]));
   const rows: Session[] = [];
-  const add = (row: Omit<Session, 'group' | 'limited' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder' | 'actions'>,
+  const add = (row: Omit<Session, 'group' | 'limited' | 'terminal' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder' | 'actions'>,
     cwd?: string, has: { short?: string; transcript?: string; terminal?: boolean; turnAt?: number; confirmedIdle?: boolean } = {}) => {
     const at = locate(cwd, places);
     const own = row.host === 'codex' && live.has(row.id);
     const session: Session = { ...row, ...at,
       // In the main checkout the branch says nothing about the agent.
       issue: at.worktree ? at.issue : issueOf(row.name, at.repo, places) ?? at.issue, folder: cwd ? basename(cwd) : undefined,
-      group: groupOf(row.state), limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own }) };
+      group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own }) };
     classify(session, places.find(place => place.repo.folder === session.repo), notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle));
     rows.push(session);
   };
@@ -349,10 +351,17 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
   const url = repo && `https://${repo}/issues/${number}`;
   const pr = place?.prs?.find(item => item.closes.some(close => close.toLowerCase() === url) ||
     (number && !item.fork && item.branch.startsWith(`issue/${number}-`)));
+  if (pr) session.pr = pr.number;
   const fresh = place?.fetchedAt !== undefined && place.fetchedAt >= turnAt && !place.stale;
   const mergedAt = number === undefined ? undefined : place?.merged?.get(number);
   const done = number !== undefined && ((fresh && place?.issues && !issue) ||
     mergedAt !== undefined && mergedAt >= turnAt && !pr);
+  const closed = number === undefined || pr ? undefined : place?.closed?.get(number);
+  // A session that began a turn after the pull request closed is working on something else.
+  if (closed && closed.at >= turnAt) {
+    session.phase = 'pr-closed'; session.group = 'completed'; session.closedPr = { number: closed.pr, merged: closed.merged };
+    return;
+  }
   if (done) { session.phase = 'done'; session.group = 'completed'; return; }
   if (session.state === 'waiting') return;
   const phase = notes.filter(note => note.repo === repo && note.number === number && note.at >= turnAt &&

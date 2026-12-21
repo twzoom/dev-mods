@@ -74,4 +74,8 @@ it('names each phase in its group and color', () => {
   for (const [phase, group, color, text] of rows) {
     expect(render([session('a', group, { phase })])).toContain(`<span class="details ${color}">${text}</span>`);
   }
+  for (const [merged, text] of [[true, 'PR #7 merged'], [false, 'PR #7 closed']] as const) {
+    expect(render([session('a', 'completed', { phase: 'pr-closed', closedPr: { number: 7, merged } })]))
+      .toContain(`<span class="details muted">${text}</span>`);
+  }
 });

@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { parseGitStatus, workState, mergeStatus, mergePr, searchArgv, parseIssues, DEFAULTS } from '../../plugins/gh-status/hooks/gh.ts';
 import { GitHub, slug, liveGitHub } from './github.ts';
+import { prIssues } from '../ci.ts';
 import { RefWatch, NotesWatch } from './watch.ts';
 import type { Issue } from '../../plugins/gh-status/types/index.d.ts';
 import { Sessions, claudeAgents, locate, type Place } from './sessions.ts';
@@ -12,7 +13,7 @@ import type { BatchInput, Look } from './batches.ts';
 import { cleanupPlan, cleanupRun, type CleanupContext } from './cleanup.ts';
 import type { LiveThread } from './threads.ts';
 import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
-import type { ActivityLine, CiStart, MergeResult, RepoSetup } from '../types.ts';
+import type { ActivityLine, CiStart, ClosedPr, MergeResult, RepoSetup } from '../types.ts';
 import { Activity } from './activity.ts';
 import { CiLog } from './ciLog.ts';
 import type { KeepContext, Keeper, Source } from './keep.ts';
@@ -30,7 +31,11 @@ type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolea
   /** Counts the snapshots begun, and which of them `data` is. */
   begun: number; shown: number; viewer?: string;
   lastTurn?: number; turnPending: boolean; notes: Map<number, { updatedAt: string; comments: ModelComments }>;
-  merged?: Map<number, number>; resolvedMerges?: Set<number> };
+  merged?: Map<number, number>; resolvedMerges?: Set<number>;
+  /** Pull requests that left the open list and are still to be read, with the issues they belonged to. */
+  leaving: Map<number, { branch: string; issues: number[] }>;
+  /** Per issue, its newest pull request seen to be merged or closed while the dashboard ran. */
+  closed: Map<number, ClosedPr> };
 type Local = { repo: Repo; watch: RefWatch; data?: LocalData; busy?: Promise<void>; again: boolean;
   scan?: Awaited<ReturnType<typeof scan>>; scanning?: Promise<void>; rescan?: boolean; fetch?: boolean;
   fetchFailed?: boolean; flightError?: string;
@@ -113,7 +118,7 @@ export class Refresh {
       }
       return { repo, path: join(this.root, repo.folder), worktrees: this.locals.get(repo.folder)?.data?.worktrees ?? [],
         issues: remote?.data?.issues, prs: remote?.data?.prs, fetchedAt: remote?.fetchedAt,
-        stale: remote?.stale, merged: remote?.merged, mockups, fixes: this.ciLog?.lines(repo) };
+        stale: remote?.stale, merged: remote?.merged, closed: remote?.closed, mockups, fixes: this.ciLog?.lines(repo) };
     });
   }
 
@@ -173,7 +178,8 @@ export class Refresh {
       const key = slug(repo);
       if (!this.remotes.has(key)) {
         this.remotes.set(key, { repo, stale: false, attempted: 0, checking: 0, again: false, deferred: false,
-          begun: 0, shown: 0, turnPending: false, notes: new Map() });
+          begun: 0, shown: 0, turnPending: false, notes: new Map(),
+          leaving: new Map(), closed: new Map() });
         void this.activity?.load(repo);
         this.ciLog?.read(repo).catch(() => {});
         void this.refresh(key);
@@ -390,6 +396,7 @@ export class Refresh {
               if (merged.length) (entry.resolvedMerges ??= new Set()).add(note.number);
             } catch { /* Retry on the next refresh. */ }
           }
+          await this.leaving(entry, data.prs, active);
           if (data.issues.length || entry.notes.size) {
             try {
               await this.enrich(entry, data.issues, active);
@@ -413,6 +420,29 @@ export class Refresh {
     for (const local of this.locals.values()) if (slug(local.repo) === key) {
       void this.setup(local.repo.folder);
       if (!entry.stale) void this.branches(local.repo.folder, true);
+    }
+  }
+
+  /** A pull request that left the open list was merged or closed: it is read once to tell which. */
+  private async leaving(entry: Remote, now: RemoteData['prs'], active: () => boolean) {
+    const open = new Set(now.map(pr => pr.number));
+    // Nothing is known of the first snapshot's predecessor, so nothing leaves then.
+    for (const pr of entry.data?.prs ?? []) {
+      const issues = open.has(pr.number) ? [] : prIssues(entry.repo, pr);
+      if (issues.length) entry.leaving.set(pr.number, { branch: pr.branch, issues });
+    }
+    for (const [number, { branch, issues }] of entry.leaving) {
+      if (open.has(number)) { entry.leaving.delete(number); continue; }
+      if (!active()) return;
+      try {
+        const pull = await this.github.pull(entry.repo, number);
+        // Open after all: it was only left off the list.
+        if (!pull.open) {
+          const line = { pr: number, branch, merged: Boolean(pull.commit), at: pull.closedAt ?? this.now() };
+          for (const issue of issues) if ((entry.closed.get(issue)?.at ?? 0) <= line.at) entry.closed.set(issue, line);
+        }
+        entry.leaving.delete(number);
+      } catch { /* Read again on the next refresh. */ }
     }
   }
 

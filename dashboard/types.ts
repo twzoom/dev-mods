@@ -82,12 +82,20 @@ export type RepoSnapshot = Repo & {
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';
 export type SessionGroup = 'needs-input' | 'review' | 'working' | 'completed';
-export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'pr-open' | 'done' | 'idle' | 'unknown';
+export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'pr-open' | 'pr-closed' | 'done' | 'idle' | 'unknown';
+/** A pull request that left the open list: when it was merged or closed, and which of the two. */
+export type ClosedPr = { pr: number; branch: string; merged: boolean; at: number };
 export type Session = {
   host: SessionHost; id: string; state: SessionState; group: SessionGroup; last: string; at: number;
   repo?: string; issue?: number; branch?: string; worktree?: string; folder?: string;
   notification?: string; name?: string;
   phase?: SessionPhase; mockupsUrl?: string; resume?: boolean;
+  /** The open pull request of its issue, in `pr-open`. */
+  pr?: number;
+  /** In `pr-closed`: the issue's pull request, and whether it was merged. */
+  closedPr?: { number: number; merged: boolean };
+  /** A terminal joined the session. */
+  terminal?: boolean;
   /** The host reports only start and stop, so the session never shows as waiting. */
   limited: boolean;
   /** What the owner can do with it here. */

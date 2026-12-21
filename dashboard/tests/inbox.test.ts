@@ -116,3 +116,9 @@ test('a failing issue PR asks the owner only when no automatic fix is under way'
   assert.match(found('failed').title, /did not start: no model/);
   assert.deepEqual(found().action, { type: 'link', url: 'https://github.com/example/garden/pull/10' });
 });
+
+test('a session whose pull request closed asks nothing', () => {
+  const session = { host: 'codex' as const, id: 'a', state: 'working' as const, group: 'completed' as const, last: 'working', at: now,
+    repo: 'atlas', issue: 2, phase: 'pr-closed' as const, closedPr: { number: 3, merged: false }, limited: false };
+  assert.deepEqual(inboxItems({ repos: [], sessions: [session] }), []);
+});

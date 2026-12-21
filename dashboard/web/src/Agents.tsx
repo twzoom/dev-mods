@@ -19,7 +19,8 @@ export const sessionColor = (session: Session) => colors[session.group];
 export function stateName(session: Session) {
   const phases = { 'plan-review': 'Plan review', 'code-review': 'Code review', mockups: 'Mockup review',
     'fixing-ci': 'Fixing CI',
-    'pr-open': 'PR open', done: 'Done', idle: 'Idle', unknown: 'Activity unknown' };
+    'pr-open': 'PR open', 'pr-closed': 'PR closed', done: 'Done', idle: 'Idle', unknown: 'Activity unknown' };
+  if (session.phase === 'pr-closed' && session.closedPr) return `PR #${session.closedPr.number} ${session.closedPr.merged ? 'merged' : 'closed'}`;
   if (session.phase) return phases[session.phase];
   if (session.group === 'needs-input') return waiting[session.notification ?? ''] ?? 'Waiting for you';
   if (session.group === 'completed') return session.last === 'moved to a terminal' ? 'Moved to terminal' : 'Session ended';

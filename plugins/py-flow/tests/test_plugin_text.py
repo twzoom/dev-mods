@@ -273,6 +273,10 @@ def test_finished_plan_without_review_is_approved_without_asking() -> None:
     assert "no plan review is required" in plan_step
     assert "mark `<plan>` `Status: approved at <sha>` yourself" in plan_step
     assert "keeps its owner gate" in plan_step
+    assert "Not under `/py-flow:issue-plan`" in plan_step
+    plan_ahead = _flat(_read(ISSUE_PLAN))
+    assert "Its first line stays `Status: draft`" in plan_ahead
+    assert "**Approval.**" in plan_ahead
 
 
 def test_approved_plan_skips_planning() -> None:

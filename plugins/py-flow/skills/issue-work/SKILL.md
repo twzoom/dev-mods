@@ -50,10 +50,11 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    deletes data): a fresh `py-flow:reviewer` checks `<plan>` and writes `<plan_review>`. Fix BLOCKING and MINOR findings in the plan;
    a `needs-owner` finding goes to the owner. Immediately before launching the reviewer run `pr-flow phase <n> plan-review`;
    run `pr-flow phase <n> clear` when it returns, fails or is cancelled, before moving on.
-   **Approve.** When the planner has finished with no owner questions left and no plan review is required, mark `<plan>`
-   `Status: approved at <sha>` yourself (`<sha>` is `git rev-parse origin/main`, as `/py-flow:issue-plan` marks it)
-   and go on without asking the owner. A plan that needs review keeps its owner gate: the reviewer's findings are
-   fixed, then the owner approves it.
+   **Approve.** When `<plan>` is finished with no owner questions left and no plan review is required, mark `<plan>`
+   `Status: approved at <sha>` yourself (`git fetch origin`, then `git rev-parse --short origin/main`, as
+   `/py-flow:issue-plan` step 3 does) and go on without asking the owner. Not under `/py-flow:issue-plan`, which keeps
+   its own approval step. A plan that needs review keeps its owner gate: the reviewer's findings are fixed, then the
+   owner approves it and you mark it the same way.
    **Recheck before implementation.** After posting decisions and before creating a worktree or coding,
    read `pr-flow coding <n> --host <host>` again. Reassess changed requirements using
    `../issue-creation/tiers.md` and read the new preview. Preserve manual choices. Compare both new

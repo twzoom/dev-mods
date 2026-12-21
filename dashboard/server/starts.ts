@@ -152,7 +152,7 @@ export class Agents implements AgentRequests {
       let pick = { key: request.key ?? '', choice: request.choice ?? 0 };
       if (!request.key) {
         const preview = await coding(run, slug, issue.number, host);
-        // Without py-flow in the repo there is no label to resolve. Changed requirements are reassessed by the launcher.
+        // Without py-flow in the repo there is no label to resolve. Changed requirements are reassessed by the started session.
         if (workflow !== 'off' && !preview.ready && preview.status !== 'changed') {
           const why = unresolved[preview.status] ?? 'has no clear model';
           return { status: 409, body: { message: `#${issue.number} ${why}. Choose the model for this start.`, key: preview.key,
@@ -169,9 +169,7 @@ export class Agents implements AgentRequests {
       }
       void this.options.changed().catch(() => {});
       const warning = receipt.message?.match(/ Status was not set: .*/)?.[0] ?? '';
-      return { status: 200, body: { message: receipt.assessment
-        ? `Requirements changed: an agent is reassessing #${issue.number}. Click ${verbs[action]} again when it finishes.`
-        : `${names[host]} started on #${issue.number} in the background${warning ? `.${warning}` : ''}` } };
+      return { status: 200, body: { message: `${names[host]} started on #${issue.number} in the background${warning ? `.${warning}` : ''}` } };
     } catch (error) {
       console.error('Dashboard start:', failure.text || (error as Error).message);
       if ((error as Error).message.startsWith('GitHub limit reached')) {

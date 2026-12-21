@@ -175,7 +175,7 @@ def test_claude_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
 
 @pytest.mark.parametrize("action", ["work", "resume"])
-def test_changed_requirement_never_submits_work(
+def test_changed_requirement_still_starts_work(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     preview: dict[str, Any],
@@ -187,17 +187,10 @@ def test_changed_requirement_never_submits_work(
         launch, "interactive", lambda _root, args: commands.append(args)
     )
     stale = preview | {"status": "changed", "ready": False}
-    assert json.loads(
-        launch.dispatch(
-            tmp_path,
-            stale,
-            action,
-            0,
-            mark_in_progress=lambda: pytest.fail("status set"),
-        )
-    )["assessment"]
-    assert "Assessment only" in commands[0][-1]
-    assert "--ticket" not in commands[0][-1]
+    result = json.loads(launch.dispatch(tmp_path, stale, action, 0))
+    assert "assessment" not in result
+    assert "Assessment only" not in commands[0][-1]
+    assert "--verify --ticket" in commands[0][-1]
     with pytest.raises(error, match="Resolve"):
         launch.verify(tmp_path, stale, None)
 
@@ -572,9 +565,10 @@ def test_background_changed(
     calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
     stale = claude | {"status": "changed", "ready": False}
     result = json.loads(launch.dispatch(tmp_path, stale, action, 0))
-    assert result == {"pending": True, "assessment": True, "session": "6c509b42"}
-    assert "Assessment only" in calls[0][0][-1]
-    assert not receipts(tmp_path)
+    assert result["session"] == "6c509b42"
+    assert "assessment" not in result
+    assert "Assessment only" not in calls[0][0][-1]
+    assert len(receipts(tmp_path)) == 1
 
 
 def test_background_needs_launch(

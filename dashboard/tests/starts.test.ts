@@ -99,11 +99,12 @@ test('without a recommendation nothing starts until a model is picked', async t 
   assert.equal(calls[1][calls[1].indexOf('--choice') + 1], '1');
 });
 
-test('changed requirements start only the reassessment, for every action', async t => {
-  const changed = { preview: { ready: false, status: 'changed' }, receipt: { assessment: true } };
-  const { start } = await setup(t, changed);
-  assert.match((await start()).body.message, /reassessing #7. Click Work again/);
-  assert.match((await (await setup(t, changed)).start({ action: 'resume' })).body.message, /reassessing #7. Click Resume again/);
+test('changed requirements start the agent, which reassesses itself', async t => {
+  const { start, calls } = await setup(t, { preview: { ready: false, status: 'changed' } });
+  const result = await start();
+  assert.equal(result.status, 200);
+  assert.match(result.body.message, /started on #7/);
+  assert.equal(calls.length, 2);
 });
 
 test('own prompts and py-flow off are passed on as in gh-status', async t => {

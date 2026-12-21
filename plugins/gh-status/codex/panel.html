@@ -70,11 +70,10 @@ async function choose(action, number, selected) {
     const p = result.structuredContent
     if (selected) {
       if (!p.pending) throw Error()
-      el('note').textContent = p.message?.includes('Status was not set:') ? p.message : p.assessment ? 'Check the assessment, then preview again.' : 'Check the new Codex terminal for verification of #' + number
+      el('note').textContent = p.message?.includes('Status was not set:') ? p.message : 'Check the new Codex terminal for #' + number
       return
     }
-    el('note').textContent = action + ' #' + number + ' in a new Codex terminal. ' +
-      (p.status === 'changed' ? 'Reassess requirements, then preview again.' : p.status === 'ready' ? 'Once overrides only this launch.' : 'Tier ' + p.status + '. Choose once or fix the label on GitHub.')
+    el('note').textContent = action + ' #' + number + ' in a new Codex terminal. Once overrides only this launch.'
     p.options.forEach((label, choice) => {
       add(box, 'button', label).onclick = () => choose(action, number, { key:p.key, choice })
     })

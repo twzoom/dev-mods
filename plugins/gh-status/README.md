@@ -135,13 +135,11 @@ Issues and In work show the coding tier and planning expectation. A question mar
 hasn't been assessed. An existing worktree or approved plan takes precedence on resume.
 
 1. Click Work or Resume. The pane reads the current issue. Review the proposed model and effort.
-2. Choose Launch, or choose Once for a different configured pair on just this invocation. If the label
-   is missing, old or conflicting, choose once or leave one current model label on GitHub and retry.
-   Changed requirements need Reassess first. Wait for the assessment, then click again.
-3. Check the new interactive terminal for verification. It opens in the main checkout with the issue,
+2. Choose Launch, or choose Once for a different configured pair on just this invocation. Without one
+   clear model label, Launch uses the balanced tier. Changed requirements are reassessed by the session.
+3. Check the new interactive terminal. It opens in the main checkout with the issue,
    action and existing plan or worktree context. The original chat stays unchanged. A pending window
-   does not confirm a start. If the model is unavailable, recording is disabled or settings cannot be
-   verified, correct the problem and preview again. No prompt is sent to the old session as a fallback.
+   does not confirm a start. If the model is unavailable, correct the problem and preview again. No prompt is sent to the old session as a fallback.
 
 Windows opens a new console. macOS uses Terminal and may need Automation permission. The Codex
 desktop panel launches the local Codex CLI. The sample buttons still run harmless routing tests.
@@ -210,10 +208,9 @@ that project's `.claude/settings.local.json`; they win over the user-level ones,
 Only `workPrompt`, `resumePrompt` and `planPrompt` are read there. A committed `.claude/settings.json` is ignored:
 whoever wrote the repository would choose what a press sends as your own words.
 
-Work and Resume prompts are additional context after verification. A `workPrompt` or `resumePrompt` set in
-`.claude/settings.local.json` names the workflow to follow in place of py-flow's `issue-work`; the model check still
-runs. In a repository that turns py-flow off (`"py-flow@claude-mods": false`), the new session still gets the chosen
-model and effort, but its first prompt is yours alone, with no skill and no model check; the question says so. Both
+Work and Resume prompts are additional context. A `workPrompt` or `resumePrompt` set in
+`.claude/settings.local.json` names the workflow to follow in place of py-flow's `issue-work`. In a repository that turns py-flow off (`"py-flow@claude-mods": false`), the new session still gets the chosen
+model and effort, but its first prompt is yours alone, with no skill; the question says so. Both
 need py-flow 0.24.2 installed.
 
 A Plan prompt starting with `/` runs as that command. A `/plugin:skill` prompt whose plugin isn't enabled in the session

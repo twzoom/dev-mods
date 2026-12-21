@@ -302,7 +302,7 @@ test('issue tier and planning indicators are independent of configured models', 
   expect(tierText(issue)).toBe('balanced · plan approved')
   const preview = {host:'claude' as const,repo:'a/b',number:5,key:'a'.repeat(64),status:'changed',ready:false,
     choices:[{tier:'balanced',model:'user-alias',effort:'high'}]}
-  expect(optionsFor(preview)).toEqual(['Reassess · user-alias / high'])
+  expect(optionsFor(preview)).toEqual(['Launch · user-alias / high'])
 })
 
 test('mergeQuestion and mergePr', async () => {

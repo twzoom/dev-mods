@@ -628,12 +628,12 @@ export type Preview = {
 }
 
 export function optionsFor(p: Preview) {
-  return p.choices.map((c, i) => (p.status === 'changed' ? 'Reassess' : i || !p.ready ? 'Once' : 'Launch') + ' · ' + c.model + ' / ' + c.effort)
+  return p.choices.map((c, i) => (i ? 'Once' : 'Launch') + ' · ' + c.model + ' / ' + c.effort)
 }
 
-/** A confirmed launch is only pending: the new session verifies its settings before any work starts. */
+/** A confirmed launch is only pending: nothing here sees the new session start. */
 export type Receipt = {
-  pending: true; assessment: boolean; message?: string
+  pending: true; message?: string
   /** In the background: the Claude session that started, or the Codex thread the caller must start. */
   session?: string; thread?: CodexThread
 }
@@ -666,10 +666,10 @@ export async function coding(run: Runner, repo: string, number: number, host: Pr
   const result = await run(flow(...args))
   const data = json(result.stdout)
   if (!result.exitCode && !result.isStdoutTruncated) {
-    if (confirm && data?.pending === true && (data.assessment === undefined || data.assessment === true) &&
+    if (confirm && data?.pending === true &&
       (data.message === undefined || typeof data.message === 'string') &&
       (!confirm.background || (host === 'claude' ? /^[a-f0-9]{8}$/.test(data.session) : isThread(data.thread))))
-      return { pending: true, assessment: data.assessment === true, ...(typeof data.message === 'string' ? { message: data.message } : {}),
+      return { pending: true, ...(typeof data.message === 'string' ? { message: data.message } : {}),
         ...(!confirm.background ? {} : host === 'claude' ? { session: data.session } : { thread: data.thread }) }
     if (!confirm && data?.repo === repo && data.number === number && data.host === host &&
       /^[a-f0-9]{64}$/.test(data.key) && Array.isArray(data.choices) && data.choices.length &&

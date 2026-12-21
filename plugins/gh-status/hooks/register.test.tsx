@@ -616,7 +616,7 @@ for (const [label, own, enabled, workflow] of [
     await ui.press({ key: 'issues-go-3' })
     const at = launches[0]!.indexOf('--workflow')
     expect(at < 0 ? undefined : launches[0]![at + 1]).toBe(workflow)
-    expect(asked[0]!.includes('model check is skipped')).toBe(workflow === 'off')
+    expect(asked[0]!.includes('py-flow is off here')).toBe(workflow === 'off')
     await ui.unmount()
   })
 }

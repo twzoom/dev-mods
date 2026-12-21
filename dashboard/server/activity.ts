@@ -6,7 +6,7 @@ import { slug } from './github.ts';
 
 const KEPT = 200;
 const SHOWN = 10;
-const kinds = ['update', 'merge', 'stopped'];
+const kinds = ['update', 'merge', 'stopped', 'agent-stop'];
 
 function parse(text: string): ActivityLine | undefined {
   let line: any;

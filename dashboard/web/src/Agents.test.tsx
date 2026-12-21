@@ -75,7 +75,26 @@ it('names each phase in its group and color', () => {
     expect(render([session('a', group, { phase })])).toContain(`<span class="details ${color}">${text}</span>`);
   }
   for (const [merged, text] of [[true, 'PR #7 merged'], [false, 'PR #7 closed']] as const) {
-    expect(render([session('a', 'completed', { phase: 'pr-closed', closedPr: { number: 7, merged } })]))
+    expect(render([session('a', 'completed', { phase: 'pr-closed', closedPr: { number: 7, merged, branch: 'issue/3-x' } })]))
       .toContain(`<span class="details muted">${text}</span>`);
   }
+});
+
+it('a PR open agent offers Merge for its pull request', () => {
+  const pr = (merge: { state: 'ready' | 'blocked'; reasons: string[] }) => ({ number: 4, title: 'Change', branch: 'issue/4-x', base: 'main',
+    url: 'https://example.test/pull/4', head: 'abc', author: 'me', review: '', checks: 'pass' as const, isDraft: false, conflicts: false,
+    behind: false, mergeState: 'CLEAN', closes: [], labels: ['merge:auto'], merge });
+  const page = (state: ReturnType<typeof pr>, rows: Session[]) => renderToStaticMarkup(<Agents sessions={rows}
+    status={{ now: 120000, error: '' }} act={async () => ''} merge={async () => ({ merged: true, message: '' })}
+    repos={[{ folder: 'atlas', prs: [state] } as never]} />);
+  const open = session('a', 'review', { phase: 'pr-open', issue: 3, pr: 4 });
+  const ready = page(pr({ state: 'ready', reasons: [] }), [open]);
+  expect(ready).toContain('>Merge</button>');
+  expect(ready).not.toContain('disabled');
+  const blocked = page(pr({ state: 'blocked', reasons: ['checks failing'] }), [open]);
+  expect(blocked).toContain('disabled=""');
+  expect(blocked).toContain('PR #4 · can&#x27;t merge yet: checks failing');
+  // Other phases, and a pull request that is not listed, have none.
+  expect(page(pr({ state: 'ready', reasons: [] }), [session('b', 'review', { phase: 'idle', pr: 4 })])).not.toContain('>Merge</button>');
+  expect(page(pr({ state: 'ready', reasons: [] }), [{ ...open, pr: 5 }])).not.toContain('>Merge</button>');
 });

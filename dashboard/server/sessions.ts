@@ -359,7 +359,7 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
   const closed = number === undefined || pr ? undefined : place?.closed?.get(number);
   // A session that began a turn after the pull request closed is working on something else.
   if (closed && closed.at >= turnAt) {
-    session.phase = 'pr-closed'; session.group = 'completed'; session.closedPr = { number: closed.pr, merged: closed.merged };
+    session.phase = 'pr-closed'; session.group = 'completed'; session.closedPr = { number: closed.pr, merged: closed.merged, branch: closed.branch };
     return;
   }
   if (done) { session.phase = 'done'; session.group = 'completed'; return; }

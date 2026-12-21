@@ -72,7 +72,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       return <Inbox items={state && (state.inbox ?? [])} repos={state?.repos ?? []} status={status} hash={hash} onGo={onGo}
         merge={actions.merge} starts={starts} notifications={notifications} />;
     }
-    if (route === 'agents') return <Agents sessions={state && (state.sessions ?? [])} status={status} act={act} />;
+    if (route === 'agents') return <Agents sessions={state && (state.sessions ?? [])} status={status} act={act} repos={state?.repos} merge={actions.merge} />;
     if (route === 'tools') return <Tools tools={state?.tools} status={status} note={note} onUpdate={onUpdate} />;
     if (route === 'usage') return <Usage usage={state?.usage} status={status} />;
     return <>

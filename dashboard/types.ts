@@ -14,8 +14,11 @@ export type MergePr = Pr & { merge: MergeStatus };
 export type MergeResult = { merged: boolean; message: string };
 /** One line of a repository's activity log: a branch update, a merge, or a Merge ready run that stopped. */
 export type ActivityLine = {
-  v: 1; at: number; kind: 'update' | 'merge' | 'stopped'; via: 'worktree' | 'github' | 'button' | 'merge-ready';
+  v: 1; at: number; kind: 'update' | 'merge' | 'stopped' | 'agent-stop';
+  via: 'worktree' | 'github' | 'button' | 'merge-ready' | 'pr-closed';
   branch: string; pr: number;
+  /** An `agent-stop`: the issue whose agent was stopped, its CLI, and whether the pull request was merged. */
+  issue?: number; host?: SessionHost; merged?: boolean;
   /** The pull request's commit before, and the commit the update or merge made. */
   head?: string; commit?: string; error?: string;
 };
@@ -93,7 +96,7 @@ export type Session = {
   /** The open pull request of its issue, in `pr-open`. */
   pr?: number;
   /** In `pr-closed`: the issue's pull request, and whether it was merged. */
-  closedPr?: { number: number; merged: boolean };
+  closedPr?: { number: number; merged: boolean; branch: string };
   /** A terminal joined the session. */
   terminal?: boolean;
   /** The host reports only start and stop, so the session never shows as waiting. */

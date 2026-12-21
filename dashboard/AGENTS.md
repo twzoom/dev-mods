@@ -110,6 +110,20 @@ Threads append named lines to `events/sessions/`, as Codex has no hook for an en
 Session paths never go to the page. Never call `claude rm`: it can delete a worktree. The one
 exception is Clean up (below).
 
+## Closed pull requests
+
+Each GitHub refresh compares the open pull requests with the last list, in memory. One that left it and belongs to an issue
+(it closes it, or its own branch is `issue/<n>-`) is read once with `pulls/<n>` to tell merged from closed, and the newest
+one per issue goes to `Place.closed`; nothing happens on the first snapshot, and a pull request that closed while the
+dashboard was off is not seen. `classify` then gives that issue's sessions the phase `pr-closed` (Completed, "PR #n merged"
+or "PR #n closed") unless a turn began after the close or another pull request is open. It never gives Resume or an Inbox item.
+
+`server/prStops.ts` stops those agents, once per session and pull request: `claude stop` or `Threads.stop`, through
+`Agents.act`. It leaves alone `limited` sessions, sessions a terminal took over (Codex's `terminal`; for Claude, the ones this
+run opened with Open terminal, as `claude agents` shows no attach) and Claude sessions not named `<repo>-<issue>`. Before
+stopping it asks `claude agents` again. Each attempt appends an `agent-stop` line (`via: pr-closed`, `issue`, `host`,
+`merged`, and `error` when it failed) to the activity file. Only `liveTools` creates it, so samples and previews stop nothing.
+
 ## Branch updates and Merge ready
 
 `server/keep.ts` merges the default branch into open PRs written by the signed-in account, also for Merge ready, never into forks, stacked PRs or

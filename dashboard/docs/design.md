@@ -77,6 +77,7 @@ For a live Codex session, the title of Open terminal explains that joining keeps
 | Idle | Needs input, asking | Confirmed idle, open issue, resumable session, no other phase | Yes, resume |
 | Idle | Inactive, muted | Finished or interrupted turn without a confirmed resume request | No |
 | PR open | Inactive, muted | Matched open PR, absent an explicit ask or active review | PR's own items |
+| PR merged / PR closed | Completed, muted | The issue's pull request closed after the current turn began; the dashboard stops the agent unless a terminal has it | No |
 | Activity unknown | Inactive, muted | Limited Codex session without current turn evidence | No |
 | Done | Completed, muted | Issue closed or matched PR merged | No |
 | Session ended / Moved to terminal | Completed, muted | Host ended or handed off session | No |
@@ -130,7 +131,12 @@ Shared paths alone do not trigger the red crack in Solar system.
 Branch updates, below it and hidden when empty, lists the branch being updated (the running color), own pull requests
 that are behind the default branch with the reason they were not updated, and, with "Pull" in the changes color, branches
 updated on GitHub that the machine they are worked on has to pull. Activity, the last section and hidden when empty, shows
-the last 10 updates, merges and stopped runs, newest first, with their commit and age.
+the last 10 updates, merges, stopped runs and agents stopped for a closed pull request, newest first, with their commit and age.
+
+Every open pull request has a small Merge button, on the repo screen's rows and on an Agents row in PR open (beside the
+reasons, muted). It is live only when the pull request is ready, and asks first. Otherwise it stays, disabled, and its title
+and the muted text say why: draft, conflicts, checks failing, behind the base branch, checks running. The Home screen's
+Solar panel has no list of pull requests and offers Merge only through its main button.
 
 ## Merge ready
 

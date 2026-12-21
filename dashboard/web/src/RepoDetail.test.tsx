@@ -36,6 +36,14 @@ it('Merge ready counts the ready manual pull requests, asks first and lists the 
   expect(mergeReady).not.toHaveBeenCalled();
 });
 
+it('every pull request row has a Merge button, disabled with reasons when not ready', () => {
+  const page = render({ prs: [pr(4), pr(5, { labels: ['merge:auto'] }), pr(6, { merge: { state: 'blocked', reasons: ['conflicts'] } }), pr(8, { merge: { state: 'waiting', reasons: ['checks running'] } })] });
+  expect(page.match(/>Merge<\/button>/g)).toHaveLength(4);
+  expect(page.match(/<button type="button" class="small">Merge<\/button>/g)).toHaveLength(2);
+  expect(page).toContain('title="Can&#x27;t merge yet: conflicts"');
+  expect(page).toContain('title="Can&#x27;t merge yet: checks running"');
+});
+
 it('a run shows its step and can be stopped', () => {
   const page = render({ mergeRun: { queue: [4, 9], step: 'waiting for its checks' } });
   expect(page).toContain('Merge ready · #4 waiting for its checks · then #9');

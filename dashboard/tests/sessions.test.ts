@@ -417,7 +417,7 @@ test('a closed pull request marks its issue\'s sessions PR closed', async t => {
   const row = (current: import('../server/threads.ts').LiveThread = thread) => merge([], undefined, places, 600, [current])[0];
   assert.equal(row().phase, undefined);
   place.closed = new Map([[12, { pr: 50, branch: 'issue/12-map', merged: true, at: 200 }]]);
-  assert.deepEqual([row().phase, row().group, row().closedPr, row().terminal], ['pr-closed', 'completed', { number: 50, merged: true }, true]);
+  assert.deepEqual([row().phase, row().group, row().closedPr, row().terminal], ['pr-closed', 'completed', { number: 50, merged: true, branch: 'issue/12-map' }, true]);
   assert.equal(row({ ...thread, state: 'finished' }).resume, undefined);
   // A turn that began after the close, or another open pull request, keeps the old phase.
   assert.equal(row({ ...thread, turnAt: 250 }).phase, undefined);

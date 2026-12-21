@@ -119,6 +119,6 @@ test('a failing issue PR asks the owner only when no automatic fix is under way'
 
 test('a session whose pull request closed asks nothing', () => {
   const session = { host: 'codex' as const, id: 'a', state: 'working' as const, group: 'completed' as const, last: 'working', at: now,
-    repo: 'atlas', issue: 2, phase: 'pr-closed' as const, closedPr: { number: 3, merged: false }, limited: false };
+    repo: 'atlas', issue: 2, phase: 'pr-closed' as const, closedPr: { number: 3, merged: false, branch: 'issue/2-x' }, limited: false };
   assert.deepEqual(inboxItems({ repos: [], sessions: [session] }), []);
 });

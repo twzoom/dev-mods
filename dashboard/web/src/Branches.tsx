@@ -67,7 +67,10 @@ export function BranchUpdates({ repo }: { repo: Repo }) {
   </section>;
 }
 
-function what({ kind, via, branch, pr, error }: ActivityLine, base: string) {
+function what({ kind, via, branch, pr, error, issue, host, merged }: ActivityLine, base: string) {
+  if (kind === 'agent-stop') {
+    return `Stopped ${host === 'codex' ? 'Codex' : 'Claude'} on #${issue}: PR #${pr} ${merged ? 'merged' : 'closed'}${error ? `; ${error}` : ''}`;
+  }
   if (kind === 'merge') return `Merged #${pr}${via === 'merge-ready' ? ' with Merge ready' : ''}`;
   if (kind === 'stopped') return `Merge ready stopped at #${pr}: ${error}`;
   return `Updated ${branch} (#${pr}) with ${base}${via === 'github' ? ' on GitHub' : ''}${error ? `; ${error}` : ''}`;
@@ -78,8 +81,8 @@ export function ActivitySection({ repo, now }: { repo: Repo; now: number }) {
   if (!repo.activity?.length) return null;
   return <section className="section">
     <div className="section-head"><h2>Activity</h2></div>
-    <ul className="rows">{repo.activity.map(line => <li key={`${line.at} ${line.kind} ${line.pr}`}>
-      <div><span className={line.kind === 'stopped' ? 'failing' : undefined}>{what(line, repo.defaultBranch ?? 'main')}</span>
+    <ul className="rows">{repo.activity.map(line => <li key={`${line.at} ${line.kind} ${line.pr} ${line.host}`}>
+      <div><span className={line.kind === 'stopped' || line.error ? 'failing' : undefined}>{what(line, repo.defaultBranch ?? 'main')}</span>
         {line.commit && <a href={`https://${repo.host}/${repo.owner}/${repo.name}/commit/${line.commit}`} target="_blank" rel="noreferrer">
           {line.commit.slice(0, 7)}</a>}
         <span className="muted">{ago(new Date(line.at).toISOString(), now)} ago</span></div>

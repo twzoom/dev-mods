@@ -91,8 +91,13 @@ export class Agents implements AgentRequests {
   private readonly opened = new Map<string, number>();
   private readonly recent = new Map<string, number>();
   private readonly acting = new Set<string>();
+  /** The Claude sessions this run opened in a terminal. Claude tells nothing of an attach, and a stop would end the owner's work. */
+  private readonly attached = new Set<string>();
 
   constructor(options: AgentsOptions) { this.options = options; this.now = options.now ?? Date.now; }
+
+  /** Whether this run opened the session in a terminal. */
+  inTerminal(host: SessionHost, id: string) { return host === 'claude' && this.attached.has(id); }
 
   /** The Codex agents being started, which a stop of the dashboard would end. */
   pending() { return [...this.starting.values()].filter(name => name !== undefined); }
@@ -214,6 +219,7 @@ export class Agents implements AgentRequests {
       throw new Error('A terminal just opened for that Codex session');
     }
     await this.show(command);
+    if (host === 'claude') this.attached.add(id);
     if (host === 'codex') {
       this.opened.set(id, this.now());
       await this.options.threads.handOver({ id, ...target });

@@ -1,12 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { ago, DEFAULTS, mergeFirst, mergeQuestion, runTiming, sortedRows, tierText } from '../../../plugins/gh-status/hooks/gh';
+import { ago, mergeFirst, runTiming, sortedRows, tierText } from '../../../plugins/gh-status/hooks/gh';
 import { ActivitySection, BranchUpdates, useMergeReady, type ReadyActions } from './Branches';
 import { ChangesSection, type ChangeActions } from './Changes';
 import { liveAgent, stateName, sessionColor } from './Agents';
 import { BatchSection, useBatch, type BatchActions } from './Batch';
 import { CleanupDialog, type CleanupActions } from './Cleanup';
-import { Confirm } from './Confirm';
 import { Header, type Status } from './Header';
+import { MergeButton, useMerge } from './Merge';
 import { ciSymbols } from './Repos';
 import { SetupPane } from './Setup';
 import { useStart, workWarning } from './Start';
@@ -20,7 +20,6 @@ export type RepoActions = ChangeActions & CleanupActions & ReadyActions & BatchA
   start: (request: StartRequest) => Promise<StartResult>;
 };
 
-type Pr = NonNullable<Repo['prs']>[number];
 const runClass = { pass: 'passing', pending: 'running', fail: 'failing' } as const;
 const mergeText = { ready: ['passing', '✓ ready to merge'], waiting: ['running', '● waiting'], blocked: ['failing', '✗ blocked'] } as const;
 const checkMark = { pass: ['passing', '✓'], pending: ['running', '●'], fail: ['failing', '✗'], none: ['muted', '–'] } as const;
@@ -74,12 +73,11 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
   const [searched, setSearched] = useState<{ query: string }>();
   const [found, setFound] = useState<{ query: string; issues: WorkIssue[] }>();
   const [searchFailure, setSearchFailure] = useState('');
-  const [merging, setMerging] = useState<number>();
-  const [asking, setAsking] = useState<{ pr: Pr; question: string; answer: string }>();
   const [note, setNote] = useState('');
   const [cleaning, setCleaning] = useState(false);
   const [failure, setFailure] = useState('');
   const launch = useStart(actions.start, setNote, setFailure);
+  const merger = useMerge([repo], actions.merge, setNote, setFailure);
   const ready = useMergeReady(repo, actions, setNote, setFailure);
   const batch = useBatch({ repo, sessions, host, actions, picking, onPick, onNote: setNote, onFailure: setFailure });
   const sort = (section: string) => () => setRecent(current => ({ ...current, [section]: !current[section] }));
@@ -97,12 +95,6 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
   const inWork = (repo.issues ?? []).filter(isInWork);
   const listed = found ? found.issues : (repo.issues ?? []).filter(issue => !isInWork(issue));
 
-  function ask(pr: Pr) {
-    const asked = mergeQuestion(pr, DEFAULTS.mergeMethod, DEFAULTS.deleteBranch);
-    setFailure('blocked' in asked ? asked.blocked : '');
-    if (!('blocked' in asked)) setAsking({ pr, ...asked });
-  }
-
   // As in the pane, a search runs again whenever GitHub data refreshes. A failure keeps the last results.
   useEffect(() => {
     if (!searched) return;
@@ -113,22 +105,6 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
     );
     return () => { current = false; };
   }, [searched, repo.fetchedAt]);
-
-  async function merge(pr: Pr) {
-    setMerging(pr.number);
-    setNote(`Merging #${pr.number}…`);
-    setFailure('');
-    try {
-      const result = await actions.merge(repo.folder, pr.number, pr.head ?? '');
-      setNote(result.merged ? result.message : '');
-      if (!result.merged) setFailure(result.message);
-    } catch (problem) {
-      setNote('');
-      setFailure((problem as Error).message);
-    } finally {
-      setMerging(undefined);
-    }
-  }
 
   function startAgent(picked: WorkIssue, action: StartAction, agent: SessionHost) {
     const current = repo.issues?.find(item => item.number === picked.number) ?? picked;
@@ -196,7 +172,7 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
           const [checkClass, mark] = checkMark[pr.checks];
           const [mergeClass, text] = mergeText[pr.merge.state];
           return <li key={pr.number}>
-            <div>{pr.merge.state !== 'blocked' && <button type="button" className="small" disabled={merging !== undefined} onClick={() => ask(pr)}>Merge</button>}
+            <div><MergeButton pr={pr} busy={merger.merging} onMerge={() => merger.ask({ folder: repo.folder, number: pr.number })} />
               <Link url={pr.url} /><span className={checkClass}>{mark}</span>
               <span>#{pr.number}{pr.isDraft && ' [draft]'} · {pr.title}{pr.branch === repo.branch && ' ◀'}</span></div>
             {!!pr.failures?.length && <div className="details failing">failing: {pr.failures.join(', ')}</div>}
@@ -228,9 +204,6 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
     {ready.dialog}
     {batch.dialog}
     {cleaning && <CleanupDialog folder={repo.folder} actions={actions} onClose={() => setCleaning(false)} />}
-    {asking && <Confirm question={asking.question} answer={asking.answer} onAnswer={confirmed => {
-      setAsking(undefined);
-      if (confirmed) void merge(asking.pr);
-    }} />}
+    {merger.dialog}
   </>;
 }

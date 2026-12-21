@@ -5,8 +5,8 @@ itself), or when the issue's purpose is a visible change, whatever the paths: th
 makes every later head of the worktree need the check too. The project's own steps (test data, other output to compare,
 setup) are in `workflow.md` "Agent check".
 
-For a new screen or a redesign compare with the approved images in the latest Mockups comment,
-including small view screenshots. For other visible changes compare with the behavior the issue describes.
+When the owner asks for mockups compare with the approved images in the latest Mockups comment,
+including small view screenshots. Otherwise compare with the behavior the issue describes.
 
 - App: write a step file to the scratchpad that fills the app with test data and screenshots the changed screens.
   Run `pr-flow check <n> --steps <file> --out <scratchpad dir>` (it starts the app, runs the steps and stops it), then

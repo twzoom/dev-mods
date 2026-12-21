@@ -26,8 +26,7 @@ When a cleanup fails, read `${CLAUDE_SKILL_DIR}/../pr-creation/manual.md`; ask t
    Changes: edit the plan and ask again.
 3. **Mark it approved.** `git fetch origin`, then `git rev-parse --short origin/main`, and replace the first line with
    `Status: approved at <sha>`. Tell the owner to start a new conversation and run `/py-flow:issue-work <n>`, naming
-   the first model and effort from a fresh `pr-flow coding <n> --host <host>` when ready.
-   Otherwise ask them to choose once through Work or Resume or resolve the tier on GitHub.
+   the first model and effort from a fresh `pr-flow coding <n> --host <host>`.
 
 ## Rules
 

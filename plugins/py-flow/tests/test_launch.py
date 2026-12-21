@@ -1,4 +1,4 @@
-"""Test the complete preview, confirmation, dispatch and session gate without a live write."""
+"""Test the complete preview, confirmation and dispatch without a live write."""
 
 import json
 import subprocess
@@ -55,25 +55,33 @@ def test_issue_model(
 
 
 @pytest.mark.parametrize(
-    "actual",
+    ("labels", "record", "tier"),
     [
-        ("unknown", "medium"),
-        ("gpt-6.2-sol", None),
-        (None, None),
-        ("gpt-6.2-sol", "high"),
+        ([], {}, "balanced"),
+        (["model:balanced", "model:strongest"], {}, "balanced"),
+        (["model:workhorse"], {}, "balanced"),
+        (["model:frontier"], {}, "strongest"),
+        (["model:strongest"], {"digest": "old"}, "strongest"),
+        (["model:balanced+plan"], {"digest": "old"}, "balanced"),
     ],
 )
-def test_verify_entry(
+def test_any_label_starts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    preview: dict[str, Any],
-    actual: tuple[str | None, str | None],
+    labels: list[str],
+    record: dict[str, Any],
+    tier: str,
 ) -> None:
-    monkeypatch.setattr(launch.session_settings, "actual", lambda *_: actual)
-    with pytest.raises(error, match=r"Expected .*observed .*Work or Resume"):
-        launch.verify(tmp_path, preview, None)
-    with pytest.raises(error, match="Resolve"):
-        launch.verify(tmp_path, preview | {"ready": False}, None)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    issue = im.Issue(7, labels, [], "digest", record)
+    data = pr_flow.coding_preview(tmp_path, remote, issue, "claude")
+    assert not data["ready"]
+    assert data["choices"][0]["tier"] == tier
+    project = tmp_path / ".agents/workflow.toml"
+    project.parent.mkdir()
+    project.write_text('[models]\ncode = {tier="strongest"}', encoding="utf-8")
+    data = pr_flow.coding_preview(tmp_path, remote, issue, "claude")
+    assert data["choices"][0]["tier"] == "strongest"
 
 
 @pytest.mark.parametrize("action", ["work", "resume"])
@@ -83,7 +91,6 @@ def test_controlled_launch(
     preview: dict[str, Any],
     action: str,
 ) -> None:
-    monkeypatch.setenv("CODEX_THREAD_ID", "thread")
     calls = []
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
     monkeypatch.setattr(
@@ -103,55 +110,6 @@ def test_controlled_launch(
     ]
     assert f"{action.capitalize()} GitHub issue #7" in args[-1]
     assert "example/orchard" in args[-1]
-    token = args[-1].split("--ticket ")[1].split(".")[0]
-    monkeypatch.setattr(
-        launch.session_settings, "actual", lambda *_: ("gpt-6.3-astra", "high")
-    )
-    with pytest.raises(error, match="changed"):
-        launch.verify(tmp_path, preview | {"key": "updated"}, token)
-    assert json.loads(launch.verify(tmp_path, preview, token))["verified"]
-    with pytest.raises(error, match="used"):
-        launch.verify(tmp_path, preview, token)
-    with pytest.raises(error, match="Expected"):
-        launch.verify(tmp_path, preview, None)
-    monkeypatch.setattr(
-        launch.session_settings, "actual", lambda *_: ("gpt-6.2-sol", "medium")
-    )
-    assert json.loads(launch.verify(tmp_path, preview, None))["verified"]
-
-
-def test_ticket_isolation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
-) -> None:
-    calls = []
-    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
-    monkeypatch.setattr(launch, "interactive", lambda _root, args: calls.append(args))
-    for action in ("work", "work"):
-        launch.dispatch(tmp_path, preview, action, 0)
-    first, second = (args[-1].split("--ticket ")[1].split(".")[0] for args in calls)
-    assert first != second
-    seen = []
-
-    def observe(_host: str, _root: Path, expected: str | None) -> tuple[str, str]:
-        seen.append(expected)
-        return ("other", "medium")
-
-    monkeypatch.setattr(launch.session_settings, "actual", observe)
-    monkeypatch.setenv("CODEX_THREAD_ID", "launched")
-    with pytest.raises(error, match="Expected"):
-        launch.verify(tmp_path, preview, first)
-    assert seen == [launch.session_settings.prompt_hash(calls[0][-1])]
-    monkeypatch.setenv("CODEX_THREAD_ID", "fork")
-    with pytest.raises(error, match="another session"):
-        launch.verify(tmp_path, preview, first)
-    monkeypatch.setattr(
-        launch.session_settings, "actual", lambda *_: ("gpt-6.2-sol", "medium")
-    )
-    assert json.loads(launch.verify(tmp_path, preview, second))["verified"]
-    monkeypatch.setenv("CODEX_THREAD_ID", "launched")
-    assert json.loads(launch.verify(tmp_path, preview, first))["verified"]
-    with pytest.raises(error, match="used"):
-        launch.verify(tmp_path, preview, first)
 
 
 def test_unavailable(tmp_path: Path, preview: dict[str, Any]) -> None:
@@ -163,13 +121,11 @@ def test_unavailable(tmp_path: Path, preview: dict[str, Any]) -> None:
 def test_claude_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "claude"))
     setting = {"model": "sonnet", "effort": "medium"}
-    assert launch.command("claude", setting, "Work", "uuid")[1:] == [
+    assert launch.command("claude", setting, "Work")[1:] == [
         "--model",
         "sonnet",
         "--effort",
         "medium",
-        "--session-id",
-        "uuid",
         "Work",
     ]
 
@@ -190,26 +146,7 @@ def test_changed_requirement_still_starts_work(
     result = json.loads(launch.dispatch(tmp_path, stale, action, 0))
     assert "assessment" not in result
     assert "Assessment only" not in commands[0][-1]
-    assert "--verify --ticket" in commands[0][-1]
-    with pytest.raises(error, match="Resolve"):
-        launch.verify(tmp_path, stale, None)
-
-
-def test_ticket_expiry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
-) -> None:
-    token = "b" * 48
-    path = launch.receipt(tmp_path, token)
-    path.parent.mkdir(parents=True)
-    path.write_text(
-        json.dumps({"key": preview["key"], "index": 0, "session": "", "expires": 0}),
-        encoding="utf-8",
-    )
-    monkeypatch.setattr(
-        launch.session_settings, "actual", lambda *_: ("gpt-6.2-sol", "medium")
-    )
-    with pytest.raises(error, match="Expired"):
-        launch.verify(tmp_path, preview, token)
+    assert "using py-flow:issue-work" in commands[0][-1]
 
 
 def test_stale_confirmation(
@@ -227,7 +164,6 @@ def test_stale_confirmation(
             repo=preview["repo"],
             assess=None,
             launch="work",
-            verify=False,
             expect=preview["key"],
         )
     assert not (tmp_path / ".git").exists()
@@ -254,11 +190,9 @@ def test_launch_workflow(
     assert "gpt-6.3-astra" in commands[0]
     if workflow == "off":
         assert prompt == "/do-issue 7"
-        assert not (tmp_path / ".git").exists()
         return
     assert ("py-flow:issue-work" in prompt) == (workflow == "skill")
     assert ("workflow its prompt names" in prompt) == (workflow == "prompt")
-    assert "--verify --ticket" in prompt
     assert prompt.endswith(": /do-issue 7")
 
 
@@ -270,24 +204,6 @@ def test_unwrapped_prompt_refused(
         launch.dispatch(
             tmp_path, preview | {"workflow": "off", "context": text}, "work", 0
         )
-
-
-def test_missing_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    session = "0" * 36
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", session)
-    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
-    claude = pr_flow.coding_preview(tmp_path, remote, issue, "claude")
-    with pytest.raises(error, match=r"hook did not run.*plugin is likely off"):
-        launch.verify(tmp_path, claude, None)
-    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
-    with pytest.raises(error, match="observed unknown"):
-        launch.verify(tmp_path, claude, None)
-    record = launch.session_settings.record(session)
-    record.parent.mkdir(parents=True)
-    record.write_text("{}", encoding="utf-8")
-    with pytest.raises(error, match="observed unknown"):
-        launch.verify(tmp_path, claude, None)
 
 
 def test_workflow_option(
@@ -384,7 +300,6 @@ def test_status_failure_keeps_launch(
     result = json.loads(pr_flow.cmd_coding(tmp_path, **options))
     assert result["pending"]
     assert "Status was not set: permission denied" in result["message"]
-    assert len(list((tmp_path / ".git/py-flow-launches").iterdir())) == 1
 
 
 def started(
@@ -410,10 +325,6 @@ def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     issue = im.Issue(7, ["model:balanced"], [], "digest", {})
     data = pr_flow.coding_preview(tmp_path, remote, issue, "claude")
     return data | {"background": True}
-
-
-def receipts(root: Path) -> list[Path]:
-    return list((root / ".git/py-flow-launches").glob("*"))
 
 
 def test_background_claude(
@@ -445,7 +356,6 @@ def test_background_claude(
     assert args[-1].endswith("Additional context: note")
     assert options["cwd"] == tmp_path
     assert not {"CLAUDECODE", "CLAUDE_CODE_SESSION_ID"} & options["env"].keys()
-    assert len(receipts(tmp_path)) == 1
 
 
 @pytest.mark.parametrize(
@@ -471,7 +381,6 @@ def test_background_failure(
             0,
             mark_in_progress=lambda: pytest.fail("status set"),
         )
-    assert not receipts(tmp_path)
 
 
 def test_background_timeout(
@@ -483,37 +392,6 @@ def test_background_timeout(
     monkeypatch.setattr(launch.subprocess, "run", hang)
     with pytest.raises(error, match="Could not start"):
         launch.dispatch(tmp_path, claude, "work", 0)
-    assert not receipts(tmp_path)
-
-
-def test_background_claim(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any]
-) -> None:
-    calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
-    launch.dispatch(tmp_path, claude, "work", 0)
-    prompt = calls[0][0][-1]
-    token = prompt.split("--ticket ")[1].split(".")[0]
-    seen = []
-
-    def observe(_host: str, _root: Path, expected: str | None) -> tuple[str, str]:
-        seen.append(expected)
-        return ("claude-sonnet-5-5", "medium")
-
-    monkeypatch.setattr(launch.session_settings, "actual", observe)
-    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
-    monkeypatch.setenv("CODEX_THREAD_ID", "other-host")
-    with pytest.raises(error, match="Expired, used"):
-        launch.verify(tmp_path, claude, token)
-    launch.receipt(tmp_path, token).with_suffix(".session").write_text("first")
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "second")
-    with pytest.raises(error, match="another session"):
-        launch.verify(tmp_path, claude, token)
-    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "first")
-    assert json.loads(launch.verify(tmp_path, claude, token))["verified"]
-    assert seen == [launch.session_settings.prompt_hash(prompt)]
-    assert not receipts(tmp_path)
-    with pytest.raises(error, match="used"):
-        launch.verify(tmp_path, claude, token)
 
 
 def test_background_codex(
@@ -529,19 +407,17 @@ def test_background_codex(
     )
     thread = result["thread"]
     prompt = thread.pop("prompt")
-    assert prompt.startswith("Verify the checkout matches")
+    assert prompt.startswith("Resume GitHub issue #7 of example/orchard using")
     assert "bin/pr-flow.cmd" in prompt
     assert "bin/pr-flow on macOS" in prompt
-    assert "same arguments and ticket" in prompt
-    assert "--verify --ticket" in prompt
-    assert "Stop on failure" in prompt
+    assert "with the same arguments. Reuse" in prompt
+    assert "--verify" not in prompt
     assert thread == {
         "cwd": str(tmp_path),
         "model": preview["choices"][0]["model"],
         "effort": "medium",
         "name": "orchard-7",
     }
-    assert len(receipts(tmp_path)) == 1
 
 
 def test_plan_action(
@@ -551,11 +427,10 @@ def test_plan_action(
     result = json.loads(launch.dispatch(tmp_path, claude, "plan", 0))
     assert "assessment" not in result
     prompt = calls[0][0][-1]
-    assert "Plan GitHub issue #7 using py-flow:issue-plan" in prompt
+    assert "Plan GitHub issue #7 of example/orchard using py-flow:issue-plan" in prompt
     assert "bin/pr-flow" not in prompt
     assert "Write the plan only" in prompt
     assert "Reuse the existing worktree" not in prompt
-    assert "--verify --ticket" in prompt
 
 
 @pytest.mark.parametrize("action", ["work", "resume", "plan"])
@@ -568,7 +443,6 @@ def test_background_changed(
     assert result["session"] == "6c509b42"
     assert "assessment" not in result
     assert "Assessment only" not in calls[0][0][-1]
-    assert len(receipts(tmp_path)) == 1
 
 
 def test_background_needs_launch(

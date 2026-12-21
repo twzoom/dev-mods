@@ -1,42 +1,33 @@
-"""Preview, launch and independently verify a single interactive coding session."""
+"""Preview and launch a single interactive coding session."""
 
 import json
 import os
 import re
-import secrets
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
-import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import models
-import session_settings
 import workflow_config
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
 type Choice = dict[str, str | None]
-LIFETIME = 900
 START_TIMEOUT = 40  # Below the 60 seconds a calling pane or dashboard waits
 # The agent writes its plan in the main checkout and `pr-flow start` makes its worktree. Without this, Claude refuses
 # a background session's edits there and has it create a second worktree.
 BACKGROUND = json.dumps({"worktree": {"bgIsolation": "none"}})
 
 
-def choices(
-    config: workflow_config.Config, host: str, tier: str | None
-) -> list[Choice]:
+def choices(config: workflow_config.Config, host: str, tier: str) -> list[Choice]:
     """Resolve the recommendation and deliberate overrides through the same host table."""
     user = Path.home() / models.USER
-    options = []
-    if tier:
-        options.append(models.resolve(config, "code", host, user, recommendation=tier))
+    options = [models.resolve(config, "code", host, user, recommendation=tier)]
     for name in ("balanced", "strongest"):
         option = models.resolve(
             workflow_config.Config(), "code", host, user, recommendation=name
@@ -46,12 +37,10 @@ def choices(
     return options
 
 
-def command(
-    host: str, setting: Choice, prompt: str, session: str, background: str = ""
-) -> list[str]:
+def command(host: str, setting: Choice, prompt: str, background: str = "") -> list[str]:
     """Only an installed executable with explicit, well-formed settings may receive the prompt.
 
-    `background` names a Claude session without a window, which picks its own session ID.
+    `background` names a Claude session without a window.
     """
     model = setting["model"] or ""
     effort = setting["effort"] or ""
@@ -71,11 +60,8 @@ def command(
     args = [program, "--model", model]
     if host == "claude":
         args.extend(["--effort", effort])
-        args.extend(
-            ["--bg", "--name", background, "--settings", BACKGROUND]
-            if background
-            else ["--session-id", session]
-        )
+        if background:
+            args.extend(["--bg", "--name", background, "--settings", BACKGROUND])
     else:
         args.extend(["-c", f"model_reasoning_effort={json.dumps(effort)}"])
     return [*args, prompt]
@@ -196,7 +182,7 @@ def dispatch(
     *,
     mark_in_progress: Callable[[], str] = lambda: "",
 ) -> str:
-    """Pass a one-time receipt only to the new session. Starting one proves nothing."""
+    """Start a session with the chosen model and effort. Starting one proves nothing."""
     if action not in {"work", "resume", "plan"} or not 0 <= index < len(
         preview["choices"]
     ):
@@ -207,7 +193,6 @@ def dispatch(
     number = preview["number"]
     host = preview["host"]
     background = preview.get("background")
-    session = str(uuid.uuid4()) if host == "claude" and not background else ""
     name = agent_name(preview) if background else ""
     place = f"agent {name}" if background else f"new {host} terminal"
     workflow = preview.get("workflow", "skill")
@@ -216,18 +201,24 @@ def dispatch(
         if not extra.strip() or extra.lstrip().startswith("-"):
             msg = "The prompt is empty or starts with '-'. Change workPrompt or resumePrompt."
             raise models.ModelError(msg)
-        args = command(host, setting, extra, session, name)
-        started = start(root, preview, setting, args)
-        warning = mark_in_progress() if action != "plan" else ""
-        return json.dumps(
-            {
-                "pending": True,
-                "message": f"Check the {place} for #{number}. No model check: py-flow is off.{warning}",
-                **started,
-            }
-        )
-    token = secrets.token_hex(24)
-    named = workflow == "prompt"
+        prompt = extra
+    else:
+        prompt = instructions(preview, action, extra)
+    args = command(host, setting, prompt, name)
+    started = start(root, preview, setting, args)
+    warning = mark_in_progress() if action != "plan" else ""
+    return json.dumps(
+        {
+            "pending": True,
+            "message": f"Check the {place} for #{number}. No start confirmed here.{warning}",
+            **started,
+        }
+    )
+
+
+def instructions(preview: Mapping[str, Any], action: str, extra: str) -> str:
+    """Name the issue and the workflow in the first prompt."""
+    named = preview.get("workflow") == "prompt"
     using = (
         "the workflow its prompt names, given at the end"
         if named
@@ -243,43 +234,13 @@ def dispatch(
     wrapper = (
         "If pr-flow is missing from PATH, use the installed py-flow plugin's "
         "bin/pr-flow.cmd on Windows or bin/pr-flow on macOS by absolute path "
-        "as described in PORTABILITY.md, with the same arguments and ticket. "
-        if host == "codex"
+        "as described in PORTABILITY.md, with the same arguments. "
+        if preview["host"] == "codex"
         else ""
     )
-    prompt = (
-        f"Verify the checkout matches {preview['repo']} and stop on mismatch. "
-        f"{action.capitalize()} GitHub issue #{number} using {using}. "
-        f"{wrapper}"
-        f"First run pr-flow coding {number} --host {host} --verify --ticket {token}. "
-        "Stop on failure. Use that verification for this invocation only. "
-        f"{scope}{'Prompt' if named else 'Additional context'}: {extra}"
-    )
-    args = command(host, setting, prompt, session, name)
-    path = receipt(root, token)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = {
-        "key": preview["key"],
-        "index": index,
-        "host": host,
-        "session": session,
-        "prompt": session_settings.prompt_hash(prompt),
-        "expires": time.time() + LIFETIME,
-    }
-    with path.open("x", encoding="utf-8") as stream:
-        json.dump(data, stream)
-    try:
-        started = start(root, preview, setting, args)
-    except models.ModelError:
-        path.unlink(missing_ok=True)
-        raise
-    warning = mark_in_progress() if action != "plan" else ""
-    return json.dumps(
-        {
-            "pending": True,
-            "message": f"Check the {place} for verification of #{number}. No start confirmed here.{warning}",
-            **started,
-        }
+    return (
+        f"{action.capitalize()} GitHub issue #{preview['number']} of {preview['repo']} using {using}. "
+        f"{wrapper}{scope}{'Prompt' if named else 'Additional context'}: {extra}"
     )
 
 
@@ -290,92 +251,3 @@ def open_window(root: Path, host: str, args: list[str]) -> None:
     except (OSError, subprocess.SubprocessError) as error:
         msg = f"Could not open {host}. Check the terminal installation and try again."
         raise models.ModelError(msg) from error
-
-
-def receipt(root: Path, token: str) -> Path:
-    """Keep single-use handoffs outside installations and worktrees."""
-    if not re.fullmatch("[0-9a-f]{48}", token):
-        msg = "Invalid launch ticket. Preview again."
-        raise models.ModelError(msg)
-    return root / ".git" / "py-flow-launches" / token
-
-
-def claim(root: Path, token: str, key: str) -> tuple[int, str]:
-    """Read the confirmed selection. Verification consumes the receipt on success."""
-    path = receipt(root, token)
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if (
-            data["expires"] >= time.time()
-            and data["key"] == key
-            and (
-                not data["session"]
-                or data["session"] == os.getenv("CLAUDE_CODE_SESSION_ID")
-            )
-        ):
-            # A background Claude session picks its own ID, so its receipt names only the host. The first session
-            # to claim it is bound below, and the prompt's hash must match.
-            host = data.get("host") or ("claude" if data["session"] else "codex")
-            session = os.getenv(
-                "CLAUDE_CODE_SESSION_ID" if host == "claude" else "CODEX_THREAD_ID"
-            )
-            if session:
-                binding = path.with_suffix(".session")
-                try:
-                    with binding.open("x", encoding="utf-8") as stream:
-                        stream.write(session)
-                except FileExistsError:
-                    if binding.read_text(encoding="utf-8") != session:
-                        msg = (
-                            "Launch already claimed by another session. Preview again."
-                        )
-                        raise models.ModelError(msg) from None
-                return data["index"], data["prompt"]
-    except OSError, ValueError, KeyError, TypeError:
-        pass
-    msg = "Expired, used or changed launch. Check the latest settings and launch again."
-    raise models.ModelError(msg)
-
-
-def verify(root: Path, preview: Mapping[str, Any], ticket: str | None) -> str:
-    """Gate issue-work before any start or implementation, including direct entry."""
-    host = preview["host"]
-    if not ticket and not preview["ready"]:
-        msg = "Resolve the issue tier first or choose a one-time override from Work or Resume."
-        raise models.ModelError(msg)
-    index, expected = claim(root, ticket, preview["key"]) if ticket else (0, None)
-    # Reading the settings consumes the hook's record, so look for it first.
-    unrecorded = host == "claude" and session_settings.unrecorded()
-    model, effort = session_settings.actual(host, root, expected)
-    chosen = preview["choices"][index]
-    if not (
-        effort
-        and effort == chosen["effort"]
-        and session_settings.matches(host, chosen["model"], model)
-    ):
-        msg = (
-            f"Expected {chosen['model']} / {chosen['effort']}, observed {model or 'unknown'} / {effort or 'unknown'}. "
-            f"Open Work or Resume again in {host} with session recording enabled and allow access to this turn's settings."
-        )
-        if unrecorded:
-            msg = (
-                f"Expected {chosen['model']} / {chosen['effort']}, but the py-flow hook did not run: no session record. "
-                "The py-flow plugin is likely off for this repository (check enabledPlugins in .claude/settings.local.json). "
-                "Enable it and open Work or Resume again."
-            )
-        raise models.ModelError(msg)
-    if ticket:
-        try:
-            receipt(root, ticket).unlink()
-            receipt(root, ticket).with_suffix(".session").unlink(missing_ok=True)
-        except OSError as error:
-            msg = "Launch already used or unavailable. Preview again."
-            raise models.ModelError(msg) from error
-    return json.dumps(
-        {
-            "verified": True,
-            "model": model,
-            "effort": effort,
-            "number": preview["number"],
-        }
-    )

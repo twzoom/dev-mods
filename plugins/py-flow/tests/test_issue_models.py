@@ -197,6 +197,24 @@ def test_manual_strongest_and_approved_plan(tmp_path: Path, tracker: Tracker) ->
     assert im.rows(tmp_path, remote, "1")["issues"]["1"]["plan"] == "approved"
 
 
+@pytest.mark.parametrize("text", ["not json", '{"label": 1}'])
+def test_broken_record_holds_up_only_the_assessment(
+    tracker: Tracker, text: str
+) -> None:
+    tracker.edit(STRONG)
+    tracker.comments = [
+        {
+            "id": 9,
+            "author_association": "OWNER",
+            "body": f"{im.MARKER}{text} -->",
+        }
+    ]
+    assert current().tier == "strongest"
+    with pytest.raises(im.models.ModelError, match="Invalid managed"):
+        im.assess(remote, current(), AUTO)
+    assert not tracker.writes
+
+
 def test_rows_read_only_shown_issues(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

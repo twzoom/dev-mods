@@ -87,6 +87,8 @@ class Issue:
     events: list[Event]
     fingerprint: str
     record: Row
+    broken: str = ""
+    """Why the managed comment can't be read. It holds up an assessment, never a start."""
 
     @property
     def event(self) -> int:
@@ -114,6 +116,12 @@ class Issue:
     def label(self) -> str:
         """Return an unambiguous tier only."""
         return self.labels[0] if len(self.labels) == 1 else ""
+
+    @property
+    def tier(self) -> str:
+        """Return the tier to start with: any single label counts, and without one the default."""
+        name = LEGACY.get(self.label) or self.label.removeprefix("model:")
+        return name.removesuffix("+plan") or "balanced"
 
     def status(self) -> str:
         """Report when a semantic review or a manual resolution is needed."""
@@ -171,13 +179,15 @@ def read(remote: github_repo.Remote, number: int) -> Issue:
         for e in pages(remote, base + "/events")
         if e["event"] in {"labeled", "unlabeled"} and relevant([e["label"]["name"]])
     ]
-    return Issue(
-        number,
-        labels,
-        events,
-        requirements(raw, comments),
-        history(comments),
-    )
+    record: Row = {}
+    broken = ""
+    try:
+        record = history(comments)
+    except models.ModelError as error:
+        broken = str(error)
+    except ValueError:
+        broken = "Invalid managed model comment. Inspect the issue before retrying."
+    return Issue(number, labels, events, requirements(raw, comments), record, broken)
 
 
 def plan_state(root: Path, number: int) -> str:
@@ -198,6 +208,8 @@ def assess(
     decision: Row,
 ) -> str:
     """Apply the skill's assessment with a stale-read check and no whole-label replacement."""
+    if issue.broken:
+        raise models.ModelError(issue.broken)
     if issue.record.get("pending"):
         return finish(remote, issue)
     tier = decision["assess"]

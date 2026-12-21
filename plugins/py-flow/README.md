@@ -127,8 +127,9 @@ Check hook availability and trust for the current host before relying on these s
 
 ## Reviewing mockups on a phone
 
-For a new screen or a redesign, open the latest **Mockups** comment on the issue in GitHub
-and tap a board to enlarge it. Reply on the issue to approve that revision or request changes.
+Agents build new screens straight from the issue. To see a design first, ask for mockups in the
+issue or the conversation. Then open the latest **Mockups** comment on the issue in GitHub and
+tap a board to enlarge it. Reply on the issue to approve that revision or request changes.
 The agent reads your reply before continuing UI work. A revised preview needs a new approval.
 
 The agent keeps HTML local and renders each board to PNG. For a small view it can build just
@@ -222,31 +223,23 @@ pending comment as instructed. The next planning or work request checks for chan
 Routine comments, status, progress ticks and unrelated labels do not trigger reclassification.
 No background service runs. Deleted or conflicting choices stay visible for resolution.
 
-### Starting and verifying work
+### Starting work
 
-Use gh-status Work or Resume, or start a matching session yourself. Preview issue 42 with
-`pr-flow coding 42 --host codex` (use `--host claude` for Claude). When ready, the first choice is
-the recommendation. Ask the session to work the issue. The issue-work skill runs
-`pr-flow coding 42 --host codex --verify` before starting. Run from the main checkout. The
-command needs read access to the current thread's local transcript. Allow that specific read
-if the sandbox asks. With Claude use Bash, enable the plugin hooks and start a new turn after
-any effort change. The active hook and assistant tool call must match. With Codex the active
-turn context must agree with response usage. Missing evidence, disabled recording, reroutes,
-unsupported effort and mismatches stop work. Check the expected and observed settings in the
-terminal and relaunch after correcting the problem.
+Use gh-status Work or Resume, or start a session yourself. Preview issue 42 with
+`pr-flow coding 42 --host codex` (use `--host claude` for Claude). The first choice is
+the recommendation. Without exactly one model label it is the balanced tier. Ask the session to work
+the issue. Labels never stop work: a session running another model or effort goes on.
 
-The panes open a separate interactive CLI on Windows or macOS. The installed executable must
-be on PATH. macOS may request permission to control Terminal. The launch passes a random ticket
-valid for 15 minutes, scoped to the preview, under the Git common directory. A successful check
-consumes it. Direct invocations use no ticket. Reopen Work or Resume after changing settings
-or labels. A new session recovers issue context from GitHub, the worktree and the plan, without
-copying chat history.
+The panes open a separate interactive CLI on Windows or macOS with the chosen model and effort. The
+installed executable must be on PATH. macOS may request permission to control Terminal. Reopen Work
+or Resume after changing settings or labels. A new session recovers issue context from GitHub, the
+worktree and the plan, without copying chat history.
 
 `--launch` takes `work`, `resume` or `plan`. With `--background` no window opens. Claude starts as a
 background session named `<repo>-<issue>`, and the result's `session` is the ID for `claude attach`,
 `claude stop` and `claude logs`. Codex has no background mode of its own: the result's `thread` holds the
-checked folder, model, effort, prompt and name for the caller's app-server to start. Both are verified like
-a launched window. Claude needs the main checkout to be trusted: run `claude` there once.
+checked folder, model, effort, prompt and name for the caller's app-server to start.
+Claude needs the main checkout to be trusted: run `claude` there once.
 
 ## Set up a project
 

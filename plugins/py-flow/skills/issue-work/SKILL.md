@@ -8,17 +8,12 @@ Read `../../PORTABILITY.md` relative to this file only when the host isn't Claud
 Read `AGENTS.md`, then run `pr-flow paths <n>`: angle-bracket paths are the values it prints. Stop on a conflict;
 never create a second plan or worktree. Then read `<rules>`, the project's own rules (skip what is missing).
 
-**Entry gate, including direct invocation and resume.** Before sweep, status changes, worktree creation or
-implementation, use the active host (`claude` or `codex`). For an assessment-only request, follow
+**Coding label, including direct invocation and resume.** For an assessment-only request, follow
 `../issue-creation/tiers.md` beside this skill for this issue only and stop. For direct work, first read
-`pr-flow coding <n> --host <host>`. On changed requirements reassess as in that file before verifying.
-Run `pr-flow coding <n> --host <host> --verify` from the main checkout, using Bash in Claude.
-For a controlled launch append the exact `--ticket` from the initial user prompt. Use that check once
-if already run for this invocation. Never drop a ticket or accept flags, a switch request or defaults
-as proof. After a pending effort switch require a new turn. On failure **stop** and report expected
-and observed settings and recovery. For unresolved labels offer a one-launch choice through Work or
-Resume or one current model label on GitHub. Only proceed on verified success for this issue.
-The verified session implements. Keep planner selection independent of the coding label.
+`pr-flow coding <n> --host <host>` with the active host (`claude` or `codex`) from the main checkout and, on
+changed requirements, reassess as in that file. The label only recommends a model and effort: never stop, wait or
+relaunch because of it or of this session's settings. When the preview or the reassessment fails, report it and go on.
+This session implements. Keep planner selection independent of the coding label.
 
 One session per issue: start a new conversation once it is merged or open for review. For `<wt>` (`<worktree>`),
 `git -C <wt>`, `uv --directory <wt>`, `py-check -C <wt>` and absolute paths work from anywhere. First run `pr-flow sweep` and report it.
@@ -38,7 +33,7 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    parts can each ship on their own: this issue keeps and works the first. Use issue-creation to classify each child
    independently, copying unrelated labels. A comment here narrows the scope, recording the new requirements
    under "Owner decisions" when approved. Reassess the narrowed parent as in `../issue-creation/tiers.md`.
-   If the required settings changed, stop and relaunch. Read no other open issues.
+   Read no other open issues.
 2. **Plan.** A one-commit issue: plan in this session. More than one commit, a change to stored data or a public API,
    a migration or anything that deletes data: a fresh `py-flow:planner` with the issue number writes `<plan>` (none
    available: write it yourself from `plan.md` beside this file and say so).
@@ -55,17 +50,16 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    `/py-flow:issue-plan` step 3 does) and go on without asking the owner. Not under `/py-flow:issue-plan`, which keeps
    its own approval step. A plan that needs review keeps its owner gate: the reviewer's findings are fixed, then the
    owner approves it and you mark it the same way.
-   **Recheck before implementation.** After posting decisions and before creating a worktree or coding,
-   read `pr-flow coding <n> --host <host>` again. Reassess changed requirements using
-   `../issue-creation/tiers.md` and read the new preview. Preserve manual choices. Compare both new
-   settings to the verified pair, retaining an explicit one-launch override for this invocation.
-   If unresolved or different, stop and relaunch from a fresh preview before implementation.
+   **Reassess.** After posting decisions read `pr-flow coding <n> --host <host>` again and reassess changed
+   requirements using `../issue-creation/tiers.md`, preserving manual choices. Go on in this session whatever the
+   result: a new label counts for the next launch.
 3. **Worktree.** `pr-flow start <n> <slug>` (a few words of the title, joined by `-`) creates `<wt>` from
    `origin/main` and sets it up (`workflow.md` "Worktree"). Building on an unmerged PR: ask the owner first and read
    `../pr-creation/stacked.md`, relative to this file. A worktree that exists: continue from its commits.
 4. **Code.** Follow `AGENTS.md`'s mandatory steps, subsystem files included.
-   **Mockups** only for a new screen or a redesign. Even on resume, follow `mockups.md` beside this file
-   before any UI or template code. Only the small view preview described there may precede approval.
+   **Mockups** only when the owner asks for mockups, here or on the issue. Then, even on resume, follow `mockups.md`
+   beside this file before any UI or template code. Only the small view preview described there may precede approval.
+   Otherwise build a new screen or a redesign straight from the issue and the plan.
    Test with `py-check -C <wt>` (foreground,
    `timeout` 600000). Commit in logical steps (`git -C <wt> commit -F <scratchpad file>`, with the attribution
    trailer); never `--no-verify`, never push by hand. A step of an approved plan that doesn't fit the code: ask the

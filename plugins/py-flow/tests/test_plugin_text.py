@@ -226,7 +226,13 @@ def test_split_reclassifies_children() -> None:
     text = _flat(_read(ISSUE_WORK))
     assert "classify each child independently" in text
     assert "Reassess the narrowed parent" in text
-    assert text.index("--verify") < text.index("pr-flow sweep")
+
+
+def test_model_never_stops_work() -> None:
+    text = _flat(_read(ISSUE_WORK))
+    assert "never stop, wait or relaunch because of it" in text
+    assert "Go on in this session whatever the result" in text
+    assert "--verify" not in text.replace("--no-verify", "")
 
 
 def test_plan_handoff_uses_issue_model() -> None:
@@ -398,10 +404,18 @@ def test_decisions_are_reported(name: str) -> None:
     assert 'headed "Decisions made"' in text
 
 
-@pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_CREATION, AGENT_CHECK])
-def test_mockups_only_for_new_screens(name: str) -> None:
-    text = _flat(_read(name)).lower()
-    assert "new screen or a redesign" in text
+@pytest.mark.parametrize(
+    "name",
+    [
+        ISSUE_WORK,
+        ISSUE_CREATION,
+        PR_CREATION,
+        AGENT_CHECK,
+        "skills/issue-work/mockups.md",
+    ],
+)
+def test_mockups_only_on_request(name: str) -> None:
+    assert "hen the owner asks for mockups" in _flat(_read(name))
 
 
 @pytest.mark.parametrize("name", [x for x in TEXTS if not x.startswith("templates/")])
@@ -452,7 +466,7 @@ def test_mockup_approval_on_issue() -> None:
         "fresh approval",
     ):
         assert term in guide
-    assert "Hold shipping until approved" in _read(PR_CREATION)
+    assert "hold shipping until approved" in _read(PR_CREATION)
     assert "approved images" in _read(AGENT_CHECK)
 
 

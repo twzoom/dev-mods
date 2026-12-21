@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { posix, win32 } from 'node:path';
 import { adapters, commandLine, compareVersions, detect, parseVersion, updateRunner,
-  type Adapter, type Result, type System } from '../server/agents.ts';
+  type Adapter, type Result, type Run, type System } from '../server/agents.ts';
 
 function machine(platform: 'win32' | 'darwin', files: string[], links: Record<string, string> = {}): System {
   const path = platform === 'win32' ? win32 : posix;
@@ -111,9 +112,23 @@ test('versions and plugin lists', () => {
   assert.deepEqual(antigravity.installedPlugins.parse('[{"name":"py-flow","version":"1.0.0"}]'), { 'py-flow': '1.0.0' });
 });
 
+test('reading Antigravity limits never starts its updater, which opens a window', async () => {
+  const output = await readFile(new URL('fixtures/agy-usage.json', import.meta.url), 'utf8');
+  const calls: unknown[] = [];
+  const run: Run = async (command, env) => { calls.push([command, env]); return { stdout: output, stderr: '', exitCode: 0 }; };
+  const system = cases[2][1];
+  const found = { path: 'agy.exe', version: '1.2.3', install: 'native' } as const;
+  assert.equal((await antigravity.limits!(found, { run, system })).length, 1);
+  await antigravity.update(found, { run, system });
+  assert.deepEqual(calls, [[['agy.exe', 'usage', '--json'], { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }],
+    [['agy.exe', 'update'], undefined]]);
+});
+
 test('runs a command, a Windows shim included', async t => {
   const result = await updateRunner(process.cwd())([process.execPath, '-e', 'console.error("no"); process.exit(2)']);
   assert.deepEqual([result.exitCode, result.stderr.trim()], [2, 'no']);
+  const print = [process.execPath, '-p', 'process.env.EXTRA + process.env.GH_PROMPT_DISABLED'];
+  assert.equal((await updateRunner(process.cwd())(print, { EXTRA: 'x' })).stdout.trim(), 'x1');
   assert.deepEqual(commandLine(['C:\\a b\\npm.cmd', 'view'], 'win32').args, ['/d', '/s', '/c', '""C:\\a b\\npm.cmd" "view""']);
   if (process.platform !== 'win32') return;
   const { mkdtemp, rm, writeFile } = await import('node:fs/promises');

@@ -8,7 +8,8 @@ import { agyLimits, claudeLimits, codexLimits } from './limits.ts';
 import type { InstallMethod, LimitWindow, SessionHost, ToolId } from '../types.ts';
 
 export type Result = { stdout: string; stderr: string; exitCode: number };
-export type Run = (command: string[]) => Promise<Result>;
+/** `env` adds to the runner's own environment. */
+export type Run = (command: string[], env?: Record<string, string>) => Promise<Result>;
 export type System = {
   platform: string; env: Record<string, string | undefined>;
   exists: (path: string) => boolean; realpath: (path: string) => string;
@@ -149,10 +150,10 @@ export const agentEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
     !(name === 'TERM' && value === 'dumb') &&
     !/^(CLAUDE_CODE_|CLAUDE_PROJECT_|CODEX_(THREAD|SESSION|TOOL))|^(CLAUDECODE|CLAUDE_EFFORT|GH_REPO)$/.test(name)));
 
-export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => command => new Promise(resolve => {
+export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => (command, env) => new Promise(resolve => {
   const { file, args, verbatim } = commandLine(command);
   const child = execFile(file, args, {
-    cwd, timeout, env: childEnv(), windowsHide: true, maxBuffer: 8 * 1024 * 1024, windowsVerbatimArguments: verbatim,
+    cwd, timeout, env: { ...childEnv(), ...env }, windowsHide: true, maxBuffer: 8 * 1024 * 1024, windowsVerbatimArguments: verbatim,
   }, (error, stdout, stderr) => {
     const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
     const detail = error?.killed ? 'timed out' : stderr || (typeof error?.code === 'string' ? error.message : '');
@@ -232,7 +233,8 @@ export function adapters(cwd: string, start: StartServer = connectDaemon(cwd),
       installedPlugins: { args: ['plugin', 'list', '--json'], parse: output => versions(JSON.parse(output), 'name') },
       update: async (found, { run }) => { await step(run, [found.path, 'update']); },
       limits: async (found, { run }) => {
-        const result = await run([found.path, 'usage', '--json']);
+        // Its background updater opens a console window on Windows. Only the value `true` turns it off.
+        const result = await run([found.path, 'usage', '--json'], { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' });
         if (result.exitCode) throw new Error(`agy usage exited ${result.exitCode}`);
         return agyLimits(result.stdout, Date.now());
       },

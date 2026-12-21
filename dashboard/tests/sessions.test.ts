@@ -44,11 +44,11 @@ test('recorded hook lines group by state', async t => {
   await watch.reconcile();
   const rows = merge(watch.sessions(), undefined, places, 4000);
   assert.deepEqual(rows.map(row => [row.host, row.id, row.group]), [
-    ['claude', 'aaa', 'needs-input'], ['codex', 'ddd', 'review'],
-    ['claude', 'bbb', 'working'], ['claude', 'ccc', 'completed'],
+    ['claude', 'aaa', 'needs-input'], ['claude', 'bbb', 'working'],
+    ['codex', 'ddd', 'review'], ['claude', 'ccc', 'completed'],
   ]);
   assert.equal(rows[0].notification, 'permission_prompt');
-  assert.deepEqual(rows.map(row => row.limited), [false, true, false, false]);
+  assert.deepEqual(rows.map(row => row.limited), [false, false, true, false]);
   assert.deepEqual(merge(watch.sessions(), undefined, places, 4000 + 8 * 24 * 3600000), []);
 });
 
@@ -403,7 +403,8 @@ test('a session the dashboard resumed for a failed run shows Fixing CI', async t
   const offered = (threads: import('../server/threads.ts').LiveThread[]) =>
     merge([], undefined, places, 2000, threads).find(item => item.id === 'two')!;
   assert.equal(offered([idle]).resume, true);
-  assert.deepEqual([offered([idle, fixer]).resume, offered([idle, fixer]).group === 'needs-input'], [false, false]);
+  // The fixing session is the agent's row; the older idle one is not listed.
+  assert.equal(offered([idle, fixer]), undefined);
 });
 
 test('a closed pull request marks its issue\'s sessions PR closed', async t => {
@@ -427,4 +428,26 @@ test('a closed pull request marks its issue\'s sessions PR closed', async t => {
   // An ended session has nothing to show.
   place.prs = [];
   assert.equal(row({ ...thread, state: 'ended' }).phase, undefined);
+});
+
+test('a session listed under two IDs and a restarted agent are one row', async t => {
+  const { places, root } = await setup(t);
+  const atlas = join(root, 'atlas');
+  const listed = parseAgents(JSON.stringify([
+    { id: '6c509b42', sessionId: 'listed', kind: 'background', cwd: atlas, status: 'busy', name: 'atlas-7', startedAt: 5 },
+  ]));
+  const agents: Agents = { rows: listed, readAt: 20, since: new Map(listed.map(row => [row.id, 5])) };
+  const hook = (id: string, event: 'working' | 'ended', at: number) =>
+    ({ host: 'claude' as const, id, event, at, cwd: atlas });
+  // The hook lines carry another ID than `claude agents` lists, and the one folder holds one of each.
+  const one = merge([hook('hooked', 'working', 6)], agents, places, 30);
+  assert.deepEqual(one.map(row => [row.id, row.name, row.issue, row.group]), [['hooked', 'atlas-7', 7, 'working']]);
+  // An older session of the same issue goes, a newer one is the row.
+  const named = (id: string) => ({ host: 'claude' as const, id, event: 'ended' as const, at: 1, cwd: atlas, name: 'atlas-7' });
+  const again = merge([{ ...named('old'), at: 1 }, { ...named('new'), event: 'working', at: 9 }], undefined, places, 30);
+  assert.deepEqual(again.map(row => row.id), ['new']);
+  // One that still needs the owner stays beside it.
+  const asking = merge([{ ...named('old'), event: 'waiting', at: 1 }, { ...named('new'), event: 'working', at: 9 }],
+    undefined, places, 30);
+  assert.deepEqual(asking.map(row => [row.id, row.group]), [['old', 'needs-input'], ['new', 'working']]);
 });

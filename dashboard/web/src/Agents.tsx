@@ -6,8 +6,8 @@ import { MergeButton, notReady, useMerge, type Merge } from './Merge';
 import type { Repo, Session, SessionAction, SessionGroup } from './state';
 
 const groups: { id: SessionGroup; title: string }[] = [
-  { id: 'needs-input', title: 'Needs input' }, { id: 'review', title: 'Inactive' },
-  { id: 'working', title: 'Working' }, { id: 'completed', title: 'Completed' },
+  { id: 'needs-input', title: 'Needs input' }, { id: 'working', title: 'Working' },
+  { id: 'review', title: 'Inactive' }, { id: 'completed', title: 'Completed' },
 ];
 const waiting: Record<string, string> = {
   permission_prompt: 'Waiting for permission', elicitation_dialog: 'Asking a question',

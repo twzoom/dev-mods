@@ -269,7 +269,7 @@ test('terminal and desktop use an origin-pinned preview and no prompt fallback o
     return {exitCode:argv.includes('--launch') ? 1 : 0, stdout:JSON.stringify(preview)}
   }
   const p = await coding(run,preview.repo,42,'codex')
-  assert.deepEqual(optionsFor(p), ['Once · configured / medium'])
+  assert.deepEqual(optionsFor(p), ['Launch · configured / medium'])
   await assert.rejects(coding(run,preview.repo,42,'codex',{key:p.key,choice:0,action:'resume'}))
   assert.deepEqual(calls[0],['coding','42','--host','codex','--repo',preview.repo])
   assert.ok(calls[1].includes('--expect'))
@@ -278,10 +278,8 @@ test('terminal and desktop use an origin-pinned preview and no prompt fallback o
   const confirm = {key:p.key,choice:0,action:'work'}
   const answer = stdout => async () => ({exitCode:0, stdout})
   assert.deepEqual(await coding(answer('{"pending":true,"message":"Check. Status was not set: denied"}'),preview.repo,42,'codex',confirm),
-    {pending:true,assessment:false,message:'Check. Status was not set: denied'})
-  assert.deepEqual(await coding(answer('{"pending":true,"assessment":true}'),preview.repo,42,'codex',confirm),
-    {pending:true,assessment:true})
-  for (const bad of [JSON.stringify(preview), '{"pending":true,"assessment":1}', '{"pending":true,"message":5}'])
+    {pending:true,message:'Check. Status was not set: denied'})
+  for (const bad of [JSON.stringify(preview), '{"pending":true,"message":5}'])
     await assert.rejects(coding(answer(bad),preview.repo,42,'codex',confirm))
   await assert.rejects(coding(answer('{"pending":true}'),preview.repo,42,'codex'))
   const hidden = {...confirm,action:'plan',background:true}
@@ -289,10 +287,10 @@ test('terminal and desktop use an origin-pinned preview and no prompt fallback o
   const started = []
   const record = stdout => async argv => { started.push(argv.slice(argv.indexOf('coding'))); return {exitCode:0, stdout} }
   assert.deepEqual(await coding(record(JSON.stringify({pending:true,thread})),preview.repo,42,'codex',hidden),
-    {pending:true,assessment:false,thread})
+    {pending:true,thread})
   assert.deepEqual(started[0].slice(6),['--background','--launch','plan','--choice','0','--expect',p.key,'--context='])
   assert.deepEqual(await coding(record('{"pending":true,"session":"6c509b42"}'),preview.repo,42,'claude',hidden),
-    {pending:true,assessment:false,session:'6c509b42'})
+    {pending:true,session:'6c509b42'})
   for (const bad of ['{"pending":true}', '{"pending":true,"session":"--all"}'])
     await assert.rejects(coding(answer(bad),preview.repo,42,'claude',hidden))
   await assert.rejects(coding(answer(JSON.stringify({pending:true,thread:{...thread,cwd:''}})),preview.repo,42,'codex',hidden))

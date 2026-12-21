@@ -32,8 +32,6 @@ export type BatchSource = {
   start: AgentRequests['start'];
   /** Whether Claude agents may be running here, so that they have to be listed before anything starts. */
   claudeOn: () => boolean;
-  /** Whether an agent here starts without a model label. */
-  anyModel: (repo: Repo, host: SessionHost) => Promise<boolean>;
   /** Why this CLI can't start an agent now. */
   unavailable: (host: SessionHost) => string | undefined;
   atOnce: () => Promise<number | undefined>;
@@ -182,12 +180,12 @@ export class Batches {
     return order(picked, links, input.tracked, number => open.has(number));
   }
 
-  async preview(repo: Repo, numbers: number[], host: SessionHost): Promise<BatchPlan> {
-    const issues = await this.order(repo, numbers);
+  async preview(repo: Repo, numbers: number[]): Promise<BatchPlan> {
+    const { issues, warnings, add } = await this.order(repo, numbers);
     const lane = lanes(issues);
     const atOnce = await this.source.atOnce().catch(() => undefined);
     const active = [...this.entries.values()].reduce((sum, entry) => sum + entry.active, 0);
-    return { issues: issues.map(issue => ({ ...issue, lane: lane.get(issue.number)! })), anyModel: await this.source.anyModel(repo, host),
+    return { issues: issues.map(issue => ({ ...issue, lane: lane.get(issue.number)! })), warnings, add,
       ...atOnce !== undefined && { atOnce, free: Math.max(0, atOnce - active) } };
   }
 
@@ -205,7 +203,7 @@ export class Batches {
     if (entry.preparing) throw new Refused(`A batch is already being started in ${repo.folder}`);
     entry.preparing = true;
     try {
-      const issues = await this.order(repo, numbers);
+      const { issues } = await this.order(repo, numbers);
       refuse();
       const batch: Batch = { v: 1, id: randomUUID(), repo: slug(repo), folder: repo.folder, host, at: this.now(), issues };
       try { await this.save(entry, batch); }

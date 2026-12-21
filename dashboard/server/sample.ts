@@ -65,7 +65,7 @@ function sampleBatch(now: number): BatchView {
     issue(7, 'Import the seed list', 0, { state: 'started', status: 'running', reason: 'Claude is working', pr: 10 }),
     issue(11, 'Turn the compost', 0, { state: 'merged', status: 'done', reason: 'merged', pr: 12 }),
     issue(15, 'Share a garden by link', 0, { state: 'failed', status: 'asks', at: ago(94),
-      reason: 'has no model label. Choose the model for this start.', ask: { kind: 'failed', since: ago(94) } }),
+      reason: 'did not start: Workspace not trusted. Run claude there once.', ask: { kind: 'failed', since: ago(94) } }),
     issue(4, 'Export the planting calendar', 1, { after: [{ number: 11, why: 'link' }], state: 'started', status: 'asks', at: ago(14),
       reason: 'its agent stopped without a pull request', ask: { kind: 'stopped', since: ago(9), elsewhere: true } }),
     issue(17, 'Sort the seed list', 1, { after: [{ number: 7, why: 'files', files: ['src/garden/seeds.py'] }], state: 'waiting',
@@ -161,9 +161,9 @@ export const sampleActions: Actions = {
     if (!request) return { message: 'Sample data: nothing stopped' };
     const picked = (repo.issues ?? []).filter(issue => request.numbers.includes(issue.number))
       .map(({ number, title }) => ({ number, title, text: title }));
-    const issues = order(picked, sampleLinks[repo.folder] ?? new Map(), []);
+    const { issues, warnings, add } = order(picked, sampleLinks[repo.folder] ?? new Map(), []);
     const lane = lanes(issues);
-    return request.preview ? { issues: issues.map(issue => ({ ...issue, lane: lane.get(issue.number)! })) }
+    return request.preview ? { issues: issues.map(issue => ({ ...issue, lane: lane.get(issue.number)! })), warnings, add }
       : { message: 'Sample data: nothing started' };
   },
   search: async (repo, query) => {
@@ -191,13 +191,9 @@ export const sampleActions: Actions = {
   cleanupRun: async () => ({ lines: ['Sample data: nothing removed'] }),
 };
 
-/** Sample mode starts, opens and stops nothing, but asks for a model like the real one. */
+/** Sample mode starts, opens and stops nothing. */
 export const sampleAgents: AgentRequests = {
-  start: async ({ issue, host, key }) => key || issue.labels.some(label => label.startsWith('model:'))
-    ? { status: 200, body: { message: 'Sample data: nothing started' } }
-    : { status: 409, body: { message: `#${issue.number} has no model label. Choose the model for this start.`, key: '0'.repeat(64),
-      choices: host === 'codex' ? [{ model: 'gpt-6.2-sol', effort: 'medium' }, { model: 'gpt-6.3-astra', effort: 'high' }]
-        : [{ model: 'sonnet', effort: 'medium' }, { model: 'opus', effort: 'high' }] } },
+  start: async () => ({ status: 200, body: { message: 'Sample data: nothing started' } }),
   act: async () => ({ status: 200, body: { message: 'Sample data: nothing opened or stopped' } }),
 };
 

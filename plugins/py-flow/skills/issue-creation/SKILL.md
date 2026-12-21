@@ -20,8 +20,8 @@ reports. Then read `<rules>`, the project's own rules (skip it, or a section it 
    `auto` default). `merge:auto`: the PR merges once CI passes; this includes
    small visible changes, which the session checks before merging (`/py-flow:pr-creation`). Use `merge:manual`
    only when the owner must verify an integration by hand (e.g. a real device, outside service or account, hardware),
-   or when the owner asks for it; say why in the issue. A new screen or a
-   redesign still needs owner approval on the issue. See `../issue-work/mockups.md` for the small view exception.
+   or when the owner asks for it; say why in the issue. When the owner asks
+   for mockups, say so in the issue: they then need approval there before UI code (`../issue-work/mockups.md`).
 4. Run `pr-flow tiers --provision` and use its `repo` for `<repo>` in all GitHub writes, including comments.
    Follow `tiers.md` beside this file. Pick exactly one coding label
    independently of the merge label for each feature or bug. Write the body to a scratchpad file and create the issue

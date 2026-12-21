@@ -88,7 +88,7 @@ test('a stuck batch issue names what waits for it', () => {
   assert.deepEqual(items().map(({ id, title, number, since, action }) => ({ id, title, number, since, action })), [
     { id: 'batch:sample#4:stopped:-', title: 'Its agent stopped without a pull request · #18 waits for it', number: 4,
       since: now - 9 * 60000, action: { type: 'repo', folder: 'garden' } },
-    { id: 'batch:sample#15:failed:-', title: 'Has no model label. Choose the model for this start.', number: 15,
+    { id: 'batch:sample#15:failed:-', title: 'Did not start: Workspace not trusted. Run claude there once.', number: 15,
       since: now - 94 * 60000, action: { type: 'repo', folder: 'garden' } }]);
   // Everything behind it waits too; without any, the agent's own item is enough.
   const issues = batch!.issues.map(issue => issue.number === 17 ? { ...issue, after: [{ number: 18, why: 'link' as const }] } : issue);

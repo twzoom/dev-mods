@@ -63,7 +63,7 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
       world.sessions.push(session(number));
       return { status: 200, body: { message: 'started' } };
     },
-    unavailable: () => world.off, claudeOn: () => world.claude, anyModel: async () => false,
+    unavailable: () => world.off, claudeOn: () => world.claude,
     atOnce: async () => { if (!world.settings) throw Error('Invalid settings.json key: batch'); return world.limit; },
   };
   let batches = new Batches(directory, source, () => world.now);
@@ -122,7 +122,7 @@ test('links are read when the issue list does not say whether there are any', as
     world.unsaid = true;
     world[kind].set(2, [{ repo: 'O/R', number: 1, open: true }]);
     world[kind].set(1, [{ repo: 'O/R', number: 9, open: false }]);
-    const plan = await batches().preview(repo, [1, 2], 'claude');
+    const plan = await batches().preview(repo, [1, 2]);
     assert.deepEqual(plan.issues.map(issue => [issue.number, issue.lane]), [[1, 0], [2, 1]]);
     await batches().start(repo, [1, 2], 'claude');
     assert.deepEqual(Object.values(await settle()).sort(), ['started', 'waiting']);
@@ -141,8 +141,6 @@ test('what can not be ordered or read starts and saves nothing', async t => {
     5: 'Depends on #1', 6: '' });
   const start = (...numbers: number[]) => batches().start(repo, numbers, 'claude');
   await assert.rejects(start(1, 2), refused(/^These issues wait for each other: #1 → #2 → #1\. /));
-  await assert.rejects(start(3), refused('#3 depends on o/open#7, which is open and not in the batch'));
-  await assert.rejects(start(5), error => refused(/^#5 depends on #1, /)(error) && (assert.deepEqual((error as Refused).add, [1]), true));
   await assert.rejects(start(8), refused('#8 is not an open issue'));
   world.blocked.set(6, []);
   await assert.rejects(start(6), refused('Could not read what #6 waits for. Try again in a moment'));
@@ -153,16 +151,25 @@ test('what can not be ordered or read starts and saves nothing', async t => {
   world.fresh = false;
   await assert.rejects(start(6), refused(/no new data/));
   world.fresh = true;
-  assert.deepEqual((await batches().preview(repo, [4, 6], 'claude')).issues.map(issue => [issue.number, issue.lane, issue.after]), [[4, 0, []], [6, 0, []]]);
+  assert.deepEqual((await batches().preview(repo, [4, 6])).issues.map(issue => [issue.number, issue.lane, issue.after]), [[4, 0, []], [6, 0, []]]);
   assert.equal((await scan()).batch, undefined);
   await assert.rejects(readFile(file), { code: 'ENOENT' });
   assert.deepEqual(world.launched, []);
 });
 
+test('a dependency left out of the batch warns and does not hold it up', async t => {
+  const { batches, settle } = await setup(t, { 1: '', 2: 'Depends on #1', 3: 'Depends on o/open#7' });
+  const { warnings, add } = await batches().preview(repo, [2, 3]);
+  assert.deepEqual([warnings, add], [['#2 depends on #1, which is open and not in the batch',
+    '#3 depends on o/open#7, which is open and not in the batch'], [1]]);
+  await batches().start(repo, [2, 3], 'claude');
+  assert.deepEqual(await settle(), { 2: 'started', 3: 'started' });
+});
+
 test('a part left out of the batch may wait for its parent', async t => {
   const { world, batches, settle } = await setup(t, { 1: '', 2: 'Depends on #1', 3: '' });
   world.parts.set(1, [{ repo: 'o/r', number: 2, open: true }, { repo: 'o/r', number: 3, open: true }]);
-  await assert.rejects(batches().start(repo, [1], 'claude'), refused('#1 waits for its sub-issue #3, which is open and not in the batch'));
+  assert.deepEqual((await batches().preview(repo, [1])).warnings, ['#1 waits for its sub-issue #3, which is open and not in the batch']);
   await batches().start(repo, [1, 3], 'claude');
   assert.deepEqual(await settle(), { 3: 'started', 1: 'waiting' });
 });
@@ -186,14 +193,14 @@ test('closed without a merge keeps later issues waiting', async t => {
 
 test('a stuck issue holds the later ones and says why', async t => {
   const { world, batches, settle, session, pr, later, merge, reason, scan, snapshot } = await setup(t, { 1: '', 2: 'Depends on #1' });
-  world.replies.set(1, { status: 409, message: '#1 has no model label. Choose the model for this start.' });
+  world.replies.set(1, { status: 409, message: '#1 did not start: Workspace not trusted. Run claude there once.' });
   await batches().start(repo, [1, 2], 'claude');
   const first = async () => {
     const states = await settle();
     assert.equal(states[2], 'waiting');
     return states[1];
   };
-  assert.equal(await first(), 'asks: has no model label. Choose the model for this start.');
+  assert.equal(await first(), 'asks: did not start: Workspace not trusted. Run claude there once.');
   // The batch never tries again; it takes over the agent the owner starts.
   assert.deepEqual(world.launched, ['work 1 claude']);
   world.sessions = [session(1)];
@@ -370,7 +377,7 @@ test('the cap counts every batch', async t => {
   };
   const held = 'waits for a free place, with 2 at once';
   assert.deepEqual(await rounds(), [['started', held], ['started', held]]);
-  const { atOnce, free } = await batches().preview(repo, [2], 'claude');
+  const { atOnce, free } = await batches().preview(repo, [2]);
   assert.deepEqual([atOnce, free], [2, 0]);
   // An open pull request frees its place.
   world.prs = [pr(30, 1)];

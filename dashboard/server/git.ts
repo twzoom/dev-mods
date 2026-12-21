@@ -10,10 +10,7 @@ const FILES = 300;
 const OUTPUT = 16 * 1024 * 1024;
 
 /** The repository's state forbids the request; the message says why. */
-export class Refused extends Error {
-  /** Issues whose picking would lift the refusal. */
-  add?: number[];
-}
+export class Refused extends Error {}
 
 export type GitResult = { code: number; stdout: string; stderr: string; truncated: boolean };
 

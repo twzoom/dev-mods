@@ -18,9 +18,9 @@ Read only when it applies:
 - Owner comments on a manual PR, cleanup after the owner merges, a folder that can't be removed:
   `${CLAUDE_SKILL_DIR}/manual.md`.
 
-1. For a new screen or a redesign, including manual PRs, read `pr-flow issue <n>` and verify owner approval
-   of the latest Mockups comment per `../issue-work/mockups.md`. Hold shipping until approved.
-   Link the preview and approval in the PR. Fill in `${CLAUDE_SKILL_DIR}/pr.md` in a scratchpad file,
+1. Only when the owner asks for mockups, manual PRs included: read `pr-flow issue <n>`, verify owner approval
+   of the latest Mockups comment per `../issue-work/mockups.md`, hold shipping until approved, and link the preview
+   and approval in the PR. Always fill in `${CLAUDE_SKILL_DIR}/pr.md` in a scratchpad file,
    from the issue, the plan and the review files' statuses.
 2. `pr-flow ship <n> --body <file> [--visible]` runs the `[test] local_only` tests (all with `no_ci`), pushes and
    opens the PR with the issue's merge label, without waiting for CI. A `merge:auto` push needs `origin/main` in the

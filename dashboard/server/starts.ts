@@ -16,8 +16,6 @@ export type StartRequest = {
   repo: Repo; issue: Pick<WorkIssue, 'number' | 'title' | 'url' | 'labels'>; action: StartAction; host: SessionHost;
   /** One line added to the prompt, such as where a new review is. */
   context?: string;
-  /** The owner's pick from an earlier answer's choices. */
-  key?: string; choice?: number;
 };
 export type Reply<T = { message: string }> = { status: number; body: T };
 export type AgentRequests = {
@@ -27,14 +25,6 @@ export type AgentRequests = {
 
 const names = { claude: 'Claude', codex: 'Codex' } as const;
 const verbs = { work: 'Work', resume: 'Resume' } as const;
-const unresolved: Record<string, string> = {
-  missing: 'has no model label', removed: 'lost its model label', conflict: 'has more than one model label',
-  legacy: 'has an old model label', interrupted: 'has an unfinished model label change',
-};
-// Pass this through the launcher so the ticket-bound first prompt includes the permission request.
-const VERIFY = 'For ticket verification, request approval up front for the exact pr-flow verification command '
-  + 'with sandbox_permissions=require_escalated. It needs uv and Python, authenticated GitHub access and a write '
-  + 'under .git/py-flow-launches. If permission is denied or verification fails, stop.';
 
 /** `claude agents` takes a moment to list a new agent, so a second click could start another one. */
 const SETTLING = 30_000;
@@ -123,14 +113,11 @@ export class Agents implements AgentRequests {
     return Promise.all([join(home, 'settings.json'), join(own, 'settings.json'), join(own, 'settings.local.json')].map(readSettings));
   }
 
-  /** Whether an agent starts without a model label, as py-flow is off in the repository. */
-  async anyModel(repo: Repo, host: SessionHost) { return host === 'claude' && flowOff(await this.settings(repo.folder)); }
-
   /** The prompt and workflow of gh-status's buttons. A committed settings file can't set the prompt. */
   private async prompt({ repo, issue, action, host, context }: StartRequest) {
     const more = context ? `Context: ${context}` : '';
     // The other prompts name Claude's own commands.
-    if (host === 'codex') return { text: [VERIFY, more].filter(Boolean).join(' '), workflow: undefined };
+    if (host === 'codex') return { text: more, workflow: undefined };
     const settings = await this.settings(repo.folder);
     const [user, , local] = settings;
     const option = `${action}Prompt` as const;
@@ -149,18 +136,9 @@ export class Agents implements AgentRequests {
     const slug = `${repo.owner}/${repo.name}`;
     try {
       this.options.available?.(repo.host);
-      let pick = { key: request.key ?? '', choice: request.choice ?? 0 };
-      if (!request.key) {
-        const preview = await coding(run, slug, issue.number, host);
-        // Without py-flow in the repo there is no label to resolve. Changed requirements are reassessed by the started session.
-        if (workflow !== 'off' && !preview.ready && preview.status !== 'changed') {
-          const why = unresolved[preview.status] ?? 'has no clear model';
-          return { status: 409, body: { message: `#${issue.number} ${why}. Choose the model for this start.`, key: preview.key,
-            choices: preview.choices.map(({ model, effort }) => ({ model, effort })) } };
-        }
-        pick = { key: preview.key, choice: 0 };
-      }
-      const confirm: Confirmation = { action, ...pick, context: text, workflow, background: true };
+      const preview = await coding(run, slug, issue.number, host);
+      // The first choice is the label's model, or the default one without a clear label.
+      const confirm: Confirmation = { action, key: preview.key, choice: 0, context: text, workflow, background: true };
       this.options.available?.(repo.host);
       const receipt = await coding(run, slug, issue.number, host, confirm);
       if (receipt.thread) {

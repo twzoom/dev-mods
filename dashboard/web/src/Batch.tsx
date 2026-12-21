@@ -1,5 +1,4 @@
 import { useState, type ReactNode } from 'react';
-import { tierText } from '../../../plugins/gh-status/hooks/gh';
 import { ago, liveAgent } from './Agents';
 import { follow } from './follow';
 import { hostNames } from './host';
@@ -53,42 +52,33 @@ const hasPr = (repo: Repo, issue: WorkIssue) => repo.prs?.some(pr => pr.closes.i
   || (!pr.fork && pr.branch.startsWith(`issue/${issue.number}-`))) ?? false;
 
 /** What a batch would do, before anything starts. */
-export function PlanView({ plan, repo, sessions, host, busy, onStart, onClose }: {
-  plan: BatchPlan; repo: Repo; sessions: Session[]; host: SessionHost; busy: boolean; onStart: () => void; onClose: () => void;
+export function PlanView({ plan, repo, sessions, host, busy, onStart, onAdd, onClose }: {
+  plan: BatchPlan; repo: Repo; sessions: Session[]; host: SessionHost; busy: boolean; onStart: () => void;
+  onAdd: (numbers: number[]) => void; onClose: () => void;
 }) {
+  const { warnings = [], add = [] } = plan;
   const open = new Map(repo.issues?.map(issue => [issue.number, issue]));
   const begun = new Set(plan.issues.map(({ number }) => number).filter(number => liveAgent(sessions, repo.folder, number)
     || (open.has(number) && hasPr(repo, open.get(number)!))));
-  const unlabeled = (number: number) => !plan.anyModel && open.has(number) && tierText(open.get(number)!).startsWith('choose tier');
   const free = plan.issues.filter(issue => issue.lane === 0 && !begun.has(issue.number)).map(issue => issue.number).sort((a, b) => a - b);
-  const starts = free.filter(number => !unlabeled(number)).slice(0, plan.free);
+  const starts = free.slice(0, plan.free);
   return <>
     <p className="note">An issue starts once the pull requests it waits for have merged. {hostNames[host]} agents run in the background and use tokens.
       {plan.atOnce !== undefined && ` At most ${plan.atOnce} at once, as set in settings.json.`}</p>
+    {warnings.length > 0 && <p className="note asking">{warnings.join('. ')}. The batch does not wait for {warnings.length > 1 ? 'them' : 'it'}.</p>}
     <Lanes issues={plan.issues} card={issue => {
       const props = begun.has(issue.number) ? { color: 'muted', status: 'already in work' }
         : issue.lane > 0 ? { color: 'muted', status: `waits for ${list(issue.after.map(item => item.number))}`, detail: why(issue.after) }
-          : unlabeled(issue.number) ? { color: 'asking', status: 'needs a model first', detail: 'It has no clear model label. Start it from the batch.' }
-            : starts.includes(issue.number) ? { color: 'running', status: 'starts now' } : { color: 'muted', status: 'waits for a free place' };
+          : starts.includes(issue.number) ? { color: 'running', status: 'starts now' } : { color: 'muted', status: 'waits for a free place' };
       return <Card key={issue.number} issue={issue} {...props} />;
     }} />
     <div className="actions end">
       <button type="button" autoFocus disabled={busy} onClick={onClose}>Cancel</button>
+      {add.length > 0 && <button type="button" disabled={busy} onClick={() => onAdd(add)}>Add {list(add)}</button>}
       <button type="button" className="primary" disabled={busy} onClick={onStart}>
         {starts.length ? `Start ${plural(starts.length, 'agent')} now` : 'Start batch'}</button>
     </div>
   </>;
-}
-
-function Refusal({ refusal, onAdd, onClose }: { refusal: BatchRefusal; onAdd: (numbers: number[]) => void; onClose: () => void }) {
-  const { message, add = [] } = refusal;
-  return <Modal narrow label="This batch can't start" onCancel={onClose}>
-    <p>{message}.{add.length > 0 && ` Add ${list(add)}, or leave out what waits for ${add.length > 1 ? 'them' : 'it'}.`}</p>
-    <div className="actions end">
-      <button type="button" autoFocus onClick={onClose}>Back</button>
-      {add.length > 0 && <button type="button" className="primary" onClick={() => onAdd(add)}>Add {list(add)}</button>}
-    </div>
-  </Modal>;
 }
 
 /** Picking issues, the dialogs of a batch and its buttons. */
@@ -142,6 +132,12 @@ export function useBatch({ repo, sessions, host, actions, picking, onPick, onNot
   </div>;
 
   const close = () => setAnswer(undefined);
+  function add(numbers: number[]) {
+    const next = [...new Set([...picked, ...numbers])];
+    setChosen(new Set(next));
+    close();
+    void order(next);
+  }
   const agents = batch?.issues.filter(issue => issue.state === 'started' && issue.ask?.kind !== 'stopped' && liveAgent(sessions, repo.folder, issue.number)).length ?? 0;
   const dialog = stopping ? <Modal narrow label={`Stop the batch in ${repo.folder}?`} onCancel={() => setStopping(false)}>
     <p>No more issues start.{agents > 0 && ` ${plural(agents, 'running agent')} ${agents > 1 ? 'go' : 'goes'} on.`}</p>
@@ -151,15 +147,13 @@ export function useBatch({ repo, sessions, host, actions, picking, onPick, onNot
     </div>
   </Modal> : answer && ('issues' in answer
     ? <Modal className="plan" label={`Start a batch of ${plural(answer.issues.length, 'issue')} in ${repo.folder}?`} onCancel={close}>
-      <PlanView plan={answer} repo={repo} sessions={sessions} host={host} busy={busy} onClose={close}
+      <PlanView plan={answer} repo={repo} sessions={sessions} host={host} busy={busy} onClose={close} onAdd={add}
         onStart={() => void start(answer.issues.map(issue => issue.number))} />
     </Modal>
-    : <Refusal refusal={answer} onClose={close} onAdd={numbers => {
-      const next = [...new Set([...picked, ...numbers])];
-      setChosen(new Set(next));
-      setAnswer(undefined);
-      void order(next);
-    }} />);
+    : <Modal narrow label="This batch can't start" onCancel={close}>
+      <p>{answer.message}.</p>
+      <div className="actions end"><button type="button" autoFocus onClick={close}>Back</button></div>
+    </Modal>);
   return { control, bar, dialog, toggle, picked, busy, order, start, stop: () => setStopping(true) };
 }
 

@@ -15,7 +15,7 @@ it('shows the groups in order with their rows', () => {
     session('b', 'review', { host: 'codex', limited: true }),
     session('a', 'needs-input', { notification: 'permission_prompt', last: 'waiting' }),
   ]);
-  const titles = ['Needs input · 1', 'Inactive · 1', 'Working · 1', 'Completed · 1'];
+  const titles = ['Needs input · 1', 'Working · 1', 'Inactive · 1', 'Completed · 1'];
   const places = titles.map(title => page.indexOf(`>${title}</h2>`));
   expect(places).toEqual([...places].sort((a, b) => a - b));
   expect(places[0]).toBeGreaterThan(0);

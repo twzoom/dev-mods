@@ -34,6 +34,8 @@ Run the [dashboard checks](dashboard/AGENTS.md#checks) for changes to the dashbo
   explicitly (cp1252 on Windows). Runs on Windows and macOS.
 - Keep state outside the plugin installation directory, which changes with each version.
 - Use uv only for Python; no `# noqa` or `# pyrefly: ignore`.
+- Never run bare `python`, `python3` or `pip`, heredocs and pipes included: a hook blocks the whole command. Use
+  `uv run --no-project --python ">=3.14" python -` for scripts, or `uv run python` when the project's packages are needed.
 - For every behavior change, bump `version` in the affected plugin's `.claude-plugin/plugin.json`.
   For py-flow, update `plugins/py-flow/.claude-plugin/plugin.json` and `plugins/py-flow/.codex-plugin/plugin.json`
   together in the same commit. Both versions must match.

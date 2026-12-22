@@ -1,6 +1,6 @@
 ---
 name: planner
-description: Plans one GitHub issue that takes several commits or changes stored data or a public API, for the main session that will code it.
+description: Plans one GitHub issue that changes stored data or a public API, is a migration or deletes data, for the main session that will code it.
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 

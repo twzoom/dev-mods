@@ -11,8 +11,8 @@ rules, or delete a section to keep the default behavior.
 ## Plan review
 
 Only for a migration or anything that deletes data. Plans themselves come from the planner subagent when an issue
-needs more than one commit, changes stored data or a public API, or is a migration or deletes data; other
-one-commit issues are planned by the session.
+changes stored data or a public API, or is a migration or deletes data. The session plans the others itself, in a
+plan file when they need more than one commit.
 
 ## Code review
 

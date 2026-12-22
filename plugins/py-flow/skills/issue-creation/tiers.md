@@ -14,8 +14,7 @@ Never delegate implementation.
 1. Run `pr-flow coding <n> --host <host>` and read `pr-flow issue <n>` including trusted Owner decisions.
    For stale previews, read them again. For conflicting or deliberately removed labels, preserve the edits,
    report the issue number and ask for one current model label on GitHub. Continue with other migration items.
-2. Apply the rubric yourself. Preserve an explicit manual choice. Unmarked workhorse and balanced+plan stay
-   balanced, frontier stays strongest.
+2. Apply the rubric yourself. Preserve an explicit manual choice.
    On a changed fingerprint distinguish material requirements from spelling, formatting or progress.
    For a cosmetic change retain the prior assessment. Ignore routine comments and metadata.
 3. Run `pr-flow coding <n> --host <host> --assess <balanced|strongest> --expect <snapshot>`
@@ -31,5 +30,7 @@ Never delegate implementation.
 On an explicit migration request run `pr-flow tiers --provision`, then `pr-flow tiers --open`.
 Process **every** returned issue number using the procedure above, including unlabeled issues and all
 legacy tiers. No per-issue approval is needed. Skip unchanged records.
+`--assess` keeps the tier of a legacy label set by hand: workhorse and balanced+plan become balanced, frontier
+becomes strongest.
 Report summaries and any resolutions needed. Rerun the same request after interruption. Never run
 this as a side effect of an upgrade, a normal sweep or a single issue request.

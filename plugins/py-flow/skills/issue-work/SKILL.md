@@ -37,9 +37,9 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    independently, copying unrelated labels. A comment here narrows the scope, recording the new requirements
    under "Owner decisions" when approved. Reassess the narrowed parent as in `../issue-creation/tiers.md`.
    Read no other open issues.
-2. **Plan.** A one-commit issue: plan in this session. More than one commit, a change to stored data or a public API,
-   a migration or anything that deletes data: a fresh `py-flow:planner` with the issue number writes `<plan>` (none
-   available: write it yourself from `plan.md` beside this file and say so).
+2. **Plan.** Plan in this session; when the issue needs more than one commit, write `<plan>` from `plan.md` beside
+   this file. A change to stored data or a public API, a migration or anything that deletes data: a fresh
+   `py-flow:planner` with the issue number writes `<plan>` instead (none available: write it yourself and say so).
    **Decide.** Ask the owner only about public APIs, stored data, product direction and anything hard to undo, the
    planner's questions included, in one round (recommended option first, each self-contained). Post the answers as one
    comment headed "Owner decisions" and send them to the planner. Decide the rest yourself and list those choices, the

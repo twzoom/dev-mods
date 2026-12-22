@@ -394,7 +394,10 @@ def test_planning_rules() -> None:
         assert "migration or" in text
         assert "deletes data" in text
     assert "a fresh `py-flow:planner`" in skill
-    assert "A one-commit issue: plan in this session." in skill
+    # Size alone never starts a planner, but a longer plan is kept in a file for a resume.
+    assert "Plan in this session; when the issue needs more than one commit" in skill
+    planner = skill[: skill.index("a fresh `py-flow:planner`")].rsplit(". ", 1)[1]
+    assert "commit" not in planner
     assert "at most 100 changed lines" in template
 
 

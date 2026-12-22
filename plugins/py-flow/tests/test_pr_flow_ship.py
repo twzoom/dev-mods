@@ -153,6 +153,30 @@ def test_ship_returns_without_waiting_for_ci(
     assert fake.ran("status=In review") is (mode == "manual")
 
 
+def test_ship_clears_a_forgotten_review_phase(
+    root: Path, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    events = root / "events"
+    assert run_cmd("phase", "7", "code-review")[0] == 0
+    assert any("code-review" in path.read_text("utf-8") for path in events.iterdir())
+    assert run_cmd(*SHIP)[0] == 0
+    assert not any(
+        "code-review" in path.read_text("utf-8") for path in events.iterdir()
+    )
+
+
+def test_failed_push_names_its_whole_output(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+) -> None:
+    error = "! [rejected] non-fast-forward\nerror: failed to push some refs\n"
+    fake.on("push -u origin", rc=1, err=error)
+    code, lines = run_cmd(*SHIP)
+    assert code == 1
+    assert lines[-1].startswith("git push failed: error: failed to push some refs;")
+    log = root / "gitdir" / pr_flow.SUITE_LOG
+    assert "[rejected]" in log.read_text(encoding="utf-8")
+
+
 def test_ship_runs_only_local_tests(
     root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
 ) -> None:

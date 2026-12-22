@@ -292,7 +292,7 @@ def run_configured(step: str, command: tuple[str, ...], wt: Path) -> str:
 def run_suite_step(
     step: str, command: tuple[str, ...], wt: Path, env: dict[str, str] | None = None
 ) -> None:
-    """Run a step of `test`; a failure names the file holding its whole output."""
+    """Run a step of `test` or `ship`; a failure names the file holding its whole output."""
     try:
         result = run_raw(workflow_config.launchable(command, wt), env, wt)
     except OSError as error:  # the program can't be launched at all
@@ -647,7 +647,11 @@ def cmd_open(
     url = "" if pr is None else str(pr["url"])
     if url:
         run("gh pr edit", ["gh", "pr", "edit", url, "--add-label", label], cwd=root)
-    run("git push", ["git", "-C", str(root), "push", "-u", "origin", branch])
+    push = ("git", "-C", str(root), "push", "-u", "origin", branch)
+    run_suite_step("git push", push, wt)
+    # Review is over once the branch is pushed, even if the agent forgot to say so.
+    with contextlib.suppress(github_repo.RepoError):
+        dashboard_events.notify(github_repo.origin(root).slug, number, "clear")
     if not url:
         created = run(
             "gh pr create",

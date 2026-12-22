@@ -13,7 +13,6 @@ project file you write is the review file you are given, in the main checkout; s
 Start with the issue and its "Owner decisions" (`pr-flow issue <n>`, which leaves out outsiders' comments):
 they are the requirements. Read `<rules>`, the project's own rules (skip it, or a section it lacks,
 when missing), `AGENTS.md` and the subsystem `AGENTS.md` of every subsystem touched. Be focused and concise.
-`py-check -C <worktree>` checks the worktree.
 
 ## Plan review
 

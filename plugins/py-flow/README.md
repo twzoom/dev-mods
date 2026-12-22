@@ -115,7 +115,7 @@ passed, failed or skipped with a reason.
 | Skills | `/py-flow:init`, `/py-flow:issue-creation`, `/py-flow:issue-plan`, `/py-flow:issue-work`, `/py-flow:pr-creation` |
 | Agents | `py-flow:planner`, `py-flow:reviewer`, `py-flow:researcher` |
 | Commands (on the Bash tool's `PATH`) | `pr-flow`, `py-check`, `py-usage` |
-| Hooks | Run simple Python commands through uv, keep the planner and reviewer from committing, pushing or merging, and run Ruff on edited project Python files. |
+| Hooks | Run simple Python commands through uv, keep the planner and reviewer from committing, pushing, merging or discarding work through git, and run Ruff on edited project Python files. |
 
 Claude Code and current Codex can prefix a single bare `python` (including version suffixes),
 `pytest`, `ruff`, `pyrefly`, `mutmut` or `prek` command with `uv run`. For example,

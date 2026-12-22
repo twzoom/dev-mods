@@ -1,8 +1,9 @@
 """PreToolUse hook: keep the reviewer and planner agents from committing, pushing or merging.
 
 Their instructions say they are read-only, but they have the Bash tool. This hook
-blocks (exit 2) what would change history or the pull request: git's history commands, the
-`gh` commands that change an issue or a PR, and mutating workflow commands.
+blocks (exit 2) what would change history, the working tree or the pull request: git's
+history and working-tree commands, the `gh` commands that change an issue or a PR, and
+mutating workflow commands.
 Best-effort when the host supplies the agent's identity: scripts and variables evade it.
 """
 
@@ -23,14 +24,19 @@ READ_ONLY = {
 }
 GIT_WRITES = {
     "am",
+    "checkout",
     "cherry-pick",
+    "clean",
     "commit",
     "merge",
     "pull",
     "push",
     "rebase",
     "reset",
+    "restore",
     "revert",
+    "stash",
+    "switch",
 }
 # Git's own options that take a separate value.
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree"}
@@ -40,7 +46,8 @@ SHELL_COMMAND_FLAGS = {"-c", "-lc", "-command", "/c", "/k"}
 SEPARATORS = ";&|()\n"
 MESSAGE = (
     "Blocked: '{what}'. Planners and reviewers are read-only: they never commit, push, "
-    "merge or change an issue or PR. Write what should change in your plan or review file."
+    "merge, change the working tree through git, or change an issue or PR. "
+    "Write what should change in your plan or review file."
 )
 
 

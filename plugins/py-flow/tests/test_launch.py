@@ -18,7 +18,7 @@ error = pr_flow.models.ModelError
 @pytest.fixture
 def preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    issue = im.Issue(7, ["model:balanced+plan"], [], "digest", {})
+    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
     return pr_flow.coding_preview(tmp_path, remote, issue, "codex")
 
 
@@ -35,7 +35,6 @@ def test_issue_model(
     assert first["choices"][0]["effort"] == (
         "high" if expected == "strongest" else "medium"
     )
-    assert first["planner"] == issue.planner()
     assert json.loads(pr_flow.cmd_model(tmp_path, "plan", host))["tier"] == "strongest"
     user = tmp_path / pr_flow.models.USER
     user.parent.mkdir()
@@ -62,7 +61,8 @@ def test_issue_model(
         (["model:workhorse"], {}, "balanced"),
         (["model:frontier"], {}, "strongest"),
         (["model:strongest"], {"digest": "old"}, "strongest"),
-        (["model:balanced+plan"], {"digest": "old"}, "balanced"),
+        (["model:balanced+plan"], {}, "balanced"),
+        (["model:balanced"], {"digest": "old"}, "balanced"),
     ],
 )
 def test_any_label_starts(
@@ -210,7 +210,7 @@ def test_workflow_option(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
 ) -> None:
     monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
-    issue = im.Issue(7, ["model:balanced+plan"], [], "digest", {})
+    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
     monkeypatch.setattr(im, "read", lambda *_: issue)
     monkeypatch.setattr(pr_flow, "set_status", lambda *_: None)
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
@@ -277,7 +277,7 @@ def test_status_failure_keeps_launch(
     monkeypatch.setattr(launch, "start", lambda *_: {})
     monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
     monkeypatch.setattr(
-        im, "read", lambda *_: im.Issue(7, ["model:balanced+plan"], [], "digest", {})
+        im, "read", lambda *_: im.Issue(7, ["model:balanced"], [], "digest", {})
     )
 
     def fail_status(*_: object) -> None:

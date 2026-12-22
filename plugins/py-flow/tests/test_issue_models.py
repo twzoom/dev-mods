@@ -12,8 +12,9 @@ if TYPE_CHECKING:
 
 im = pr_flow.issue_models
 remote = pr_flow.github_repo.Remote("github.com", "example", "orchard")
-BALANCED, PLAN, STRONG = im.CURRENT
-AUTO = {"assess": "balanced", "planner": "yes", "created": False}
+BALANCED, STRONG = im.CURRENT
+PLAN = "model:balanced+plan"
+AUTO = {"assess": "balanced", "created": False}
 
 
 class Tracker:
@@ -108,8 +109,9 @@ def current() -> im.Issue:
 @pytest.mark.parametrize(
     ("old", "expected"),
     [
-        ("", PLAN),
-        ("model:workhorse", PLAN),
+        ("", BALANCED),
+        ("model:workhorse", BALANCED),
+        (PLAN, BALANCED),
         ("model:frontier", STRONG),
         (BALANCED, BALANCED),
     ],
@@ -124,23 +126,35 @@ def test_migrate_open_issues(tracker: Tracker, old: str, expected: str) -> None:
     tracker.writes.clear()
     assert im.assess(remote, current(), AUTO) == "unchanged"
     assert not tracker.writes
-    assert current().planner() is True
     assert len(tracker.comments) == 1
 
 
 def test_preserve_manual_edits(tracker: Tracker) -> None:
-    tracker.edit(PLAN)
+    tracker.edit(BALANCED)
     im.assess(remote, current(), AUTO | {"created": True})
     assert not current().manual
-    tracker.edit(PLAN, remove=True)
-    tracker.edit(PLAN)
+    tracker.edit(BALANCED, remove=True)
+    tracker.edit(BALANCED)
     assert current().manual
     im.assess(remote, current(), AUTO | {"assess": "strongest"})
-    assert current().label == PLAN
+    assert current().label == BALANCED
     assert current().manual
-    tracker.edit(PLAN, remove=True)
+    tracker.edit(BALANCED, remove=True)
     with pytest.raises(im.models.ModelError, match="Select exactly"):
         im.assess(remote, current(), AUTO)
+
+
+def test_retired_label_keeps_its_automatic_record(tracker: Tracker) -> None:
+    tracker.edit(PLAN)
+    old = {"label": PLAN, "auto": True, "planner": True, "event": 1}
+    old["digest"] = current().fingerprint
+    im.save(remote, current(), old)
+    assert current().status() == "legacy"
+    assert current().tier == "balanced"
+    assert im.assess(remote, current(), AUTO) == BALANCED
+    assert tracker.labels == ["bug", BALANCED]
+    assert not current().manual
+    assert "planner" not in current().record
 
 
 def test_reassess_requirements(tracker: Tracker) -> None:
@@ -160,10 +174,9 @@ def test_reassess_requirements(tracker: Tracker) -> None:
     tracker.comments.pop()
     tracker.body = "Debug a race"
     assert current().status() == "changed"
-    im.assess(remote, current(), AUTO | {"assess": "strongest", "planner": "no"})
+    im.assess(remote, current(), AUTO | {"assess": "strongest"})
     assert current().label == STRONG
     assert not current().manual
-    assert current().planner() is False
 
 
 def test_race(tracker: Tracker) -> None:
@@ -185,11 +198,10 @@ def test_race(tracker: Tracker) -> None:
 
 def test_manual_strongest_and_approved_plan(tmp_path: Path, tracker: Tracker) -> None:
     tracker.edit(STRONG)
-    im.assess(remote, current(), AUTO | {"planner": "no"})
+    im.assess(remote, current(), AUTO)
     tracker.body = "Multiple commits"
     im.assess(remote, current(), AUTO)
     assert current().manual
-    assert current().planner()
     assert current().label == STRONG
     path = tmp_path / ".agents/plans/1.md"
     path.parent.mkdir(parents=True)
@@ -215,31 +227,15 @@ def test_broken_record_holds_up_only_the_assessment(
     assert not tracker.writes
 
 
-def test_rows_read_only_shown_issues(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    record = {"label": PLAN, "auto": True, "planner": True, "event": 1, "digest": "d"}
-    managed = {
-        "id": 9,
-        "author_association": "OWNER",
-        "body": f"{im.MARKER}{json.dumps(record)} -->",
-    }
-    calls = []
-
+def test_rows_are_local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def api(args: list[str]) -> str:
-        calls.append(args[-1].split("?")[0])
-        if args[-1].startswith(f"repos/{remote.owner}/{remote.name}/issues/1/"):
-            return json.dumps([[{"body": "Thanks"}] * 100, [managed]])
-        return json.dumps([[managed, managed]])
+        pytest.fail(f"unexpected GitHub read: {args}")
 
     monkeypatch.setattr(pr_flow.github_repo, "output", api)
-    for _ in range(2):
-        issues = im.rows(tmp_path, remote, "1,3")["issues"]
-        assert issues["1"]["label"] == PLAN
-        assert issues["1"]["planner"] is True
-        assert "label" not in issues["3"]
-    base = f"repos/{remote.owner}/{remote.name}/issues"
-    assert calls == [f"{base}/1/comments", f"{base}/3/comments"] * 2
+    assert im.rows(tmp_path, remote, "1,3")["issues"] == {
+        "1": {"plan": "", "tier": None},
+        "3": {"plan": "", "tier": None},
+    }
 
 
 @pytest.mark.parametrize("stop", [1, 2, 3])
@@ -258,7 +254,7 @@ def test_interrupted_change(
     with pytest.raises(TimeoutError):
         im.assess(remote, current(), AUTO)
     assert current().status() == "interrupted"
-    assert im.assess(remote, current(), AUTO) == PLAN
+    assert im.assess(remote, current(), AUTO) == BALANCED
     assert current().status() == "ready"
-    assert tracker.labels == ["bug", PLAN]
+    assert tracker.labels == ["bug", BALANCED]
     assert current().manual

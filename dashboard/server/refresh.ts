@@ -19,7 +19,7 @@ import { CiLog } from './ciLog.ts';
 import type { KeepContext, Keeper, Source } from './keep.ts';
 import type { MergeReady, MergeSource } from './mergeReady.ts';
 import type { Repo } from './repos.ts';
-import { populateTiers, type ModelComments } from './tierNotes.ts';
+import { populateTiers } from './tierNotes.ts';
 
 const CHECK = 30000;
 const BACKUP = 600000;
@@ -30,7 +30,7 @@ type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolea
   checking: number; busy?: Promise<void>; again: boolean; deferred: boolean;
   /** Counts the snapshots begun, and which of them `data` is. */
   begun: number; shown: number; viewer?: string;
-  lastTurn?: number; turnPending: boolean; notes: Map<number, { updatedAt: string; comments: ModelComments }>;
+  lastTurn?: number; turnPending: boolean; notes: Map<number, string>;
   merged?: Map<number, number>; resolvedMerges?: Set<number>;
   /** Pull requests that left the open list and are still to be read, with the issues they belonged to. */
   leaving: Map<number, { branch: string; issues: number[] }>;
@@ -61,7 +61,7 @@ async function localState(root: string, repo: Repo) {
     }) };
 }
 
-type TierReader = (root: string, repo: Repo, issues: Issue[], comments: Record<number, ModelComments>) => Promise<void>;
+type TierReader = (root: string, repo: Repo, issues: Issue[]) => Promise<void>;
 
 export class Refresh {
   private remotes = new Map<string, Remote>();
@@ -85,7 +85,7 @@ export class Refresh {
   private readonly runner: typeof commandRunner;
   private readonly readSetup?: SetupReader;
   constructor(root: string, github = liveGitHub(root), now = Date.now, readLocal = localState,
-    readTiers: TierReader = (root, repo, issues, comments) => populateTiers(join(root, repo.folder), issues, comments), runner = commandRunner,
+    readTiers: TierReader = (root, repo, issues) => populateTiers(join(root, repo.folder), issues), runner = commandRunner,
     reader?: SetupReader) {
     this.root = root; this.github = github; this.now = now; this.readLocal = readLocal;
     this.readTiers = readTiers; this.runner = runner; this.readSetup = reader;
@@ -450,27 +450,20 @@ export class Refresh {
     const open = new Set(issues.map(issue => issue.number));
     this.github.pruneModelComments(entry.repo, open);
     for (const number of entry.notes.keys()) if (!open.has(number)) entry.notes.delete(number);
-    const candidates: Record<number, ModelComments> = {};
     // A pending mockup needs its comments however old its issue is; a failed read is tried again next time.
     const mockups = new Set((this.notes?.notes() ?? [])
       .filter(note => note.repo === slug(entry.repo) && note.kind === 'mockups').map(note => note.number));
     for (const issue of issues.filter((item, index) => index < 1000 || mockups.has(item.number))) {
       if (!active()) return;
-      const cached = entry.notes.get(issue.number);
-      if (issue.updatedAt && cached?.updatedAt === issue.updatedAt) {
-        candidates[issue.number] = cached.comments;
-        continue;
-      }
+      if (issue.updatedAt && entry.notes.get(issue.number) === issue.updatedAt) continue;
       try {
-        const comments = await this.github.modelComments(entry.repo, issue.number, active);
-        candidates[issue.number] = comments;
-        if (issue.updatedAt) entry.notes.set(issue.number, { updatedAt: issue.updatedAt, comments });
+        await this.github.modelComments(entry.repo, issue.number, active);
+        if (issue.updatedAt) entry.notes.set(issue.number, issue.updatedAt);
       } catch {
         this.github.assertAvailable(entry.repo.host);
-        candidates[issue.number] = [];
       }
     }
-    if (issues.length) await this.readTiers(this.root, entry.repo, issues, candidates);
+    if (issues.length) await this.readTiers(this.root, entry.repo, issues);
   }
 
   private async poll(key: string, entry: Remote) {

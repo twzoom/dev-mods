@@ -122,7 +122,7 @@ it('repo detail matches the pane', () => {
   expect(page).toContain('✓ ready to merge');
   expect(page).toContain('✗ blocked: draft');
   expect(page.indexOf('merge:manual')).toBeLessThan(page.indexOf('>bug<'));
-  expect(page).toContain('[balanced · in-session]');
+  expect(page).toContain('[balanced]');
   expect(page).toContain('⚑ Spring');
   expect(page).toContain('PR #10');
   for (const url of ['run/1', 'pull/8', 'pull/10', 'issues/7', 'issues/9']) expect(page).toContain(`href="https://example.test/${url}"`);

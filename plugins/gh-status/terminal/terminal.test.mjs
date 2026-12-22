@@ -295,6 +295,8 @@ test('terminal and desktop use an origin-pinned preview and no prompt fallback o
     await assert.rejects(coding(answer(bad),preview.repo,42,'claude',hidden))
   await assert.rejects(coding(answer(JSON.stringify({pending:true,thread:{...thread,cwd:''}})),preview.repo,42,'codex',hidden))
   assert.ok(!calls.flat().includes('--background'))
-  assert.match(tierText({labels:[]}), /choose tier/)
-  assert.match(tierText({labels:['model:balanced+plan']}), /balanced · planner/)
+  assert.equal(tierText({labels:[]}), 'choose tier')
+  assert.equal(tierText({labels:['model:balanced']}), 'balanced')
+  // Retired, but closed issues still have it.
+  assert.equal(tierText({labels:['model:balanced+plan']}), 'balanced')
 })

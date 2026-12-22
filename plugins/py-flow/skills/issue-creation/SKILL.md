@@ -28,7 +28,7 @@ when missing).
    independently of the merge label for each feature or bug. Write the body to a scratchpad file and create the issue
    (keep the quotes for PowerShell).
    ```
-   gh issue create --repo <repo> --title "<FEATURE|BUG>: <title>" --label <enhancement|bug> --label <merge:auto|merge:manual> --label <model:balanced|model:balanced+plan|model:strongest> --assignee "@me" --body-file <file>
+   gh issue create --repo <repo> --title "<FEATURE|BUG>: <title>" --label <enhancement|bug> --label <merge:auto|merge:manual> --label <model:balanced|model:strongest> --assignee "@me" --body-file <file>
    ```
    Post the choices you settled as one comment on it headed "Decisions made".
    Record the classification with `--created` as described in `tiers.md`.

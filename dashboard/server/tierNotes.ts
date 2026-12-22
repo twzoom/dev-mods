@@ -1,12 +1,9 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { Issue } from '../../plugins/gh-status/types/index.d.ts';
-import type { GitHub } from './github.ts';
-
-export type ModelComments = Awaited<ReturnType<GitHub['modelComments']>>;
 
 /** Plan and configuration are local and can change independently of GitHub timestamps. */
-export async function populateTiers(folder: string, issues: Issue[], comments: Record<number, ModelComments>) {
+export async function populateTiers(folder: string, issues: Issue[]) {
   const script = fileURLToPath(new URL('tier_notes.py', import.meta.url));
   const rows = await new Promise<Record<string, Issue['coding']>>((resolve, reject) => {
     const child = spawn('uv', ['run', '--no-project', '--python', '>=3.14', 'python', script],
@@ -20,7 +17,7 @@ export async function populateTiers(folder: string, issues: Issue[], comments: R
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
       catch (error) { reject(error); }
     });
-    child.stdin.end(JSON.stringify(comments));
+    child.stdin.end(JSON.stringify(issues.map(issue => issue.number)));
   });
   for (const issue of issues) if (rows[issue.number]) issue.coding = rows[issue.number];
 }

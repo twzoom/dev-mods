@@ -293,11 +293,11 @@ test('sort rows before drawing, with stable number ties and no mutation', () => 
   expect(rows.map(r => r.number)).toEqual([8, 2, 4, 1])
 })
 
-test('issue tier and planning indicators are independent of configured models', () => {
+test('issue tier and plan state are independent of configured models', () => {
   const issue = parseIssues('[{"number":5,"labels":[{"name":"model:strongest"}]}]')[0]!
-  expect(tierText(issue)).toBe('strongest · plan ?')
-  issue.coding = {label:'model:strongest',tier:'balanced',planner:true}
-  expect(tierText(issue)).toBe('balanced · planner')
+  expect(tierText(issue)).toBe('strongest')
+  issue.coding = {tier:'balanced'}
+  expect(tierText(issue)).toBe('balanced')
   issue.coding.plan = 'approved'
   expect(tierText(issue)).toBe('balanced · plan approved')
   const preview = {host:'claude' as const,repo:'a/b',number:5,key:'a'.repeat(64),status:'changed',ready:false,

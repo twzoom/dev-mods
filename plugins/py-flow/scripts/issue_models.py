@@ -17,7 +17,11 @@ if TYPE_CHECKING:
 
 type Row = dict[str, Any]
 type Event = tuple[int, str, str, str]
-LEGACY = {"model:workhorse": "balanced", "model:frontier": "strongest"}
+LEGACY = {
+    "model:workhorse": "balanced",
+    "model:balanced+plan": "balanced",
+    "model:frontier": "strongest",
+}
 CURRENT = tuple(repo_init.MODEL_LABELS)
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 
@@ -121,7 +125,7 @@ class Issue:
     def tier(self) -> str:
         """Return the tier to start with: any single label counts, and without one the default."""
         name = LEGACY.get(self.label) or self.label.removeprefix("model:")
-        return name.removesuffix("+plan") or "balanced"
+        return name or "balanced"
 
     def status(self) -> str:
         """Report when a semantic review or a manual resolution is needed."""
@@ -137,19 +141,7 @@ class Issue:
             return "changed"
         return "ready"
 
-    def planner(self) -> bool | None:
-        """Report planning separately from the coding tier."""
-        if (
-            self.record
-            and self.record.get("digest") == self.fingerprint
-            and self.record.get("event") == self.event
-        ):
-            return self.record.get("planner")
-        if self.label in CURRENT[:2]:
-            return self.label.endswith("+plan")
-        return None
-
-    def target(self, tier: str, *, planner: bool) -> str:
+    def target(self, tier: str) -> str:
         """Migrate legacy choices conservatively and never overwrite a manual tier."""
         if self.status() in {"conflict", "removed"}:
             msg = "Select exactly one current model label on GitHub and retry."
@@ -158,7 +150,7 @@ class Issue:
             if self.label in CURRENT:
                 return self.label
             tier = LEGACY[self.label]
-        return "model:" + tier + ("+plan" if tier == "balanced" and planner else "")
+        return "model:" + tier
 
 
 def read(remote: github_repo.Remote, number: int) -> Issue:
@@ -212,10 +204,8 @@ def assess(
         raise models.ModelError(issue.broken)
     if issue.record.get("pending"):
         return finish(remote, issue)
-    tier = decision["assess"]
-    planner = decision["planner"] == "yes"
     created = decision["created"]
-    target = issue.target(tier, planner=planner)
+    target = issue.target(decision["assess"])
     actor = github_repo.output(
         ["gh", "api", "--hostname", remote.host, "user", "--jq", ".login"]
     ).strip()
@@ -230,11 +220,10 @@ def assess(
             msg = "Cannot confirm the original creation label. Keep the current choice and recheck."
             raise models.ModelError(msg)
         auto = True
-    record = {
+    record: Row = {
         "label": target,
         "event": issue.event,
         "digest": issue.fingerprint,
-        "planner": planner,
         "auto": auto,
     }
     if record == {k: v for k, v in issue.record.items() if k != "id"}:
@@ -334,9 +323,8 @@ def history(comments: list[Row]) -> Row:
         value = json.loads(body.removeprefix(MARKER).split(" -->", 1)[0])
         if (
             not isinstance(value, dict)
-            or value.get("label") not in CURRENT
+            or value.get("label") not in (*CURRENT, *LEGACY)
             or not isinstance(value.get("auto"), bool)
-            or not isinstance(value.get("planner"), bool)
             or not isinstance(value.get("event"), int)
             or not isinstance(value.get("digest"), str)
         ):
@@ -360,15 +348,14 @@ def save(remote: github_repo.Remote, issue: Issue, record: Row) -> None:
         if record["auto"]
         else "manual"
     )
-    plan = "separate planner" if record["planner"] else "in-session planning"
-    body = f"{MARKER}{json.dumps(record)} -->\npy-flow · {record['label']} ({owner}) · {plan}"
+    body = f"{MARKER}{json.dumps(record)} -->\npy-flow · {record['label']} ({owner})"
     github_repo.output(
         remote.api(endpoint, "-X", "PATCH" if ref else "POST", "-f", f"body={body}")
     )
 
 
 def rows(root: Path, remote: github_repo.Remote, numbers: str) -> Row:
-    """Batch the optional row hints. Launch always rechecks the individual issue."""
+    """Batch the optional local row hints. Launch always rechecks the individual issue."""
     wanted = {int(n) for n in numbers.split(",") if n}
     configured = workflow_config.load(root).models.get("code")
     result: Row = {
@@ -378,12 +365,4 @@ def rows(root: Path, remote: github_repo.Remote, numbers: str) -> Row:
         }
         for n in wanted
     }
-    for n in sorted(wanted):
-        # Only the shown issues' comments: a repository-wide listing grows without bound.
-        try:
-            record = history(pages(remote, f"issues/{n}/comments"))
-        except models.ModelError:
-            continue
-        if record:
-            result[str(n)].update(label=record["label"], planner=record["planner"])
     return {"repo": f"{remote.owner}/{remote.name}", "issues": result}

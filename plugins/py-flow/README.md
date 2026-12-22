@@ -197,11 +197,12 @@ what a role gets; `--host codex` asks for Codex. The skills pass it when they st
 
 Choose one label when creating a feature or bug. Evaluate implementation after agreeing on the design.
 
-| Label | Coding tier | Planning expectation |
+| Label | Coding tier | For |
 | --- | --- | --- |
-| `model:balanced` | balanced | Plan in session |
-| `model:balanced+plan` | balanced | Separate planner |
-| `model:strongest` | strongest | Depends on the normal planning rules |
+| `model:balanced` | balanced | Routine implementation |
+| `model:strongest` | strongest | Sustained reasoning or difficult debugging |
+
+The label says nothing about planning: `issue-work` decides on a separate planner when the work starts.
 
 Explicit project `[models].code` tier and effort win. Otherwise the label selects a tier, with
 user mapping overrides and host defaults.
@@ -211,11 +212,11 @@ settings stay independent. An approved plan or an existing worktree takes priori
 To migrate, run `/py-flow:init migrate model labels` in Claude Code or ask Codex to
 **migrate py-flow model labels for all open issues** in the main checkout. Use the same request
 to rerun. The skill provisions missing labels, enumerates all open issues and assesses unlabeled
-issues using the creation rubric. It converts workhorse to balanced with or without separate
-planning and frontier to strongest. It preserves unmarked choices as manual. To change a tier
+issues using the creation rubric. It converts workhorse and balanced+plan to balanced
+and frontier to strongest. It preserves unmarked choices as manual. To change a tier
 manually, leave exactly one current model label on the issue in GitHub.
 
-A managed issue comment records the choice, whether automatic, planner expectation, a digest of
+A managed issue comment records the choice, whether automatic, a digest of
 the title, body and trusted Owner decisions, and the last tier event ID. It also tracks interrupted
 edits. Labels are added before an old label is removed. Rerun after an interruption. If history
 conflicts, first inspect the latest edits, choose one current tier on GitHub and resolve the

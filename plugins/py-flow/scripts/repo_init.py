@@ -19,8 +19,7 @@ import workflow_paths
 
 STARTER = Path(__file__).resolve().with_name("workflow.starter.toml")
 MODEL_LABELS = {
-    "model:balanced": ("1d76db", "Routine implementation with in-session planning"),
-    "model:balanced+plan": ("006b75", "Routine implementation after separate planning"),
+    "model:balanced": ("1d76db", "Routine implementation"),
     "model:strongest": (
         "8250df",
         "Implementation requires sustained reasoning or difficult debugging",

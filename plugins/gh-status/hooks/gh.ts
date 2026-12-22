@@ -596,7 +596,7 @@ function flow(...args: string[]) {
   return ['uv','run','--no-project','--python','>=3.14','python','-I','-c',LAUNCH,...args]
 }
 
-/** Adds py-flow's tier and planning notes to the open issues, where py-flow is installed. */
+/** Adds py-flow's tier and plan state to the open issues, where py-flow is installed. */
 export async function loadTiers(run: Runner, snap: Pick<Snapshot, 'open' | 'repo'>) {
   if (!snap.open.length) return
   try {
@@ -615,11 +615,9 @@ export function tierText(issue: Issue) {
   const labels = issue.labels.map(l => l.toLowerCase()).filter(l => /^model:(balanced(\+plan)?|strongest|workhorse|frontier)$/.test(l))
   const label = labels.length === 1 ? labels[0] : ''
   const row = issue.coding
-  const plan = row?.plan === 'approved' ? 'plan approved' : row?.plan === 'resume' ? 'resume' :
-    row && row.label === label && typeof row.planner === 'boolean' ? row.planner ? 'planner' : 'in-session' :
-    label === 'model:balanced+plan' ? 'planner' : label === 'model:balanced' ? 'in-session' : 'plan ?'
+  const plan = row?.plan === 'approved' ? ' · plan approved' : row?.plan === 'resume' ? ' · resume' : ''
   const tier = row?.tier || (label === 'model:strongest' ? 'strongest' : label?.startsWith('model:balanced') ? 'balanced' : '')
-  return (tier || 'choose tier') + ' · ' + plan
+  return (tier || 'choose tier') + plan
 }
 
 export type Preview = {

@@ -38,7 +38,7 @@ export type Pr = {
 }
 
 export type Issue = {
-  coding?: { tier?: string; label?: string; planner?: boolean | null; plan?: string }
+  coding?: { tier?: string; plan?: string }
   updatedAt?: string
   number: number
   title: string

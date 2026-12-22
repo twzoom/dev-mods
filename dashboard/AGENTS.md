@@ -58,8 +58,8 @@ read local Git state only. Automatic local Git reads disable configured fsmonito
 the discovery root limited to trusted Git checkouts. Active checks are polled at 30-second intervals. Conditional GETs
 reuse ETags in memory, and host quotas slow periodic reads below 20% and suspend backup polls
 below 5%. Rate limits suspend GitHub reads for the affected host until the reset or retry time.
-Failed refreshes retain the last successful snapshot and timestamp. Model comment pages use conditional GETs;
-unchanged issue timestamps reuse their cached model comments while local plan state is read independently.
+Failed refreshes retain the last successful snapshot and timestamp. Issue comment pages, read for mockup replies,
+use conditional GETs and are skipped while an issue's timestamp is unchanged. Local plan state is read independently.
 
 After a GitHub refresh, `server/flights.ts` lists origin heads and fetches missing commits by ID.
 Local ref changes reuse those heads. `server/conflicts.ts` compares committed changes with the default branch,

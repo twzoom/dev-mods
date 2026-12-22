@@ -216,7 +216,7 @@ def test_issue_assignee_is_the_current_user() -> None:
 
 def test_issue_model_at_creation() -> None:
     text = _read(ISSUE_CREATION)
-    assert "--label <model:balanced|model:balanced+plan|model:strongest>" in text
+    assert "--label <model:balanced|model:strongest>" in text
     assert "pr-flow tiers --provision" in text
     assert "--created" in text
     assert "pr-flow tiers --open" in _read("skills/issue-creation/tiers.md")

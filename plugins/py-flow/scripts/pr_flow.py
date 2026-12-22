@@ -1721,7 +1721,6 @@ def coding_preview(
         "label": issue.label,
         "status": status,
         "ready": ready,
-        "planner": issue.planner(),
         "plan": issue_models.plan_state(root, issue.number),
         "choices": launch.choices(load_config(root), host, issue.tier),
         "snapshot": issue.token,
@@ -1741,10 +1740,9 @@ def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
         fail("coding", "Project or issue mismatch. Refresh the pane.")
     issue = issue_models.read(remote, number)
     if args["assess"]:
-        if not args["planner"] or args["expect"] != issue.token:
+        if args["expect"] != issue.token:
             fail(
-                "coding",
-                "Read the latest issue and supply --planner and --expect with its snapshot.",
+                "coding", "Read the latest issue and supply --expect with its snapshot."
             )
         return issue_models.assess(remote, issue, args)
     if args.get("background") and not args["launch"]:
@@ -1816,7 +1814,6 @@ def add_coding(sub: argparse._SubParsersAction) -> None:
     mode = coding.add_mutually_exclusive_group()
     mode.add_argument("--launch", choices=("work", "resume", "plan"))
     mode.add_argument("--assess", choices=("balanced", "strongest"))
-    coding.add_argument("--planner", choices=("yes", "no"))
     coding.add_argument("--created", action="store_true")
     coding.add_argument("--context", default="")
     coding.add_argument(
@@ -1830,7 +1827,7 @@ def add_coding(sub: argparse._SubParsersAction) -> None:
     coding.add_argument("--expect")
     coding.add_argument("--choice", type=int, default=0)
     tiers = sub.add_parser(
-        "tiers", help="show issue planning indicators or prepare migration"
+        "tiers", help="show issue plan and tier hints or prepare migration"
     )
     tiers.add_argument("--numbers", default="")
     operation = tiers.add_mutually_exclusive_group()

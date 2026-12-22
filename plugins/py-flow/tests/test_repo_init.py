@@ -60,7 +60,6 @@ def test_init_adds_everything_once(
         "init: created the label merge:auto",
         "init: created the label merge:manual",
         "init: created the label model:balanced",
-        "init: created the label model:balanced+plan",
         "init: created the label model:strongest",
         f"init: added to .gitignore: {ENTRIES}",
         "init: wrote a starter .agents/workflow.toml",

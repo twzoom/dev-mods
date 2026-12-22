@@ -48,7 +48,8 @@ carry the token in a header. Bind to loopback, validate Host and send no CORS he
 Verify the lock's process start time and challenge response before reopening a running instance.
 
 Put each kind of persistent data in its own subfolder, such as `activity/`, `events/pr-flow/`,
-`events/sessions/`, `ci/`, `batches/`, `reviews/` and `builds/`. Every JSON line includes `"v": 1`.
+`events/sessions/`, `ci/`, `batches/`, `reviews/` and `builds/`. Only `settings.json`, `dashboard.lock`,
+`limits.json` and `updates.jsonl` sit at the top of the folder. Every JSON line includes `"v": 1`.
 Use UTF-8 and node:path for filesystem operations.
 
 The server reads GitHub through the gh-status runner and shared parsers. It refreshes on action

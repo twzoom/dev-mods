@@ -21,7 +21,9 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
 
 ## Steps
 
-0. **Plan.** A worktree that exists: read the issue (`pr-flow issue <n>`) and `<plan>` if any, go to step 3. Else,
+0. **Plan.** A worktree that exists: read the issue (`pr-flow issue <n>`) and `<plan>` if any, go to step 3. When its
+   branch already has an open PR, follow "Resuming" in `../pr-creation/SKILL.md` instead: the earlier review stands,
+   and step 5 applies only when the new changes alone would need a review. Else,
    when `<plan>` starts with `Status: approved at <sha>`: read it and the issue and skip steps 1 and 2.
    `git fetch origin`, then `git diff --stat <sha> origin/main -- <the files the plan names>`. A named file changed or
    gone and the plan no longer fits: ask the owner (update the plan and approve it again, go ahead as written, or

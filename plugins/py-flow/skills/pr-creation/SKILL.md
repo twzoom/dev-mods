@@ -5,8 +5,9 @@ allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
 Read `../../PORTABILITY.md` relative to this file only when the host isn't Claude Code or a command is missing.
-Read `AGENTS.md`, then run `pr-flow paths <n>`: angle-bracket paths are the values it prints. Stop on a conflict;
-never create a second plan or worktree. Then read `<rules>`, the project's own rules (skip what is missing).
+Read `AGENTS.md` unless it is already in your context, then run `pr-flow paths <n>`: angle-bracket paths are the
+values it prints. Stop on a conflict; never create a second plan or worktree. Then read `<rules>`, the project's own
+rules (skip what is missing).
 
 Run from the main checkout. `pr-flow` prints its result, or one line naming the failed step. Run `ship`, `test` and
 `merge` in the background: they can take over 10 minutes. When the repository has issue statuses, `pr-flow` sets them;

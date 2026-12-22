@@ -5,9 +5,9 @@ allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
 Read `../../PORTABILITY.md` relative to this file only when the host isn't Claude Code or a command is missing.
-Read `AGENTS.md`, then run `pr-flow paths <n>`: angle-bracket paths are the values it prints. Stop on a conflict it
-reports and never create a second plan or worktree. Then read `<rules>`, the project's own rules (skip it, or a
-section it lacks, when missing).
+Read `AGENTS.md` unless it is already in your context, then run `pr-flow paths <n>`: angle-bracket paths are the
+values it prints. Stop on a conflict it reports and never create a second plan or worktree. Then read `<rules>`, the
+project's own rules (skip it, or a section it lacks, when missing).
 
 One session plans one issue; a later session codes it with `/py-flow:issue-work <n>`, which starts from the approved
 plan. Run every command from the main checkout. For a read-only smoke test, only read the issue with

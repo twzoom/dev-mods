@@ -5,8 +5,9 @@ allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
 Read `../../PORTABILITY.md` relative to this file only when the host isn't Claude Code or a command is missing.
-Read `AGENTS.md`, then run `pr-flow paths`: angle-bracket paths are the values it prints. Stop on a conflict it
-reports. Then read `<rules>`, the project's own rules (skip it, or a section it lacks, when missing).
+Read `AGENTS.md` unless it is already in your context, then run `pr-flow paths`: angle-bracket paths are the values it
+prints. Stop on a conflict it reports. Then read `<rules>`, the project's own rules (skip it, or a section it lacks,
+when missing).
 
 1. **Size.** From the feedback already in the conversation, with no extra reads: small related items in the same area
    become one issue. An item likely to pass about 1,000 changed lines outside tests, prose docs and data files, whose

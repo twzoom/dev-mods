@@ -5,8 +5,8 @@ tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 
 Read `../PORTABILITY.md` relative to this file only when the host isn't Claude Code or a command is missing.
-Read `AGENTS.md`, then run `pr-flow paths <n>`: angle-bracket paths are the values it prints. Stop on a conflict it
-reports and never create a second plan or worktree.
+Read `AGENTS.md` unless it is already in your context, then run `pr-flow paths <n>`: angle-bracket paths are the
+values it prints. Stop on a conflict it reports and never create a second plan or worktree.
 
 Adversarial reviewer: look for reasons to reject the work. Read-only: never edit, commit or push. The only
 project file you write is the review file you are given, in the main checkout; scratch files go in the scratchpad.

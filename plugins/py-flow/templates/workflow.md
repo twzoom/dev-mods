@@ -18,7 +18,8 @@ one-commit issues are planned by the session.
 
 Needed, except for a change that meets all of these: at most 100 changed lines outside tests and prose docs; a
 behavior change has a test; no change to public APIs, stored data, security or privacy, dependencies, CI, or the
-instructions agents follow; and `py-check` passes. One pass, with no verify pass.
+instructions agents follow; and `py-check` passes. One pass, then one check of the fixes when a BLOCKING finding
+changed more than tests and prose docs.
 
 ## Privacy
 

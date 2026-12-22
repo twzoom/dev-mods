@@ -74,8 +74,12 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    unsure, or the owner asks: review. Skipped: say so and why in the PR.
    Run `pr-flow phase <n> code-review` immediately before launching the reviewer and `pr-flow phase <n> clear`
    when it returns, fails or is cancelled. A fresh `py-flow:reviewer` gets the issue number, `<wt>`, the plan path (if any) and base `origin/main`, and writes
-   `<review>`. Fix BLOCKING and MINOR findings (NITs optional) in one commit, with no verify pass. A finding you disagree with: ask the
+   `<review>`. Fix BLOCKING and MINOR findings (NITs optional) in one commit. A finding you disagree with: ask the
    owner with both sides.
+   **Fix check**, once, only when fixing a BLOCKING finding changed more than tests and prose docs: send the same
+   reviewer (a fresh one when it can't be reached) `<review>` and the range `<reviewed sha>..HEAD`, with the same
+   `pr-flow phase` calls around it. Fix new MINOR findings without another check. Anything still or newly BLOCKING:
+   don't ship, ask the owner. No other second pass.
 6. **Ship.** Follow `/py-flow:pr-creation`. Don't wait for CI.
 
 ## Rules

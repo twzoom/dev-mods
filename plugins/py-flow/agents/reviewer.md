@@ -36,6 +36,13 @@ Don't pick tests by hand: run `py-check -C <worktree> --no-fix --base <base>` wi
 for them; it writes nothing itself, but those commands run as configured and may). Batch independent reads
 and searches in one turn; read files and the spec by section.
 
+## Fix check
+
+Given your review file and the range of the fix commits: read only `git -C <worktree> diff <range>` and the code it
+touches, and run `py-check` as above. Say for each BLOCKING finding whether it is fixed, then report what the fixes
+break. Don't review the rest of the branch again. Add the result to the review file under "Fix check" and update the
+overall status at its top.
+
 ## Rules
 
 Report BLOCKING if any required check or review step cannot run. Never mark an incomplete review PASS.

@@ -371,8 +371,18 @@ def test_one_review_pass() -> None:
         assert "reviewer verif" not in text
         assert "verifies" not in text
         assert "## verify" not in text
-    step = _flat(_read(ISSUE_WORK))
-    assert "with no verify pass. A finding you disagree with: ask the owner" in step
+
+
+def test_only_blocking_code_fixes_get_one_check() -> None:
+    text = _flat(_read(ISSUE_WORK))
+    step = text[text.index("**Fix check**") : text.index("6. **Ship.**")]
+    assert "once, only when fixing a BLOCKING finding changed more than tests" in step
+    assert "the same reviewer" in step
+    assert "BLOCKING: don't ship, ask the owner. No other second pass." in step
+    reviewer = _flat(_read(REVIEWER))
+    assert "## Fix check" in reviewer
+    assert "Don't review the rest of the branch again" in reviewer
+    assert "one check of the fixes when a BLOCKING finding" in _flat(_read(TEMPLATE))
 
 
 def test_planning_rules() -> None:

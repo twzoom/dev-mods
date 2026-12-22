@@ -10,12 +10,13 @@ from typing import NoReturn
 
 import workflow_config
 
-# Tier to model and effort; a None effort is left to the host. Claude names are the aliases its subagent tool takes.
-HOSTS: dict[str, dict[str, tuple[str, str | None]]] = {
+# Tier to model and effort. Claude names are the aliases its subagent tool takes. Every tier names an effort: without
+# one, a Claude subagent runs at the level the user last saved for its model, whatever the role needs.
+HOSTS: dict[str, dict[str, tuple[str, str]]] = {
     "claude": {
-        "strongest": ("opus", None),
-        "balanced": ("sonnet", None),
-        "fast": ("haiku", None),
+        "strongest": ("opus", "high"),
+        "balanced": ("sonnet", "medium"),
+        "fast": ("haiku", "medium"),
     },
     "codex": {
         "strongest": ("gpt-6.3-astra", "high"),
@@ -97,6 +98,4 @@ def resolve(
         model, effort = override[0] or model, override[1] or effort
         if chosen and chosen.effort:
             effort = chosen.effort
-        if host == "claude" and role == "code" and not effort:
-            effort = {"balanced": "medium", "strongest": "high"}.get(tier)
     return {"role": role, "tier": tier, "model": model, "effort": effort}

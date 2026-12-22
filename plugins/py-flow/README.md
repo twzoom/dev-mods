@@ -177,7 +177,8 @@ role in the project's `workflow.toml`:
 review = { tier = "balanced", effort = "high" }
 ```
 
-py-flow maps the tiers to models per host (Claude Code: `opus`, `sonnet`, `haiku`). To change that on your machine,
+py-flow maps the tiers to a model and effort per host (Claude Code: `opus` at high, `sonnet` at medium, `haiku` at
+medium). An override that names only a model keeps the tier's effort. To change the mapping on your machine,
 for example on a small plan, write `~/.py-flow/models.toml`:
 
 ```toml
@@ -203,8 +204,7 @@ Choose one label when creating a feature or bug. Evaluate implementation after a
 | `model:strongest` | strongest | Depends on the normal planning rules |
 
 Explicit project `[models].code` tier and effort win. Otherwise the label selects a tier, with
-user mapping overrides and host defaults. Claude coding effort defaults to medium for balanced
-and high for strongest. Set an explicit supported effort when configuring another tier.
+user mapping overrides and host defaults.
 A launch override selects a configured pair for one session. Planner, reviewer and researcher
 settings stay independent. An approved plan or an existing worktree takes priority on resume.
 

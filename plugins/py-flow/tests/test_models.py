@@ -11,7 +11,12 @@ models = pr_flow.models
 Config = pr_flow.workflow_config.Config
 RoleModel = pr_flow.workflow_config.RoleModel
 
-CLAUDE = {"plan": "opus", "review": "opus", "code": "sonnet", "research": "haiku"}
+CLAUDE = {
+    "plan": ("opus", "high"),
+    "review": ("opus", "high"),
+    "code": ("sonnet", "medium"),
+    "research": ("haiku", "medium"),
+}
 CODEX = {
     "plan": ("gpt-6.3-astra", "high"),
     "review": ("gpt-6.3-astra", "high"),
@@ -30,10 +35,7 @@ def _user(tmp_path: Path, text: str) -> Path:
 def test_defaults(tmp_path: Path, role: str) -> None:
     user = tmp_path / "missing.toml"
     claude = models.resolve(Config(), role, "claude", user)
-    assert (claude["model"], claude["effort"]) == (
-        CLAUDE[role],
-        "medium" if role == "code" else None,
-    )
+    assert (claude["model"], claude["effort"]) == CLAUDE[role]
     codex = models.resolve(Config(), role, "codex", user)
     assert (codex["model"], codex["effort"]) == CODEX[role]
 
@@ -54,7 +56,8 @@ def test_user_override(tmp_path: Path) -> None:
         '[claude]\nstrongest = "sonnet"\n'
         '[codex]\nfast = { model = "m", effort = "low" }\nbalanced = { effort = "high" }\n',
     )
-    assert models.resolve(Config(), "plan", "claude", user)["model"] == "sonnet"
+    plan = models.resolve(Config(), "plan", "claude", user)
+    assert (plan["model"], plan["effort"]) == ("sonnet", "high")
     assert models.resolve(Config(), "code", "claude", user)["model"] == "sonnet"
     assert models.resolve(Config(), "research", "claude", user)["model"] == "haiku"
     fast = models.resolve(Config(), "research", "codex", user)

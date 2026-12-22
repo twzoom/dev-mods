@@ -38,7 +38,7 @@ export function ciContext(pr: number, head: string, run: Pick<Failure, 'id' | 'w
   const clean = (value: string) => value.replace(/[\p{Cc}\u2028\u2029]/gu, ' ');
   const prefix = `CI failed on PR #${pr} at ${head.slice(0, 7)}: workflow `;
   const url = clean(run.url);
-  const after = (link: string) => `, run ${run.id}${link && ` ${link}`}. Fix it and push.`;
+  const after = (link: string) => `, run ${run.id}${link && ` ${link}`}. Fix it and update the PR.`;
   // A link too long to leave room for the name is left out: the run's number says enough.
   const suffix = after(url.length <= 150 ? url : '');
   const limit = CONTEXT - prefix.length - suffix.length;

@@ -67,7 +67,7 @@ test('starts Resume once for a failed head run with the workflow and run in the 
   const [{ action, host, issue, context }] = state.starts;
   assert.deepEqual([action, host, issue.number], ['resume', 'codex', 7]);
   assert.equal(context, 'CI failed on PR #10 at sample-: workflow "Tests", run 77 '
-    + 'https://github.com/example/garden/actions/runs/77. Fix it and push.');
+    + 'https://github.com/example/garden/actions/runs/77. Fix it and update the PR.');
   assert.deepEqual([fix.stage, fix.attempts], ['starting', 1]);
   const line = JSON.parse(await readFile(join(directory, 'ci', 'github.com', 'example', 'garden.jsonl'), 'utf8'));
   assert.deepEqual(line, { v: 1, at: NOW, repo: 'github.com/example/garden', pr: 10, head: 'sample-10', run: 77, issue: 7, host: 'codex' });
@@ -77,7 +77,7 @@ test('the context stays one line of at most 300 characters', () => {
   const run = { id: 12345678901, workflow: 'a "b"\n'.repeat(100), url: 'https://github.com/' + 'x'.repeat(200) };
   const context = ciContext(10, 'f'.repeat(40), run);
   assert.match(context, /^[^\p{Cc}\u2028\u2029]{1,300}$/u);
-  assert.match(context, /run 12345678901\. Fix it and push\.$/);
+  assert.match(context, /run 12345678901\. Fix it and update the PR\.$/);
 });
 
 test('ci starts survive a restart, past a torn line', async t => {

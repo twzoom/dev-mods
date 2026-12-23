@@ -77,6 +77,48 @@ test('pending checks are polled once per interval, failures retain data, actions
   assert.equal(checks, previous);
 });
 
+test('an external merge refreshes ready PRs even during unrelated checks, respecting quotas and retrying errors', async t => {
+  let now = 1000000, fraction = 1, polls = 0, full = 0, merged = false, fail = false;
+  const prs = parsePrs(JSON.stringify([{ number: 5, headRefName: 'issue/4-map', headRefOid: 'tip',
+    mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', labels: [{ name: 'merge:manual' }] }]));
+  class Fake extends GitHub {
+    override async snapshot() {
+      full++;
+      return { ...initial, pending: full === 1 ? [] : ['check'], prs: merged ? [] : prs,
+        ready: merged ? undefined : [{ id: 'x', head: 'tip' }] } as never;
+    }
+    override fraction() { return fraction; }
+    override async viewer() { return 'other'; }
+    override async checks() { return true; }
+    override async readyChanged() { polls++; if (fail) throw Error('offline'); return merged; }
+    override async pull() { return { open: false, head: 'tip', base: 'main', fork: false, commit: 'merged' }; }
+  }
+  const refresh = new Refresh('.', new Fake(() => async () => { throw Error('unexpected command'); }), () => now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }));
+  t.after(() => refresh.close());
+  const tick = async () => { now += 30000; await refresh.reconcile([repo]); await setImmediate(); };
+  const row = () => refresh.state([repo]).repos[0];
+  await tick();
+  await tick();
+  assert.deepEqual([polls, full], [1, 1]);
+  fraction = .19;
+  await tick();
+  assert.equal(polls, 1);
+  fail = true;
+  await tick();
+  assert.equal(row().stale, true);
+  assert.equal(row().prs?.length, 1);
+  fail = false;
+  fraction = .04;
+  await tick(); await tick();
+  assert.equal(polls, 2);
+  fraction = 1;
+  await refresh.refresh(slug(repo));
+  merged = true;
+  await tick();
+  assert.deepEqual([polls, full, row().prs, row().stale], [3, 3, [], false]);
+});
+
 test('a session folder refreshes the repository that holds it', async t => {
   let full = 0;
   let locals = 0;

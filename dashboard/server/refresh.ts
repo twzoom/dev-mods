@@ -201,7 +201,7 @@ export class Refresh {
       const factor = fraction < .2 ? 2 : 1;
       if (remote.deferred || (fraction >= .05 && this.now() - remote.attempted >= BACKUP * factor)) {
         void this.refresh(key);
-      } else if (remote.data?.pending.length) {
+      } else if (remote.data?.pending.length || (fraction >= .05 && remote.data?.ready?.length)) {
         if (this.now() - remote.checking >= CHECK * factor) void this.poll(key, remote);
       }
     }
@@ -471,7 +471,13 @@ export class Refresh {
     let finished = false;
     const active = () => !this.closed && this.remotes.get(key) === entry;
     entry.busy = (async () => {
-      try { finished = !await this.github.checks(entry.repo, entry.data!.pending, active); }
+      const { pending, ready } = entry.data!;
+      try {
+        if (pending.length) finished = !await this.github.checks(entry.repo, pending, active);
+        if (!finished && ready?.length && this.github.fraction(entry.repo.host) >= .05) {
+          finished = await this.github.readyChanged(entry.repo, ready, active);
+        }
+      }
       catch { entry.stale = true; if (this.github.fraction(entry.repo.host) === 0) entry.deferred = true; }
     })();
     await entry.busy;

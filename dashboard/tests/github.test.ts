@@ -55,6 +55,31 @@ test('cancelled snapshots never dispatch another page', async () => {
   assert.equal(calls, 1);
 });
 
+test('only ready manual PRs are watched together for closure or a new head', async () => {
+  const row = { id: 'PR_a', number: 1, title: '', headRefName: 'topic', headRefOid: 'tip', url: '', updatedAt: '',
+    mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', isDraft: false, isCrossRepository: false, labels: { nodes: [{ name: 'merge:manual' }] },
+    closingIssuesReferences: { nodes: [] }, commits: { nodes: [] } };
+  const nodes = [row, { ...row, number: 2, isDraft: true }, { ...row, number: 3, labels: { nodes: [] } }];
+  const watched = { id: row.id, state: 'OPEN', headRefOid: 'tip' };
+  const github = new GitHub(() => async args => {
+    const body = args[5].includes('actions/runs') ? { workflow_runs: [] } : args[5].includes('/issues?') ? []
+      : args.includes('ids[]=PR_a') ? { data: { nodes: [watched] } }
+      : { data: { repository: { pullRequests: { nodes, pageInfo: { hasNextPage: false } } } } };
+    return { stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(body)}`, stderr: '', exitCode: 0 };
+  });
+  const { ready } = await github.snapshot(repo);
+  assert.deepEqual(ready, [{ id: row.id, head: 'tip' }]);
+  const changed = () => github.readyChanged(repo, ready!, () => true);
+  assert.equal(await changed(), false);
+  watched.headRefOid = 'new';
+  assert.equal(await changed(), true);
+  watched.headRefOid = 'tip';
+  watched.state = 'MERGED';
+  assert.equal(await changed(), true);
+  watched.state = '';
+  await assert.rejects(changed());
+});
+
 test('snapshot carries the default branch', async () => {
   const github = new GitHub(() => async args => {
     const endpoint = args[5];

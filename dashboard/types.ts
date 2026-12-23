@@ -111,7 +111,28 @@ export type Session = {
   limited: boolean;
   /** What the owner can do with it here. */
   actions?: SessionAction[];
+  /** What it waits for, when the page can show and answer it. */
+  asks?: AgentAsk[];
+  /** Its turn ended, so the owner's next message goes on in the same session. `message` is what it said last. */
+  replies?: boolean; message?: string;
 };
+export type AskQuestion = {
+  id: string; header?: string; question: string; options: { label: string; description?: string }[];
+  /** More than one option may be picked, and an answer in own words is allowed. */
+  multi: boolean; other: boolean;
+};
+/** `sub`: a subagent asks, which the status of its agent does not show. */
+export type AgentAsk = { id: string; at: number; sub?: true } & (
+  | { kind: 'question'; questions: AskQuestion[] }
+  /** `text` is the whole call, with nothing left out. */
+  | { kind: 'permission'; tool: string; text: string; reason?: string });
+/** The picked labels and own words per question, or the decision on a permission. */
+export type AskAnswer = { answers: Record<string, string[]> } | { allow: boolean; reason?: string };
+/** The latest Mockups comment of an issue. `missing` counts its images that only GitHub can show. */
+export type Mockups = { comment: number; url: string; images: { index: number; label: string }[]; missing: number };
+export type MockupImage = { type: string; data: string };
+/** The owner's decision on the Mockups comment `comment`, for the agent that waits since `at`. */
+export type MockupReview = { comment: number; approve: boolean; text: string; host: SessionHost; id: string; at: number };
 export type SessionAction = 'terminal' | 'stop' | 'transcript' | 'dismiss';
 export type StartAction = 'work' | 'resume';
 /** `maybe` marks a start that failed to answer and may still happen. */

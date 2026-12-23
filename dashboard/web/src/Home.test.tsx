@@ -4,7 +4,7 @@ import { Dashboard } from './App';
 import { ago, stateName } from './sessions';
 import type { Route } from './routes';
 import type { InboxItem, Pr, Repo, Session, State, WorkIssue } from './state';
-import { useWork, type Work } from './useWork';
+import { useWork, type TalkActions, type Work } from './useWork';
 
 const session = (id: string, group: Session['group'], more: Partial<Session> = {}): Session => ({
   host: 'claude', id, group, state: 'working', last: 'working', at: 0, repo: 'atlas', limited: false, ...more,
@@ -37,7 +37,7 @@ it('offers batch controls alongside other requests, previews the scope and confi
     let shown: Work | undefined;
     const resolveBatch = vi.fn(async () => 'done');
     function Harness() {
-      const work = useWork([current], [], { resolveBatch, act: vi.fn(), start: vi.fn(), merge: vi.fn() });
+      const work = useWork([current], [], { resolveBatch, act: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions });
       if (!shown) work.resolveBatch(current, defer);
       shown = work;
       return work.dialog;
@@ -148,7 +148,7 @@ it('stops an agent only after the owner confirms', () => {
   let shown: Work | undefined;
   let clicked = false;
   function Harness() {
-    shown = useWork([repo], ['claude'], { act, resolveBatch: vi.fn(), start: vi.fn(), merge: vi.fn() });
+    shown = useWork([repo], ['claude'], { act, resolveBatch: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions });
     if (!clicked) { clicked = true; shown.act(session('a', 'working', { issue: 7 }), 'stop'); }
     return shown.dialog ?? null;
   }

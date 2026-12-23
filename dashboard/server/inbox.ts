@@ -7,7 +7,8 @@ type Input = { repos: RepoSnapshot[]; sessions?: Session[]; tools?: ToolsState }
 
 function agents(input: Input, include: (session: Session) => boolean, kind: InboxKind, state: string): InboxItem[] {
   return (input.sessions ?? []).filter(include).map(session => ({
-    id: `${kind}:${session.host}:${session.id}`, kind, repo: session.repo, place: session.folder, number: session.issue,
+    // Another question of the same agent is announced again.
+    id: [kind, session.host, session.id, ...session.asks?.slice(0, 1).map(ask => ask.id) ?? []].join(':'), kind, repo: session.repo, place: session.folder, number: session.issue,
     title: `${session.host === 'codex' ? 'Codex' : 'Claude'} ${state}`, since: session.at, action: { type: 'agents' },
   }));
 }
@@ -51,7 +52,8 @@ const producers: ((input: Input) => InboxItem[])[] = [
   input => agents(input, session => session.resume === true, 'agent-resume', 'needs you to resume it'),
   ({ sessions }) => (sessions ?? []).flatMap(session => {
     const { cache, host, id } = session;
-    if (!cache) return [];
+    // An agent whose process ended is not waiting for anyone. Its row says so beside Continue.
+    if (!cache || session.group === 'completed') return [];
     const name = hostName[host];
     const context = cache.context === undefined ? '' : ` · ${Math.round(cache.context / 1000)}k tokens of context`;
     const time = new Date(cache.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

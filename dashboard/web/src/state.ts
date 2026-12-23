@@ -1,8 +1,9 @@
-import type { BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, WriteResult, MergeResult, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
+import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
   ToolsState, UsageState, WorkIssue } from '../../types';
 import type { Planets } from '../../planets';
 export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue, InboxKind, MergePr as Pr } from '../../types';
+export type { AgentAsk, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
@@ -128,6 +129,23 @@ export const startAgent = (token: string, request: StartRequest) =>
 export const actOn = (token: string, session: Session, action: SessionAction) =>
   post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action }, 'Could not reach that agent')
     .then(data => data.message);
+
+export const answerAgent = (token: string, { host, id }: Session, ask: AgentAsk, answer: AskAnswer) =>
+  post<{ message: string }>(token, '/api/answer', { host, id, ask: ask.id, ...answer }, 'Could not send the answer').then(data => data.message);
+
+export const replyTo = (token: string, { host, id, at }: Session, text: string) =>
+  post<{ message: string }>(token, '/api/reply', { host, id, at, text }, 'Could not send the message').then(data => data.message);
+
+export const mockups = (token: string, folder: string, number: number) =>
+  post<Mockups>(token, '/api/mockups', { folder, number }, 'Could not read the mockups');
+
+export const mockupImage = (token: string, folder: string, number: number, comment: number, index: number) =>
+  post<MockupImage>(token, '/api/mockup-image', { folder, number, comment, index }, 'Could not load this image');
+
+/** `outdated` says that newer mockups were posted, and that nothing was sent. */
+export type MockupResult = WriteResult & { outdated?: boolean };
+export const reviewMockups = (token: string, folder: string, number: number, review: MockupReview) =>
+  post<MockupResult>(token, '/api/mockup-review', { folder, number, ...review }, 'Could not send the decision', data => data.outdated === true);
 
 export const changes = (token: string, folder: string) =>
   post<Changes>(token, '/api/changes', { folder }, 'Could not read the changes');

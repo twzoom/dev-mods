@@ -8,7 +8,10 @@ import type { Quota } from '../types.ts';
 
 const VIEWER = 60 * 60_000;
 const PASSED = ['success', 'neutral', 'skipped'];
-type CommentMarker = { id: number; at: number; mockup: boolean; owner: boolean };
+type CommentMarker = { id: number; at: number; mockup: boolean; owner: boolean; decision?: string };
+/** The mark in a decision that the dashboard posted on mockups; see `marker` in mockups.ts. */
+const DECISION = /<!-- dev-mods:mockups:\d+:[a-f0-9]{16} -->\s*$/;
+const PNG = 'iVBORw0KGgo';
 /** An issue another one is linked to. `repo` is `owner/name`, which can be another repository. */
 export type LinkedIssue = { repo: string; number: number; open: boolean };
 /** Whether an issue has open blockers or open sub-issues. `undefined`: the list did not say, so ask for them. */
@@ -68,19 +71,19 @@ export class GitHub {
     if (until) throw Error(`GitHub limit reached, resumes at ${new Date(until).toLocaleTimeString()}`);
   }
 
-  private async request(repo: Repo, endpoint: string, fields: string[], active: () => boolean, runner = this.runner): Promise<Page> {
+  private async request(repo: Repo, endpoint: string, fields: string[], active: () => boolean, runner = this.runner, keep = true): Promise<Page> {
     // Serialize calls sharing a host so each request sees the last quota headers.
     const previous = this.queues.get(repo.host) ?? Promise.resolve();
     const current = previous.catch(() => {}).then(() => {
       if (!active()) throw Error('Refresh cancelled');
-      return this.fetchPage(repo, endpoint, fields, runner);
+      return this.fetchPage(repo, endpoint, fields, runner, keep);
     });
     this.queues.set(repo.host, current);
     try { return await current; }
     finally { if (this.queues.get(repo.host) === current) this.queues.delete(repo.host); }
   }
 
-  private async fetchPage(repo: Repo, endpoint: string, fields: string[], runner: (repo: Repo) => Runner): Promise<Page> {
+  private async fetchPage(repo: Repo, endpoint: string, fields: string[], runner: (repo: Repo) => Runner, keep: boolean): Promise<Page> {
     this.assertAvailable(repo.host);
     const key = `${slug(repo)}:${endpoint}`;
     const previous = fields.length ? undefined : this.pages.get(key);
@@ -121,16 +124,17 @@ export class GitHub {
       markers = parsed.flatMap(c => {
         const at = Date.parse(c.created_at);
         if (!Number.isFinite(at) || !Number.isSafeInteger(c.id)) return [];
+        const team = ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association) && typeof c.body === 'string';
         return [{ id: c.id, at, owner: c.author_association === 'OWNER',
-          mockup: ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association) &&
-            typeof c.body === 'string' && /^(?:#{1,6}\s+|\*\*)?Mockups(?:\*\*)?\s*(?:\r?\n|$)/.test(c.body) }];
+          decision: team ? DECISION.exec(c.body)?.[0].trim() : undefined,
+          mockup: team && /^(?:#{1,6}\s+|\*\*)?Mockups(?:\*\*)?\s*(?:\r?\n|$)/.test(c.body) }];
       });
       parsed = parsed.filter(c => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association)
         && typeof c.body === 'string' && c.body.startsWith('<!-- py-flow:model:v1 '))
         .map(({ id, body, author_association }) => ({ id, body, author_association }));
     }
     const page = { body: parsed, etag: headers.get('etag'), next: next ?? undefined, markers };
-    if (!fields.length) this.pages.set(key, page);
+    if (!fields.length && keep) this.pages.set(key, page);
     return page;
   }
 
@@ -309,6 +313,36 @@ export class GitHub {
     return comments;
   }
 
+  /** The latest Mockups comment as it is now, and the dashboard's decisions on the issue by their mark. */
+  async latestMockups(repo: Repo, number: number) {
+    await this.modelComments(repo, number);
+    const found = this.mockup(repo, number);
+    if (!found) return;
+    const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/issues/comments/${found.id}`, [], () => true);
+    if (typeof body?.body !== 'string') throw Error('GitHub comment unavailable');
+    return { id: found.id, url: found.url, decisions: found.decisions, body: body.body as string };
+  }
+
+  /** Posts a comment and returns its address. */
+  async comment(repo: Repo, number: number, text: string): Promise<string> {
+    const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/issues/${number}/comments`,
+      ['-X', 'POST', '-f', `body=${text}`], () => true);
+    if (typeof body?.html_url !== 'string') throw Error('GitHub did not confirm the comment');
+    return body.html_url;
+  }
+
+  /** A PNG file's content as base64. */
+  async image(repo: Repo, path: string, ref: string): Promise<string> {
+    const base = `repos/${repo.owner}/${repo.name}`;
+    const file = (await this.request(repo, `${base}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`, [], () => true, undefined, false)).body;
+    // The first request leaves out the content of a file over 1 MB.
+    const content = file?.content || typeof file?.sha !== 'string' ? file?.content
+      : (await this.request(repo, `${base}/git/blobs/${file.sha}`, [], () => true, undefined, false)).body.content;
+    const data = typeof content === 'string' ? content.replace(/\s/g, '') : '';
+    if (!data.startsWith(PNG)) throw Error('GitHub image unavailable');
+    return data;
+  }
+
   mockup(repo: Repo, number: number) {
     const prefix = `${slug(repo)}:repos/${repo.owner}/${repo.name}/issues/${number}/comments?per_page=100&page=`;
     const markers: CommentMarker[] = [];
@@ -322,7 +356,9 @@ export class GitHub {
     }
     const latest = markers.filter(marker => marker.mockup).sort((a, b) => b.at - a.at || b.id - a.id)[0];
     if (!latest) return;
-    return { at: latest.at, url: `https://${repo.host}/${repo.owner}/${repo.name}/issues/${number}#issuecomment-${latest.id}`,
+    const decisions = new Map(markers.flatMap(({ id, decision }) =>
+      decision ? [[decision, `https://${repo.host}/${repo.owner}/${repo.name}/issues/${number}#issuecomment-${id}`] as const] : []));
+    return { id: latest.id, decisions, at: latest.at, url: `https://${repo.host}/${repo.owner}/${repo.name}/issues/${number}#issuecomment-${latest.id}`,
       answered: markers.some(marker => marker.owner && (marker.at > latest.at || marker.at === latest.at && marker.id > latest.id)) };
   }
 

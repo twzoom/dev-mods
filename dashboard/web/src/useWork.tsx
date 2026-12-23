@@ -2,23 +2,30 @@ import { useState } from 'react';
 import { affected } from '../../batch';
 import type { BatchResolution } from '../../types';
 import { Confirm } from './Confirm';
+import { MockupDialog, type MockupActions } from './Mockups';
 import { hostNames, saveHost, savedHost } from './host';
 import { useMerge, type Merge } from './Merge';
 import { conflictContext, useStart, workWarning, type Fix, type Launch } from './Start';
-import type { Repo, Session, SessionAction, SessionHost, StartAction, WorkIssue } from './state';
+import type { AgentAsk, AskAnswer, Repo, Session, SessionAction, SessionHost, StartAction, WorkIssue } from './state';
 
 export type Act = (session: Session, action: SessionAction) => Promise<string>;
-export type WorkActions = { start: Launch; merge: Merge; act: Act;
+/** What the owner tells an agent. Each answers with what was done. */
+export type TalkActions = MockupActions & {
+  answer: (session: Session, ask: AgentAsk, answer: AskAnswer) => Promise<string>;
+  reply: (session: Session, text: string) => Promise<string>;
+};
+export type WorkActions = { start: Launch; merge: Merge; act: Act; talk: TalkActions;
   resolveBatch: (folder: string, request: BatchResolution) => Promise<string> };
 
-/** Everything a row can do: start, resume, merge, fix a conflict and reach an agent. Reports through one note and failure. */
-export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkActions) {
+/** Everything a row can do: start, resume, merge, fix a conflict, and reach or answer an agent. Reports through one note and failure. */
+export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkActions, sessions: Session[] = []) {
   const [note, setNote] = useState('');
   const [failure, setFailure] = useState('');
   const [preferred, setPreferred] = useState(savedHost);
   const [acting, setActing] = useState(false);
   const [stopping, setStopping] = useState<Session>();
   const [resolution, setResolution] = useState<{ folder: string; request: BatchResolution; question: string }>();
+  const [reviewing, setReviewing] = useState<{ folder: string; number: number; session: Session }>();
   const host = hosts.includes(preferred) ? preferred : hosts[0] ?? 'claude';
   const launch = useStart(actions.start, setNote, setFailure);
   const merger = useMerge(repos, actions.merge, setNote, setFailure);
@@ -47,12 +54,13 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
         question: `Defer ${list} in ${folder} for this batch? ${numbers.length > 1 ? 'This includes jobs waiting on #' + defer + '. ' : ''}Other jobs continue. These issues stay open for later.` });
   }
 
+  /** Says whether it worked, so that a form can keep what was typed. */
   async function run(action: () => Promise<string>) {
     setActing(true);
     setNote('');
     setFailure('');
-    try { setNote(await action()); }
-    catch (problem) { setFailure((problem as Error).message); }
+    try { setNote(await action()); return true; }
+    catch (problem) { setFailure((problem as Error).message); return false; }
     finally { setActing(false); }
   }
 
@@ -64,11 +72,18 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
       if (confirmed) void run(() => actions.resolveBatch(resolution.folder, resolution.request));
     }} />) ?? (stopping && <Confirm answer="Stop"
     question={`Stop ${hostNames[stopping.host]} on ${where}? This interrupts its work.`}
-    onAnswer={confirmed => { setStopping(undefined); if (confirmed) void run(() => actions.act(stopping, 'stop')); }} />);
+    onAnswer={confirmed => { setStopping(undefined); if (confirmed) void run(() => actions.act(stopping, 'stop')); }} />) ?? (reviewing && <MockupDialog
+    folder={reviewing.folder} number={reviewing.number} url={reviewing.session.mockupsUrl} actions={actions.talk}
+    // The agent can move on, or its idle process end, while the dialog is open.
+    agent={sessions.find(({ host: tool, id }) => tool === reviewing.session.host && id === reviewing.session.id) ?? reviewing.session}
+    onCancel={() => setReviewing(undefined)} onDone={message => { setReviewing(undefined); setFailure(''); setNote(message); }} />);
   return {
     host, hosts, setHost: (id: SessionHost) => { setPreferred(id); saveHost(id); },
     start, fix, ask: merger.ask, resolveBatch,
     act: (session: Session, action: SessionAction) => { if (action === 'stop') setStopping(session); else void run(() => actions.act(session, action)); },
+    answer: (session: Session, ask: AgentAsk, answer: AskAnswer) => run(() => actions.talk.answer(session, ask, answer)),
+    reply: (session: Session, text: string) => run(() => actions.talk.reply(session, text)),
+    review: (folder: string, number: number, session: Session) => setReviewing({ folder, number, session }),
     merging: merger.merging || launch.busy, busy: merger.merging || launch.busy || acting,
     note, setNote, failure, setFailure, dialog,
   };

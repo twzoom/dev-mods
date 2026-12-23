@@ -88,8 +88,9 @@ The next step is the first button, filled only when the row needs the owner:
 
 | Status | Main button |
 |---|---|
-| Waiting for permission, Asking a question, Waiting to resume, Cache running out | Open terminal |
-| Mockups to review | Open mockups |
+| Waiting for permission, Asking a question | In the row's form (see Answering an agent), otherwise Open terminal |
+| Waiting to resume, Cache running out | Continue, or Open terminal when the agent takes no message |
+| Mockups to review | Review mockups, or Open mockups (GitHub) when the agent takes no message |
 | Ready to merge | Merge (asks first) |
 | CI failing | Open run, or Open PR without a run link |
 | Conflict | Fix conflict for linked issues, otherwise compare on GitHub or inspect locally |
@@ -102,6 +103,29 @@ and a way to review the branches. They leave Needs you until the branch changes 
 
 Stop (asks first), Open transcript folder, Dismiss and the terminals of further agents are in the row's ⋯ menu, which names
 the agent when there is more than one. A row that needs the owner but has no button of its own offers Open repo.
+
+## Answering an agent
+
+An agent that waits is answered below its row, in a panel on the page color that lines up with the title. The answer goes to the
+same session. Open terminal stays beside it as a second choice.
+
+| Panel | Content | Buttons |
+|---|---|---|
+| Question | Each question with its options as radio buttons or checkboxes, and own words | Send, once every question has an answer |
+| Permission | The tool, why, and the whole call in a box that scrolls | Allow once, Deny with an optional reason |
+| Last message | What the agent said last, scrolled to its end, and a reply box | Continue, which sends "Proceed.", and Reply |
+
+A question or permission is always open. The last message is open when the row waits for that agent, and otherwise folded under
+"Last message of Claude", also for an agent whose idle process ended; if its cache has expired, that stands beside Continue. Typed text turns Continue off, so that it is not lost. It is
+also not offered while mockups wait, as that decision belongs on the issue. What is typed or picked stays until it is sent, also
+when the row moves. A new permission ignores clicks for a moment, as one may be meant for the prompt before it.
+
+There is no "always allow". A call too long to show in full, a plan's approval and a session without these controls (started in a
+terminal, or by a Codex this dashboard does not follow) have only Open terminal.
+
+Review mockups opens a dialog with the images of the latest Mockups comment, a comment box, Request changes (needs words) and
+Approve. The decision is posted on the issue, and then the agent goes on. When newer mockups were posted meanwhile, nothing is sent
+and the dialog shows them. When the agent could not go on, the dialog stays and sends only the missing part again.
 
 ## Agents
 
@@ -206,7 +230,7 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 
 | Inbox kind | When shown | Clears when | Owner needed |
 |---|---|---|---|
-| agent-waiting | Real permission or question wait | Answered or work ends | Yes |
+| agent-waiting | Real permission or question wait, one item per prompt | Answered or work ends | Yes |
 | agent-resume | Confirmed idle agent with open unfinished work and available terminal | New turn, review, PR open or completion | Yes |
 | mockups | Current mockup comment awaiting owner reply | Owner replies, next turn or phase clears | Yes |
 | pr-ready | Manual merge PR ready to merge | No longer ready or PR closes | Yes |
@@ -224,8 +248,8 @@ notification. Once the failure is the owner's (the fixes ran out, the fix ended 
 
 A cache item (asking pink, "Cache running out") is a Claude agent that waits while its prompt cache runs out: "Claude's
 cache expires at <time>" from `cache.warnMinutes` (default 10) before the end of `cache.claudeMinutes` (default 60), then
-"Claude's cache has expired" with the context size from the transcript's last usage entry. Its main button is Open
-terminal, unless something else on the row is more pressing, and Stop is in the ⋯ menu. It sends no notification and no
+"Claude's cache has expired" with the context size from the transcript's last usage entry. Its main button is Continue
+or Open terminal, unless something else on the row is more pressing, and Stop is in the ⋯ menu. It sends no notification and no
 message to the agent. Codex agents are left out unless `cache.codexMinutes` is set. The Solar panel takes this item only
 when the repo has no other.
 
@@ -300,7 +324,7 @@ you, a red crack means a conflict. Agents circle their planet as moons, spacecra
 stops them.
 
 A click opens a panel beside the scene, below it in a narrow window: the large planet, its status, a Planet picker and
-one main button, the repo's newest Inbox action or Open repo. Under the scene, each tool's limits are bars of 20 cells
+one main button, the repo's newest Inbox action or Open repo. Agents and mockups are answered on their row, which it opens. Under the scene, each tool's limits are bars of 20 cells
 in the tool's color with what is left and the reset time.
 
 | Use | Color |

@@ -31,6 +31,18 @@
         ]
       }
     ],
+    "PermissionRequest": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 86400,
+            "command": "uv run --no-project --python \">=3.14\" \"${CLAUDE_PLUGIN_ROOT}/hooks/ask.py\""
+          }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

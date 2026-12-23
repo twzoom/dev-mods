@@ -3,14 +3,16 @@ import { execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { coding, DEFAULTS, fillTemplate, isPluginOff, ownOptions, type CodexThread, type Confirmation,
   type Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import { findExecutable, type System } from './agents.ts';
 import { folderCommand, open, terminalCommand, windowsTerminal, type Open } from './terminal.ts';
 import type { Target } from './sessions.ts';
-import type { Repo, SessionAction, SessionHost, StartAction, StartResult, WorkIssue } from '../types.ts';
+import { Refused } from './git.ts';
+import type { Look } from './batches.ts';
+import type { AskAnswer, Repo, Session, SessionAction, SessionHost, StartAction, StartResult, WorkIssue } from '../types.ts';
 
 export type StartRequest = {
   repo: Repo; issue: Pick<WorkIssue, 'number' | 'title' | 'url' | 'labels'>; action: StartAction; host: SessionHost;
@@ -21,9 +23,14 @@ export type Reply<T = { message: string }> = { status: number; body: T };
 export type AgentRequests = {
   start: (request: StartRequest) => Promise<Reply<StartResult>>;
   act: (host: SessionHost, id: string, action: SessionAction) => Promise<Reply>;
+  /** Answers the question or permission prompt `ask` of a session. */
+  answer: (host: SessionHost, id: string, ask: string, answer: AskAnswer) => Promise<Reply>;
+  /** Sends the owner's message to a session whose turn ended at `at`, which goes on with it. */
+  reply: (host: SessionHost, id: string, at: number, text: string) => Promise<Reply>;
 };
 
 const names = { claude: 'Claude', codex: 'Codex' } as const;
+const UNREAD = 'Claude\'s agents could not be read. Try again in a moment.';
 const verbs = { work: 'Work', resume: 'Resume' } as const;
 
 /** `claude agents` takes a moment to list a new agent, so a second click could start another one. */
@@ -63,7 +70,12 @@ export type AgentsOptions = {
   root: string; system: System;
   threads: { start: (thread: CodexThread) => Promise<string>; stop: (id: string) => Promise<void>;
     handOver: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
-    dismiss: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown> };
+    dismiss: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
+    answer: (id: string, ask: string, answer: AskAnswer) => Promise<void>; reply: (id: string, text: string) => Promise<void> };
+  /** Hands an answer to Claude's hook. */
+  answerClaude: (id: string, ask: string, answer: AskAnswer) => Promise<void>;
+  /** The sessions after asking `claude agents` again. */
+  look: () => Promise<Look>;
   session: (host: SessionHost, id: string) => Target | undefined;
   changed: () => Promise<void>;
   /** The folder of the user's Claude settings. */
@@ -183,6 +195,91 @@ export class Agents implements AgentRequests {
     } finally { this.acting.delete(key); }
   }
 
+  /** Runs one request on a session at a time; what forbids it is answered with its reason. */
+  private async alone(host: SessionHost, id: string, run: () => Promise<string>): Promise<Reply> {
+    const key = `${host}:${id}`;
+    if (this.acting.has(key)) return { status: 409, body: { message: 'Still busy with that agent' } };
+    this.acting.add(key);
+    try { return { status: 200, body: { message: await run() } }; }
+    catch (error) {
+      const message = (error as Error).message.slice(0, 300);
+      if (error instanceof Refused) return { status: 409, body: { message } };
+      console.error('Dashboard agent:', message);
+      return { status: 502, body: { message } };
+    } finally { this.acting.delete(key); }
+  }
+
+  answer(host: SessionHost, id: string, ask: string, answer: AskAnswer) {
+    return this.alone(host, id, async () => {
+      if (host === 'codex') await this.options.threads.answer(id, ask, answer);
+      else {
+        // A terminal can have answered since the last scan. The look closes such a prompt, so that its hook gets nothing.
+        if (!(await this.options.look()).read) throw new Refused(UNREAD);
+        await this.options.answerClaude(id, ask, answer);
+      }
+      return 'answers' in answer ? `Answered ${names[host]}` : answer.allow ? `Allowed ${names[host]} once` : `Denied ${names[host]}`;
+    });
+  }
+
+  /** Why the owner's message can't go to this session now. `at` is when its turn ended, as the page showed it. */
+  held(session: Session | undefined, at: number): string | undefined {
+    if (!session) return 'That agent is gone. Look at it again.';
+    // Its process ends only after a while without a terminal.
+    if (session.terminal || (session.state !== 'ended' && this.inTerminal(session.host, session.id))) {
+      return 'You opened that agent in a terminal, so answer it there, or stop it first.';
+    }
+    if (!session.replies || session.at !== at) return 'That agent went on since this page showed it. Look at it again.';
+  }
+
+  reply(host: SessionHost, id: string, at: number, text: string) {
+    return this.alone(host, id, async () => {
+      const { read, sessions } = await this.options.look();
+      const session = sessions.find(item => item.host === host && item.id === id);
+      if (host === 'claude' && !read) throw new Refused(UNREAD);
+      const held = this.held(session, at);
+      if (held) throw new Refused(held);
+      const { repo, issue } = session!;
+      const key = repo && issue ? `${repo}#${issue}` : `${host}:${id}`;
+      const other = repo && issue && sessions.some(item => item !== session && item.repo === repo && item.issue === issue
+        && !item.limited && item.state !== 'ended');
+      if (other || this.startingOn(repo ?? '', issue ?? 0)) throw new Refused(`Another agent works on #${issue}.`);
+      // No agent may start on the issue between the end of this one's process and its next turn.
+      this.starting.set(key, host === 'codex' ? session!.name : undefined);
+      try {
+        if (host === 'codex') await this.options.threads.reply(id, text);
+        else await this.goOn(session!, text);
+      } finally { this.starting.delete(key); }
+      return `${names[host]} goes on${issue ? ` with #${issue}` : ''}`;
+    });
+  }
+
+  /** The session's next turn. Claude Code takes a message only for a session without a process, else it starts a copy. */
+  private async goOn({ id, state, repo }: Session, text: string) {
+    const target = this.options.session('claude', id);
+    if (!target?.short) throw new Refused('That agent changed. Look at it again.');
+    const home = join(this.options.root, repo ?? '');
+    const folder = target.cwd && (await stat(target.cwd).catch(() => undefined))?.isDirectory() ? target.cwd : home;
+    const { run, failure } = launcher(folder, this.options.invoke);
+    const stop = (short: string) => run(['claude', 'stop', short]);
+    try {
+      if (state !== 'ended' && (await stop(target.short)).exitCode) throw new Error(`Claude did not take the message: ${failure.text || 'no answer'}`);
+      // No process, no terminal on it.
+      this.attached.delete(id);
+      const result = await run(['claude', '--bg', '--resume', id, '--', text]);
+      if (result.exitCode) {
+        throw new Error(failure.slow ? 'Claude took too long and may still go on. Look at the agent first.'
+          : `Claude did not go on: ${failure.text || 'no answer'}. Its session is kept, so try again.`);
+      }
+      const short = /backgrounded\W+([a-f0-9]{8})\b/.exec(stripVTControlCharacters(result.stdout))?.[1];
+      if (!short) throw new Error('Claude did not say whether it went on. Look at the agent first.');
+      if (short !== target.short) {
+        const stopped = !(await stop(short)).exitCode;
+        throw new Error(stopped ? 'The agent was still running, so Claude started a copy. The copy was stopped; try again.'
+          : `The agent was still running, so Claude started a copy that did not stop. Run claude stop ${short}.`);
+      }
+    } finally { await this.options.changed().catch(() => {}); }
+  }
+
   private program(host: SessionHost) {
     const path = findExecutable(host, this.options.system);
     if (!path) throw new Error(`${names[host]} was not found on PATH`);
@@ -215,6 +312,7 @@ export class Agents implements AgentRequests {
       const { run, failure } = launcher(this.options.root, this.options.invoke);
       const result = await run(['claude', 'stop', target.short!]);
       if (result.exitCode) throw new Error(`Claude did not stop: ${failure.text || 'no answer'}`);
+      this.attached.delete(id);
       await this.options.changed().catch(() => {});
     }
     return `Stopped ${names[host]}`;

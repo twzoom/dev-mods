@@ -184,7 +184,7 @@ test('mockup markers retain only the latest trusted post and following owner rep
     comment(3, '**Mockups**\nNew preview', 'COLLABORATOR'), comment(4, '## Mockups', 'NONE')];
   const github = new GitHub(() => async () => ({ stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(comments)}`, stderr: '', exitCode: 0 }));
   assert.deepEqual(await github.modelComments(repo, 7), []);
-  assert.deepEqual(github.mockup(repo, 7), { at: 3000, url: 'https://github.com/example/repo/issues/7#issuecomment-3', answered: false });
+  assert.deepEqual(github.mockup(repo, 7), { id: 3, decisions: new Map(), at: 3000, url: 'https://github.com/example/repo/issues/7#issuecomment-3', answered: false });
   comments.push(comment(5, 'approved', 'OWNER'));
   await github.modelComments(repo, 7);
   assert.equal(github.mockup(repo, 7)?.answered, true);

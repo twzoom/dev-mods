@@ -69,6 +69,7 @@ export class AppServer {
   private readonly listeners = new Map<string, ((params: unknown) => void)[]>();
   private readonly held = new Set<string>();
   private readonly exits: (() => void)[] = [];
+  private readonly asked: ((id: number | string, method: string, params: unknown) => void)[] = [];
   private readonly spawn: () => Child | Promise<Child | Daemon>;
   private readonly timeout: number;
   private starting?: Promise<Connection>;
@@ -81,6 +82,15 @@ export class AppServer {
 
   /** Leaves these requests of the server open, as only a person can answer them. */
   hold(...methods: string[]) { for (const method of methods) this.held.add(method); }
+
+  /** Called for each held request. `respond` answers it. */
+  onRequest(listener: (id: number | string, method: string, params: unknown) => void) { this.asked.push(listener); }
+
+  /** Answers a held request of the connection that is open now; the caller forgets the requests of one that ended. */
+  respond(id: number | string, result: unknown) {
+    if (!this.connection) throw new Error('codex app-server stopped');
+    this.write(this.connection, { id, result });
+  }
 
   /** Called each time the process ends, for whatever reason. */
   onExit(listener: () => void) { this.exits.push(listener); }
@@ -185,6 +195,7 @@ export class AppServer {
       // Any other request from the server would wait forever without an answer.
       if (message.id !== undefined) {
         if (!this.held.has(message.method)) this.write(connection, { id: message.id, error: { code: -32601, message: 'Not supported' } });
+        else for (const listener of this.asked) listener(message.id, message.method, message.params);
       } else for (const listener of this.listeners.get(message.method) ?? []) listener(message.params);
       return;
     }

@@ -30,6 +30,11 @@ previous planet. Sample mode keeps the choice in memory.
 with the balanced tier when the issue has no clear model label.
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
 `dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
+`/api/answer` takes `host`, `id`, the `ask` it answers and either `answers` (per question ID the picked labels and own words) or
+`allow` with an optional `reason` for a denial. `/api/reply` takes `host`, `id`, `text` and `at`, the session's time as the page
+shows it. `/api/mockups` (`folder`, `number`), `/api/mockup-image` (also `comment`, `index`) and `/api/mockup-review` (also `comment`,
+`approve`, `text`, `host`, `id`, `at`) show and decide on an issue's latest mockups. Anything that moved on since is a 409,
+with `outdated: true` for newer mockups.
 
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
@@ -37,7 +42,8 @@ UI changes follow [the design](docs/design.md); colors and sizes come from `web/
 nothing is stored. A new kind adds a producer, its `InboxKind` in `types.ts` and its status in `web/src/WorkRow.tsx`.
 
 `web/src/work.ts` joins issues, sessions, pull requests and Inbox items into the rows of Home and the repo screens, and gives each
-one stage. Every session and Inbox item must end up on a row. `web/src/useWork.tsx` holds what a row can do.
+one stage. Every session and Inbox item must end up on a row. `web/src/useWork.tsx` holds what a row can do, `Answer.tsx` the forms
+below it and `Mockups.tsx` the mockup dialog.
 
 ## Settings and state
 
@@ -54,7 +60,7 @@ carry the token in a header. Bind to loopback, validate Host and send no CORS he
 Verify the lock's process start time and challenge response before reopening a running instance.
 
 Put each kind of persistent data in its own subfolder, such as `activity/`, `events/pr-flow/`,
-`events/sessions/`, `ci/`, `batches/`, `reviews/` and `builds/`. Only `settings.json`, `dashboard.lock`,
+`events/sessions/`, `asks/`, `ci/`, `batches/`, `reviews/` and `builds/`. Only `settings.json`, `dashboard.lock`,
 `limits.json` and `updates.jsonl` sit at the top of the folder. Every JSON line includes `"v": 1`.
 Use UTF-8 and node:path for filesystem operations.
 
@@ -111,7 +117,30 @@ in its context. It waits while the issue's agent works or waits for the owner or
 leaves forks and PRs labeled `ci:manual` alone. There is one start per head and `ci.attempts` per PR, counted from
 `~/.dev-mods/ci/<host>/<owner>/<name>.jsonl`. Before a start it reads the PR and `claude agents` again.
 
-Leave sandbox settings and approval decisions to Codex and the owner.
+Leave sandbox settings and approval decisions to Codex and the owner. The dashboard only passes on what the owner clicks: it never
+answers by itself, offers no "always allow" and shows a call in full or not at all.
+
+## Answering agents
+
+A session lists what it waits for in `asks`, and `replies` says that its turn is over and the owner's next message can go on in it.
+What agents ask and say goes to the page only: never to `events/`, the activity file, an Inbox item or the console.
+
+- Claude: agent-events' `ask.py` hook offers each prompt of a background session as a file in `asks/`, and `server/asks.ts` hands it the
+  answer. The terminal's own dialog stays open beside it, and the first answer counts. An answer the hook did not take is withdrawn.
+  A file not touched for a while belongs to a hook that is gone. A prompt is over for good once `claude agents`, asked again before
+  each answer, says that its agent no longer waits. A subagent's prompt (`sub`) shows as `busy` there (Claude Code 2.1.357), so for
+  that one only the subagent's transcript tells, once the call has its result. `asks/` is as private as the token, and no protection against
+  programs that run as the owner.
+- Codex: `server/threads.ts` keeps the app-server's approval and question requests open until the owner answers here or in a terminal.
+  A command that asks for wider access than the sandbox stays in the terminal. The server may leave that field out for this client,
+  so look again before turning on Codex's `exec_permission_approvals`, which is off by default in 0.180.
+- A reply to Claude is `claude stop <short>` and then `claude --bg --resume <id> -- <text>`, which keeps the session, its name and its
+  settings. Without the stop, Claude Code starts a copy; one that starts anyway is stopped. A reply to Codex starts a turn.
+- `Agents.reply` asks `claude agents` again first and refuses when the session went on, has a terminal, or another agent works on the
+  issue. The stop's own hook line and the new turn's are ordinary ones, so nothing else needs to know of a reply.
+- `server/messages.ts` reads the last message from the end of the transcript, only for sessions that take a reply.
+- `server/mockups.ts` shows PNG images of the issue's own repository at a full commit ID, read through the API. It posts the decision with a
+  hidden marker, so that a second try after a failed reply posts nothing twice.
 
 App-server threads run trusted plugin hooks, on Windows too (confirmed with Codex 0.179 for agent-events'
 SessionStart and Stop and py-flow's PreToolUse). Codex skips

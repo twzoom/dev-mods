@@ -33,7 +33,7 @@ export function Home({ repos, items, tab = 'home', inbox = [], sessions = [], us
 }) {
   const [text, setText] = useState('');
   const [folder, setFolder] = useState('');
-  const work = useWork(repos ?? [], hosts, actions);
+  const work = useWork(repos ?? [], hosts, actions, sessions);
   const working = items.filter(item => item.stage === 'working').length;
   const totals = repos && [`${repos.length} ${repos.length === 1 ? 'repo' : 'repos'}`, working > 0 && `agents work on ${working}`].filter(Boolean).join(' · ');
   const error = [status.error, notifications.problem].filter(Boolean).join(' · ');

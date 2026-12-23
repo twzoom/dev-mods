@@ -192,12 +192,26 @@ export const sampleActions: Actions = {
       pr: { number: 8, url: 'https://github.com/example/garden/pull/8' } },
   ] : [] }),
   cleanupRun: async () => ({ lines: ['Sample data: nothing removed'] }),
+  mockups: async () => ({ comment: 1, url: 'https://github.com/example/garden/issues/9#issuecomment-1', missing: 0,
+    images: [{ index: 0, label: 'Season picker, wide' }, { index: 1, label: 'Season picker, narrow' }] }),
+  mockupImage: async (_repo, _number, _comment, index) => ({ type: 'image/svg+xml', data: Buffer.from(sampleBoard(index ? 360 : 900)).toString('base64') }),
+  reviewMockups: async () => ({ ok: true, message: 'Sample data: nothing posted' }),
 };
+
+const sampleBoard = (width: number) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="420" font-family="sans-serif" font-size="16">
+  <rect width="100%" height="100%" fill="#f4f1ea"/><text x="24" y="44" font-size="22" fill="#2d3a2e">Garden</text>
+  ${['Spring', 'Summer', 'Autumn', 'Winter'].map((name, i) => {
+    const [x, y] = width > 600 ? [24 + i * 215, 80] : [24, 80 + i * 60];
+    return `<rect x="${x}" y="${y}" width="${width > 600 ? 200 : width - 48}" height="44" rx="8" fill="${i ? '#fff' : '#3f7d4e'}" stroke="#3f7d4e"/>
+  <text x="${x + 16}" y="${y + 28}" fill="${i ? '#2d3a2e' : '#fff'}">${name}</text>`;
+  }).join('')}</svg>`;
 
 /** Sample mode starts, opens and stops nothing. */
 export const sampleAgents: AgentRequests = {
   start: async () => ({ status: 200, body: { message: 'Sample data: nothing started' } }),
   act: async () => ({ status: 200, body: { message: 'Sample data: nothing opened or stopped' } }),
+  answer: async () => ({ status: 200, body: { message: 'Sample data: nothing answered' } }),
+  reply: async () => ({ status: 200, body: { message: 'Sample data: nothing sent' } }),
 };
 
 export function sampleSessions(now = Date.now()): Session[] {
@@ -207,10 +221,17 @@ export function sampleSessions(now = Date.now()): Session[] {
   const asks = turn % 2 === 1;
   return [
     { host: 'claude', id: 'sample-1', state: 'waiting', group: 'needs-input', last: 'waiting', at: ago(2),
-      notification: 'permission_prompt', repo: 'atlas', issue: 12, worktree: '12', branch: 'issue/12-map-export', limited: false,
-      actions: ['terminal', 'stop', 'transcript'] },
+      notification: 'elicitation_dialog', repo: 'atlas', issue: 12, worktree: '12', branch: 'issue/12-map-export', limited: false,
+      actions: ['terminal', 'stop', 'transcript'],
+      asks: [{ id: 'sample-question', at: ago(2), kind: 'question', questions: [
+        { id: 'format', header: 'Format', question: 'Which format should the map export use?', multi: false, other: true, options: [
+          { label: 'PNG (recommended)', description: 'Opens everywhere, but does not scale.' },
+          { label: 'SVG', description: 'Scales to any size. Some viewers show the labels in another font.' }] },
+        { id: 'layers', header: 'Layers', question: 'Which layers should be on by default?', multi: true, other: true, options: [
+          { label: 'Coastline' }, { label: 'Rivers' }, { label: 'Place names' }] }] }] },
     { host: 'claude', id: 'sample-2', state: 'finished', group: 'needs-input', phase: 'idle', resume: true, last: 'finished', at: ago(9),
-      repo: 'garden', issue: 4, branch: 'main', limited: false, actions: ['terminal', 'stop'],
+      repo: 'garden', issue: 4, branch: 'main', limited: false, actions: ['terminal', 'stop'], replies: true,
+      message: 'The export works for one bed. Two things are left:\n\n1. Beds without a sowing date\n2. The print layout\n\nI would leave out beds without a date. Shall I go on?',
       idleSince: ago(52), cache: { expiresAt: now + 8 * 60000, warnedAt: ago(2), expired: false } },
     { host: 'codex', id: 'sample-3', state: 'finished', group: 'review', last: 'finished', at: ago(24),
       repo: 'workbench', issue: 7, worktree: '7', branch: 'issue/7-faster-search', phase: 'unknown', limited: true, actions: ['transcript', 'dismiss'] },
@@ -220,9 +241,9 @@ export function sampleSessions(now = Date.now()): Session[] {
       repo: 'workbench', issue: 5, phase: 'plan-review', limited: false, actions: ['terminal', 'stop', 'transcript'] },
     { host: 'claude', id: 'sample-8', state: 'finished', group: 'needs-input', phase: 'mockups', last: 'finished', at: ago(10),
       repo: 'garden', issue: 9, limited: false, mockupsUrl: 'https://github.com/example/garden/issues/9#issuecomment-1',
-      actions: ['terminal', 'stop'], idleSince: ago(75), cache: { expiresAt: ago(15), warnedAt: ago(25), expired: true, context: 143_000 } },
+      actions: ['terminal', 'stop'], replies: true, message: 'The mockups of the season picker are on the issue. Please approve them or tell me what to change.', idleSince: ago(75), cache: { expiresAt: ago(15), warnedAt: ago(25), expired: true, context: 143_000 } },
     { host: 'codex', id: 'sample-9', state: 'finished', group: 'review', phase: 'pr-open', last: 'finished', at: ago(5),
-      repo: 'atlas', issue: 2, pr: 3, limited: false, actions: ['terminal', 'stop'] },
+      repo: 'atlas', issue: 2, pr: 3, limited: false, actions: ['terminal', 'stop'], replies: true, message: 'PR #3 is open.' },
     // A terminal has this one, so the dashboard left it running.
     { host: 'codex', id: 'sample-12', state: 'working', group: 'completed', phase: 'pr-closed', last: 'working', at: ago(20),
       name: 'garden-5', repo: 'garden', issue: 5, terminal: true, closedPr: { number: 6, merged: true, branch: 'issue/5-x' },
@@ -236,7 +257,9 @@ export function sampleSessions(now = Date.now()): Session[] {
     { host: 'claude', id: 'sample-6', state: asks ? 'waiting' : 'working', group: asks ? 'needs-input' : 'working',
       last: asks ? 'waiting' : 'working', at: asks ? turn * 30000 : ago(4), notification: asks ? 'permission_prompt' : undefined,
       repo: 'garden', issue: 7, worktree: '7', branch: 'issue/7-seed-list', limited: false,
-      actions: ['terminal', 'stop', 'transcript'] },
+      actions: ['terminal', 'stop', 'transcript'],
+      ...asks && { asks: [{ id: `sample-permission-${turn}`, at: turn * 30000, kind: 'permission' as const, tool: 'Bash',
+        text: 'npm run import -- --file seeds.csv', reason: 'Import the seed list' }] } },
   ];
 }
 

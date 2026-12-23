@@ -170,6 +170,26 @@ a.button.primary.small { background: var(--accent); border-color: var(--accent);
 .menu-items button { min-height: 28px; text-align: left; background: none; border: 0; }
 .menu-items button:hover:not(:disabled) { background: var(--selected); }
 
+.rows li.work .answer { grid-column: 2 / -1; display: block; min-width: 0; font-size: var(--font-secondary); }
+.rows li.work .answer > p { margin: var(--grid) 0 0; }
+.rows li.work .talk { display: flex; flex-direction: column; align-items: stretch; gap: 8px; max-width: 860px; margin: 6px 0 var(--grid); padding: 10px 12px; background: var(--page); border: 1px solid var(--border); border-radius: 8px; }
+.rows li.work .talk .actions { gap: 8px; }
+.talk p, .talk pre { margin: 0; overflow-wrap: anywhere; }
+.talk .message, .talk .call { max-height: 240px; overflow: auto; white-space: pre-wrap; }
+.talk .message { color: var(--text-secondary); }
+.talk .call { padding: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
+.question { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.question legend { margin-bottom: 6px; padding: 0; font-weight: 500; overflow-wrap: anywhere; }
+.question label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; overflow-wrap: anywhere; }
+.question input { flex: none; margin: 1px 0 0; accent-color: var(--accent); }
+.rows li.work .question .own { flex-wrap: nowrap; gap: 8px; }
+.talk input[type='text'], .talk textarea { flex: 1 1 200px; min-width: 0; min-height: 28px; padding: 0 var(--row-padding); font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 6px; }
+.talk textarea { flex: none; padding: 6px var(--row-padding); resize: vertical; }
+.talk input::placeholder, .talk textarea::placeholder, .wide textarea::placeholder { color: var(--text-muted); }
+.mockup { margin: 0 0 16px; }
+.mockup figcaption { margin-bottom: 6px; font-size: var(--font-secondary); color: var(--text-muted); overflow-wrap: anywhere; }
+.mockup img { display: block; max-width: 100%; border: 1px solid var(--border); border-radius: 6px; }
+
 .toast { position: fixed; z-index: 3; right: 16px; bottom: 16px; display: flex; align-items: center; gap: 12px; max-width: min(520px, calc(100vw - 32px)); padding: 10px 12px; background: var(--selected); border: 1px solid var(--border-strong); border-radius: 8px; }
 .toast p { margin: 0; overflow-wrap: anywhere; }
 .toast.failing { border-color: var(--status-failing); }
@@ -190,6 +210,7 @@ a.button.primary.small { background: var(--accent); border-color: var(--accent);
   .rows li.work { grid-template-columns: minmax(0, 1fr) auto; }
   .rows li.work .what { grid-column: 1 / -1; grid-row: 2; }
   .rows li.work .age { justify-self: end; }
+  .rows li.work .answer { grid-column: 1 / -1; }
   .rows li.work .row-actions { grid-column: 1 / -1; justify-content: flex-start; flex-wrap: wrap; }
   .menu { position: static; }
   .rows li .menu .menu-items { top: calc(100% - 4px); right: auto; left: var(--row-padding); max-width: calc(100% - 2 * var(--row-padding)); }

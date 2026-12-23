@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { InboxItem, Pr, Repo, Session, WorkIssue } from './state';
-import { inStage, matches, tabCounts, workItems } from './work';
+import { answerable, inStage, matches, tabCounts, workItems } from './work';
 
 const issue = (number: number, more: Partial<WorkIssue> = {}): WorkIssue => ({ number, title: `Issue ${number}`,
   url: `https://github.com/o/atlas/issues/${number}`, labels: [], assignees: [], milestone: '', createdAt: '', status: '', inWork: false, notes: [], ...more });
@@ -19,6 +19,26 @@ it('joins an issue, its agent, its pull request and what it asks into one row', 
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ key: 'atlas#2', stage: 'needs', at: 2000 });
   expect([items[0].prs.length, items[0].sessions.length, items[0].asks.length]).toEqual([1, 1, 2]);
+});
+
+it('finds the agent of a question, whose ID ends with that of the question', () => {
+  const [first, second] = workItems({ repos: [repo({ issues: [issue(2), issue(3)] })], sessions: [session('a', { issue: 2 }), session('ab', { issue: 3 })],
+    inbox: [ask('agent-waiting', 'agent-waiting:claude:ab:q'), ask('agent-waiting', 'agent-waiting:claude:a:q')] });
+  expect([first.asks[0].id, second.asks[0].id]).toEqual(['agent-waiting:claude:a:q', 'agent-waiting:claude:ab:q']);
+});
+
+it('only one agent of an issue takes a message, and none beside a working one', () => {
+  const ids = (...sessions: Partial<Session>[]) => answerable(workItems({ repos: [repo({ issues: [issue(2)] })],
+    sessions: sessions.map((more, index) => session(String(index), { issue: 2, ...more })) })[0]).map(item => item.id);
+  const rested = { state: 'ended', group: 'completed', replies: true } as const;
+  const idle = { state: 'finished', group: 'review', replies: true } as const;
+  expect(ids(idle)).toEqual(['0']);
+  expect(ids({ ...rested, at: 1 }, { ...rested, at: 2 })).toEqual(['1']);
+  expect(ids(rested, idle)).toEqual(['1']);
+  expect(ids(idle, {})).toEqual([]);
+  expect(ids(idle, { limited: true })).toEqual(['0']);
+  const asks = [{ id: 'q', at: 1, kind: 'permission' as const, tool: 'Bash', text: 'ls' }];
+  expect(ids(idle, { state: 'waiting', group: 'needs-input', asks })).toEqual(['1']);
 });
 
 it('never mixes up a pull request and an issue with the same number', () => {

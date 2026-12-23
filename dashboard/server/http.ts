@@ -4,10 +4,11 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
 import type { AgentRequests } from './starts.ts';
-import type { BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction,
+import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, Session, SessionAction,
   SessionHost, StartAction, ToolsState, UsageState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { inboxItems } from './inbox.ts';
+import { Outdated } from './mockups.ts';
 import type { Queued } from './mergeReady.ts';
 import { readyPrs } from '../queue.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
@@ -35,6 +36,9 @@ export type Actions = {
   push: (repo: RepoSnapshot, request: { head: string }) => Promise<WriteResult>;
   cleanupPlan: (repo: RepoSnapshot) => Promise<CleanupPlan>;
   cleanupRun: (repo: RepoSnapshot, ids: string[]) => Promise<CleanupResult>;
+  mockups: (repo: RepoSnapshot, number: number) => Promise<Mockups>;
+  mockupImage: (repo: RepoSnapshot, number: number, comment: number, index: number) => Promise<MockupImage>;
+  reviewMockups: (repo: RepoSnapshot, number: number, request: MockupReview) => Promise<WriteResult>;
 };
 
 const hosts: SessionHost[] = ['claude', 'codex'];
@@ -42,6 +46,11 @@ const startActions: StartAction[] = ['work', 'resume'];
 const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript', 'dismiss'];
 /** One line that becomes part of a prompt. */
 const CONTEXT = /^[^\p{Cc}\u2028\u2029]{1,300}$/u;
+
+/** What the owner writes to an agent. */
+const WORDS = 8000;
+const words = (value: unknown, limit = WORDS): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= limit && !value.includes('\0');
+const whole = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 
@@ -203,7 +212,9 @@ export async function serve(options: {
     if (writes) writing.add(repo.folder);
     try { answer(response, 200, await run(repo, options.actions)); }
     catch (error) {
-      if (error instanceof Refused) { answer(response, 409, { message: error.message }); return; }
+      if (error instanceof Refused) {
+        answer(response, 409, { message: error.message, ...error instanceof Outdated && { outdated: true } }); return;
+      }
       console.error('Dashboard git:', (error as Error).message);
       answer(response, 502, { message: say((error as Error).message) || 'That did not work' });
     } finally { if (writes) writing.delete(repo.folder); }
@@ -287,6 +298,51 @@ export async function serve(options: {
     const reply = await options.agents.act(host, id, action);
     answer(response, reply.status, reply.body);
   }
+  /** An answer to what an agent waits for: per question the picked labels and own words, or a decision with an optional reason. */
+  async function answerAsk(request: IncomingMessage, response: ServerResponse) {
+    const { id, ask, answers, allow, reason, ...body } = await readJson(request, 64 * 1024) ?? {};
+    const host = hosts.find(item => item === body.host);
+    let given: AskAnswer | undefined;
+    if (answers === undefined && typeof allow === 'boolean' && (reason === undefined || (!allow && words(reason)))) {
+      given = { allow, ...reason !== undefined && { reason: reason as string } };
+    } else if (allow === undefined && reason === undefined && typeof answers === 'object' && answers
+      && Object.values(answers).every(item => strings(item) && item.length <= 50 && item.every(text => words(text)))) {
+      given = { answers: answers as Record<string, string[]> };
+    }
+    if (typeof id !== 'string' || typeof ask !== 'string' || !host || !given) { response.writeHead(400).end(); return; }
+    if (!options.agents) { response.writeHead(404).end(); return; }
+    const reply = await options.agents.answer(host, id, ask, given);
+    answer(response, reply.status, reply.body);
+    void scan();
+  }
+  async function reply(request: IncomingMessage, response: ServerResponse) {
+    const { id, at, text, ...body } = await readJson(request, 64 * 1024) ?? {};
+    const host = hosts.find(item => item === body.host);
+    if (typeof id !== 'string' || !whole(at) || !words(text) || !host) { response.writeHead(400).end(); return; }
+    if (!options.agents) { response.writeHead(404).end(); return; }
+    const sent = await options.agents.reply(host, id, at, text.replace(/\r\n?/g, '\n').trim());
+    answer(response, sent.status, sent.body);
+    void scan();
+  }
+  async function mockups(request: IncomingMessage, response: ServerResponse) {
+    const { folder, number } = await readJson(request) ?? {};
+    if (typeof folder !== 'string' || !whole(number)) { response.writeHead(400).end(); return; }
+    await repository(response, folder, false, (repo, actions) => actions.mockups(repo, number));
+  }
+  async function mockupImage(request: IncomingMessage, response: ServerResponse) {
+    const { folder, number, comment, index } = await readJson(request) ?? {};
+    if (typeof folder !== 'string' || !whole(number) || !whole(comment) || !whole(index)) { response.writeHead(400).end(); return; }
+    await repository(response, folder, false, (repo, actions) => actions.mockupImage(repo, number, comment, index));
+  }
+  async function mockupReview(request: IncomingMessage, response: ServerResponse) {
+    const { folder, number, comment, approve, text, id, at, ...body } = await readJson(request, 64 * 1024) ?? {};
+    const host = hosts.find(item => item === body.host);
+    if (typeof folder !== 'string' || !whole(number) || !whole(comment) || typeof approve !== 'boolean' || typeof id !== 'string'
+      || !whole(at) || !host || !(words(text) || (approve && text === ''))) { response.writeHead(400).end(); return; }
+    await repository(response, folder, false, (repo, actions) =>
+      actions.reviewMockups(repo, number, { comment, approve, text: text as string, host, id, at }));
+    void scan();
+  }
   /** Runs an agent request; a bug in one must not end the server. */
   async function guarded(run: typeof start, request: IncomingMessage, response: ServerResponse) {
     try { await run(request, response); }
@@ -347,6 +403,11 @@ export async function serve(options: {
       if (request.method === 'POST' && pathname === '/api/update') { await update(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/start') { await guarded(start, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/agent') { await guarded(act, request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/answer') { await guarded(answerAsk, request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/reply') { await guarded(reply, request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/mockups') { await mockups(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/mockup-image') { await mockupImage(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/mockup-review') { await mockupReview(request, response); return; }
       response.writeHead(404).end(); return;
     }
     if (request.method !== 'GET') { response.writeHead(405).end(); return; }
@@ -385,9 +446,14 @@ export async function serve(options: {
     }
   }
   let scanning = false;
-  const timer = setInterval(async () => {
-    if (scanning) return;
+  let again = false;
+  let closed = false;
+  /** Reads everything again and tells the pages. One asked for during another follows it, as that one may have missed the change. */
+  async function scan(): Promise<void> {
+    if (closed) return;
+    if (scanning) { again = true; return; }
     scanning = true;
+    again = false;
     try {
       const snapshot = await readSnapshot();
       state = { ...state, ...snapshot, updated: Date.now(), error: '' };
@@ -397,11 +463,14 @@ export async function serve(options: {
       state = { ...state, error: message };
     } finally { scanning = false; }
     broadcast();
-  }, options.scanInterval ?? 3000);
+    if (again) await scan();
+  }
+  const timer = setInterval(() => { if (!scanning) void scan(); }, options.scanInterval ?? 3000);
   return {
     port: (server.address() as { port: number }).port, token,
     get subscribers() { return clients.size; },
     close: async () => {
+      closed = true;
       clearInterval(timer);
       for (const client of clients) client.end();
       await new Promise<void>(success => server.close(() => success()));

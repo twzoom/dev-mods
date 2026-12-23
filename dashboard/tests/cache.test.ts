@@ -65,6 +65,11 @@ test('done agents and sessions without hook lines get no warning', async () => {
   const [done] = session('finished');
   done.group = 'completed';
   assert.deepEqual(await items([done], ended + 90 * minute), []);
+  // Its process ended after the turn, and a message would go on in it: its row says so, but it does not ask for the owner.
+  const [rested] = session('finished');
+  Object.assign(rested, { group: 'completed', state: 'ended', replies: true });
+  assert.deepEqual(await items([rested], ended + 90 * minute), []);
+  assert.equal(rested.cache?.expired, true);
   const listed = merge([], { readAt: ended, since: new Map([['two', ended]]),
     rows: [{ id: 'two', cwd: root, status: 'idle', startedAt: ended }] }, [place], ended);
   assert.deepEqual(await items(listed, ended + 90 * minute), []);

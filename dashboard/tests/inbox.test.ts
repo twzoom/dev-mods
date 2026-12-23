@@ -28,8 +28,15 @@ test('producers build each kind and drop gone causes', () => {
 
 test('a sample agent starts waiting every other half minute', () => {
   const waiting = (at: number) => inboxItems({ repos: [], sessions: sampleSessions(at) })
-    .filter(item => item.id === 'agent-waiting:claude:sample-6').length;
+    .filter(item => item.id.startsWith('agent-waiting:claude:sample-6')).length;
   assert.deepEqual([waiting(now), waiting(now + 30000), waiting(now + 60000)], [0, 1, 0]);
+});
+
+test('each question of an agent is an item of its own', () => {
+  const session = { host: 'claude' as const, id: 'a', state: 'waiting' as const, group: 'needs-input' as const, last: 'waiting', at: now, limited: false };
+  const id = (asks?: string[]) => inboxItems({ repos: [], sessions: [{ ...session,
+    asks: asks?.map(ask => ({ id: ask, at: now, kind: 'permission' as const, tool: 'Bash', text: 'ls' })) }] })[0].id;
+  assert.deepEqual([id(), id(['one', 'two']), id(['two'])], ['agent-waiting:claude:a', 'agent-waiting:claude:a:one', 'agent-waiting:claude:a:two']);
 });
 
 test('merged sessions give one ask per cause beside manual merge and CI, and the next turn clears it', () => {

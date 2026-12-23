@@ -1,14 +1,9 @@
-import { open } from 'node:fs/promises';
 import type { CacheSettings } from './settings.ts';
+import { newest } from './tail.ts';
 import type { Session } from '../types.ts';
 
-const FIRST_READ = 256 * 1024;
-const LAST_READ = 16 * 1024 * 1024;
-
 /** The tokens of one transcript line's usage entry; a subagent's and a made-up message's say nothing about the context. */
-function tokens(line: string): number | undefined {
-  let data: any;
-  try { data = JSON.parse(line); } catch { return; }
+function tokens(data: any): number | undefined {
   const usage = data?.message?.usage;
   if (data?.type !== 'assistant' || data.isSidechain || !usage) return;
   const total = [usage.input_tokens, usage.cache_creation_input_tokens, usage.cache_read_input_tokens, usage.output_tokens]
@@ -16,31 +11,12 @@ function tokens(line: string): number | undefined {
   return total || undefined;
 }
 
-/** The context size by the transcript's last usage entry, reading further back from the end until there is one. */
-export async function contextSize(path: string): Promise<number | undefined> {
-  let file;
-  try { file = await open(path, 'r'); } catch { return; }
-  try {
-    const { size } = await file.stat();
-    for (let length = FIRST_READ; ; length *= 4) {
-      const start = Math.max(0, size - length);
-      const data = Buffer.alloc(size - start);
-      const { bytesRead } = await file.read(data, 0, data.length, start);
-      const lines = data.subarray(0, bytesRead).toString('utf8').split('\n');
-      // A read that starts inside a line leaves the first one cut.
-      if (start) lines.shift();
-      for (let index = lines.length - 1; index >= 0; index--) {
-        const found = tokens(lines[index]);
-        if (found !== undefined) return found;
-      }
-      if (!start || length >= LAST_READ) return;
-    }
-  } catch { return; }
-  finally { await file.close(); }
-}
+/** The context size by the transcript's last usage entry. */
+export const contextSize = (path: string) => newest(path, tokens);
 
-/** A waiting agent: its turn ended and it has nothing left to do by itself. */
-const idle = (session: Session) => session.idleSince !== undefined && (session.group === 'needs-input' || session.group === 'review');
+/** A waiting agent: its turn ended and it has nothing left to do by itself, or its idle process ended and a message goes on in it. */
+const idle = (session: Session) => session.idleSince !== undefined
+  && (session.group === 'needs-input' || session.group === 'review' || session.replies === true);
 
 /** Marks the sessions whose prompt cache is about to expire or has expired. Reads no transcript before the expiry. */
 export class CacheClock {

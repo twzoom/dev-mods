@@ -13,12 +13,16 @@ function fake({ stuck = false, fail = '', late = false, release = 'immediate', l
   const sent: [string, any][] = [];
   const listeners = new Map<string, (params: unknown) => void>();
   let exit = () => {};
+  let ask = (_id: number, _method: string, _params: unknown) => {};
+  const responses: [unknown, unknown][] = [];
   let threads = 0;
   const held: string[] = [];
   const server = {
     hold: (...methods: string[]) => held.push(...methods),
     on: (method: string, listener: (params: unknown) => void) => listeners.set(method, listener),
     onExit: (listener: () => void) => { exit = listener; },
+    onRequest: (listener: typeof ask) => { ask = listener; },
+    respond: (id: unknown, result: unknown) => responses.push([id, result]),
     async request(method: string, params: any) {
       sent.push([method, params]);
       if (method === fail) throw new Error(`${method} failed`);
@@ -42,7 +46,8 @@ function fake({ stuck = false, fail = '', late = false, release = 'immediate', l
     },
   };
   const emit = (method: string, params: unknown) => listeners.get(method)!(params);
-  return { server: server as unknown as AppServer, sent, held, emit, exit: () => exit() };
+  return { server: server as unknown as AppServer, sent, held, emit, responses,
+    ask: (id: number, method: string, params: unknown) => ask(id, method, params), exit: () => exit() };
 }
 
 async function setup(options?: Parameters<typeof fake>[0]) {
@@ -237,4 +242,85 @@ test('ends what an earlier dashboard left, but not what a terminal has', async (
   await threads.handOver({ id: 'lost', cwd: '/orchard', name: 'orchard-7' });
   assert.equal((await line('lost')).terminal, true);
   await clean();
+});
+
+test('the page answers what Codex asks, once and as it was shown', async t => {
+  const { threads, ask, emit, responses, sent, clean } = await setup();
+  t.after(clean);
+  const threadId = await threads.start(agent);
+  const base = { threadId, turnId: 'turn-thread-1', itemId: 'item' };
+  const asks = () => threads.list()[0].asks ?? [];
+  ask(1, 'item/tool/requestUserInput', { ...base, questions: [
+    { id: 'q', header: 'Color', question: 'Which?', isOther: false, isSecret: false, options: [{ label: 'Red', description: 'Warm' }] },
+    { id: 'name', header: '', question: 'Name?', isOther: false, isSecret: false, options: null }] });
+  const [question] = asks();
+  assert.deepEqual(question, { id: '1-0', at: 5000, kind: 'question', questions: [
+    { id: 'q', header: 'Color', question: 'Which?', multi: false, other: false, options: [{ label: 'Red', description: 'Warm' }] },
+    { id: 'name', header: '', question: 'Name?', multi: false, other: true, options: [] }] });
+  for (const answers of [{ q: ['Red'] }, { q: ['Blue'], name: ['x'] }, { q: ['Red', 'Red'], name: ['x'] }] as Record<string, string[]>[]) {
+    await assert.rejects(threads.answer(threadId, '1-0', { answers }), /Answer every question/);
+  }
+  await assert.rejects(threads.answer(threadId, '1-0', { allow: true }), /Answer every question/);
+  await threads.answer(threadId, '1-0', { answers: { q: ['Red'], name: ['Rosa'] } });
+  assert.deepEqual(responses, [[1, { answers: { q: { answers: ['Red'] }, name: { answers: ['Rosa'] } } }]]);
+  await assert.rejects(threads.answer(threadId, '1-0', { answers: { q: ['Red'], name: ['Rosa'] } }), /already answered/);
+
+  ask(2, 'item/commandExecution/requestApproval', { ...base, kind: 'command', command: 'rm -r build\u202e', cwd: '/orchard', reason: 'Clean' });
+  assert.deepEqual(asks(), [{ id: '2-0', at: 5000, kind: 'permission', tool: 'Command', reason: 'Clean',
+    text: 'rm -r build\\u{202e}\ncwd: /orchard' }]);
+  await threads.answer(threadId, '2-0', { allow: false, reason: 'Keep it' });
+  assert.deepEqual(responses.at(-1), [2, { decision: 'decline' }]);
+  assert.deepEqual(sent.at(-1), ['turn/steer', { threadId, expectedTurnId: 'turn-thread-1',
+    input: [{ type: 'text', text: 'Keep it', text_elements: [] }] }]);
+
+  const changes = (diff: string) => [{ path: '/orchard/a.txt', kind: { type: 'update', move_path: null }, diff }];
+  emit('item/started', { threadId, item: { type: 'fileChange', id: 'item', changes: changes('+one') } });
+  ask(3, 'item/fileChange/requestApproval', base);
+  assert.equal((asks()[0] as { text: string }).text, 'update /orchard/a.txt\n+one');
+  emit('item/fileChange/patchUpdated', { itemId: 'item', changes: changes('+two') });
+  await assert.rejects(threads.answer(threadId, '3-0', { allow: true }), /already answered/);
+  await threads.answer(threadId, '3-1', { allow: true });
+  assert.deepEqual(responses.at(-1), [3, { decision: 'accept' }]);
+
+  ask(4, 'item/commandExecution/requestApproval', { ...base, command: 'ls' });
+  emit('serverRequest/resolved', { threadId, requestId: 4 });
+  assert.deepEqual(asks(), []);
+});
+
+test('what the page can\'t show in full or allow once stays in the terminal', async t => {
+  const { threads, ask, emit, exit, clean } = await setup();
+  t.after(clean);
+  const threadId = await threads.start(agent);
+  const base = { threadId, turnId: 'turn-thread-1', itemId: 'item' };
+  emit('item/started', { threadId, item: { type: 'fileChange', id: 'item', changes: [{ path: 'a', kind: { type: 'add' }, diff: '+' }] } });
+  ask(1, 'item/tool/requestUserInput', { ...base, questions: [{ id: 'q', question: 'Key?', isSecret: true, options: null }] });
+  ask(2, 'item/fileChange/requestApproval', { ...base, grantRoot: '/orchard' });
+  ask(3, 'item/fileChange/requestApproval', { ...base, itemId: 'unknown' });
+  ask(4, 'item/commandExecution/requestApproval', { ...base, kind: 'writeStdin', command: 'y' });
+  ask(5, 'item/commandExecution/requestApproval', { ...base, command: 'x'.repeat(20_001) });
+  ask(8, 'item/commandExecution/requestApproval', { ...base, command: 'ls', additionalPermissions: { network: { enabled: true } } });
+  ask(6, 'item/permissions/requestApproval', { ...base, permissions: {} });
+  assert.equal(threads.list()[0].asks, undefined);
+  ask(7, 'item/commandExecution/requestApproval', { ...base, command: 'ls' });
+  assert.equal(threads.list()[0].asks?.length, 1);
+  emit('turn/completed', { threadId, turn: { id: 'turn-thread-1', status: 'completed' } });
+  assert.equal(threads.list()[0].asks, undefined);
+  exit();
+  await assert.rejects(threads.answer(threadId, '7-0', { allow: true }), /already answered/);
+});
+
+test('a reply starts the next turn of a resting thread only', async t => {
+  const { threads, emit, sent, clean } = await setup();
+  t.after(clean);
+  const id = await threads.start(agent);
+  await assert.rejects(threads.reply(id, 'Proceed.'), /went on/);
+  emit('turn/completed', { threadId: id, turn: { id: 'turn-thread-1', status: 'completed' } });
+  const first = threads.reply(id, '--say "hi"\nnow');
+  await assert.rejects(threads.reply(id, 'Proceed.'), /went on/);
+  await first;
+  assert.deepEqual(sent.at(-1), ['turn/start', { threadId: id, input: [{ type: 'text', text: '--say "hi"\nnow', text_elements: [] }] }]);
+  assert.equal(threads.list()[0].state, 'working');
+  emit('turn/completed', { threadId: id, turn: { id: 'turn-thread-1', status: 'completed' } });
+  await threads.handOver(threads.list()[0]);
+  await assert.rejects(threads.reply(id, 'Proceed.'), /went on/);
 });

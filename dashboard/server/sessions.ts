@@ -2,9 +2,11 @@ import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, open, readdir, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
-import type { LiveThread } from './threads.ts';
+import { Asks } from './asks.ts';
+import { Messages } from './messages.ts';
+import { Threads, type LiveThread } from './threads.ts';
 import { FIX_WINDOW } from '../ci.ts';
-import type { CiStart, ClosedPr, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
+import type { AgentAsk, CiStart, ClosedPr, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
 import type { FlowNote } from './watch.ts';
 import type { Issue, Pr } from '../../plugins/gh-status/types/index.d.ts';
 
@@ -237,6 +239,10 @@ const stateOf = (status: string): SessionState =>
 /** Statuses that say a session's process is gone. Anything else, such as `blocked`, may still run. */
 const STOPPED = ['done', 'stopped', 'failed'];
 const gone = (agent: Agent) => !agent.defaulted && STOPPED.includes(agent.status);
+/** Its turn was over when its process ended, so nothing was cut off. */
+const resting = (agent?: Agent) => agent !== undefined && !agent.defaulted && agent.status === 'done' && agent.short !== undefined;
+const isOpen = (session: Session, places: Place[]) => places.find(place => place.repo.folder === session.repo)
+  ?.issues?.some(issue => issue.number === session.issue) ?? false;
 
 /** Errs on busy: nothing is removed under a session that may still run. `fresh` says `claude agents` just answered. */
 export function presence(rows: Session[], hooks: HookSession[], agents: Agent[], threads: LiveThread[],
@@ -282,9 +288,22 @@ function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short
   return actions;
 }
 
+/**
+ * The hook that holds a prompt can outlive it: the tool's result, which ends it, comes only once an allowed command is done.
+ * An agent that does not wait after the prompt began has left it. A subagent's prompt never shows as waiting.
+ */
+export function promptOver(hooks: HookSession[], agents?: Agents) {
+  const listed = new Map(agents?.rows.map(row => [row.id, row]));
+  const claimed = sameFolder(hooks, listed);
+  return (session: string, ask: AgentAsk) => {
+    const agent = listed.get(claimed.get(session) ?? session);
+    return !ask.sub && agent !== undefined && agent.status !== 'waiting' && agents!.readAt > ask.at;
+  };
+}
+
 /** One row per session from the hook lines, `claude agents` and this dashboard's Codex threads, grouped and newest first. */
 export function merge(hooks: HookSession[], agents: Agents | undefined, places: Place[], now: number,
-  threads: LiveThread[] = [], notes: FlowNote[] = []): Session[] {
+  threads: LiveThread[] = [], notes: FlowNote[] = [], asks = new Map<string, AgentAsk[]>()): Session[] {
   const live = new Map(threads.map(thread => [thread.id, thread]));
   const listed = new Map(agents?.rows.map(row => [row.id, row]));
   const claimed = sameFolder(hooks, listed);
@@ -292,20 +311,36 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
   const add = (row: Omit<Session, 'group' | 'limited' | 'terminal' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder' | 'actions'>,
     cwd?: string, has: { short?: string; transcript?: string; terminal?: boolean; turnAt?: number; confirmedIdle?: boolean;
       /** Hook lines tell of this session, so `at` is when its turn ended. */
-      hooked?: boolean } = {}) => {
+      hooked?: boolean;
+      /** Claude's service ended the idle process; the session goes on with the next message. */
+      rested?: boolean;
+      /** The owner's next message can go on in it, as far as its CLI is concerned. */
+      open?: boolean; asks?: AgentAsk[] } = {}) => {
+    if (has.asks?.length) {
+      const [first] = has.asks;
+      row = { ...row, state: 'waiting', last: 'waiting', at: first.at, asks: has.asks,
+        notification: first.kind === 'question' ? 'elicitation_dialog' : 'permission_prompt' };
+    }
     const at = locate(cwd, places);
     const own = row.host === 'codex' && live.has(row.id);
     const session: Session = { ...row, ...at,
       // In the main checkout the branch says nothing about the agent.
       issue: at.worktree ? at.issue : issueOf(row.name, at.repo, places) ?? at.issue, folder: cwd ? basename(cwd) : undefined,
       group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own }) };
-    if (has.hooked && (row.state === 'waiting' || row.state === 'finished')) session.idleSince = row.at;
-    classify(session, places.find(place => place.repo.folder === session.repo), notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle));
+    if (has.hooked && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
+    classify(session, places.find(place => place.repo.folder === session.repo), notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested);
+    // A review or a CI fix is still under way after the turn, and a finished issue has nothing to go on with.
+    if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'pr-closed', 'done'].includes(session.phase ?? '')
+      && (row.state === 'finished' || session.phase === 'mockups' || isOpen(session, places))) {
+      session.replies = true;
+      // A stopped one has only the time of its stop, so its cache notice can come a little late.
+      if (has.hooked) session.idleSince ??= row.at;
+    }
     rows.push(session);
   };
   for (const thread of threads) {
     add({ host: 'codex', id: thread.id, state: thread.state, last: thread.last ?? thread.state, at: thread.at, name: thread.name },
-      thread.cwd, { ...thread, hooked: true, confirmedIdle: thread.state === 'finished' });
+      thread.cwd, { ...thread, hooked: true, confirmedIdle: thread.state === 'finished', open: Threads.rests(thread) });
   }
   for (const hook of hooks) {
     if (hook.host === 'codex' && live.has(hook.id)) continue;
@@ -334,14 +369,19 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name ?? hook.name },
       hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal, hooked: true,
         // A read from before the turn finished says nothing about the session being idle now.
-        turnAt, confirmedIdle: agent?.status === 'idle' && agents!.readAt >= at });
+        turnAt, confirmedIdle: agent?.status === 'idle' && agents!.readAt >= at,
+        // `claude stop` ends a session with a hook line, which its service does not.
+        rested: hook.event === 'finished' && resting(agent),
+        open: Boolean(agent?.short) && !hook.terminal && (state === 'finished' && agent!.status === 'idle' && agents!.readAt >= at || resting(agent)),
+        asks: asks.get(hook.id) });
   }
   for (const agent of listed.values()) {
     const state = stateOf(agent.status);
     const at = agents!.since.get(agent.id)!;
     if (state === 'ended' && now - at > HIDE_AFTER) continue;
     add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd,
-      { ...agent, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle' });
+      { ...agent, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle',
+        open: Boolean(agent.short) && (agent.status === 'idle' || resting(agent)), asks: asks.get(agent.id) });
   }
   const kept = oneRowPerAgent(rows, places);
   offerResume(kept);
@@ -382,8 +422,8 @@ function oneRowPerAgent(rows: Session[], places: Place[]) {
   });
 }
 
-function classify(session: Session, place: Place | undefined, notes: FlowNote[], turnAt: number, confirmedIdle: boolean) {
-  if (session.state === 'ended') return;
+function classify(session: Session, place: Place | undefined, notes: FlowNote[], turnAt: number, confirmedIdle: boolean, rested = false) {
+  if (session.state === 'ended' && !rested) return;
   const number = session.issue;
   const issue = place?.issues?.find(item => item.number === number);
   const repo = place && `${place.repo.host}/${place.repo.owner}/${place.repo.name}`.toLowerCase();
@@ -403,8 +443,9 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
   }
   if (done) { session.phase = 'done'; session.group = 'completed'; return; }
   if (session.state === 'waiting') return;
+  // Mockups wait for the owner however long that takes; anything else a rested session was doing is over.
   const phase = notes.filter(note => note.repo === repo && note.number === number && note.at >= turnAt &&
-    ['plan-review', 'code-review', 'mockups'].includes(note.kind))
+    (rested ? ['mockups'] : ['plan-review', 'code-review', 'mockups']).includes(note.kind))
     .sort((a, b) => b.at - a.at)[0];
   if (phase?.kind === 'plan-review' || phase?.kind === 'code-review') {
     session.phase = phase.kind; session.group = 'working'; return;
@@ -415,6 +456,7 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
       session.phase = 'mockups'; session.group = 'needs-input'; session.mockupsUrl = mockup?.url; return;
     }
   }
+  if (rested) return;
   if ((session.state === 'started' || session.state === 'working') &&
     place?.fixes?.some(fix => fix.issue === number && turnAt >= fix.at && turnAt <= fix.at + FIX_WINDOW)) {
     session.phase = 'fixing-ci'; session.group = 'working'; return;
@@ -445,6 +487,8 @@ export class Sessions {
   private readonly now: () => number;
   private readonly threads: () => LiveThread[];
   private rows: Session[] = [];
+  readonly asks: Asks;
+  private readonly messages = new Messages();
 
   constructor(directory: string, announce: (cwd: string) => void, now = Date.now,
     agents = claudeAgents(directory, now), threads: () => LiveThread[] = () => []) {
@@ -452,6 +496,7 @@ export class Sessions {
       if (session.cwd && (session.event === 'finished' || session.event === 'waiting')) announce(session.cwd);
     });
     this.agents = agents;
+    this.asks = new Asks(directory, now);
     this.threads = threads;
     this.now = now;
   }
@@ -465,8 +510,17 @@ export class Sessions {
     await this.watch.reconcile().catch(() => {});
     // The command can take seconds; this list uses the last answer and the next one the new.
     void this.agents.update();
-    this.rows = merge(this.watch.sessions(), this.agents.current(), places, this.now(), this.threads(), notes);
-    return this.rows;
+    const agents = this.agents.current();
+    const hooks = this.watch.sessions();
+    const asks = await this.asks.read(promptOver(hooks, agents));
+    const rows = this.rows = merge(hooks, agents, places, this.now(), this.threads(), notes, asks);
+    const paths = new Map(rows.flatMap(row => {
+      const path = row.replies ? this.target(row.host, row.id)?.transcript : undefined;
+      return path ? [[row, path] as const] : [];
+    }));
+    const said = await this.messages.read([...paths.values()]);
+    for (const [row, path] of paths) row.message = said.get(path);
+    return rows;
   }
 
   /** The sessions as their hook lines tell them. */
@@ -482,7 +536,7 @@ export class Sessions {
     await this.watch.reconcile().catch(() => {});
     const agents = this.agents.current();
     const hooks = this.watch.sessions();
-    this.rows = merge(hooks, agents, places, this.now(), this.threads(), notes);
+    this.rows = merge(hooks, agents, places, this.now(), this.threads(), notes, await this.asks.read(promptOver(hooks, agents)));
     return presence(this.rows, hooks, agents?.rows ?? [], this.threads(), Boolean(agents && agents.readAt >= started));
   }
 
@@ -492,9 +546,11 @@ export class Sessions {
     return presence(this.rows, this.watch.sessions(), agents?.rows ?? [], this.threads(), Boolean(agents));
   }
 
+  row(host: SessionHost, id: string) { return this.rows.find(item => item.host === host && item.id === id); }
+
   /** What an action on a session of the last `list()` needs. */
   target(host: SessionHost, id: string): Target | undefined {
-    const row = this.rows.find(item => item.host === host && item.id === id);
+    const row = this.row(host, id);
     if (!row) return;
     const hook = this.watch.sessions().find(item => item.host === host && item.id === id);
     const agent = host === 'claude' ? this.agents.current()?.rows.find(item => item.id === id) : undefined;

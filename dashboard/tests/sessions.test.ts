@@ -143,6 +143,73 @@ test('review phases, real asks, idle agents and PR completion use the current tu
   assert.equal(row([]).phase, 'done');
 });
 
+test('a prompt held out to the page shows until the agent was seen to go on', async t => {
+  const { places, root } = await setup(t);
+  const cwd = join(root, 'atlas', '.claude', 'worktrees', '12');
+  const ask = { id: 'q', at: 300, kind: 'question' as const, questions: [] };
+  const asks = new Map([['one', [ask]]]);
+  const agent = (status: string) => ({ id: 'one', short: 'aaaaaaaa', status, cwd });
+  const row = (hooks: Parameters<typeof merge>[0], status: string, since: number) =>
+    merge(hooks, { rows: [agent(status)], readAt: 500, since: new Map([['one', since]]) }, places, 600, [], [], asks)[0];
+  const working = [{ host: 'claude' as const, id: 'one', event: 'working', cwd, at: 200 }];
+  for (const hooks of [[], working]) {
+    const found = row(hooks, 'busy', 100);
+    assert.deepEqual([found.state, found.group, found.at, found.notification, found.asks, found.replies],
+      ['waiting', 'needs-input', 300, 'elicitation_dialog', [ask], undefined]);
+    assert.equal(row(hooks, 'waiting', 400).asks?.length, 1);
+    assert.deepEqual([row(hooks, 'busy', 400).asks?.length || 0, row(hooks, 'busy', 400).group], [0, 'working']);
+  }
+});
+
+test('an agent takes a reply only when its turn is over and its issue is open', async t => {
+  const { places, root } = await setup(t);
+  const place = places[0];
+  const cwd = join(root, 'atlas', '.claude', 'worktrees', '12');
+  const url = 'https://github.com/example/atlas/issues/12';
+  place.issues = [{ number: 12, url, title: 'Map', labels: [], assignees: [], milestone: '', status: '' }];
+  place.fetchedAt = 500;
+  const row = ({ status = 'idle', event = 'finished', short = 'aaaaaaaa', readAt = 500, terminal = false, notes = [] as Parameters<typeof merge>[5] } = {}) =>
+    merge([{ host: 'claude', id: 'one', event, cwd, at: 200, terminal }],
+      { rows: [{ id: 'one', short, status, cwd }], readAt, since: new Map([['one', 100]]) }, places, 600, [], notes)[0];
+  assert.equal(row().replies, true);
+  // Its service ended the idle process.
+  assert.deepEqual([row({ status: 'done' }).state, row({ status: 'done' }).replies, row({ status: 'done' }).idleSince], ['ended', true, 200]);
+  // It was stopped, in the middle of its turn or after it.
+  assert.equal(row({ status: 'stopped' }).replies, undefined);
+  assert.equal(row({ status: 'done', event: 'ended' }).replies, true);
+  for (const more of [{ status: 'busy', event: 'working' }, { short: '' }, { readAt: 150 }, { terminal: true }]) {
+    assert.equal(row(more).replies, undefined, JSON.stringify(more));
+  }
+  const note = (kind: string) => [{ repo: 'github.com/example/atlas', number: 12, kind, at: 300 }];
+  assert.equal(row({ notes: note('code-review') }).replies, undefined);
+  place.mockups = new Map([[12, { url: `${url}#issuecomment-1`, at: 150, answered: false }]]);
+  const rested = row({ status: 'done', notes: note('mockups') });
+  assert.deepEqual([rested.phase, rested.group, rested.replies], ['mockups', 'needs-input', true]);
+  place.issues = [];
+  assert.equal(row({ status: 'done' }).replies, undefined);
+});
+
+test('the list carries the prompts and the last message, and only for agents that take a reply', async t => {
+  const { directory, sessions, root, places, open } = await setup(t);
+  const cwd = join(root, 'atlas');
+  const transcript = join(directory, 'one.jsonl');
+  await writeFile(transcript, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Shall I go on?' }] } }) + '\n');
+  await writeFile(join(sessions, 'claude-one.jsonl'), JSON.stringify({ v: 1, event: 'finished', session: 'one', cwd, transcript, time: 10 }) + '\n');
+  await writeFile(join(sessions, 'claude-two.jsonl'), JSON.stringify({ v: 1, event: 'working', session: 'two', cwd, transcript, time: 10 }) + '\n');
+  const now = Date.now();
+  await mkdir(join(directory, 'asks'));
+  const id = 'a'.repeat(16);
+  await writeFile(join(directory, 'asks', `two.${id}.ask`), JSON.stringify({ v: 1, id, session: 'two', tool: 'Bash', input: { command: 'ls' }, time: now }));
+  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', 5], ['two', 5]]),
+    rows: [{ id: 'one', short: 'aaaaaaaa', status: 'idle', cwd }, { id: 'two', short: 'bbbbbbbb', status: 'busy', cwd }] }) };
+  const list = new Sessions(directory, () => {}, () => now, agents as never);
+  open.push(list);
+  const rows = Object.fromEntries((await list.list(places)).map(row => [row.id, row]));
+  assert.deepEqual([rows.one.replies, rows.one.message, rows.one.asks], [true, 'Shall I go on?', undefined]);
+  assert.deepEqual([rows.two.replies, rows.two.message, rows.two.asks?.[0].id, rows.two.state], [undefined, undefined, id, 'waiting']);
+  assert.equal(list.row('claude', 'two'), rows.two);
+});
+
 test('agent rows with unusable ids are dropped', () => {
   assert.deepEqual(parseAgents('[{"sessionId":"../x"},{"cwd":"y"},null]'), []);
   assert.throws(() => parseAgents('{}'));

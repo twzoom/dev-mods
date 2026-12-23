@@ -1,0 +1,117 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Asks, describe } from '../server/asks.ts';
+import type { AgentAsk } from '../types.ts';
+
+const id = '0123456789abcdef';
+const question = { question: 'Which color?', header: 'Color', multiSelect: false, options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue' }] };
+const sizes = { question: 'Which sizes?', multiSelect: true, options: [{ label: 'S' }, { label: 'M' }] };
+
+async function setup(t: TestContext, patience = 5000) {
+  const directory = await mkdtemp(join(tmpdir(), 'asks-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const folder = join(directory, 'asks');
+  await mkdir(folder);
+  const clock = { ahead: 0 };
+  const asks = new Asks(directory, () => Date.now() + clock.ahead, patience);
+  const offer = (tool: string, input: unknown, name = id, session = 'one', time = 1000) =>
+    writeFile(join(folder, `${session}.${name}.ask`), JSON.stringify({ v: 1, id: name, session, tool, input, time }));
+  /** What agent-events' hook does once the answer is there. */
+  const hook = async (name = `one.${id}`) => {
+    const answer = join(folder, `${name}.answer`);
+    while (!await stat(answer).catch(() => undefined)) await new Promise(done => { setTimeout(done, 5); });
+    await rename(answer, `${answer}.taken`);
+    const data = JSON.parse(await readFile(`${answer}.taken`, 'utf8'));
+    await rm(`${answer}.taken`);
+    await rm(join(folder, `${name}.ask`));
+    return data;
+  };
+  return { asks, folder, offer, hook, clock };
+}
+
+test('a question is shown and answered once', async t => {
+  const { asks, folder, offer, hook } = await setup(t);
+  assert.deepEqual(await asks.read(), new Map());
+  await offer('AskUserQuestion', { questions: [question, sizes] });
+  assert.deepEqual((await asks.read()).get('one'), [{ id, at: 1000, kind: 'question', questions: [
+    { id: 'Which color?', question: 'Which color?', header: 'Color', multi: false, other: true, options: question.options },
+    { id: 'Which sizes?', question: 'Which sizes?', header: undefined, multi: true, other: true, options: sizes.options }] }]);
+  for (const answers of [{}, { 'Which color?': ['Red'] }, { 'Which color?': ['Red', 'Blue'], 'Which sizes?': ['S'] },
+    { 'Which color?': ['Red'], 'Which sizes?': ['mine', 'other'] }, { 'Which color?': [' '], 'Which sizes?': ['S'] }] as Record<string, string[]>[]) {
+    await assert.rejects(asks.answer('one', id, { answers }), /Answer every question/);
+  }
+  await assert.rejects(asks.answer('two', id, { answers: {} }), /already answered/);
+  const answers = { 'Which color?': ['a "teal" one'], 'Which sizes?': ['S', 'mine'] };
+  const [data, , second] = await Promise.all([hook(), asks.answer('one', id, { answers }),
+    asks.answer('one', id, { answers }).catch(error => error.message)]);
+  assert.deepEqual(data, { answers: { 'Which color?': 'a "teal" one', 'Which sizes?': 'S, mine' } });
+  assert.match(second as string, /already answered/);
+  assert.deepEqual(await readdir(folder), []);
+  assert.deepEqual(await asks.read(), new Map());
+});
+
+test('a permission prompt shows the whole call', async t => {
+  const { asks, offer, hook } = await setup(t);
+  await offer('Bash', { command: 'rm -r build', description: 'Clean up', dangerouslyDisableSandbox: true });
+  const other = 'f'.repeat(16);
+  await offer('Bash', { command: 'x'.repeat(30_000) }, other);
+  const [ask, ...more] = (await asks.read()).get('one') as (AgentAsk & { kind: 'permission' })[];
+  assert.deepEqual([ask.tool, ask.text, ask.reason, more.length], ['Bash', 'rm -r build\ndangerouslyDisableSandbox: true', 'Clean up', 0]);
+  await assert.rejects(asks.answer('one', id, { answers: {} }), /asks for a permission/);
+  const [data] = await Promise.all([hook(), asks.answer('one', id, { allow: false, reason: 'Not now' })]);
+  assert.deepEqual(data, { allow: false, reason: 'Not now' });
+});
+
+test('hidden characters and every field of a tool call show', () => {
+  assert.equal(describe({ command: 'ls\r\n\u202egnp\u0007 é', timeout: 5 }), 'ls\n\\u{202e}gnp\\u{7} é\ntimeout: 5');
+  assert.equal(describe({ file_path: 'a.txt', old_string: 'one\ntwo', new_string: 'three', replace_all: true }),
+    'a.txt\n-one\n-two\n+three\nreplace_all: true');
+  assert.equal(describe({ url: 'https://example.test', args: { deep: [1] } }), 'url: https://example.test\nargs: {\n  "deep": [\n    1\n  ]\n}');
+});
+
+test('an answer that nobody takes is withdrawn and can be given again', async t => {
+  const { asks, folder, offer, hook } = await setup(t, 100);
+  await offer('Bash', { command: 'ls' });
+  await asks.read();
+  await assert.rejects(asks.answer('one', id, { allow: true }), /did not take the answer/);
+  assert.deepEqual(await readdir(folder), [`one.${id}.ask`]);
+  assert.equal((await asks.read()).size, 1);
+  await Promise.all([hook(), asks.answer('one', id, { allow: true })]);
+  // The terminal answered first: the hook ends without looking for an answer.
+  await offer('Bash', { command: 'pwd' }, 'a'.repeat(16));
+  await asks.read();
+  await rm(join(folder, `one.${'a'.repeat(16)}.ask`));
+  await assert.rejects(asks.answer('one', 'a'.repeat(16), { allow: true }), /already answered/);
+  assert.deepEqual(await readdir(folder), []);
+});
+
+test('a file that nobody touches is hidden, then removed', async t => {
+  const { asks, folder, offer, clock } = await setup(t);
+  await offer('Bash', { command: 'ls' });
+  await asks.read();
+  clock.ahead = 11_000;
+  assert.equal((await asks.read()).size, 0);
+  await assert.rejects(asks.answer('one', id, { allow: true }), /already answered/);
+  // Awake again after a sleep of the machine, the hook touches it.
+  await utimes(join(folder, `one.${id}.ask`), new Date(), new Date(Date.now() + 11_000));
+  assert.equal((await asks.read()).size, 1);
+  clock.ahead += 11_000;
+  await asks.read();
+  clock.ahead += 61_000;
+  await asks.read();
+  assert.deepEqual(await readdir(folder), []);
+});
+
+test('files that are not a prompt are left to the terminal', async t => {
+  const { asks, folder, offer } = await setup(t);
+  await writeFile(join(folder, 'notes.txt'), 'mine');
+  await writeFile(join(folder, `one.${id}.ask`), '{');
+  await offer('AskUserQuestion', { questions: [question, question] }, 'a'.repeat(16));
+  await offer('AskUserQuestion', { questions: [{ question: 'x' }] }, 'b'.repeat(16));
+  await offer('Bash', {}, 'c'.repeat(16));
+  assert.equal((await asks.read()).size, 0);
+  assert.equal((await readdir(folder)).length, 5);
+});

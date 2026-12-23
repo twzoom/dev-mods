@@ -22,6 +22,7 @@ import { MergeReady } from './mergeReady.ts';
 import { Batches } from './batches.ts';
 import { CiFixer } from './ciFix.ts';
 import { PrStops } from './prStops.ts';
+import { MockupReviews } from './mockups.ts';
 import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
 import { tokenReader, UsageReader } from './usage.ts';
@@ -39,6 +40,7 @@ function browser(port: number, token: string) {
 }
 
 type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; prStops?: PrStops; batches?: Batches;
+  mockups?: MockupReviews;
   agents?: AgentRequests & { pending?: () => string[]; inTerminal?: Agents['inTerminal'] }; threads?: Threads };
 
 /** Defer updates during a live turn, including when Codex is waiting for an approval. */
@@ -74,7 +76,10 @@ function liveTools(refresh: Refresh, root: string): Live {
   void threads.recover(refresh.recordedSessions());
   const agents = new Agents({ root, system: context.system, threads,
     session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged(),
-    available: host => refresh.github.assertAvailable(host) });
+    available: host => refresh.github.assertAvailable(host),
+    answerClaude: (id, ask, answer) => refresh.answerClaude(id, ask, answer), look: () => refresh.look() });
+  const mockups = new MockupReviews({ github: refresh.github, reply: (host, id, at, text) => agents.reply(host, id, at, text),
+    ready: (host, id, at) => agents.held(refresh.knownSession(host, id), at) });
   const mergeReady = refresh.mergeReady = new MergeReady(refresh.source());
   const keeper = refresh.keeper = new Keeper(refresh.source(), (key, number) => mergeReady.queued(key, number));
   const batches = new Batches(directory, {
@@ -93,7 +98,7 @@ function liveTools(refresh: Refresh, root: string): Live {
     sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout) });
   const prStops = new PrStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
     log: refresh.source().log, inTerminal: (host, id) => agents.inTerminal(host, id) });
-  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches };
+  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups };
 }
 
 const ASK_AGAIN = 10_000;
@@ -155,6 +160,10 @@ export async function launch(args: string[], options: Options = {
       live = options.tools?.(refresh, settings.root);
       ({ updates, usage } = live ?? {});
     }
+    const mockups = () => {
+      if (!live?.mockups) throw new Refused('Agents are off');
+      return live.mockups;
+    };
     const running = await serve({
       port, fixed: preview, preview, web: join(web, 'dist'), sample,
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
@@ -192,6 +201,9 @@ export async function launch(args: string[], options: Options = {
         push: (repo, request) => refresh!.push(repo, request),
         cleanupPlan: repo => refresh!.cleanupPlan(repo),
         cleanupRun: (repo, ids) => refresh!.cleanupRun(repo, ids),
+        mockups: (repo, number) => mockups().latest(repo, number),
+        mockupImage: (repo, number, comment, index) => mockups().image(repo, number, comment, index),
+        reviewMockups: (repo, number, request) => refresh!.action(repo, () => mockups().review(repo, number, request)),
       } : sampleActions,
       agents: sample ? sampleAgents : live?.agents,
       homeView: settings?.homeView,

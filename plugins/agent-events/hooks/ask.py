@@ -118,15 +118,16 @@ def decision(tool: str, given: dict[str, object], answer: object) -> object | No
     return None
 
 
-def claim(answer: Path) -> object | None:
-    """Take the answer, so that the dashboard knows it was not left behind."""
+def claim(answer: Path) -> tuple[object] | None:
+    """Take the answer if there is one, which tells the dashboard that it arrived."""
     taken = answer.with_suffix(".taken")
     try:
         answer.replace(taken)
     except OSError:
+        # Not there yet, or in use for a moment on Windows.
         return None
     try:
-        return json.loads(taken.read_bytes())
+        return (json.loads(taken.read_bytes()),)
     finally:
         taken.unlink(missing_ok=True)
 
@@ -158,13 +159,14 @@ def ask(payload: object) -> object | None:
     try:
         write(question, line | {"time": time.time_ns() // 1_000_000})
         while not settled.check():
-            if answer.exists():
-                return decision(tool, given, claim(answer))
+            if found := claim(answer):
+                return decision(tool, given, found[0])
             # The dashboard shows only a question whose file is fresh, and removes a stale one.
             os.utime(question)
             time.sleep(POLL)
     finally:
-        for path in (question, answer, question.with_suffix(".part")):
+        # An answer nobody claimed stays for the dashboard, which then knows it came too late.
+        for path in (question, question.with_suffix(".part")):
             with contextlib.suppress(OSError):
                 path.unlink(missing_ok=True)
     return None

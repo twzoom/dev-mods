@@ -44,6 +44,25 @@ test('initializes once, matches responses and delivers notifications', async () 
   await server.close();
 });
 
+test('held requests wait for an answer and the others are refused', async () => {
+  const sent: Record<string, unknown>[] = [];
+  let child!: ReturnType<typeof fake>;
+  const server = new AppServer(() => child = fake(sent));
+  const heard: unknown[] = [];
+  server.hold('approve');
+  server.onRequest((...request) => heard.push(request));
+  await server.request('one');
+  child.stdout.write('{"id":0,"method":"approve","params":{"a":1}}\n{"id":1,"method":"other"}\n');
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(heard, [[0, 'approve', { a: 1 }]]);
+  assert.deepEqual(sent.slice(3), [{ id: 1, error: { code: -32601, message: 'Not supported' } }]);
+  server.respond(0, { decision: 'accept' });
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(sent.at(-1), { id: 0, result: { decision: 'accept' } });
+  await server.close();
+  assert.throws(() => server.respond(0, {}), /stopped/);
+});
+
 test('rejects pending requests on exit and starts again', async () => {
   let child!: ReturnType<typeof fake>;
   let started = 0;

@@ -295,7 +295,7 @@ export class Batches {
 
   /** Agents at work on an issue. A Codex session from elsewhere never reports its end, so it counts only during a turn. */
   private agents(sessions: Session[], number: number) {
-    return sessions.filter(session => session.issue === number && session.state !== 'ended' && session.phase !== 'done'
+    return sessions.filter(session => session.issue === number && (session.state !== 'ended' || session.phase === 'mockups') && session.phase !== 'done'
       && (!session.limited || session.state === 'started' || session.state === 'working'));
   }
 

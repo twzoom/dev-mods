@@ -238,7 +238,7 @@ test('published plugin reads respect the shared rate limit', async t => {
 test('an update waits for a Codex agent that waits for the owner', async t => {
   const { directory } = await fixture(t);
   const listeners = new Map<string, (params: unknown) => void>();
-  const server = { hold() {}, onExit() {}, on: (method: string, listener: (params: unknown) => void) => listeners.set(method, listener),
+  const server = { hold() {}, onExit() {}, onRequest() {}, on: (method: string, listener: (params: unknown) => void) => listeners.set(method, listener),
     request: async (method: string) => method === 'thread/start' ? { thread: { id: 'one' } } : { turn: { id: 'turn' } } };
   const threads = new Threads(async () => server as unknown as AppServer, directory);
   const working = busyWith({ working: query => query?.host === 'claude' }, threads);

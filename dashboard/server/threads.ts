@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import type { CodexThread } from '../../plugins/gh-status/hooks/gh.ts';
 import type { AppServer } from './codex.ts';
 import type { HookSession } from './sessions.ts';
-import type { SessionState } from '../types.ts';
+import { check, GONE, permission, visible } from './asks.ts';
+import { Refused } from './git.ts';
+import type { AgentAsk, AskAnswer, SessionState } from '../types.ts';
 
 export type LiveThread = {
   id: string; name: string; cwd: string; transcript?: string; state: SessionState; at: number;
@@ -15,12 +17,42 @@ export type LiveThread = {
   terminal?: boolean;
   /** How the last turn ended, when it did not complete. */
   last?: string;
+  /** What it waits for, as far as the page can show and answer it. */
+  asks?: AgentAsk[];
 };
 type Line = { id: string; cwd?: string; transcript?: string; name?: string; turnAt?: number };
 
-/** What only the owner can answer. The agent shows as waiting until Open terminal takes it over. */
+/** What only the owner can answer, on the page (see `shown`) or in a terminal. */
 const ASKS = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval',
   'item/tool/requestUserInput', 'mcpServer/elicitation/request', 'execCommandApproval', 'applyPatchApproval'];
+type Change = { path: string; kind: { type: string; move_path?: string | null }; diff: string };
+type Pending = { request: number | string; method: string; params: any; at: number;
+  /** Counts the versions of a file change, so an answer never lands on one the page did not show. */
+  version: number };
+
+/** What the page can offer of a request: only what it shows in full, and allows no more than once. */
+function shown(id: string, { method, params, at }: Pending, changes?: Change[]): AgentAsk | undefined {
+  if (method === 'item/commandExecution/requestApproval') {
+    const { command, cwd, reason, networkApprovalContext: network } = params;
+    // Input for a running terminal means nothing without that terminal.
+    if (params.kind !== undefined && params.kind !== 'command') return;
+    const text = [command, network && `network access: ${network.protocol} ${network.host}`, cwd && `cwd: ${cwd}`];
+    return command || network ? permission(id, at, 'Command', visible(text.filter(Boolean).join('\n')), reason) : undefined;
+  }
+  if (method === 'item/fileChange/requestApproval') {
+    // This one would allow a whole folder for the rest of the session.
+    if (params.grantRoot || !changes?.length) return;
+    const text = changes.map(({ path, kind, diff }) =>
+      `${kind.type} ${path}${kind.move_path ? ` -> ${kind.move_path}` : ''}\n${diff}`).join('\n');
+    return permission(id, at, 'File change', visible(text), params.reason);
+  }
+  if (method === 'item/tool/requestUserInput') {
+    if (!Array.isArray(params.questions) || !params.questions.length || params.questions.some(item => item.isSecret)) return;
+    return { id, at, kind: 'question', questions: params.questions.map(({ id, header, question, isOther, options }) =>
+      ({ id, header, question, multi: false, options: options ?? [], other: isOther || !options?.length })) };
+  }
+}
+
 const waitingForOwner = (flags?: string[]) => flags?.some(flag => ['waitingOnApproval', 'waitingOnUserInput'].includes(flag));
 
 export class Threads {
@@ -29,6 +61,10 @@ export class Threads {
   private readonly attached = new WeakSet<AppServer>();
   private readonly starting = new Set<Promise<string>>();
   private recovering = 0;
+  private pending = new Map<string, Pending>();
+  /** The file changes of items that are not done yet, which an approval names only by their ID. */
+  private changes = new Map<string, Change[]>();
+  private requests = 0;
   private closed = false;
   private writing: Promise<unknown> = Promise.resolve();
   private readonly server: () => Promise<AppServer>;
@@ -41,7 +77,60 @@ export class Threads {
     this.events = join(directory, 'events', 'sessions');
   }
 
-  list(): LiveThread[] { return [...this.live.values()]; }
+  list(): LiveThread[] {
+    return [...this.live.values()].map(thread => {
+      const asks = this.asks(thread.id);
+      return asks.length ? { ...thread, asks } : thread;
+    });
+  }
+
+  private asks(thread: string): AgentAsk[] {
+    return [...this.pending].flatMap(([key, pending]) => pending.params.threadId === thread
+      ? shown(`${key}-${pending.version}`, pending, this.changes.get(pending.params.itemId)) ?? [] : []);
+  }
+
+  /** Answers what the agent waits for. */
+  async answer(id: string, ask: string, answer: AskAnswer): Promise<void> {
+    const found = this.asks(id).find(item => item.id === ask);
+    const key = ask.slice(0, ask.lastIndexOf('-'));
+    const pending = this.pending.get(key);
+    const thread = this.live.get(id);
+    if (!found || !pending || !thread) throw new Refused(GONE);
+    check(found, answer);
+    const server = await this.server();
+    // The connection may have ended meanwhile, and its requests with it.
+    if (this.pending.get(key) !== pending) throw new Refused(GONE);
+    server.respond(pending.request, 'answers' in answer
+      ? { answers: Object.fromEntries(Object.entries(answer.answers).map(([key, answers]) => [key, { answers }])) }
+      : { decision: answer.allow ? 'accept' : 'decline' });
+    this.pending.delete(key);
+    if (!('allow' in answer) || answer.allow || !answer.reason) return;
+    // A refusal carries no words of its own.
+    await server.request('turn/steer', { threadId: id, expectedTurnId: pending.params.turnId,
+      input: [{ type: 'text', text: answer.reason, text_elements: [] }] })
+      .catch(() => { throw new Error('Denied, but the reason did not reach Codex'); });
+  }
+
+  /** Whether the owner's next message can go on in this thread. */
+  static rests(thread: LiveThread) { return thread.state === 'finished' && !thread.turn && !thread.terminal; }
+
+  /** Starts the thread's next turn with the owner's message. Model and effort stay as they are. */
+  async reply(id: string, text: string): Promise<void> {
+    this.open();
+    const server = await this.connect();
+    const thread = this.live.get(id);
+    if (!thread || !Threads.rests(thread)) throw new Refused('That agent went on meanwhile. Look at it again.');
+    // A second message would find it working.
+    thread.state = 'started';
+    try {
+      const { turn } = await server.request('turn/start', { threadId: id,
+        input: [{ type: 'text', text, text_elements: [] }] }) as { turn: { id: string } };
+      if (this.live.get(id)?.state === 'started') this.change(id, 'working', turn.id);
+    } catch (error) {
+      if (thread.state === 'started') thread.state = 'finished';
+      throw error;
+    }
+  }
 
   /** The agents a stop would interrupt. */
   running(): LiveThread[] { return this.list().filter(thread => thread.turn && !thread.terminal); }
@@ -175,6 +264,27 @@ export class Threads {
     if (this.attached.has(server)) return server;
     this.attached.add(server);
     server.hold(...ASKS);
+    server.onRequest((request, method, params) => {
+      if (!(params as any)?.threadId) return;
+      this.pending.set(String(++this.requests), { request, method, params, at: this.now(), version: 0 });
+    });
+    server.on('serverRequest/resolved', params => {
+      const { requestId } = params as { requestId: number | string };
+      for (const [key, item] of this.pending) if (item.request === requestId) this.pending.delete(key);
+    });
+    const changed = (itemId: string, changes: Change[]) => {
+      this.changes.set(itemId, changes);
+      for (const item of this.pending.values()) if (item.params.itemId === itemId) item.version++;
+    };
+    server.on('item/started', params => {
+      const { item } = params as { item: { type: string; id: string; changes: Change[] } };
+      if (item.type === 'fileChange') changed(item.id, item.changes);
+    });
+    server.on('item/fileChange/patchUpdated', params => {
+      const { itemId, changes } = params as { itemId: string; changes: Change[] };
+      changed(itemId, changes);
+    });
+    server.on('item/completed', params => { this.changes.delete((params as { item: { id: string } }).item.id); });
     server.on('thread/closed', params => {
       const { threadId } = params as { threadId: string };
       this.waiting.get(threadId)?.();
@@ -189,6 +299,7 @@ export class Threads {
       const thread = this.live.get(threadId);
       if (!thread || (thread.turn && thread.turn !== turn.id)) return;
       this.change(threadId, 'finished');
+      this.forget(threadId);
       if (turn.status !== 'completed') thread.last = turn.status;
       this.waiting.get(threadId)?.();
     });
@@ -200,8 +311,10 @@ export class Threads {
       }
     });
     server.onExit(() => {
-      const lost = this.list();
+      const lost = [...this.live.values()];
       this.live.clear();
+      this.pending.clear();
+      this.changes.clear();
       for (const { id } of lost) this.waiting.get(id)?.();
       if (!this.closed) void this.recover(lost.map(thread => ({ ...thread, host: 'codex', event: thread.state })));
     });
@@ -220,7 +333,12 @@ export class Threads {
     if (newTurn) void this.write('working', thread);
   }
 
+  private forget(thread: string) {
+    for (const [key, item] of this.pending) if (item.params.threadId === thread) this.pending.delete(key);
+  }
+
   private end(id: string): Promise<unknown> {
+    this.forget(id);
     const thread = this.live.get(id);
     if (!thread) return this.writing;
     this.live.delete(id);

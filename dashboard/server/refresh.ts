@@ -149,6 +149,15 @@ export class Refresh {
 
   session(...args: Parameters<Sessions['target']>) { return this.sessions?.target(...args); }
 
+  /** The prompts that Claude's hook holds out to the page. */
+  answerClaude(...args: Parameters<Sessions['asks']['answer']>) {
+    if (!this.sessions) throw new Refused('Sessions are not read yet');
+    return this.sessions.asks.answer(...args);
+  }
+
+  /** A session as the last scan listed it. */
+  knownSession(...args: Parameters<Sessions['row']>) { return this.sessions?.row(...args); }
+
   recordedSessions() { return this.sessions?.recorded() ?? []; }
 
   /** An agent was started or stopped, which `claude agents` shows before any hook does. */

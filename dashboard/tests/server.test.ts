@@ -11,6 +11,7 @@ import { loadBaseline } from '../server/setup.ts';
 import { fileURLToPath } from 'node:url';
 import { serve, type State } from '../server/http.ts';
 import { Refused } from '../server/git.ts';
+import { Outdated } from '../server/mockups.ts';
 import { acquire } from '../server/lock.ts';
 import { build } from '../server/build.ts';
 import { request } from 'node:http';
@@ -524,6 +525,64 @@ test('starts and agent actions check the request, the issue and a live agent', a
     ['garden', 9, { action: 'resume', host: 'codex', context: undefined }],
     ['claude', 'one', 'stop'],
   ]);
+});
+
+test('answers, replies and mockup decisions are checked, passed on and shown at once', async t => {
+  const web = await fixture(t);
+  const samples = sampleSnapshot(Date.now());
+  const asked: unknown[] = [];
+  let scans = 0;
+  const done = { status: 200, body: { message: 'Done' } };
+  const app = await serve({
+    web, port: 0, repos: async () => sampleRepos, scanInterval: 3_600_000,
+    snapshot: async () => { scans++; return { repos: samples }; },
+    actions: { ...sampleActions, reviewMockups: async (_repo, number, review) => {
+      if (review.comment === 2) throw new Outdated('Newer mockups were posted.');
+      asked.push([number, review]);
+      return { ok: true, message: 'Posted' };
+    } },
+    agents: { ...sampleAgents, answer: async (...request) => { asked.push(request); return done; }, reply: async (...request) => { asked.push(request); return done; } },
+  });
+  t.after(app.close);
+  const post = async (path: string, body: object, token = app.token) => {
+    const response = await fetch(`http://127.0.0.1:${app.port}${path}`, { method: 'POST', body: JSON.stringify(body),
+      headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' } });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : undefined };
+  };
+  const who = { host: 'claude', id: 'one' };
+  const answer = { ...who, ask: 'q' };
+  const reply = { ...who, at: 5, text: ' Go\r\non ' };
+  const review = { ...who, at: 5, folder: 'garden', number: 9, comment: 1, approve: true, text: '' };
+  const picture = { folder: 'garden', number: 9, comment: 1, index: 0 };
+  for (const [path, body] of [['answer', { ...answer, allow: true }], ['reply', reply], ['mockups', picture], ['mockup-image', picture], ['mockup-review', review]] as const) {
+    assert.equal((await post(`/api/${path}`, body, '')).status, 403);
+    assert.equal((await post(`/api/${path}`, {})).status, 400);
+  }
+  for (const [path, body] of [
+    ['answer', answer], ['answer', { ...answer, allow: true, answers: { a: ['b'] } }], ['answer', { ...answer, allow: true, reason: 'x' }],
+    ['answer', { ...answer, allow: false, reason: ' ' }], ['answer', { ...answer, answers: { a: 'b' } }], ['answer', { ...answer, answers: { a: [''] } }],
+    ['answer', { ...answer, host: 'agy', allow: true }], ['reply', { ...reply, text: ' ' }], ['reply', { ...reply, text: 'x'.repeat(8001) }],
+    ['reply', { ...reply, text: 'a\0b' }], ['reply', { ...reply, at: '5' }], ['mockup-image', { ...picture, index: -1 }],
+    ['mockup-review', { ...review, approve: false }], ['mockup-review', { ...review, approve: 'yes' }], ['mockup-review', { ...review, host: 'agy' }],
+  ] as const) assert.equal((await post(`/api/${path}`, body)).status, 400, JSON.stringify([path, body]).slice(0, 200));
+  assert.equal((await post('/api/mockups', { ...picture, folder: 'none' })).status, 404);
+  assert.deepEqual(asked, []);
+
+  const before = scans;
+  assert.deepEqual(await post('/api/answer', { ...answer, answers: { Which: ['Red', 'Blue'] } }), done);
+  assert.equal((await post('/api/answer', { ...answer, allow: false, reason: 'Not now' })).status, 200);
+  assert.equal((await post('/api/reply', reply)).status, 200);
+  assert.equal((await post('/api/mockup-review', review)).status, 200);
+  assert.deepEqual(asked, [
+    ['claude', 'one', 'q', { answers: { Which: ['Red', 'Blue'] } }], ['claude', 'one', 'q', { allow: false, reason: 'Not now' }],
+    ['claude', 'one', 5, 'Go\non'], [9, { comment: 1, approve: true, text: '', host: 'claude', id: 'one', at: 5 }],
+  ]);
+  while (scans === before) await setTimeout(5);
+  assert.deepEqual(await post('/api/mockup-review', { ...review, comment: 2 }),
+    { status: 409, body: { message: 'Newer mockups were posted.', outdated: true } });
+  assert.equal((await post('/api/mockups', picture)).body.images.length, 2);
+  assert.equal((await post('/api/mockup-image', picture)).body.type, 'image/svg+xml');
 });
 
 test('sample mode starts nothing', async () => {

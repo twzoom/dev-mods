@@ -48,11 +48,12 @@ the issue branch. Never merge the orphan `mockups` branch or force an update.
    [![Board 1](https://github.com/OWNER/REPO/blob/SHA/N/01-board.png?raw=true)](https://github.com/OWNER/REPO/blob/SHA/N/01-board.png)
    ```
 
-   Run `pr-flow phase <n> mockups` after the comment succeeds. Ask the owner to approve or request changes by replying on the issue. Leave the images after merge.
+   Run `pr-flow phase <n> mockups` after the comment succeeds. End the turn by asking the owner to
+   approve or request changes, in the dashboard (Review mockups) or by replying on the issue. Leave the images after merge.
 
 ## Approval
 
 Read `pr-flow issue <n>` and verify the owner's own comment after the latest Mockups post
-before any further UI or template code. If missing or unclear, pause. On requested changes,
-revise only the preview, publish a new Mockups comment and wait for fresh approval.
+before any further UI or template code. An approval given in the dashboard is such a comment too.
+If missing or unclear, pause. On requested changes, revise only the preview, publish a new Mockups comment and wait for fresh approval.
 Run `pr-flow phase <n> clear` when moving on or beginning a revision. Proceed only with explicit approval of the latest revision and no outstanding changes.

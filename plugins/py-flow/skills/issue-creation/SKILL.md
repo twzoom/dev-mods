@@ -9,9 +9,8 @@ Read `AGENTS.md` unless it is already in your context, then run `pr-flow paths`:
 prints. Stop on a conflict it reports. Then read `<rules>`, the project's own rules (skip it, or a section it lacks,
 when missing).
 
-1. **Size.** From the feedback already in the conversation, with no extra reads: small related items in the same area
-   become one issue. An item likely to pass about 1,000 changed lines outside tests, prose docs and data files, whose
-   parts can each ship on their own, becomes several issues.
+1. **Scope.** From the feedback already in the conversation, with no extra reads: small related items in the same area
+   become one issue. Never split an item, or suggest it, because of its size; split only when the owner asks.
 2. Fill in `${CLAUDE_SKILL_DIR}/feature.md` or `${CLAUDE_SKILL_DIR}/bug.md`, with what `workflow.md` "Issues" asks
    for. Ask the owner, all in one round, only for facts you lack and about public APIs, stored data, product direction
    and anything hard to undo; "Decisions needed" lists what the owner defers of those. Settle every other choice

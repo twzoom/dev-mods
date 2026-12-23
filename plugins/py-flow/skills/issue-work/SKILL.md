@@ -31,10 +31,10 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    No plan: steps 1 and 2.
 1. **Issue.** `pr-flow issue <n>` (report `hidden_comments`: outsiders' comments left out). New work:
    `/py-flow:issue-creation` first. At most one merge label (none: `default_merge` of `<config>`).
-   **Split** only when it is likely to pass about 1,000 changed lines outside tests, prose docs and data files and its
-   parts can each ship on their own: this issue keeps and works the first. Use issue-creation to classify each child
-   independently, copying unrelated labels. A comment here narrows the scope, recording the new requirements
-   under "Owner decisions" when approved. Reassess the narrowed parent as in `../issue-creation/tiers.md`.
+   Work the whole issue: never split it, or suggest it, because of its size. Only when the owner asks for a split:
+   this issue keeps and works the first part. Use issue-creation to classify each child independently, copying unrelated
+   labels. A comment here narrows the scope, recording the new requirements under "Owner decisions". Reassess the
+   narrowed parent as in `../issue-creation/tiers.md`.
    Read no other open issues.
 2. **Plan.** Plan in this session; when the issue needs more than one commit, write `<plan>` from `plan.md` beside
    this file. A change to stored data or a public API, a migration or anything that deletes data: a fresh
@@ -85,6 +85,9 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
 - Start each subagent with the model and effort `pr-flow model <role>` prints (`plan`, `review`, `research`); a model
   named for that role in `CLAUDE.md`, or in `workflow.md` "Reviewer", wins. Omit a null value, and the effort when the
   subagent tool takes none. Give it paths and the issue number, never pasted content.
+- Ask the owner through the host's question tool when this session has one, in as few calls as it
+  allows, recommended option first: the owner can then answer in the dashboard. Without one, end the turn with the
+  questions as its last message, each with its options.
 - Keep context small: batch reads, read the spec (`workflow.md` "Spec") by section, run tests with `-q --tb=short`,
   save long output to a file.
 - Manual steps for the owner: exact, step by step.

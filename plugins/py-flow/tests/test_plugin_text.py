@@ -400,10 +400,20 @@ def test_planning_rules() -> None:
 
 
 @pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_CREATION])
-def test_split_rule(name: str) -> None:
+def test_size_never_splits(name: str) -> None:
     text = _flat(_read(name))
-    assert "about 1,000 changed lines outside tests, prose docs and data files" in text
-    assert "can each ship on their own" in text
+    assert "1,000" not in text
+    assert "or suggest it, because of its size" in text
+    assert re.search(r"only when the owner asks", text, re.IGNORECASE)
+
+
+def test_questions_reach_the_dashboard() -> None:
+    text = _flat(_read(ISSUE_WORK))
+    assert "through the host's question tool" in text
+    assert "end the turn with the questions as its last message" in text
+    assert "in the dashboard (Review mockups)" in _flat(
+        _read("skills/issue-work/mockups.md")
+    )
 
 
 @pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_CREATION])

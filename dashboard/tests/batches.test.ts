@@ -23,7 +23,7 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
     claude: true, off: undefined as string | undefined, settings: true, open: new Set(Object.keys(bodies).map(Number)), inWork: new Set<number>(),
     prs: [] as NonNullable<RepoSnapshot['prs']>, sessions: [] as Session[], outcomes: new Map<number, Outcome>(),
     blocked: new Map<number, LinkedIssue[]>(), parts: new Map<number, LinkedIssue[]>(), asked: [] as number[], unsaid: false,
-    launched: [] as string[], replies: new Map<number, { status: number; message: string; maybe?: boolean }>(),
+    launched: [] as string[], starting: new Set<string>(), replies: new Map<number, { status: number; message: string; maybe?: boolean }>(),
     /** Runs while an agent is being started. */
     during: async (_number: number) => {} };
   const session = (issue: number, more: Partial<Session> = {}): Session => ({ host: 'claude', id: `s${issue}`, state: 'working', group: 'working',
@@ -64,6 +64,7 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
       world.sessions.push(session(number));
       return { status: 200, body: { message: 'started' } };
     },
+    startingOn: (folder, number) => world.starting.has(`${folder}#${number}`),
     unavailable: () => world.off, claudeOn: () => world.claude,
     atOnce: async () => { if (!world.settings) throw Error('Invalid settings.json key: batch'); return world.limit; },
   };
@@ -135,7 +136,7 @@ test('defer persists a stopped job and its waiting descendants, leaving independ
 });
 
 test('a fresh agent check protects the root and its waiting descendants even during stale scans', async t => {
-  const { batches, world, source, session, settle, scan, stored } = await setup(t, { 1: '', 2: 'Depends on #1', 3: 'Depends on #2' });
+  const { batches, world, source, session, settle, scan, snapshot, stored } = await setup(t, { 1: '', 2: 'Depends on #1', 3: 'Depends on #2' });
   world.replies.set(1, { status: 409, message: 'failed' });
   await batches().start(repo, [1, 2, 3], 'codex');
   await settle();
@@ -148,6 +149,13 @@ test('a fresh agent check protects the root and its waiting descendants even dur
   world.sessions = [session(1)];
   await assert.rejects(batches().stop(repo, request), refused(/#1 has an active agent/));
   world.sessions = [];
+  // Not listed yet: the owner's own start is under way, here or in another checkout.
+  await batches().scan([snapshot(), snapshot('second')], { sessions: [], read: true });
+  for (const at of ['checkout#1', 'checkout#3', 'second#2']) {
+    world.starting = new Set([at]);
+    await assert.rejects(batches().stop(repo, request), refused(new RegExp(`#${at.at(-1)} was just started`)));
+  }
+  world.starting = new Set(['checkout#4', 'other#1']);
   world.read = false;
   await assert.rejects(batches().stop(repo, request), refused(/verify/));
   assert.deepEqual(await stored(), before);

@@ -31,6 +31,8 @@ export type BatchSource = {
   /** Asks for the sessions again. */
   look: () => Promise<Look>;
   start: AgentRequests['start'];
+  /** Whether an agent, also one the owner starts, is on its way for an issue and may not be listed yet. */
+  startingOn: (folder: string, number: number) => boolean;
   /** Whether Claude agents may be running here, so that they have to be listed before anything starts. */
   claudeOn: () => boolean;
   /** Why this CLI can't start an agent now. */
@@ -239,8 +241,12 @@ export class Batches {
         throw new Refused(`#${defer} is no longer a stopped batch job`);
       }
       if (!look || !this.listed(batch, look.read)) throw new Refused('Could not verify the running agents. Try again in a moment');
-      const sessions = look.sessions.filter(s => s.repo && (entry.folders?.has(s.repo) || s.repo === repo.folder || s.repo === batch.folder));
+      const folders = new Set([...entry.folders ?? [], repo.folder, batch.folder]);
+      const sessions = look.sessions.filter(s => s.repo && folders.has(s.repo));
       for (const number of numbers) {
+        if ([...folders].some(folder => this.source.startingOn(folder, number))) {
+          throw new Refused(`An agent for #${number} was just started. Check the batch again`);
+        }
         if (this.agents(sessions, number).some(s => workingAgent(s) || askingAgent(s) || s.phase === 'pr-open')) {
           throw new Refused(`#${number} has an active agent. Check the batch again`);
         }

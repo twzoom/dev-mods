@@ -62,8 +62,8 @@ The server reads GitHub through the gh-status runner and shared parsers. It refr
 completion and versioned pr-flow notes, with a ten-minute backup interval. Git ref notifications
 read local Git state only. Automatic local Git reads disable configured fsmonitor commands. Keep
 the discovery root limited to trusted Git checkouts. Active checks and ready manual PRs are polled at 30-second intervals.
-When a ready PR closes or moves, refresh the snapshot. Below 5% pause these PR polls too. Conditional GETs
-reuse ETags in memory, and host quotas slow periodic reads below 20% and suspend backup polls
+When a ready PR closes or moves, or a poll failed while PRs are ready, refresh the snapshot. Below 5% pause these PR polls too.
+Conditional GETs reuse ETags in memory, and host quotas slow periodic reads below 20% and suspend backup polls
 below 5%. Rate limits suspend GitHub reads for the affected host until the reset or retry time.
 Failed refreshes retain the last successful snapshot and timestamp. Issue comment pages, read for mockup replies,
 use conditional GETs and are skipped while an issue's timestamp is unchanged. Local plan state is read independently.

@@ -73,3 +73,16 @@ export class CacheClock {
     return sessions;
   }
 }
+
+/**
+ * The cache step of one scan. A settings file that can't be read keeps the last settings that could, as the step must
+ * never stop the scan.
+ */
+export function cacheStep(load: () => Promise<CacheSettings>, first: CacheSettings,
+  transcript: (session: Session) => string | undefined, clock = new CacheClock()) {
+  let settings = first;
+  return async (sessions: Session[]) => {
+    settings = await load().catch(() => settings);
+    return clock.mark(sessions, settings, transcript);
+  };
+}

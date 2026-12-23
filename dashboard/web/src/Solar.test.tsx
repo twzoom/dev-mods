@@ -104,3 +104,13 @@ it('only conflicts crack planets', () => {
   expect(page).toContain('<dt>Conflicts</dt><dd>yes</dd>');
   expect(page).toContain('Fix conflict');
 });
+
+it('a newer cache warning does not hide the other action, and is offered alone', () => {
+  const warning: InboxItem = { id: 'k', kind: 'agent-cache', title: "Claude's cache has expired", since: 9, repo: 'atlas',
+    action: { type: 'session', host: 'claude', id: 'one', actions: ['terminal', 'stop'] } };
+  const both = render({ inbox: [warning, item], initial: { planet: 'atlas' } });
+  expect(both).toContain('Open run');
+  expect(both).not.toContain('>Stop</button>');
+  const alone = render({ inbox: [warning], initial: { planet: 'atlas' } });
+  for (const text of ['class="primary">Open terminal</button>', '>Stop</button>']) expect(alone).toContain(text);
+});

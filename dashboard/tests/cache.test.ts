@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CacheClock, contextSize } from '../server/cache.ts';
+import { CacheClock, cacheStep, contextSize } from '../server/cache.ts';
 import { inboxItems } from '../server/inbox.ts';
 import { merge, parseLine, type Place } from '../server/sessions.ts';
 import { cacheSettings, validate } from '../server/settings.ts';
@@ -88,4 +88,22 @@ test('cache settings are checked', () => {
     assert.throws(() => validate({ cache }, checkout), new RegExp(`Invalid settings.json key: ${key.replace('.', '\\.')}$`));
   }
   assert.deepEqual(cacheSettings(validate({ cache: { warnMinutes: 0 } }, checkout)), { claudeMinutes: 60, codexMinutes: undefined, warnMinutes: 0 });
+});
+
+test('the scan step keeps the last good settings when they cannot be read', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'cache-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const path = join(folder, 'transcript.jsonl');
+  await writeFile(path, usage(1500));
+  let broken = true;
+  const load = async () => {
+    if (broken) throw Error('Invalid settings.json key: ci.attempts');
+    return cacheSettings({ cache: { claudeMinutes: 5 } });
+  };
+  const step = cacheStep(load, cacheSettings({}), () => path, new CacheClock(() => ended + 6 * minute));
+  assert.equal((await step(session('finished')))[0].cache, undefined);
+  broken = false;
+  assert.equal((await step(session('finished')))[0].cache?.context, 104_000);
+  broken = true;
+  assert.equal((await step(session('finished')))[0].cache?.expired, true);
 });

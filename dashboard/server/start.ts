@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cacheSettings, loadSettings, savePlanet, saveSettings } from './settings.ts';
-import { CacheClock } from './cache.ts';
+import { cacheStep } from './cache.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
   sampleAgents, sampleSetup, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
@@ -138,7 +138,6 @@ export async function launch(args: string[], options: Options = {
   let updates: Updates | undefined;
   let usage: UsageReader | undefined;
   let live: Live | undefined;
-  const caches = new CacheClock();
   try {
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
     const samples = sampleSnapshot(Date.now()).map(repo => ({ ...repo, ...baseline
@@ -146,6 +145,9 @@ export async function launch(args: string[], options: Options = {
     const samplePauses = { 'github.com': Date.now() + 15 * 60_000 };
     await options.build(web, options.directory);
     const settings = sample ? undefined : await loadSettings(options.directory, options.checkout);
+    const markCaches = settings && cacheStep(
+      async () => cacheSettings(await loadSettings(options.directory, options.checkout)), cacheSettings(settings),
+      session => refresh!.session(session.host, session.id)?.transcript);
     if (settings) {
       refresh = new Refresh(settings.root, undefined, undefined, undefined, undefined, undefined,
         setupReader(options.checkout));
@@ -160,8 +162,7 @@ export async function launch(args: string[], options: Options = {
         await refresh!.reconcile(repos);
         const state = refresh!.state(repos);
         const sessions = await refresh!.sessionList(repos);
-        await caches.mark(sessions, cacheSettings(await loadSettings(options.directory, options.checkout)),
-          session => refresh!.session(session.host, session.id)?.transcript);
+        await markCaches!(sessions);
         await live?.ciFixer?.scan(state.repos, sessions);
         void live?.prStops?.scan(state.repos, sessions);
         // The batches read where the automatic fixes stand.

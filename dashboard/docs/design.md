@@ -182,6 +182,8 @@ expired" with the context size from the transcript's last usage entry. Its actio
 first), or Open agent when the session offers neither. It sends no notification and no message to the agent. Codex agents
 are left out unless `cache.codexMinutes` is set.
 
+The Solar panel takes a CACHE item's action only when the repo has no other item.
+
 CONFLICT rows name both branches and the affected files. Fix conflict offers each linked open issue and asks
 before resuming its agent, naming the tool and the token cost. A conflict without a linked issue has no fix button.
 

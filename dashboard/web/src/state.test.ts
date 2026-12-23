@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { merge, resolveBatch, search, setHomeView, startAgent, streamStates, subscribe, update, type State } from './state';
+import { answerAgent, merge, resolveBatch, replyTo, reviewMockups, search, setHomeView, startAgent, streamStates, subscribe, update, type Session, type State } from './state';
 
 it('sends a confirmed deferral with the token and surfaces a stale preview refusal', async () => {
   const request = { id: 'original', defer: 3, affected: [3, 7] };
@@ -130,6 +130,28 @@ it('asks for an update of one tool and reports a refusal', async () => {
   expect(await update('secret', 'codex')).toBe('Update started');
   await expect(update('secret')).rejects.toThrow('An update is already running');
   expect(request.mock.calls[0]).toEqual(['/api/update', expect.objectContaining({ method: 'POST', body: '{"tool":"codex"}' })]);
+  vi.unstubAllGlobals();
+});
+
+it('a decision on older mockups is an answer, and any other refusal an error', async () => {
+  const reply = (body: object) => vi.stubGlobal('fetch', async () => new Response(JSON.stringify(body), { status: 409 }));
+  const review = { comment: 1, approve: true, text: '', host: 'claude' as const, id: 'a', at: 5 };
+  reply({ message: 'Newer mockups were posted.', outdated: true });
+  expect(await reviewMockups('t', 'atlas', 9, review)).toEqual({ message: 'Newer mockups were posted.', outdated: true });
+  reply({ message: 'Agents are off' });
+  await expect(reviewMockups('t', 'atlas', 9, review)).rejects.toThrow('Agents are off');
+  vi.unstubAllGlobals();
+});
+
+it('sends an answer and a reply for the agent as the page shows it', async () => {
+  const fetch = vi.fn(async () => Response.json({ message: 'Done' }));
+  vi.stubGlobal('fetch', fetch);
+  const session = { host: 'claude', id: 'a', at: 5, message: 'Private' } as Session;
+  const ask = { id: 'q', at: 1, kind: 'permission', tool: 'Bash', text: 'ls' } as const;
+  expect(await answerAgent('t', session, ask, { allow: false, reason: 'No' })).toBe('Done');
+  expect(await replyTo('t', session, 'Go')).toBe('Done');
+  expect((fetch.mock.calls as unknown as [string, { body: string }][]).map(([path, { body }]) => [path, JSON.parse(body)])).toEqual([
+    ['/api/answer', { host: 'claude', id: 'a', ask: 'q', allow: false, reason: 'No' }], ['/api/reply', { host: 'claude', id: 'a', at: 5, text: 'Go' }]]);
   vi.unstubAllGlobals();
 });
 

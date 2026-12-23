@@ -87,7 +87,8 @@ export function workItems({ repos, sessions = [], inbox = [] }: { repos: Repo[];
       return session && bySession.get(session);
     }
     if (kind === 'agent-waiting' || kind === 'agent-resume' || kind === 'mockups') {
-      const session = sessions.find(item => id === `${kind}:${item.host}:${item.id}`
+      // What an agent waits for ends its item's ID, so that each question is an item of its own.
+      const session = sessions.find(item => id === `${kind}:${item.host}:${item.id}` || id.startsWith(`${kind}:${item.host}:${item.id}:`)
         || (action.type === 'link' && kind === 'mockups' && item.mockupsUrl === action.url));
       return session && bySession.get(session);
     }
@@ -113,6 +114,13 @@ export function workItems({ repos, sessions = [], inbox = [] }: { repos: Repo[];
 /** The sessions worth naming on a row: those not over, or all of a finished one. */
 export const shownSessions = (item: WorkItem) =>
   item.stage === 'done' ? item.sessions : item.sessions.filter(session => session.group !== 'completed');
+
+/** The sessions the owner can answer from the row: any that asks something, and the one that a message would go on with. */
+export function answerable({ sessions }: WorkItem) {
+  const alive = sessions.filter(session => !session.limited && session.state !== 'ended');
+  const resting = sessions.filter(session => session.replies && alive.every(other => other === session)).sort((a, b) => b.at - a.at);
+  return sessions.filter(session => session.asks?.length || session === resting[0]);
+}
 
 /** Whether a session still holds the issue, so that no second agent starts on it. */
 export const hasAgent = (item: WorkItem) => item.sessions.some(session => !session.limited && session.state !== 'ended');

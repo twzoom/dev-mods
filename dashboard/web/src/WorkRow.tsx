@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ago, mergeFirst, tierText } from '../../../plugins/gh-status/hooks/gh';
+import { Answer } from './Answer';
 import { follow } from './follow';
 import { hostNames } from './host';
 import { Menu } from './Menu';
@@ -9,13 +10,15 @@ import { sessionColor, stateName } from './sessions';
 import { FixButtons, InspectConflict } from './Start';
 import type { InboxItem, InboxKind, Pr, Session, SessionAction } from './state';
 import type { Work } from './useWork';
-import { hasAgent, shownSessions, type WorkItem } from './work';
+import { answerable, hasAgent, shownSessions, type WorkItem } from './work';
 
 const askStatus: Record<string, [string, string]> = {
   'agent-resume': ['Waiting to resume', 'asking'], mockups: ['Mockups to review', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
   'ci-failing': ['CI failing', 'failing'], conflict: ['Conflict', 'failing'], 'update-failed': ['Update failed', 'failing'],
   'merge-stopped': ['Merge stopped', 'failing'], batch: ['Batch needs you', 'asking'], 'agent-cache': ['Cache running out', 'asking'],
 };
+/** What a message to the agent settles. */
+const waits: InboxKind[] = ['agent-waiting', 'agent-resume', 'agent-cache'];
 /** Items whose status already says all that their title does. */
 const plain: InboxKind[] = ['agent-waiting', 'agent-resume', 'mockups', 'pr-ready'];
 const prStatus = { ready: ['Ready to merge', 'passing'], waiting: ['Not ready yet', 'running'], blocked: ['Blocked', 'failing'] } as const;
@@ -71,14 +74,23 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
   // The next step comes first; the main one of a row that needs the owner is filled.
   const buttons: ReactNode[] = [];
   const main = () => needs && !buttons.length;
-  const mockups = item.sessions.find(session => session.phase === 'mockups' && session.mockupsUrl)?.mockupsUrl;
-  if (mockups) {
-    buttons.push(<a key="mockups" className={main() ? 'button primary small' : 'button small'} href={mockups} target="_blank" rel="noreferrer">Open mockups</a>);
+  const ask = asks.find(entry => !entry.fixing);
+  const answers = pick ? [] : answerable(item);
+  /** Its form is what the row waits for, so it is open and has the row's main button. */
+  const opened = (session: Session) => Boolean(session.asks?.length)
+    || needs && session.phase !== 'mockups' && (ask ? waits.includes(ask.kind) : session.group === 'needs-input');
+  const mockups = item.sessions.find(session => session.phase === 'mockups' && session.mockupsUrl);
+  if (mockups && repo && number !== undefined && answers.includes(mockups)) {
+    buttons.push(<button key="mockups" type="button" className={main() ? 'primary small' : 'small'} disabled={work.busy}
+      onClick={() => work.review(repo.folder, number, mockups)}>Review mockups</button>);
+  } else if (mockups) {
+    buttons.push(<a key="mockups" className={main() ? 'button primary small' : 'button small'} href={mockups.mockupsUrl} target="_blank" rel="noreferrer">Open mockups</a>);
   }
   const act = (session: Session, action: SessionAction) => () => work.act(session, action);
   const reachable = sessions.find(session => session.actions?.includes('terminal'));
-  // A cache warning is answered in the terminal too, unless something on the row is more pressing.
-  const asking = reachable?.group === 'needs-input' || reachable !== undefined && asks[0]?.kind === 'agent-cache';
+  // The terminal is the way to an agent that the row can't answer.
+  const asking = reachable !== undefined && !answers.some(opened)
+    && (reachable.group === 'needs-input' || asks[0]?.kind === 'agent-cache');
   const terminal = reachable && <button key="terminal" type="button" className={asking && main() ? 'primary small' : 'small'} disabled={work.busy}
     title={hints(reachable, 'terminal')} onClick={act(reachable, 'terminal')}>{labels.terminal}</button>;
   if (asking) buttons.push(terminal);
@@ -86,7 +98,6 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
     buttons.push(<MergeButton key={`merge-${pr.number}`} pr={pr} busy={work.busy} primary={pr.merge.state === 'ready' && main()}
       text={prs.length > 1 ? `Merge #${pr.number}` : 'Merge'} onMerge={() => work.ask({ folder: item.place, number: pr.number })} />);
   }
-  const ask = asks.find(entry => !entry.fixing);
   if (ask) buttons.push(...askButtons(ask));
   if (terminal && !asking) buttons.push(terminal);
   if (issue && repo && !pick && !hasAgent(item)) {
@@ -106,7 +117,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
   }
 
   // Nothing else to do here, so the repo's screen is the next step.
-  if (needs && repo && showRepo && !buttons.length) buttons.push(<span key="repo">{link(repoPath(repo.folder), 'Open repo', 'button primary small')}</span>);
+  if (needs && repo && showRepo && !buttons.length && !answers.some(opened)) buttons.push(<span key="repo">{link(repoPath(repo.folder), 'Open repo', 'button primary small')}</span>);
 
   function askButtons({ kind, action }: InboxItem): ReactNode[] {
     if (action.type === 'conflict' && action.issues.length) return [<FixButtons key="fix" small primary={main()} action={action} fix={work.fix} busy={work.busy} />];
@@ -153,5 +164,6 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
           {several && <span className="muted"> {hostNames[session.host]} · {stateName(session)}</span>}</button>)}
       </Menu>}
     </div>
+    {answers.map(session => <Answer key={`${session.host}:${session.id}`} session={session} open={opened(session)} several={sessions.length > 1} work={work} />)}
   </li>;
 }

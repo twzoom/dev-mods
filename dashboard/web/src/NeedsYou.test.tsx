@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
 import { conflictContext, type ConflictAction, type Launch } from './Start';
 import type { Merge } from './Merge';
-import { useWork, type Work } from './useWork';
+import { useWork, type TalkActions, type Work } from './useWork';
 import type { Route } from './routes';
 import type { InboxItem, Pr, Repo, Session, State } from './state';
 
@@ -74,7 +74,7 @@ function click(merge: Merge, prs: Pr[]) {
   let clicked = false;
   let shown: Work | undefined;
   function Harness() {
-    shown = useWork([{ ...repo, folder: 'garden', prs }], [], { merge, resolveBatch: vi.fn(), start: vi.fn(), act: vi.fn() });
+    shown = useWork([{ ...repo, folder: 'garden', prs }], [], { merge, resolveBatch: vi.fn(), start: vi.fn(), act: vi.fn(), talk: {} as TalkActions });
     if (!clicked) {
       clicked = true;
       shown.ask({ folder: 'garden', number: 8, head: 'x' });
@@ -125,7 +125,7 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   let clicked = false;
   let shown: Work | undefined;
   function Harness() {
-    shown = useWork([repo], ['codex'], { resolveBatch: vi.fn(), merge: vi.fn(), start, act: vi.fn() });
+    shown = useWork([repo], ['codex'], { resolveBatch: vi.fn(), merge: vi.fn(), start, act: vi.fn(), talk: {} as TalkActions });
     if (!clicked) { clicked = true; shown.fix(action, 3); }
     return shown.dialog ?? null;
   }

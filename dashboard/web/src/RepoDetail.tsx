@@ -40,7 +40,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
   picking?: boolean; onPick?: (picking: boolean) => void;
   sessions?: Session[]; inbox?: InboxItem[]; hosts?: SessionHost[]; hash?: string; onGo?: (path: string) => void;
 }) {
-  const work = useWork([repo], hosts, { ...actions, act });
+  const work = useWork([repo], hosts, { ...actions, act }, sessions);
   const { setNote, setFailure } = work;
   const [recent, setRecent] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');

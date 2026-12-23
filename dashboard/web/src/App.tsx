@@ -14,7 +14,7 @@ import { Tools } from './Tools';
 import { Usage } from './Usage';
 import type { Act } from './useWork';
 import { tabCounts, workItems } from './work';
-import { actOn, batchPlan, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, push, search, setHomeView, setPlanet, startAgent, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, answerAgent, batchPlan, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, mockupImage, mockups, push, replyTo, reviewMockups, search, setHomeView, setPlanet, startAgent, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
@@ -30,6 +30,13 @@ const noActions: RepoActions = {
   push: () => Promise.reject(new Error('Could not push')),
   cleanupPlan: () => Promise.reject(new Error('Could not look for leftovers')),
   cleanupRun: () => Promise.reject(new Error('Could not clean up')),
+  talk: {
+    answer: () => Promise.reject(new Error('Could not send the answer')),
+    reply: () => Promise.reject(new Error('Could not send the message')),
+    mockups: () => Promise.reject(new Error('Could not read the mockups')),
+    mockupImage: () => Promise.reject(new Error('Could not load this image')),
+    reviewMockups: () => Promise.reject(new Error('Could not send the decision')),
+  },
 };
 const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'));
 
@@ -235,6 +242,13 @@ export function App() {
         push: (name, head) => push(location.hash.slice(1), name, head),
         cleanupPlan: name => cleanupPlan(location.hash.slice(1), name),
         cleanupRun: (name, ids) => cleanupRun(location.hash.slice(1), name, ids),
+        talk: {
+          answer: (session, ask, answer) => answerAgent(location.hash.slice(1), session, ask, answer),
+          reply: (session, text) => replyTo(location.hash.slice(1), session, text),
+          mockups: (name, number) => mockups(location.hash.slice(1), name, number),
+          mockupImage: (name, number, comment, index) => mockupImage(location.hash.slice(1), name, number, comment, index),
+          reviewMockups: (name, number, review) => reviewMockups(location.hash.slice(1), name, number, review),
+        },
       }}
       act={(session, action) => actOn(location.hash.slice(1), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}

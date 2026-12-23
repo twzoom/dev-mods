@@ -168,12 +168,19 @@ Home's List view shows the same rows under "Needs you" above the repos, and leav
 | update-failed | Latest attempted tool update failed | Successful update | Yes |
 | merge-stopped | A Merge ready run stopped early | Its PR closes or gets a new commit, or a new run starts | Yes |
 | batch | A batch issue needs the owner, unless another kind asks already and no other issue waits for it; or the batch file can't be read | The issue moves on, or the batch stops | Yes |
+| agent-cache | A waiting agent's prompt cache is about to expire or has expired | The agent takes a turn or stops | No, a warning |
 | conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
 
 When CI fails on the head of an issue's open PR, the dashboard resumes that issue's agent by itself: once per head and,
 unless `ci.attempts` says otherwise, twice per PR. Meanwhile the row says who is on it, offers Open agent and sends no
 notification. Once the failure is the owner's (the fixes ran out, the fix ended without a new commit, it did not start,
 `ci.autoFix` is off, the PR comes from a fork or is labeled `ci:manual`), the row says why and notifies.
+
+CACHE (asking pink) is a Claude agent that waits while its prompt cache runs out: "Claude's cache expires at <time>"
+from `cache.warnMinutes` (default 10) before the end of `cache.claudeMinutes` (default 60), then "Claude's cache has
+expired" with the context size from the transcript's last usage entry. Its actions are Open terminal and Stop (asks
+first), or Open agent when the session offers neither. It sends no notification and no message to the agent. Codex agents
+are left out unless `cache.codexMinutes` is set.
 
 CONFLICT rows name both branches and the affected files. Fix conflict offers each linked open issue and asks
 before resuming its agent, naming the tool and the token cost. A conflict without a linked issue has no fix button.

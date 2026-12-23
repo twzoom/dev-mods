@@ -125,7 +125,7 @@ export type StartRequest = { folder: string; number: number; action: StartAction
 export const startAgent = (token: string, request: StartRequest) =>
   post<StartResult>(token, '/api/start', request, `Could not start #${request.number}`);
 
-export const actOn = (token: string, session: Session, action: SessionAction) =>
+export const actOn = (token: string, session: Pick<Session, 'host' | 'id'>, action: SessionAction) =>
   post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action }, 'Could not reach that agent')
     .then(data => data.message);
 

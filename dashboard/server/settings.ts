@@ -17,6 +17,7 @@ export type Settings = {
   /** `atOnce` is how many batch issues may be in work at once; without it there is no limit. */
   batch?: { atOnce?: number };
   ci?: { autoFix?: boolean; attempts?: number; [key: string]: unknown };
+  cache?: { claudeMinutes?: number; codexMinutes?: number; warnMinutes?: number; [key: string]: unknown };
   [key: string]: unknown;
 };
 
@@ -64,12 +65,29 @@ export function validate(value: unknown, checkout: string): Settings {
       invalid('ci.attempts');
     }
   }
+  const { cache } = settings as { cache?: unknown };
+  if (cache !== undefined) {
+    if (!object(cache)) invalid('cache');
+    for (const [key, least] of [['claudeMinutes', 1], ['codexMinutes', 1], ['warnMinutes', 0]] as const) {
+      const minutes = cache[key];
+      if (minutes !== undefined && !(Number.isInteger(minutes) && (minutes as number) >= least && (minutes as number) <= 1440)) {
+        invalid(`cache.${key}`);
+      }
+    }
+  }
   if (!homeViews.includes(settings.homeView as HomeView)) invalid('homeView');
   return settings;
 }
 
 /** The automatic CI fixes: on, with two attempts per pull request, unless the file says otherwise. */
 export const ciSettings = ({ ci }: Pick<Settings, 'ci'>) => ({ autoFix: ci?.autoFix ?? true, attempts: ci?.attempts ?? 2 });
+
+export type CacheSettings = { claudeMinutes: number; codexMinutes?: number; warnMinutes: number };
+
+/** How long a prompt cache lasts and how long before its end the Inbox warns. Codex has no lifetime unless the file sets one. */
+export const cacheSettings = ({ cache }: Pick<Settings, 'cache'>): CacheSettings => ({
+  claudeMinutes: cache?.claudeMinutes ?? 60, codexMinutes: cache?.codexMinutes, warnMinutes: cache?.warnMinutes ?? 10,
+});
 
 export async function saveSettings(directory: string, settings: Settings, checkout: string) {
   const checked = validate(settings, checkout);

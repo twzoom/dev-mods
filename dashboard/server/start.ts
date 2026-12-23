@@ -3,7 +3,8 @@ import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadSettings, savePlanet, saveSettings } from './settings.ts';
+import { cacheSettings, loadSettings, savePlanet, saveSettings } from './settings.ts';
+import { CacheClock } from './cache.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
   sampleAgents, sampleSetup, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
@@ -137,6 +138,7 @@ export async function launch(args: string[], options: Options = {
   let updates: Updates | undefined;
   let usage: UsageReader | undefined;
   let live: Live | undefined;
+  const caches = new CacheClock();
   try {
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
     const samples = sampleSnapshot(Date.now()).map(repo => ({ ...repo, ...baseline
@@ -158,6 +160,8 @@ export async function launch(args: string[], options: Options = {
         await refresh!.reconcile(repos);
         const state = refresh!.state(repos);
         const sessions = await refresh!.sessionList(repos);
+        await caches.mark(sessions, cacheSettings(await loadSettings(options.directory, options.checkout)),
+          session => refresh!.session(session.host, session.id)?.transcript);
         await live?.ciFixer?.scan(state.repos, sessions);
         void live?.prStops?.scan(state.repos, sessions);
         // The batches read where the automatic fixes stand.

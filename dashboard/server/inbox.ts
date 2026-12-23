@@ -55,6 +55,20 @@ const producers: ((input: Input) => InboxItem[])[] = [
   })),
   input => agents(input, session => session.group === 'needs-input' && session.state === 'waiting', 'agent-waiting', 'is waiting for your answer'),
   input => agents(input, session => session.resume === true, 'agent-resume', 'needs you to resume it'),
+  ({ sessions }) => (sessions ?? []).flatMap(session => {
+    const { cache, host, id } = session;
+    if (!cache) return [];
+    const name = hostName[host];
+    const context = cache.context === undefined ? '' : ` · ${Math.round(cache.context / 1000)}k tokens of context`;
+    const time = new Date(cache.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return [{
+      id: `agent-cache:${host}:${id}:${session.idleSince}`, kind: 'agent-cache' as const, repo: session.repo, place: session.folder,
+      number: session.issue, title: cache.expired ? `${name}'s cache has expired${context}` : `${name}'s cache expires at ${time}`,
+      since: cache.expired ? cache.expiresAt : cache.warnedAt,
+      action: { type: 'session' as const, host, id,
+        actions: (session.actions ?? []).filter(action => action === 'terminal' || action === 'stop') },
+    }];
+  }),
   input => [...new Map((input.sessions ?? []).flatMap(session => {
     if (session.phase !== 'mockups' || !session.mockupsUrl) return [];
     const item: InboxItem = { id: `mockups:${session.mockupsUrl}`, kind: 'mockups', repo: session.repo, number: session.issue,

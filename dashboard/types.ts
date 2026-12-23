@@ -99,6 +99,10 @@ export type Session = {
   closedPr?: { number: number; merged: boolean; branch: string };
   /** A terminal joined the session. */
   terminal?: boolean;
+  /** When the last turn ended, or stopped to ask, by the session's hook lines; only while it waits. */
+  idleSince?: number;
+  /** From the warning on: when the prompt cache expires, and then how large the context to write again is. */
+  cache?: { expiresAt: number; warnedAt: number; expired: boolean; context?: number };
   /** The host reports only start and stop, so the session never shows as waiting. */
   limited: boolean;
   /** What the owner can do with it here. */
@@ -149,9 +153,10 @@ export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };
 export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string };
 /** `tokens` covers the last 7 days, as counted at `tokensAt`. */
 export type UsageState = { limits: ToolLimits[]; tokens: RepoTokens[]; tokensAt?: number };
-export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch';
+export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'agent-cache';
 export type InboxAction =
   | { type: 'agents' }
+  | { type: 'session'; host: SessionHost; id: string; actions: Extract<SessionAction, 'terminal' | 'stop'>[] }
   | { type: 'tools' }
   | { type: 'conflict'; folder: string; conflict: BranchConflict; issues: number[] }
   | { type: 'merge'; folder: string; number: number; head: string }

@@ -5,7 +5,7 @@ import { craft, craftKinds, crack, planet, random, type CraftKind, type PlanetId
 import { savedCraft, saveCraft } from './craft';
 import { follow } from './follow';
 import { Pixels } from './Pixels';
-import { FixButtons, type Fix } from './Inbox';
+import { FixButtons, SessionButtons, type Fix, type OnSession } from './Inbox';
 import { repoPath } from './routes';
 import type { InboxItem, Repo, Session, SessionGroup, ToolLimits, UsageState } from './state';
 import { conflicted, lastActivity, mainCi } from './summary';
@@ -93,7 +93,7 @@ function Sky() {
   </svg>;
 }
 
-export type Merger = { fix: Fix; merging: boolean; ask: (action: Extract<InboxItem['action'], { type: 'merge' }>) => void };
+export type Merger = { fix: Fix; onSession: OnSession; merging: boolean; ask: (action: Extract<InboxItem['action'], { type: 'merge' }>) => void };
 
 function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, onPlanet }: {
   repo: Repo; style: PlanetId; cracked: boolean; agents: Session[]; item?: InboxItem; now: number; hash: string;
@@ -106,6 +106,9 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
     const action = item?.action;
     if (action?.type === 'conflict' && action.issues.length)
       return <FixButtons primary action={action} fix={merger.fix} busy={merger.merging} />;
+    if (item && action?.type === 'session' && action.actions.length)
+      return <SessionButtons primary item={item} onSession={merger.onSession} busy={merger.merging} />;
+    if (action?.type === 'session') return link('/agents', 'Open agent', 'button primary');
     if (action?.type === 'agents') return link('/agents', item?.kind === 'agent-resume' ? 'Resume agent' : 'Open agent', 'button primary');
     if (action?.type === 'tools') return link('/tools', 'Open Tools', 'button primary');
     if (action?.type === 'link') {

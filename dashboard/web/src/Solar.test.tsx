@@ -17,7 +17,7 @@ const usage: UsageState = { tokens: [], limits: [
   { id: 'claude', name: 'Claude', state: 'ok', windows: [{ id: '5h', label: '5-hour', remaining: 62, readAt: 0 }] },
   { id: 'codex', name: 'Codex', state: 'off', windows: [] },
 ] };
-const merger = { fix: () => {}, merging: false, ask: () => {} };
+const merger = { fix: () => {}, onSession: () => {}, merging: false, ask: () => {} };
 
 const render = (more: Partial<Parameters<typeof Solar>[0]> = {}) => renderToStaticMarkup(
   <Solar repos={[repo('atlas', 'fail'), repo('garden', 'pass'), repo('quiet')]} inbox={[item]}

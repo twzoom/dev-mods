@@ -68,7 +68,7 @@ function click(merge: Merge, prs: typeof pr[]) {
   let clicked = false;
   let shown: ReturnType<typeof useInboxMerge> | undefined;
   function Harness() {
-    shown = useInboxMerge([{ ...repo, folder: 'garden', prs }], merge, { hosts: [], start: vi.fn() });
+    shown = useInboxMerge([{ ...repo, folder: 'garden', prs }], merge, { hosts: [], start: vi.fn() }, vi.fn());
     if (!clicked) {
       clicked = true;
       shown.ask({ type: 'merge', folder: 'garden', number: 8, head: 'x' });
@@ -95,7 +95,7 @@ it('says so when the PR is gone', () => {
 });
 
 it('links resume and mockup items', () => {
-  const page = renderToStaticMarkup(<InboxList now={1000} hash="" onGo={() => {}} merging={false} onMerge={() => {}} fix={() => {}} items={[
+  const page = renderToStaticMarkup(<InboxList now={1000} hash="" onGo={() => {}} merging={false} onMerge={() => {}} fix={() => {}} onSession={() => {}} items={[
     { id: 'r', kind: 'agent-resume', title: 'Claude needs you to resume it', since: 0, repo: 'atlas', action: { type: 'agents' } },
     { id: 'm', kind: 'mockups', title: 'Mockups to approve', since: 0, repo: 'atlas', action: { type: 'link', url: 'https://example.test/m' } },
   ]} />);
@@ -116,7 +116,7 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   let clicked = false;
   let shown: ReturnType<typeof useInboxMerge> | undefined;
   function Harness() {
-    shown = useInboxMerge([repo], vi.fn(), { hosts: ['codex'], start });
+    shown = useInboxMerge([repo], vi.fn(), { hosts: ['codex'], start }, vi.fn());
     if (!clicked) { clicked = true; shown.fix(action, 3); }
     return shown.dialog ?? null;
   }
@@ -144,4 +144,36 @@ it('a failing PR without a run link offers the PR', () => {
   const owner: InboxItem = { id: 'o', kind: 'ci-failing', repo: 'atlas', number: 3, title: 'Tests failed on #3', since: 1000,
     action: { type: 'link', url: 'https://github.com/example/atlas/pull/3' } };
   expect(render({ ...state, inbox: [owner] }, 'inbox')).toContain('Open PR');
+});
+
+const cache: InboxItem = { id: 'k', kind: 'agent-cache', repo: 'atlas', number: 12, title: "Claude's cache has expired",
+  since: 1000, action: { type: 'session', host: 'claude', id: 'one', actions: ['terminal', 'stop'] } };
+
+it('a cache warning offers the session actions, or the Agents screen without any', () => {
+  const page = render({ ...state, inbox: [cache] }, 'inbox');
+  for (const text of ['>CACHE</span>', '>Open terminal</button>', '>Stop</button>']) expect(page).toContain(text);
+  const bare = { ...cache, action: { type: 'session' as const, host: 'claude' as const, id: 'one', actions: [] } };
+  expect(render({ ...state, inbox: [bare] }, 'inbox')).toContain('href="/agents#secret">Open agent');
+});
+
+it('opens a terminal at once and asks before it stops an agent', () => {
+  const act = vi.fn(async () => 'Done');
+  const run = (action: 'terminal' | 'stop') => {
+    let clicked = false;
+    let shown: ReturnType<typeof useInboxMerge> | undefined;
+    function Harness() {
+      shown = useInboxMerge([repo], vi.fn(), { hosts: [], start: vi.fn() }, act);
+      if (!clicked) { clicked = true; shown.onSession(cache, action); }
+      return shown.dialog ?? null;
+    }
+    return { page: renderToStaticMarkup(<Harness />), shown: shown! };
+  };
+  expect(run('terminal').page).toBe('');
+  expect(act).toHaveBeenCalledExactlyOnceWith(cache.action, 'terminal');
+  act.mockClear();
+  const { page, shown } = run('stop');
+  expect(page).toContain('Stop Claude on atlas #12? This interrupts its work.');
+  expect(act).not.toHaveBeenCalled();
+  shown.dialog!.props.onAnswer(true);
+  expect(act).toHaveBeenCalledExactlyOnceWith(cache.action, 'stop');
 });

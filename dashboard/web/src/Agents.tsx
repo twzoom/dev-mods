@@ -40,7 +40,7 @@ export function ago(at: number, now: number) {
   return `${Math.floor(seconds / 86400)} d ago`;
 }
 
-const labels: Record<SessionAction, string> = { terminal: 'Open terminal', stop: 'Stop', transcript: 'Open transcript folder',
+export const labels: Record<SessionAction, string> = { terminal: 'Open terminal', stop: 'Stop', transcript: 'Open transcript folder',
   dismiss: 'Dismiss' };
 const place = (session: Session) => {
   const where = session.repo ?? session.folder ?? 'Unknown folder';
@@ -78,7 +78,7 @@ function Row({ session, now, busy, onAct, pr, onMerge }: {
   </li>;
 }
 
-export type Act = (session: Session, action: SessionAction) => Promise<string>;
+export type Act = (session: Pick<Session, 'host' | 'id'>, action: SessionAction) => Promise<string>;
 
 export function Agents({ sessions, status, act, repos = [], merge = () => Promise.reject(new Error('Merge is unavailable')) }: {
   sessions?: Session[]; status: Status; act: Act; repos?: Repo[]; merge?: Merge;

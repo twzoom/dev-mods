@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { ago } from '../../../plugins/gh-status/hooks/gh';
+import { labels as actionLabels, type Act } from './Agents';
+import { Confirm } from './Confirm';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
 import { repoPath } from './routes';
@@ -15,11 +17,21 @@ const labels: Record<string, [string, string]> = {
   'agent-waiting': ['ASKING', 'asking'], 'agent-resume': ['RESUME', 'asking'], mockups: ['MOCKUPS', 'asking'],
   'pr-ready': ['READY', 'passing'], 'ci-failing': ['FAILING', 'failing'],
   conflict: ['CONFLICT', 'failing'], 'update-failed': ['FAILED', 'failing'],
-  'merge-stopped': ['STOPPED', 'failing'], batch: ['BATCH', 'asking'],
+  'merge-stopped': ['STOPPED', 'failing'], batch: ['BATCH', 'asking'], 'agent-cache': ['CACHE', 'asking'],
 };
 
 export type Starts = { start: Launch; hosts: SessionHost[] };
 export type Fix = (action: ConflictAction, number: number) => void;
+type SessionItem = Extract<InboxItem['action'], { type: 'session' }>;
+export type OnSession = (item: InboxItem, action: SessionItem['actions'][number]) => void;
+
+export function SessionButtons({ item, onSession, busy, primary }: {
+  item: InboxItem; onSession: OnSession; busy: boolean; primary?: boolean;
+}) {
+  return item.action.type === 'session' && item.action.actions.map((action, index) => <button type="button" key={action}
+    disabled={busy} className={primary && !index ? 'primary' : undefined} onClick={() => onSession(item, action)}>
+    {actionLabels[action]}</button>);
+}
 
 export function FixButtons({ action, fix, busy, primary }: {
   action: ConflictAction; fix: Fix; busy: boolean; primary?: boolean;
@@ -31,7 +43,7 @@ export function FixButtons({ action, fix, busy, primary }: {
 }
 
 /** Confirm writes and report the result in the current screen's header. */
-export function useInboxMerge(repos: Repo[], merge: Merge, starts: Starts) {
+export function useInboxMerge(repos: Repo[], merge: Merge, starts: Starts, act: Act) {
   const [note, setNote] = useState('');
   const [failure, setFailure] = useState('');
 
@@ -45,20 +57,45 @@ export function useInboxMerge(repos: Repo[], merge: Merge, starts: Starts) {
       `Resume #${number} in ${action.folder} with ${hostNames[host]}? This uses tokens. ${context}`, 'Fix conflict');
   }
 
+  const [acting, setActing] = useState(false);
+  const [stopping, setStopping] = useState<InboxItem>();
+  async function run(item: InboxItem, action: SessionItem['actions'][number]) {
+    if (item.action.type !== 'session') return;
+    setActing(true);
+    setNote('');
+    setFailure('');
+    try { setNote(await act(item.action, action)); }
+    catch (problem) { setFailure((problem as Error).message); }
+    finally { setActing(false); }
+  }
+  const onSession: OnSession = (item, action) => action === 'stop' ? setStopping(item) : void run(item, action);
+  const stop = stopping?.action.type === 'session' && <Confirm answer="Stop"
+    question={`Stop ${hostNames[stopping.action.host]} on ${[stopping.repo ?? stopping.place, stopping.number && `#${stopping.number}`].filter(Boolean).join(' ')}? This interrupts its work.`}
+    onAnswer={confirmed => { setStopping(undefined); if (confirmed) void run(stopping, 'stop'); }} />;
+
   const merger = useMerge(repos, merge, setNote, setFailure);
-  const dialog = launch.dialog ?? merger.dialog;
-  return { ask: (action: MergeAction) => merger.ask(action), fix, merging: merger.merging || launch.busy, note, failure, dialog };
+  const dialog = launch.dialog ?? merger.dialog ?? (stop || undefined);
+  return {
+    ask: (action: MergeAction) => merger.ask(action), fix, onSession, merging: merger.merging || launch.busy || acting,
+    note, failure, dialog,
+  };
 }
 
 type Rows = { items: InboxItem[]; now: number; hash: string; onGo: (path: string) => void };
 
-export function InboxList({ items, now, hash, onGo, merging, onMerge, fix }: Rows & {
-  fix: Fix;
+export function InboxList({ items, now, hash, onGo, merging, onMerge, fix, onSession }: Rows & {
+  fix: Fix; onSession: OnSession;
   merging: boolean; onMerge: (action: MergeAction) => void;
 }) {
   const link = (address: string, text: string, className?: string) =>
     <a className={className} href={address + hash} onClick={event => follow(event, address + hash, onGo)}>{text}</a>;
-  function action({ action, kind }: InboxItem) {
+  function action(item: InboxItem) {
+    const { action, kind } = item;
+    if (action.type === 'session') {
+      // A session that offers neither, such as one in a terminal of its own, is found on the Agents screen.
+      return action.actions.length ? <SessionButtons item={item} onSession={onSession} busy={merging} />
+        : link('/agents', 'Open agent', 'button');
+    }
     if (action.type === 'conflict') return <FixButtons action={action} fix={fix} busy={merging} />;
     if (action.type === 'agents') return link('/agents', kind === 'agent-resume' ? 'Resume agent' : 'Open agent', 'button');
     if (action.type === 'repo') return link(repoPath(action.folder), 'Open repo', 'button');
@@ -82,12 +119,12 @@ export function InboxList({ items, now, hash, onGo, merging, onMerge, fix }: Row
 
 export type Notifications = { on: boolean; problem: string; onToggle: () => void };
 
-export function Inbox({ items, repos, status, hash, onGo, merge, starts, notifications }: {
-  starts: Starts;
+export function Inbox({ items, repos, status, hash, onGo, merge, starts, act, notifications }: {
+  starts: Starts; act: Act;
   items?: InboxItem[]; repos: Repo[]; status: Status; hash: string; onGo: (path: string) => void;
   merge: Merge; notifications: Notifications;
 }) {
-  const merger = useInboxMerge(repos, merge, starts);
+  const merger = useInboxMerge(repos, merge, starts, act);
   const totals = items?.length ? `${items.length} ${items.length === 1 ? 'item' : 'items'}, newest first` : undefined;
   const error = [status.error, merger.failure, notifications.problem].filter(Boolean).join(' · ');
   return <>
@@ -96,7 +133,7 @@ export function Inbox({ items, repos, status, hash, onGo, merge, starts, notific
         Notifications: {notifications.on ? 'on' : 'off'}</button>
     </Header>
     {items && (items.length
-      ? <InboxList items={items} now={status.now} hash={hash} onGo={onGo} merging={merger.merging} onMerge={merger.ask} fix={merger.fix} />
+      ? <InboxList items={items} now={status.now} hash={hash} onGo={onGo} merging={merger.merging} onMerge={merger.ask} fix={merger.fix} onSession={merger.onSession} />
       : <p className="empty">Nothing needs you right now.</p>)}
     {merger.dialog}
   </>;

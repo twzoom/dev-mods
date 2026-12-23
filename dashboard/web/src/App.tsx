@@ -51,7 +51,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   const title = screens.find(screen => screen.id === route)?.label ?? 'Not found';
   function content() {
     if (route === 'home') {
-      return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} starts={starts} view={solar ? 'solar' : view ?? state?.homeView ?? 'list'}
+      return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} starts={starts} act={act} view={solar ? 'solar' : view ?? state?.homeView ?? 'list'}
         sessions={state?.sessions} usage={state?.usage} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView}
         onUpdate={() => onUpdate()} updating={Boolean(state?.tools?.running)} onBatch={onBatch} />;
     }
@@ -70,7 +70,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
     }
     if (route === 'inbox') {
       return <Inbox items={state && (state.inbox ?? [])} repos={state?.repos ?? []} status={status} hash={hash} onGo={onGo}
-        merge={actions.merge} starts={starts} notifications={notifications} />;
+        merge={actions.merge} starts={starts} act={act} notifications={notifications} />;
     }
     if (route === 'agents') return <Agents sessions={state && (state.sessions ?? [])} status={status} act={act} repos={state?.repos} merge={actions.merge} />;
     if (route === 'tools') return <Tools tools={state?.tools} status={status} note={note} onUpdate={onUpdate} />;

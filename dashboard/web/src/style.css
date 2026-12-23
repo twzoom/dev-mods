@@ -61,7 +61,7 @@ main { padding: 24px; min-width: 0; }
 .limit { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .limit .label { font-weight: 600; }
 .limit .left strong { font-size: var(--font-title); font-weight: 650; }
-.limit .bar { height: 8px; overflow: hidden; background: var(--selected); border-radius: 4px; }
+.limit .bar { display: block; height: 8px; padding: 0; border: 0; overflow: hidden; background: var(--selected); border-radius: 4px; }
 .limit .bar i { display: block; height: 100%; background: currentColor; }
 .note { margin: var(--grid) 0 0; font-size: var(--font-secondary); overflow-wrap: anywhere; }
 .repo-tokens + .repo-tokens { margin-top: 12px; }

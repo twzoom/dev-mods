@@ -3,7 +3,7 @@
 Only when the owner asks for mockups. Without that request nothing here holds up the work.
 
 On resume, read `pr-flow issue <n>` first. If there is already a Mockups comment for this design,
-go straight to the approval step. Never treat plan approval as design approval.
+go straight to the approval step. Never treat a plan as design approval.
 
 ## Prepare one preview
 

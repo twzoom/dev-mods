@@ -1,6 +1,6 @@
 ---
 name: issue-work
-description: Work one GitHub issue from its owner decisions (or a plan approved with issue-plan) to a merged or open PR in this session, with planner and reviewer subagents. Use when the owner says to start, do or resume an issue.
+description: Work one GitHub issue from its owner decisions (or a plan written with issue-plan) to a merged or open PR in this session, with planner and reviewer subagents. Use when the owner says to start, do or resume an issue.
 allowed-tools: Bash(pr-flow *), Bash(py-check *)
 ---
 
@@ -25,11 +25,10 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
 0. **Plan.** A worktree that exists: read the issue (`pr-flow issue <n>`) and `<plan>` if any, go to step 3. When its
    branch already has an open PR, follow "Resuming" in `../pr-creation/SKILL.md` instead: the earlier review stands,
    and step 5 applies only when the new changes alone would need a review. Else,
-   when `<plan>` starts with `Status: approved at <sha>`: read it and the issue and skip steps 1 and 2.
-   `git fetch origin`, then `git diff --stat <sha> origin/main -- <the files the plan names>`. A named file changed or
-   gone and the plan no longer fits: ask the owner (update the plan and approve it again, go ahead as written, or
-   stop). Never change an approved plan silently. A plan starting `Status: draft`: ask the owner to approve it (then
-   mark it as `/py-flow:issue-plan` does, read the issue and go to step 3) or to finish planning. No plan: steps 1 and 2.
+   when `<plan>` exists: read it and the issue, do only what is missing of step 2 (an unfinished plan, open owner
+   questions, a required plan review) and go to step 3. Ignore a `Status:` line in an older plan. `git fetch origin`,
+   then check that the plan still fits the files it names on `origin/main`; where it doesn't, adapt as in step 4.
+   No plan: steps 1 and 2.
 1. **Issue.** `pr-flow issue <n>` (report `hidden_comments`: outsiders' comments left out). New work:
    `/py-flow:issue-creation` first. At most one merge label (none: `default_merge` of `<config>`).
    **Split** only when it is likely to pass about 1,000 changed lines outside tests, prose docs and data files and its
@@ -48,11 +47,8 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    deletes data): a fresh `py-flow:reviewer` checks `<plan>` and writes `<plan_review>`. Fix BLOCKING and MINOR findings in the plan;
    a `needs-owner` finding goes to the owner. Immediately before launching the reviewer run `pr-flow phase <n> plan-review`;
    run `pr-flow phase <n> clear` when it returns, fails or is cancelled, before moving on.
-   **Approve.** When `<plan>` is finished with no owner questions left and no plan review is required, mark `<plan>`
-   `Status: approved at <sha>` yourself (`git fetch origin`, then `git rev-parse --short origin/main`, as
-   `/py-flow:issue-plan` step 3 does) and go on without asking the owner. Not under `/py-flow:issue-plan`, which keeps
-   its own approval step. A plan that needs review keeps its owner gate: the reviewer's findings are fixed, then the
-   owner approves it and you mark it the same way.
+   **No approval.** Never ask the owner to approve a plan, reviewed or not. Go on once the owner questions are
+   answered and the findings of a required plan review are fixed.
    **Reassess.** After posting decisions read `pr-flow coding <n> --host <host>` again and reassess changed
    requirements using `../issue-creation/tiers.md`, preserving manual choices. Go on in this session whatever the
    result: a new label counts for the next launch.
@@ -65,8 +61,8 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    Otherwise build a new screen or a redesign straight from the issue and the plan.
    Test with `py-check -C <wt>` (foreground,
    `timeout` 600000). Commit in logical steps (`git -C <wt> commit -F <scratchpad file>`, with the attribution
-   trailer); never `--no-verify`, never push by hand. A step of an approved plan that doesn't fit the code: ask the
-   owner.
+   trailer); never `--no-verify`, never push by hand. A step of the plan that doesn't fit the code: adapt it
+   and say so in the PR. Ask the owner only what "Decide" in step 2 leaves to them.
 5. **Code review**, unless `workflow.md` "Code review" lets this change skip it. Without that section, skip it only
    when all of these hold (see `git -C <wt> diff origin/main...HEAD`): at most 100 changed lines outside tests and
    prose docs; a behavior change has a test; no change to public APIs, stored data, security or privacy, dependencies,

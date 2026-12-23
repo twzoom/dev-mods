@@ -615,7 +615,7 @@ export function tierText(issue: Issue) {
   const labels = issue.labels.map(l => l.toLowerCase()).filter(l => /^model:(balanced(\+plan)?|strongest|workhorse|frontier)$/.test(l))
   const label = labels.length === 1 ? labels[0] : ''
   const row = issue.coding
-  const plan = row?.plan === 'approved' ? ' · plan approved' : row?.plan === 'resume' ? ' · resume' : ''
+  const plan = row?.plan === 'planned' ? ' · planned' : row?.plan === 'resume' ? ' · resume' : ''
   const tier = row?.tier || (label === 'model:strongest' ? 'strongest' : label?.startsWith('model:balanced') ? 'balanced' : '')
   return (tier || 'choose tier') + plan
 }

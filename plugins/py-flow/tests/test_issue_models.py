@@ -196,7 +196,7 @@ def test_race(tracker: Tracker) -> None:
         im.assess(remote, current(), AUTO)
 
 
-def test_manual_strongest_and_approved_plan(tmp_path: Path, tracker: Tracker) -> None:
+def test_manual_strongest_and_existing_plan(tmp_path: Path, tracker: Tracker) -> None:
     tracker.edit(STRONG)
     im.assess(remote, current(), AUTO)
     tracker.body = "Multiple commits"
@@ -205,8 +205,8 @@ def test_manual_strongest_and_approved_plan(tmp_path: Path, tracker: Tracker) ->
     assert current().label == STRONG
     path = tmp_path / ".agents/plans/1.md"
     path.parent.mkdir(parents=True)
-    path.write_text("Status: approved at 1234567\n", encoding="utf-8")
-    assert im.rows(tmp_path, remote, "1")["issues"]["1"]["plan"] == "approved"
+    path.write_text("# Issue #1: Map\n", encoding="utf-8")
+    assert im.rows(tmp_path, remote, "1")["issues"]["1"]["plan"] == "planned"
 
 
 @pytest.mark.parametrize("text", ["not json", '{"label": 1}'])

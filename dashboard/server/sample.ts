@@ -137,7 +137,7 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
       ],
       issues: [
         issue(garden, 4, 'Export the planting calendar', ['model:balanced', 'merge:manual'], 4000,
-          { milestone: 'Spring', notes: [], coding: { tier: 'balanced', plan: 'approved' } }),
+          { milestone: 'Spring', notes: [], coding: { tier: 'balanced', plan: 'planned' } }),
         issue(garden, 7, 'Import the seed list', ['model:balanced', 'merge:auto'], 2, { inWork: true, notes: ['PR #10'] }),
         issue(garden, 9, 'Fix the season picker on small screens', ['merge:auto'], 3000),
         issue(garden, 15, 'Share a garden by link', ['merge:auto'], 2900),

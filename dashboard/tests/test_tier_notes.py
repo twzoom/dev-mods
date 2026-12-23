@@ -26,7 +26,7 @@ def test_local_plan_state(tmp_path: Path) -> None:
     }
     plans = tmp_path / ".agents/plans"
     plans.mkdir(parents=True)
-    (plans / "1.md").write_text("Status: approved at abc\n", encoding="utf-8")
-    assert read()["1"]["plan"] == "approved"
+    (plans / "1.md").write_text("# Issue #1: Map\n", encoding="utf-8")
+    assert read()["1"]["plan"] == "planned"
     (tmp_path / ".agents/worktrees/1").mkdir(parents=True)
     assert read()["1"]["plan"] == "resume"

@@ -298,8 +298,8 @@ test('issue tier and plan state are independent of configured models', () => {
   expect(tierText(issue)).toBe('strongest')
   issue.coding = {tier:'balanced'}
   expect(tierText(issue)).toBe('balanced')
-  issue.coding.plan = 'approved'
-  expect(tierText(issue)).toBe('balanced · plan approved')
+  issue.coding.plan = 'planned'
+  expect(tierText(issue)).toBe('balanced · planned')
   const preview = {host:'claude' as const,repo:'a/b',number:5,key:'a'.repeat(64),status:'changed',ready:false,
     choices:[{tier:'balanced',model:'user-alias',effort:'high'}]}
   expect(optionsFor(preview)).toEqual(['Launch · user-alias / high'])

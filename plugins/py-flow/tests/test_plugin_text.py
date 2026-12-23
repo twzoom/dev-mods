@@ -256,8 +256,8 @@ def test_pyproject_template_is_valid_toml() -> None:
     assert {"ruff", "pyrefly", "pytest"} <= set(tools)
 
 
-def test_plan_template_starts_as_draft() -> None:
-    assert _read(PLAN).startswith("Status: draft\n")
+def test_plan_template_has_no_status() -> None:
+    assert _read(PLAN).startswith("# Issue #<n>: <title>\n")
 
 
 def test_issue_plan_follows_the_issue_work_steps() -> None:
@@ -266,32 +266,32 @@ def test_issue_plan_follows_the_issue_work_steps() -> None:
     # Written once: issue-plan reads issue-work's planning steps.
     assert "`${CLAUDE_SKILL_DIR}/../issue-work/SKILL.md`" in text
     assert "`${CLAUDE_SKILL_DIR}/../issue-work/plan.md`" in text
-    assert "`Status: approved at <sha>`" in text
     assert "Never create a worktree or branch, write code or commit" in text
     assert "pr-flow start" not in text
 
 
-def test_finished_plan_without_review_is_approved_without_asking() -> None:
+def test_plans_never_need_approval() -> None:
     text = _flat(_read(ISSUE_WORK))
     plan_step = text[text.index("2. **Plan.**") : text.index("3. **Worktree.**")]
 
-    assert "**Approve.**" in plan_step
-    assert "no plan review is required" in plan_step
-    assert "mark `<plan>` `Status: approved at <sha>` yourself" in plan_step
-    assert "keeps its owner gate" in plan_step
-    assert "Not under `/py-flow:issue-plan`" in plan_step
+    assert "Never ask the owner to approve a plan, reviewed or not." in plan_step
+    assert "findings of a required plan review are fixed" in plan_step
     plan_ahead = _flat(_read(ISSUE_PLAN))
-    assert "Its first line stays `Status: draft`" in plan_ahead
-    assert "**Approval.**" in plan_ahead
+    assert "without asking the owner to approve it" in plan_ahead
+    for name in (ISSUE_WORK, ISSUE_PLAN, PLAN):
+        assert "Status: approved" not in _read(name)
+        assert "Status: draft" not in _read(name)
+        assert "approved plan" not in _flat(_read(name))
 
 
-def test_approved_plan_skips_planning() -> None:
+def test_existing_plan_skips_planning() -> None:
     text = _flat(_read(ISSUE_WORK))
     plan_step = text[text.index("0. **Plan.**") : text.index("1. **Issue.**")]
 
-    assert "`Status: approved at <sha>`" in plan_step
-    assert "skip steps 1 and 2" in plan_step
-    assert "`Status: draft`" in plan_step
+    assert "when `<plan>` exists: read it and the issue" in plan_step
+    assert "only what is missing of step 2" in plan_step
+    assert "a required plan review) and go to step 3" in plan_step
+    assert "Ignore a `Status:` line in an older plan." in plan_step
     # Resuming in an existing worktree still reads the issue and the plan.
     resume = plan_step[: plan_step.index("Else,")]
     assert "`pr-flow issue <n>`" in resume
@@ -302,18 +302,16 @@ def test_resuming_keeps_the_worktree_and_scope() -> None:
     text = _flat(_read(ISSUE_WORK))
     assert "A worktree that exists: continue from its commits." in text
     assert "narrows the scope" in text
-    assert "read the issue and go to step 3" in text
     assert "Behind `main`: merge it" in _flat(_read(PR_CREATION))
 
 
-def test_stale_plan_goes_to_the_owner() -> None:
+def test_stale_plan_is_adapted() -> None:
     text = _flat(_read(ISSUE_WORK))
 
     assert "`git fetch origin`" in text
-    assert "`git diff --stat <sha> origin/main -- <the files the plan names>`" in text
-    assert "ask the owner (update the plan" in text
-    assert "Never change an approved plan silently." in text
-    assert "A step of an approved plan that doesn't fit the code: ask the owner" in text
+    assert "still fits the files it names on `origin/main`" in text
+    assert "A step of the plan that doesn't fit the code: adapt it and say so" in text
+    assert 'Ask the owner only what "Decide" in step 2 leaves to them.' in text
 
 
 @pytest.mark.parametrize("name", [ISSUE_WORK, ISSUE_PLAN])

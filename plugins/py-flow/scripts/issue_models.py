@@ -187,11 +187,7 @@ def plan_state(root: Path, number: int) -> str:
     paths = workflow_paths.paths(root, number)
     if paths["worktree"].is_dir():
         return "resume"
-    if paths["plan"].is_file() and paths["plan"].read_text(encoding="utf-8").startswith(
-        "Status: approved at "
-    ):
-        return "approved"
-    return ""
+    return "planned" if paths["plan"].is_file() else ""
 
 
 def assess(

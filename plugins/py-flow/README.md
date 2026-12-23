@@ -207,7 +207,7 @@ The label says nothing about planning: `issue-work` decides on a separate planne
 Explicit project `[models].code` tier and effort win. Otherwise the label selects a tier, with
 user mapping overrides and host defaults.
 A launch override selects a configured pair for one session. Planner, reviewer and researcher
-settings stay independent. An approved plan or an existing worktree takes priority on resume.
+settings stay independent. An existing plan or worktree takes priority on resume.
 
 To migrate, run `/py-flow:init migrate model labels` in Claude Code or ask Codex to
 **migrate py-flow model labels for all open issues** in the main checkout. Use the same request

@@ -131,7 +131,7 @@ Open it with `/gh-status`; it also opens at session start.
 ## Launching work
 
 Use py-flow 0.24+ and an installed Claude or Codex CLI on PATH. Open the pane in a trusted project.
-Issues and In work show the coding tier, and whether a plan is approved or a worktree exists. Both take
+Issues and In work show the coding tier, and whether a plan or a worktree exists. Both take
 precedence on resume.
 
 1. Click Work or Resume. The pane reads the current issue. Review the proposed model and effort.

@@ -1,5 +1,3 @@
-Status: draft
-
 # Issue #<n>: <title>
 
 ## Goal

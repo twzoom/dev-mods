@@ -229,7 +229,7 @@ def instructions(preview: Mapping[str, Any], action: str, extra: str) -> str:
     scope = (
         "Write the plan only. Create no worktree and start no work. "
         if action == "plan"
-        else "Reuse the existing worktree and approved plan if present. "
+        else "Reuse the existing worktree and plan if present. "
     )
     wrapper = (
         "If pr-flow is missing from PATH, use the installed py-flow plugin's "

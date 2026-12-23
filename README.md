@@ -184,8 +184,8 @@ In Claude Code, use `/clear` between issues. These are the slash commands:
 | Command | What it does |
 | --- | --- |
 | `/py-flow:issue-creation` | Turns your description of a bug or feature into a GitHub issue |
-| `/py-flow:issue-plan <number>` | Optional: your decisions and an approved plan, without starting the work |
-| `/py-flow:issue-work <number>` | Your decisions, plan (or the approved one), worktree, code and review |
+| `/py-flow:issue-plan <number>` | Optional: your decisions and a plan, without starting the work |
+| `/py-flow:issue-work <number>` | Your decisions, plan (or the existing one), worktree, code and review |
 | `/py-flow:pr-creation` | Full test suite, push and pull request; `issue-work` ends with it |
 
 With gh-status, `/gh-status` opens the pane, and its **Work**, **Resume** and **Plan** buttons start, resume and plan ahead once `workPrompt`, `resumePrompt` and `planPrompt` are set

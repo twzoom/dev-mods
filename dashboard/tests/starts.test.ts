@@ -215,7 +215,7 @@ test('Claude stops by its short ID, and a failure says why', async t => {
 
 test('a launcher that takes too long may still start its agent', async t => {
   const { start } = await setup(t, { fail: 'x', killed: true });
-  assert.match((await start()).body.message, /may still start. Look at the Agents screen/);
+  assert.match((await start()).body.message, /may still start. Look at the Agents tab/);
   assert.equal((await start()).status, 409);
 });
 

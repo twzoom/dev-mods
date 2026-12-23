@@ -1,4 +1,4 @@
-import { screens } from './routes';
+import { places } from './routes';
 import type { HomeView, Repo, ToolRow } from './state';
 
 export type Command = {
@@ -16,7 +16,7 @@ export function buildCommands(repos: Repo[], handlers: {
   update: (tool?: string) => void; batch: () => void;
 }, tools: ToolRow[] = []): Command[] {
   return [
-    ...screens.map(screen => ({
+    ...places.map(screen => ({
       id: `screen:${screen.id}`, label: screen.label, group: 'Screens' as const, key: screen.key,
       run: () => handlers.go(screen.path),
     })),
@@ -61,7 +61,7 @@ export function shortcutFor(event: Key): string | undefined {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   if (key === 'escape') return 'close';
   if (event.shiftKey || typing(event.target)) return;
-  const screen = screens.find(item => item.key === key);
+  const screen = places.find(item => item.key === key);
   if (screen) return `screen:${screen.id}`;
   const view = views.find(item => item.key === key);
   if (view) return `view:${view.id}`;

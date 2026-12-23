@@ -1,19 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
-import { Agents, type Act } from './Agents';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BatchRepos } from './Batch';
 import { buildCommands, shortcutFor } from './commands';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
-import { Home } from './Home';
-import { Inbox, type Notifications } from './Inbox';
+import { Home, type Notifications } from './Home';
 import { announce, blocked, choose as chooseNotifications, notificationText, savedChoice } from './notify';
 import { Palette } from './Palette';
 import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
-import { paneFrom, parseRoute, pickFrom, repoFolder, repoPath, screens, solarFrom, type Route } from './routes';
+import { isTab, paneFrom, parseRoute, pickFrom, repoFolder, repoPath, screens, solarFrom, type Route } from './routes';
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
 import { Usage } from './Usage';
+import type { Act } from './useWork';
+import { tabCounts, workItems } from './work';
 import { actOn, batchPlan, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, push, search, setHomeView, setPlanet, startAgent, startBatch, stopBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
@@ -47,19 +47,22 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   // A failed action never hides a connection or scan error.
   const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
   const status: Status = { updated: state?.updated, now, error: errors, budgets: state?.budgets, pauses: state?.pauses };
-  const starts = { start: actions.start, hosts: state ? startable(state) : [] };
+  const hosts = state ? startable(state) : [];
+  const items = useMemo(() => state ? workItems(state) : [], [state]);
+  const counts = tabCounts(items);
   const title = screens.find(screen => screen.id === route)?.label ?? 'Not found';
   function content() {
-    if (route === 'home') {
-      return <Home repos={state?.repos} inbox={state?.inbox} merge={actions.merge} starts={starts} view={solar ? 'solar' : view ?? state?.homeView ?? 'list'}
-        sessions={state?.sessions} usage={state?.usage} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView}
-        onUpdate={() => onUpdate()} updating={Boolean(state?.tools?.running)} onBatch={onBatch} />;
+    if (isTab(route)) {
+      // The other tabs are lists, whatever view Home opens with.
+      return <Home repos={state?.repos} items={items} tab={route} inbox={state?.inbox} hosts={hosts} actions={{ start: actions.start, merge: actions.merge, act }}
+        notifications={notifications} view={route !== 'home' ? 'list' : solar ? 'solar' : view ?? state?.homeView ?? 'list'}
+        sessions={state?.sessions} usage={state?.usage} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView} onBatch={onBatch} />;
     }
     if (route === 'repo') {
       const repo = state?.repos.find(item => item.folder === folder);
       // Keyed, so one repo's search and messages never show on another.
-      if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} pane={pane === 'setup'}
-        sessions={state!.sessions} hosts={starts.hosts} hash={hash} onGo={onGo}
+      if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} act={act} pane={pane === 'setup'}
+        sessions={state!.sessions} inbox={state!.inbox} hosts={hosts} hash={hash} onGo={onGo}
         picking={picking} onPick={open => onGo(repoPath(repo.folder) + (open ? '?pick=batch' : '') + hash)}
         onPane={open => onGo(repoPath(repo.folder) + (open ? '?pane=setup' : '') + hash)} />;
       return <>
@@ -68,24 +71,18 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
           <a href={'/repos' + hash} onClick={event => follow(event, '/repos' + hash, onGo)}>Show all repos</a></p>}
       </>;
     }
-    if (route === 'inbox') {
-      return <Inbox items={state && (state.inbox ?? [])} repos={state?.repos ?? []} status={status} hash={hash} onGo={onGo}
-        merge={actions.merge} starts={starts} notifications={notifications} />;
-    }
-    if (route === 'agents') return <Agents sessions={state && (state.sessions ?? [])} status={status} act={act} repos={state?.repos} merge={actions.merge} />;
     if (route === 'tools') return <Tools tools={state?.tools} status={status} note={note} onUpdate={onUpdate} />;
     if (route === 'usage') return <Usage usage={state?.usage} status={status} />;
     return <>
       <Header title={title} status={status} />
       {route === 'notFound' ? <p className="empty">No screen at this address.{' '}
         <a href={'/' + hash} onClick={event => follow(event, '/' + hash, onGo)}>Go home</a></p>
-        : route === 'repos' ? state && <Repos repos={state.repos} now={now} hash={hash} onGo={onGo} />
+        : route === 'repos' ? state && <Repos repos={state.repos} sessions={state.sessions} now={now} hash={hash} onGo={onGo} />
           : <p className="empty">Nothing here yet. {title} arrives in a later issue.</p>}
     </>;
   }
   return <div className="shell">
-    <Sidebar route={route} counts={{ inbox: state?.inbox?.length || undefined, repos: state?.repos.length,
-      agents: state?.sessions?.filter(session => session.group !== 'completed').length || undefined }} sample={state?.sample} hash={hash}
+    <Sidebar route={route} counts={{ home: counts.inbox || undefined, repos: state?.repos.length }} sample={state?.sample} hash={hash}
       onGo={onGo} onSearch={onSearch} />
     <main>
       {content()}
@@ -185,10 +182,15 @@ export function App() {
     ).finally(() => setPending(current => current === view ? undefined : current));
   }
 
+  function showView(view: HomeView) {
+    if (route !== 'home') go('/' + location.hash);
+    choose(view);
+  }
+
   const commands = buildCommands(state?.repos ?? [], {
     go: path => go(path + location.hash),
     openRepo: name => go(repoPath(name) + location.hash),
-    setView: view => { if (route !== 'home') go('/' + location.hash); choose(view); },
+    setView: showView,
     update: startUpdate,
     batch: () => setBatching(true),
   }, state?.tools?.rows);
@@ -208,8 +210,8 @@ export function App() {
         setPalette(id === 'palette' && !palette);
         return;
       }
-      // While the palette is open, keys belong to it. The view keys act on Home only.
-      if (palette || (id.startsWith('view:') && route !== 'home')) return;
+      // While the palette is open, keys belong to it. The view keys act on Home and its tabs only.
+      if (palette || (id.startsWith('view:') && !isTab(route))) return;
       event.preventDefault();
       commands.find(command => command.id === id)?.run();
     }
@@ -236,7 +238,7 @@ export function App() {
       }}
       act={(session, action) => actOn(location.hash.slice(1), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
-      hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={choose}
+      hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={showView}
       note={note} onUpdate={startUpdate} solar={solar} picking={picking} onBatch={() => setBatching(true)}
       onPlanet={(name, style) => {
         setActionError('');

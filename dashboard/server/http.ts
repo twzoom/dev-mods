@@ -261,7 +261,7 @@ export async function serve(options: {
     // A Codex session from elsewhere never reports its end, so it can't hold up a start.
     if (state.sessions?.some(session => session.repo === folder && session.issue === number && !session.limited
       && session.state !== 'ended')) {
-      answer(response, 409, { message: `An agent already works on #${number}. Open it on the Agents screen.` }); return;
+      answer(response, 409, { message: `An agent already works on #${number}. Open it in the Agents tab.` }); return;
     }
     const reply = await options.agents.start({ repo, issue, action, host, context: context as string | undefined });
     answer(response, reply.status, reply.body);

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { ago, liveAgent } from './Agents';
+import { ago, liveAgent } from './sessions';
 import { follow } from './follow';
 import { hostNames } from './host';
 import { Modal } from './Modal';

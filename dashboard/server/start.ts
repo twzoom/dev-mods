@@ -3,7 +3,8 @@ import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadSettings, savePlanet, saveSettings } from './settings.ts';
+import { cacheSettings, loadSettings, savePlanet, saveSettings } from './settings.ts';
+import { cacheStep } from './cache.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
   sampleAgents, sampleSetup, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
@@ -144,6 +145,9 @@ export async function launch(args: string[], options: Options = {
     const samplePauses = { 'github.com': Date.now() + 15 * 60_000 };
     await options.build(web, options.directory);
     const settings = sample ? undefined : await loadSettings(options.directory, options.checkout);
+    const markCaches = settings && cacheStep(
+      async () => cacheSettings(await loadSettings(options.directory, options.checkout)), cacheSettings(settings),
+      session => refresh!.session(session.host, session.id)?.transcript);
     if (settings) {
       refresh = new Refresh(settings.root, undefined, undefined, undefined, undefined, undefined,
         setupReader(options.checkout));
@@ -158,6 +162,7 @@ export async function launch(args: string[], options: Options = {
         await refresh!.reconcile(repos);
         const state = refresh!.state(repos);
         const sessions = await refresh!.sessionList(repos);
+        await markCaches!(sessions);
         await live?.ciFixer?.scan(state.repos, sessions);
         void live?.prStops?.scan(state.repos, sessions);
         // The batches read where the automatic fixes stand.

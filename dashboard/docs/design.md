@@ -88,7 +88,7 @@ The next step is the first button, filled only when the row needs the owner:
 
 | Status | Main button |
 |---|---|
-| Waiting for permission, Asking a question, Waiting to resume | Open terminal |
+| Waiting for permission, Asking a question, Waiting to resume, Cache running out | Open terminal |
 | Mockups to review | Open mockups |
 | Ready to merge | Merge (asks first) |
 | CI failing | Open run, or Open PR without a run link |
@@ -208,12 +208,20 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 | update-failed | Latest attempted tool update failed | Successful update | Yes |
 | merge-stopped | A Merge ready run stopped early | Its PR closes or gets a new commit, or a new run starts | Yes |
 | batch | A batch issue needs the owner, unless another kind asks already and no other issue waits for it; or the batch file can't be read | The issue moves on, or the batch stops | Yes |
+| agent-cache | A waiting agent's prompt cache is about to expire or has expired | The agent takes a turn or stops | No, a warning |
 | conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
 
 When CI fails on the head of an issue's open PR, the dashboard resumes that issue's agent by itself: once per head and,
 unless `ci.attempts` says otherwise, twice per PR. Meanwhile the row is under Agents working, says who is on it and sends no
 notification. Once the failure is the owner's (the fixes ran out, the fix ended without a new commit, it did not start,
 `ci.autoFix` is off, the PR comes from a fork or is labeled `ci:manual`), the row says why and notifies.
+
+A cache item (asking pink, "Cache running out") is a Claude agent that waits while its prompt cache runs out: "Claude's
+cache expires at <time>" from `cache.warnMinutes` (default 10) before the end of `cache.claudeMinutes` (default 60), then
+"Claude's cache has expired" with the context size from the transcript's last usage entry. Its main button is Open
+terminal, unless something else on the row is more pressing, and Stop is in the ⋯ menu. It sends no notification and no
+message to the agent. Codex agents are left out unless `cache.codexMinutes` is set. The Solar panel takes this item only
+when the repo has no other.
 
 Conflict rows, also in a repo's Files in flight, name both branches and the affected files. Fix conflict offers each linked open issue and asks
 before resuming its agent, naming the tool and the token cost. A conflict without a linked issue has no fix button.

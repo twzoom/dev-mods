@@ -290,19 +290,22 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
   const claimed = sameFolder(hooks, listed);
   const rows: Session[] = [];
   const add = (row: Omit<Session, 'group' | 'limited' | 'terminal' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder' | 'actions'>,
-    cwd?: string, has: { short?: string; transcript?: string; terminal?: boolean; turnAt?: number; confirmedIdle?: boolean } = {}) => {
+    cwd?: string, has: { short?: string; transcript?: string; terminal?: boolean; turnAt?: number; confirmedIdle?: boolean;
+      /** Hook lines tell of this session, so `at` is when its turn ended. */
+      hooked?: boolean } = {}) => {
     const at = locate(cwd, places);
     const own = row.host === 'codex' && live.has(row.id);
     const session: Session = { ...row, ...at,
       // In the main checkout the branch says nothing about the agent.
       issue: at.worktree ? at.issue : issueOf(row.name, at.repo, places) ?? at.issue, folder: cwd ? basename(cwd) : undefined,
       group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own }) };
+    if (has.hooked && (row.state === 'waiting' || row.state === 'finished')) session.idleSince = row.at;
     classify(session, places.find(place => place.repo.folder === session.repo), notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle));
     rows.push(session);
   };
   for (const thread of threads) {
     add({ host: 'codex', id: thread.id, state: thread.state, last: thread.last ?? thread.state, at: thread.at, name: thread.name },
-      thread.cwd, { ...thread, confirmedIdle: thread.state === 'finished' });
+      thread.cwd, { ...thread, hooked: true, confirmedIdle: thread.state === 'finished' });
   }
   for (const hook of hooks) {
     if (hook.host === 'codex' && live.has(hook.id)) continue;
@@ -329,7 +332,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     }
     if (now - at > HIDE_AFTER && !agent) continue;
     add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name ?? hook.name },
-      hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal,
+      hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal, hooked: true,
         // A read from before the turn finished says nothing about the session being idle now.
         turnAt, confirmedIdle: agent?.status === 'idle' && agents!.readAt >= at });
   }

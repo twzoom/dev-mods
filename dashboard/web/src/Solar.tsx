@@ -175,7 +175,9 @@ export function Solar({ repos, inbox, sessions, usage, planets, now, hash, merge
   const where = places(repos.filter(repo => repo !== sun).map(repo => repo.folder));
   const size = 7.5 * Math.min(1, Math.sqrt(9 / Math.max(1, where.size)));
   const selected = repos.find(repo => repo.folder === picked);
-  const item = (folder: string) => inbox.find(entry => entry.repo === folder);
+  // A cache warning is only the panel's item when nothing else asks: it must not hide a Merge or a Resume.
+  const item = (folder: string) => inbox.find(entry => entry.repo === folder && entry.kind !== 'agent-cache')
+    ?? inbox.find(entry => entry.repo === folder);
   const style = (repo: Repo) => repo === sun ? SUN : styleOf(planets, repo.folder);
   return <div className="solar">
     <div className="agent-style"><span className="muted" aria-hidden="true">Agents as</span><fieldset className="switch" aria-label="Show agents as">

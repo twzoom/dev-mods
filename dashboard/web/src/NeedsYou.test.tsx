@@ -165,3 +165,12 @@ it('a failing PR without a run link offers the PR', () => {
     action: { type: 'link', url: 'https://github.com/example/atlas/pull/3' } };
   expect(render({ ...state, inbox: [owner] }, 'inbox')).toContain('Open PR');
 });
+
+it('a cache warning says when, and offers the terminal first and Stop in the menu', () => {
+  const session: Session = { host: 'claude', id: 'c', state: 'finished', group: 'review', last: 'finished', at: 0, idleSince: 0,
+    repo: 'atlas', issue: 1, limited: false, actions: ['terminal', 'stop'] };
+  const page = render({ ...state, sessions: [session], inbox: [{ id: 'agent-cache:claude:c:0', kind: 'agent-cache', since: 0,
+    repo: 'atlas', number: 1, title: "Claude's cache expires at 14:32", action: { type: 'agents' } }] }, 'inbox');
+  for (const text of ['Cache running out</span>', 'cache expires at 14:32',
+    '<button type="button" class="primary small">Open terminal</button>', 'Stop…</button>']) expect(page).toContain(text);
+});

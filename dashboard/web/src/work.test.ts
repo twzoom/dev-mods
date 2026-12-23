@@ -70,3 +70,12 @@ it('orders, counts and filters', () => {
   expect(found('change #9')).toEqual([9]);
   expect(found('', 'other')).toEqual([]);
 });
+
+it('puts a cache warning on its agent row, behind anything more pressing', () => {
+  const warning = ask('agent-cache', 'agent-cache:claude:a:500', { number: 2 });
+  const rows = (inbox: InboxItem[]) => workItems({ repos: [repo({ issues: [issue(2)] })],
+    sessions: [session('a', { issue: 2, group: 'review', idleSince: 500 })], inbox });
+  expect(rows([warning]).map(item => [item.key, item.stage])).toEqual([['atlas#2', 'needs']]);
+  expect(rows([warning, ask('agent-resume', 'agent-resume:claude:a')])[0].asks.map(entry => entry.kind))
+    .toEqual(['agent-resume', 'agent-cache']);
+});

@@ -43,8 +43,9 @@ State belongs in `~/.dev-mods/`. The settings file contains `root` (absolute pat
 the checkout's parent), `ignore` (folder names), `enterpriseHosts` (custom GitHub Enterprise
 hostnames), `homeView` (`list`, the default, or `solar`), and objects `agents`, `updates`,
 `planets`, with the optional `ci` (`autoFix`, default true, and `attempts`, 0 to 10, default 2) and `batch` (`atOnce`, how
-many batch issues may be in work at once, 1 to 100, no limit without it). Unknown keys are preserved.
-Future keys are `limits`, `cache`, `remote` and `voice`.
+many batch issues may be in work at once, 1 to 100, no limit without it) and `cache` (`claudeMinutes`, default 60; `warnMinutes`,
+default 10; `codexMinutes`, no default, so Codex gets no cache warning). Unknown keys are preserved.
+Future keys are `limits`, `remote` and `voice`.
 Never store long-lived credentials. GitHub access goes through gh auth per host.
 The per-start token belongs only in the owner-only lock and opened URL fragment. API requests
 carry the token in a header. Bind to loopback, validate Host and send no CORS headers.

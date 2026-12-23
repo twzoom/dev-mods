@@ -14,7 +14,7 @@ import { hasAgent, shownSessions, type WorkItem } from './work';
 const askStatus: Record<string, [string, string]> = {
   'agent-resume': ['Waiting to resume', 'asking'], mockups: ['Mockups to review', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
   'ci-failing': ['CI failing', 'failing'], conflict: ['Conflict', 'failing'], 'update-failed': ['Update failed', 'failing'],
-  'merge-stopped': ['Merge stopped', 'failing'], batch: ['Batch needs you', 'asking'],
+  'merge-stopped': ['Merge stopped', 'failing'], batch: ['Batch needs you', 'asking'], 'agent-cache': ['Cache running out', 'asking'],
 };
 /** Items whose status already says all that their title does. */
 const plain: InboxKind[] = ['agent-waiting', 'agent-resume', 'mockups', 'pr-ready'];
@@ -77,7 +77,8 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
   }
   const act = (session: Session, action: SessionAction) => () => work.act(session, action);
   const reachable = sessions.find(session => session.actions?.includes('terminal'));
-  const asking = reachable?.group === 'needs-input';
+  // A cache warning is answered in the terminal too, unless something on the row is more pressing.
+  const asking = reachable?.group === 'needs-input' || reachable !== undefined && asks[0]?.kind === 'agent-cache';
   const terminal = reachable && <button key="terminal" type="button" className={asking && main() ? 'primary small' : 'small'} disabled={work.busy}
     title={hints(reachable, 'terminal')} onClick={act(reachable, 'terminal')}>{labels.terminal}</button>;
   if (asking) buttons.push(terminal);

@@ -104,3 +104,10 @@ it('only conflicts crack planets', () => {
   expect(page).toContain('<dt>Conflicts</dt><dd>yes</dd>');
   expect(page).toContain('Fix conflict');
 });
+
+it('a newer cache warning does not hide the other action', () => {
+  const warning: InboxItem = { id: 'k', kind: 'agent-cache', title: "Claude's cache has expired", since: 9, repo: 'atlas',
+    action: { type: 'agents' } };
+  expect(render({ inbox: [warning, item], initial: { planet: 'atlas' } })).toContain('Open run');
+  expect(render({ inbox: [warning], initial: { planet: 'atlas' } })).toContain('Open agent');
+});

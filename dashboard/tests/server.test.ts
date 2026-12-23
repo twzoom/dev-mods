@@ -284,6 +284,25 @@ test('scan errors and refresh time are streamed', async t => {
   await reader.cancel();
 });
 
+test('a settings file that breaks while the dashboard runs does not stop the scan', async t => {
+  const checkout = await fixture(t);
+  const directory = join(checkout, 'data');
+  const app = await launch([], { checkout, directory, build: async () => {}, browser: () => {} });
+  assert.ok(app);
+  t.after(() => app.close().catch(() => {}));
+  const read = async () => await (await fetch(`http://127.0.0.1:${app.port}/api/state`,
+    { headers: { 'X-Dashboard-Token': app.token } })).json() as State;
+  await writeFile(join(directory, 'settings.json'), '{"ci":{"attempts":99}}');
+  const before = (await read()).updated;
+  let state = await read();
+  for (let tries = 0; tries < 100 && state.updated === before && !state.error; tries++) {
+    await setTimeout(100);
+    state = await read();
+  }
+  assert.equal(state.error, '');
+  assert.notEqual(state.updated, before);
+});
+
 test('home view is saved per machine', async t => {
   const checkout = await fixture(t);
   const directory = join(checkout, 'data');

@@ -130,6 +130,10 @@ def test_unwritable_folder_is_ignored(tmp_path: Path) -> None:
 def test_hook_files(name: str, host: str, events: set[str]) -> None:
     config = json.loads((PLUGIN / "hooks" / name).read_text(encoding="utf-8"))["hooks"]
 
+    asks = config.pop("PermissionRequest", [])
+    assert [
+        entry["hooks"][0]["command"].endswith('/hooks/ask.py"') for entry in asks
+    ] == ([True] if host == "claude" else [])
     assert set(config) == events
     assert SCRIPT.is_file()
     for groups in config.values():

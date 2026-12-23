@@ -235,6 +235,7 @@ export class Refresh {
     const run = localGit(join(this.root, folder));
     entry.scanning = (async () => {
       let remote = entry.scan?.remote;
+      let previous = entry.scan?.flights;
       do {
         entry.rescan = false;
         const data = this.remotes.get(key)?.data;
@@ -245,9 +246,10 @@ export class Refresh {
         } : undefined;
         entry.fetch = false;
         try {
-          const result = await scan(run, data, remote, this.now(), entry.scan?.flights, available,
+          const result = await scan(run, data, remote, this.now(), previous, available,
             (name, head, base) => this.github.landed(entry.repo, name, head, base, active));
           remote = result.remote;
+          previous = result.flights;
           if (available) entry.fetchFailed = false;
           if (!entry.rescan) {
             entry.scan = result;
@@ -474,7 +476,9 @@ export class Refresh {
     entry.busy = (async () => {
       const { pending, ready } = entry.data!;
       try {
-        if (pending.length) finished = !await this.github.checks(entry.repo, pending, active);
+        // A failed short poll needs a complete snapshot to mark the repo current again.
+        if (entry.stale && ready?.length && this.github.fraction(entry.repo.host) >= .05) finished = true;
+        else if (pending.length) finished = !await this.github.checks(entry.repo, pending, active);
         if (!finished && ready?.length && this.github.fraction(entry.repo.host) >= .05) {
           finished = await this.github.readyChanged(entry.repo, ready, active);
         }

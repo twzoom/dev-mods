@@ -134,6 +134,31 @@ test('defer persists a stopped job and its waiting descendants, leaving independ
   await assert.rejects(batches().stop(repo, { id, affected: [1], stop: true }), refused(/changed/));
 });
 
+test('a fresh agent check protects the root and its waiting descendants even during stale scans', async t => {
+  const { batches, world, source, session, settle, scan, stored } = await setup(t, { 1: '', 2: 'Depends on #1', 3: 'Depends on #2' });
+  world.replies.set(1, { status: 409, message: 'failed' });
+  await batches().start(repo, [1, 2, 3], 'codex');
+  await settle();
+  const before = await stored();
+  const request = { id: before.id, defer: 1, affected: [1, 2, 3] };
+  world.stale = true;
+  world.sessions = [session(2)];
+  await scan();
+  await assert.rejects(batches().stop(repo, request), refused(/#2 has an active agent/));
+  world.sessions = [session(1)];
+  await assert.rejects(batches().stop(repo, request), refused(/#1 has an active agent/));
+  world.sessions = [];
+  world.read = false;
+  await assert.rejects(batches().stop(repo, request), refused(/verify/));
+  assert.deepEqual(await stored(), before);
+  source.look = async () => {
+    await batches().stop(repo);
+    return { sessions: [], read: true };
+  };
+  await assert.rejects(batches().stop(repo, request), refused(/No batch/));
+  assert.deepEqual((await stored()).issues, before.issues);
+});
+
 test('individual deferral and confirmed batch stop clear only their own requests', async t => {
   const { world, batches, settle, scan, later, stored } = await setup(t, { 1: '', 2: '' });
   await batches().start(repo, [1, 2], 'codex');

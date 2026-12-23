@@ -46,7 +46,7 @@ type Entry = {
   boot: number; preparing: boolean; launching?: number; launch?: Promise<void>; retryAt: number;
   /** The snapshot for which an issue's outcome was asked, and when to ask again after a failure. */
   asked: Map<number, { fetchedAt: number; again?: number }>;
-  views?: BatchIssueView[]; active: number;
+  views?: BatchIssueView[]; active: number; folders?: Set<string>;
 };
 
 const isCount = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0;
@@ -71,6 +71,9 @@ function parse(text: string, key: string): Batch {
 
 const list = (numbers: number[]) => new Intl.ListFormat('en').format(numbers.map(number => `#${number}`));
 const settled = (issues: BatchIssue[]) => issues.every(issue => issue.deferred || issue.state === 'merged' || issue.state === 'closed');
+const workingAgent = (session: Session) => session.state === 'started' || session.state === 'working'
+  || ['plan-review', 'code-review', 'fixing-ci'].includes(session.phase ?? '');
+const askingAgent = (session: Session) => session.state === 'waiting' || session.phase === 'mockups';
 
 export class Batches {
   private readonly entries = new Map<string, Entry>();
@@ -220,6 +223,8 @@ export class Batches {
   /** Stop the whole batch or set aside one stopped job and its waiting dependents. Running agents go on. */
   async stop(repo: Repo, request?: BatchResolution) {
     const entry = await this.entry(repo);
+    // A manual start may have happened since the preview, even while the GitHub snapshot was stale.
+    const look = request && 'defer' in request ? await this.source.look() : undefined;
     const { batch } = entry;
     if (!batch || batch.stopped || batch.finished || entry.error) throw new Refused(`No batch is running in ${repo.folder}`);
     const defer = request && 'defer' in request ? request.defer : undefined;
@@ -232,6 +237,13 @@ export class Batches {
       if (!issue || issue.deferred || issue.pr || (entry.launching && numbers.includes(entry.launching))
         || !(issue.state === 'started' && ask?.kind === 'stopped' || issue.state === 'failed' && ask?.kind === 'failed')) {
         throw new Refused(`#${defer} is no longer a stopped batch job`);
+      }
+      if (!look || !this.listed(batch, look.read)) throw new Refused('Could not verify the running agents. Try again in a moment');
+      const sessions = look.sessions.filter(s => s.repo && (entry.folders?.has(s.repo) || s.repo === repo.folder || s.repo === batch.folder));
+      for (const number of numbers) {
+        if (this.agents(sessions, number).some(s => workingAgent(s) || askingAgent(s) || s.phase === 'pr-open')) {
+          throw new Refused(`#${number} has an active agent. Check the batch again`);
+        }
       }
       const deferred = this.now();
       const issues = batch.issues.map(item => numbers.includes(item.number) ? { ...item, deferred } : item);
@@ -253,6 +265,7 @@ export class Batches {
       const entry = await this.entry(group[0]);
       const repo = group.find(item => item.folder === entry.batch?.folder) ?? group[0];
       const folders = new Set(group.map(item => item.folder));
+      entry.folders = folders;
       return { entry, repo, sessions: look.sessions.filter(session => session.repo !== undefined && folders.has(session.repo)) };
     }));
     for (const { entry, repo, sessions } of all) {
@@ -357,10 +370,9 @@ export class Batches {
     if (entry.launching === issue.number) return running('is being started');
 
     const agents = this.agents(sessions, issue.number);
-    const working = agents.find(session => session.state === 'started' || session.state === 'working'
-      || ['plan-review', 'code-review', 'fixing-ci'].includes(session.phase ?? ''));
+    const working = agents.find(workingAgent);
     if (working) return running(`${names[working.host]} is working`, issue.pr === undefined);
-    const asking = agents.find(session => session.state === 'waiting' || session.phase === 'mockups');
+    const asking = agents.find(askingAgent);
     if (asking) {
       return asks('agent', asking.phase === 'mockups' ? 'has mockups to approve' : `${names[asking.host]} asks you something`,
         asking.at, true, issue.pr === undefined);

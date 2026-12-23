@@ -74,7 +74,7 @@ function click(merge: Merge, prs: Pr[]) {
   let clicked = false;
   let shown: Work | undefined;
   function Harness() {
-    shown = useWork([{ ...repo, folder: 'garden', prs }], [], { merge, start: vi.fn(), act: vi.fn() });
+    shown = useWork([{ ...repo, folder: 'garden', prs }], [], { merge, resolveBatch: vi.fn(), start: vi.fn(), act: vi.fn() });
     if (!clicked) {
       clicked = true;
       shown.ask({ folder: 'garden', number: 8, head: 'x' });
@@ -125,7 +125,7 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   let clicked = false;
   let shown: Work | undefined;
   function Harness() {
-    shown = useWork([repo], ['codex'], { merge: vi.fn(), start, act: vi.fn() });
+    shown = useWork([repo], ['codex'], { resolveBatch: vi.fn(), merge: vi.fn(), start, act: vi.fn() });
     if (!clicked) { clicked = true; shown.fix(action, 3); }
     return shown.dialog ?? null;
   }

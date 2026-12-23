@@ -96,6 +96,15 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
       title={`${what} #${issue.number} with a background ${hostNames[work.host]} agent. This uses tokens.`}>{text}</button>);
   }
 
+  const job = repo?.batch?.issues.find(entry => entry.number === number);
+  if (repo && job?.ask && !pick && (issue || asks.some(entry => entry.kind === 'batch'))) {
+    const stopped = job.ask.kind === 'stopped' || job.ask.kind === 'failed';
+    if (stopped) buttons.push(<button key="defer" type="button" className="small" disabled={work.busy}
+      title="Set this job and its waiting dependents aside for this batch" onClick={() => work.resolveBatch(repo, job.number)}>Defer…</button>);
+    if (stopped || asks.some(entry => entry.kind === 'batch')) buttons.push(<button key="stop-batch" type="button" className="small"
+      disabled={work.busy} onClick={() => work.resolveBatch(repo)}>Stop batch…</button>);
+  }
+
   // Nothing else to do here, so the repo's screen is the next step.
   if (needs && repo && showRepo && !buttons.length) buttons.push(<span key="repo">{link(repoPath(repo.folder), 'Open repo', 'button primary small')}</span>);
 

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
 import { ago, stateName } from './sessions';
 import type { Route } from './routes';
-import type { InboxItem, Pr, Session, State, WorkIssue } from './state';
+import type { InboxItem, Pr, Repo, Session, State, WorkIssue } from './state';
 import { useWork, type Work } from './useWork';
 
 const session = (id: string, group: Session['group'], more: Partial<Session> = {}): Session => ({
@@ -22,6 +22,37 @@ const render = (more: Partial<State>, route: Route = 'home') => renderToStaticMa
 const actions = (page: string) => [...page.matchAll(/<div class="row-actions">.*?<\/div>(?=<\/li>)/g)]
   .map(([row]) => [...row.matchAll(/<(?:button|a)\b([^>]*)>([^<]*)/g)].map(([, attributes, text]) =>
     [text, attributes.includes('primary') && 'main', attributes.includes('disabled') && 'disabled'].filter(Boolean).join(' ')));
+
+it('offers batch controls alongside other requests, previews the scope and confirms the displayed batch', () => {
+  const current: Repo = { ...repo, issues: [issue(1), issue(2), issue(3)], batch: {
+    id: 'a', folder: 'atlas', host: 'claude', at: 1, issues: [
+      { number: 1, title: 'One', after: [], lane: 0, state: 'started', status: 'asks', reason: 'stopped', ask: { kind: 'stopped', since: 1 } },
+      { number: 2, title: 'Two', after: [{ number: 1, why: 'link' }], lane: 1, state: 'waiting', status: 'waiting', reason: 'waits' },
+      { number: 3, title: 'Three', after: [], lane: 0, state: 'started', status: 'running', reason: 'working' },
+    ] } };
+  const page = render({ repos: [current], sessions: [session('x', 'needs-input', { issue: 1, actions: ['terminal'] })],
+    inbox: [{ id: 'a', kind: 'batch', number: 1, repo: 'atlas', since: 1, title: 'Job stopped', action: { type: 'repo', folder: 'atlas' } }] }, 'inbox');
+  expect(actions(page)).toEqual([['Open terminal main', 'Defer…', 'Stop batch…']]);
+  for (const defer of [1, undefined]) {
+    let shown: Work | undefined;
+    const resolveBatch = vi.fn(async () => 'done');
+    function Harness() {
+      const work = useWork([current], [], { resolveBatch, act: vi.fn(), start: vi.fn(), merge: vi.fn() });
+      if (!shown) work.resolveBatch(current, defer);
+      shown = work;
+      return work.dialog;
+    }
+    const question = renderToStaticMarkup(<Harness />);
+    expect(question).toContain(defer ? 'Defer #1 and #2' : 'Stop the batch in atlas for #1, #2, and #3');
+    if (defer) expect(question).not.toContain('#3');
+    expect(question).toContain('stay open');
+    shown!.dialog!.props.onAnswer(false);
+    expect(resolveBatch).not.toHaveBeenCalled();
+    shown!.dialog!.props.onAnswer(true);
+    expect(resolveBatch).toHaveBeenCalledExactlyOnceWith('atlas', defer
+      ? { id: 'a', defer: 1, affected: [1, 2] } : { id: 'a', stop: true, affected: [1, 2, 3] });
+  }
+});
 
 it('starts issues, reaches agents, merges and opens mockups from one screen', () => {
   const page = render({
@@ -117,7 +148,7 @@ it('stops an agent only after the owner confirms', () => {
   let shown: Work | undefined;
   let clicked = false;
   function Harness() {
-    shown = useWork([repo], ['claude'], { act, start: vi.fn(), merge: vi.fn() });
+    shown = useWork([repo], ['claude'], { act, resolveBatch: vi.fn(), start: vi.fn(), merge: vi.fn() });
     if (!clicked) { clicked = true; shown.act(session('a', 'working', { issue: 7 }), 'stop'); }
     return shown.dialog ?? null;
   }

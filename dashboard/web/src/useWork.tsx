@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { affected } from '../../batch';
+import type { BatchResolution } from '../../types';
 import { Confirm } from './Confirm';
 import { hostNames, saveHost, savedHost } from './host';
 import { useMerge, type Merge } from './Merge';
@@ -6,7 +8,8 @@ import { conflictContext, useStart, workWarning, type Fix, type Launch } from '.
 import type { Repo, Session, SessionAction, SessionHost, StartAction, WorkIssue } from './state';
 
 export type Act = (session: Session, action: SessionAction) => Promise<string>;
-export type WorkActions = { start: Launch; merge: Merge; act: Act };
+export type WorkActions = { start: Launch; merge: Merge; act: Act;
+  resolveBatch: (folder: string, request: BatchResolution) => Promise<string> };
 
 /** Everything a row can do: start, resume, merge, fix a conflict and reach an agent. Reports through one note and failure. */
 export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkActions) {
@@ -15,6 +18,7 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
   const [preferred, setPreferred] = useState(savedHost);
   const [acting, setActing] = useState(false);
   const [stopping, setStopping] = useState<Session>();
+  const [resolution, setResolution] = useState<{ folder: string; request: BatchResolution; question: string }>();
   const host = hosts.includes(preferred) ? preferred : hosts[0] ?? 'claude';
   const launch = useStart(actions.start, setNote, setFailure);
   const merger = useMerge(repos, actions.merge, setNote, setFailure);
@@ -31,23 +35,40 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
       `Resume #${number} in ${action.folder} with ${hostNames[host]}? This uses tokens. ${context}`, 'Fix conflict');
   };
 
-  async function run(session: Session, action: SessionAction) {
+  function resolveBatch({ folder, batch }: Repo, defer?: number) {
+    if (!batch || batch.stopped || batch.finished) return;
+    const numbers = affected(batch.issues, defer);
+    const list = new Intl.ListFormat('en').format(numbers.map(n => `#${n}`));
+    const preview = { id: batch.id, affected: numbers };
+    setResolution(defer === undefined
+      ? { folder, request: { ...preview, stop: true },
+        question: `Stop the batch in ${folder} for ${list}? No more jobs will start. Running agents continue and open issues stay open.` }
+      : { folder, request: { ...preview, defer },
+        question: `Defer ${list} in ${folder} for this batch? ${numbers.length > 1 ? 'This includes jobs waiting on #' + defer + '. ' : ''}Other jobs continue. These issues stay open for later.` });
+  }
+
+  async function run(action: () => Promise<string>) {
     setActing(true);
     setNote('');
     setFailure('');
-    try { setNote(await actions.act(session, action)); }
+    try { setNote(await action()); }
     catch (problem) { setFailure((problem as Error).message); }
     finally { setActing(false); }
   }
 
   const where = stopping && [stopping.repo ?? stopping.folder ?? 'an unknown folder', stopping.issue && `#${stopping.issue}`].filter(Boolean).join(' ');
-  const dialog = launch.dialog ?? merger.dialog ?? (stopping && <Confirm answer="Stop"
+  const dialog = launch.dialog ?? merger.dialog ?? (resolution && <Confirm question={resolution.question}
+    answer={'defer' in resolution.request ? 'Defer' : 'Stop batch'}
+    onAnswer={confirmed => {
+      setResolution(undefined);
+      if (confirmed) void run(() => actions.resolveBatch(resolution.folder, resolution.request));
+    }} />) ?? (stopping && <Confirm answer="Stop"
     question={`Stop ${hostNames[stopping.host]} on ${where}? This interrupts its work.`}
-    onAnswer={confirmed => { setStopping(undefined); if (confirmed) void run(stopping, 'stop'); }} />);
+    onAnswer={confirmed => { setStopping(undefined); if (confirmed) void run(() => actions.act(stopping, 'stop')); }} />);
   return {
     host, hosts, setHost: (id: SessionHost) => { setPreferred(id); saveHost(id); },
-    start, fix, ask: merger.ask,
-    act: (session: Session, action: SessionAction) => { if (action === 'stop') setStopping(session); else void run(session, action); },
+    start, fix, ask: merger.ask, resolveBatch,
+    act: (session: Session, action: SessionAction) => { if (action === 'stop') setStopping(session); else void run(() => actions.act(session, action)); },
     merging: merger.merging || launch.busy, busy: merger.merging || launch.busy || acting,
     note, setNote, failure, setFailure, dialog,
   };

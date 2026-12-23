@@ -40,7 +40,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
   picking?: boolean; onPick?: (picking: boolean) => void;
   sessions?: Session[]; inbox?: InboxItem[]; hosts?: SessionHost[]; hash?: string; onGo?: (path: string) => void;
 }) {
-  const work = useWork([repo], hosts, { start: actions.start, merge: actions.merge, act });
+  const work = useWork([repo], hosts, { ...actions, act });
   const { setNote, setFailure } = work;
   const [recent, setRecent] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
@@ -107,7 +107,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
       </button>
     </Header>
     <div className={pane ? 'split' : undefined}><div>
-    <BatchSection repo={repo} sessions={sessions} now={status.now} busy={batch.busy || work.merging} hash={hash} onGo={onGo} onStop={batch.stop}
+    <BatchSection repo={repo} sessions={sessions} now={status.now} busy={batch.busy || work.busy} hash={hash} onGo={onGo} onStop={() => work.resolveBatch(repo)}
       onStart={issue => work.start(repo, issue, issue.inWork ? 'resume' : 'work', repo.batch!.host)} />
     <ChangesSection repo={repo} actions={actions} onNote={setNote} onFailure={setFailure} />
     {repo.fetchedAt === undefined ? <p className="empty">Waiting for GitHub…</p> : <>

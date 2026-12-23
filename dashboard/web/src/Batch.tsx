@@ -8,7 +8,6 @@ import type { BatchIssue, BatchIssueView, BatchPlan, BatchRefusal, Repo, Session
 export type BatchActions = {
   batchPlan: (folder: string, numbers: number[], host: SessionHost) => Promise<BatchPlan | BatchRefusal>;
   startBatch: (folder: string, numbers: number[], host: SessionHost) => Promise<string>;
-  stopBatch: (folder: string) => Promise<string>;
 };
 
 /** What the server takes at once. */
@@ -89,7 +88,6 @@ export function useBatch({ repo, sessions, host, actions, picking, onPick, onNot
   const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<BatchPlan | BatchRefusal>();
-  const [stopping, setStopping] = useState(false);
   const { batch } = repo;
   const running = Boolean(batch && !batch.stopped && !batch.finished);
   // An issue that closed meanwhile is no longer picked.
@@ -138,14 +136,7 @@ export function useBatch({ repo, sessions, host, actions, picking, onPick, onNot
     close();
     void order(next);
   }
-  const agents = batch?.issues.filter(issue => issue.state === 'started' && issue.ask?.kind !== 'stopped' && liveAgent(sessions, repo.folder, issue.number)).length ?? 0;
-  const dialog = stopping ? <Modal narrow label={`Stop the batch in ${repo.folder}?`} onCancel={() => setStopping(false)}>
-    <p>No more issues start.{agents > 0 && ` ${plural(agents, 'running agent')} ${agents > 1 ? 'go' : 'goes'} on.`}</p>
-    <div className="actions end">
-      <button type="button" autoFocus onClick={() => setStopping(false)}>Cancel</button>
-      <button type="button" className="primary" onClick={() => { setStopping(false); void send('Stopping the batch…', () => actions.stopBatch(repo.folder)); }}>Stop batch</button>
-    </div>
-  </Modal> : answer && ('issues' in answer
+  const dialog = answer && ('issues' in answer
     ? <Modal className="plan" label={`Start a batch of ${plural(answer.issues.length, 'issue')} in ${repo.folder}?`} onCancel={close}>
       <PlanView plan={answer} repo={repo} sessions={sessions} host={host} busy={busy} onClose={close} onAdd={add}
         onStart={() => void start(answer.issues.map(issue => issue.number))} />
@@ -154,7 +145,7 @@ export function useBatch({ repo, sessions, host, actions, picking, onPick, onNot
       <p>{answer.message}.</p>
       <div className="actions end"><button type="button" autoFocus onClick={close}>Back</button></div>
     </Modal>);
-  return { control, bar, dialog, toggle, picked, busy, order, start, stop: () => setStopping(true) };
+  return { control, bar, dialog, toggle, picked, busy, order, start };
 }
 
 const colors = { waiting: 'muted', running: 'running', asks: 'asking', done: 'passing' } as const;
@@ -170,6 +161,7 @@ export function BatchSection({ repo, sessions, now, busy, hash, onGo, onStop, on
   const over = Boolean(batch.stopped || batch.finished);
 
   function card(issue: BatchIssueView) {
+    if (issue.deferred) return <Card key={issue.number} issue={issue} color="muted" status="Deferred for this batch" />;
     const { number, state, status, pr, after } = issue;
     const [text, ...more] = issue.reason.split('. ');
     const left = after.filter(item => batch!.issues.find(other => other.number === item.number)?.state !== 'merged');
@@ -195,7 +187,7 @@ export function BatchSection({ repo, sessions, now, busy, hash, onGo, onStop, on
       {lanes}
     </section>;
   }
-  const idle = batch.issues.filter(issue => issue.state === 'waiting' || issue.state === 'failed').map(issue => issue.number);
+  const idle = batch.issues.filter(issue => !issue.deferred && (issue.state === 'waiting' || issue.state === 'failed')).map(issue => issue.number);
   return <section className="section" aria-label="Batch"><details className="past">
     <summary>{batch.finished ? <>{batch.issues.every(issue => issue.state === 'merged') && <span className="passing">✓ </span>}Batch finished · {merged} · {ago(batch.finished, now)}</>
       : <>Batch stopped · {merged}{idle.length > 0 && ` · ${list(idle)} did not start`}</>}</summary>

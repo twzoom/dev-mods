@@ -93,7 +93,7 @@ The next step is the first button, filled only when the row needs the owner:
 | Ready to merge | Merge (asks first) |
 | CI failing | Open run, or Open PR without a run link |
 | Conflict | Fix conflict for linked issues, otherwise compare on GitHub or inspect locally |
-| Batch needs you | Start or Resume, unless an agent holds the issue |
+| Batch needs you | Start or Resume when available, Defer… for a stopped job, Stop batch… for the whole batch |
 | Update failed | Open Tools |
 | Not started, Paused | Start, Resume |
 
@@ -152,6 +152,9 @@ Before anything starts, a dialog shows the order: one column per step (Starts fi
 that it starts now, is already in work or which issues it waits for and why. Its main button names how many
 agents start. An asking-pink line names open issues outside the batch that picked ones depend on; the batch does not wait
 for them, and Add #N picks them too. A batch that can't run says why.
+
+Defer… lists the stopped job and every job waiting on it. Stop batch… lists all remaining jobs. Both ask before
+changing the batch, keep issues open and leave running agents alone. Deferred work stays visible in batch history.
 
 A running batch is the first section of the repo screen: how many have merged, its age, Stop batch (asks first) and the same
 columns. A card that has not started has a dashed border.

@@ -32,9 +32,11 @@ export class MergeReady {
   private closed = false;
   private readonly source: MergeSource;
   private readonly now: () => number;
-  constructor(source: MergeSource, now = Date.now) {
+  private readonly update: typeof bringCurrent;
+  constructor(source: MergeSource, now = Date.now, update = bringCurrent) {
     this.source = { ...source, closed: () => this.closed || source.closed() };
     this.now = now;
+    this.update = update;
   }
 
   start(repo: Repo, prs: Queued[]) {
@@ -114,7 +116,7 @@ export class MergeReady {
     heads.add(pr.head);
 
     const outcome = await source.serial(key, () => run.stopping
-      ? Promise.resolve({ state: 'gone' as const, head: '', reason: undefined, wait: false }) : bringCurrent(source, context, pr));
+      ? Promise.resolve({ state: 'gone' as const, head: '', reason: undefined, wait: false }) : this.update(source, context, pr));
     if (outcome.state === 'gone') return { next: true };
     if (outcome.state === 'updated') {
       heads.add(outcome.head);

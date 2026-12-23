@@ -150,15 +150,28 @@ test('stops and tells the Inbox', async t => {
   assert.equal(foreign.state.lines.at(-1)!.error, 'it changed after Merge ready was pressed');
 });
 
-test('a pull request that never gets ready ends the run, a GitHub limit does not count', async t => {
-  const { state, checks, oid, names, press, finished } = await setup(t);
-  checks.set(oid(names[4]), ['pending']);
-  state.limited = true;
-  state.waits = async () => { if (state.now >= 3 * 60 * 60_000) state.limited = false; };
-  press();
-  await finished();
-  assert.equal(state.lines.at(-1)!.error, 'not ready after 60 minutes: waiting for its checks');
-  assert.equal(state.now, 4 * 60 * 60_000);
+test('a pull request that never gets ready ends the run, a GitHub limit does not count', async () => {
+  // No repository: an hour is 120 polls, too many to start Git for each.
+  const hour = 60 * 60_000;
+  const [parsed] = parsePrs(JSON.stringify([{ number: 4, headRefName: 'issue/1-four', headRefOid: 'head', baseRefName: 'main',
+    mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', labels: [{ name: 'merge:manual' }] }]));
+  const pr = { ...parsed, checks: 'pending' as const };
+  const lines: Omit<ActivityLine, 'v' | 'at'>[] = [];
+  let now = 0;
+  const source = {
+    context: () => ({ repo, base: 'main', prs: [pr], checkouts: [] }),
+    serial: (_key: string, work: () => unknown) => work(), refreshed: async () => true,
+    log: async (_repo: unknown, line: Omit<ActivityLine, 'v' | 'at'>) => { lines.push(line); },
+    closed: () => false,
+    // Stops a run that misses its limit, so that the test fails instead of hanging.
+    sleep: async (ms: number) => { now += ms; if (now > 5 * hour) runner.stop(repo); },
+    github: { fraction: () => 1, pausedUntil: () => now < 3 * hour ? now + 1 : undefined },
+  } as unknown as MergeSource;
+  const runner = new MergeReady(source, () => now, async () => ({ state: 'current', head: pr.head! }));
+  runner.start(repo, [pr]);
+  while (runner.state(key)) await new Promise(done => { setImmediate(done); });
+  assert.equal(lines.at(-1)?.error, 'not ready after 60 minutes: waiting for its checks');
+  assert.equal(now, 4 * hour);
 });
 
 test('leaves merge:auto alone and can be stopped', async t => {

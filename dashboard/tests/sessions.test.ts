@@ -161,13 +161,18 @@ test('a prompt held out to the page makes its agent wait', async t => {
 });
 
 test('a prompt is over once its agent was seen not to wait since', () => {
-  const over = (status: string, readAt: number, sub?: true, id = 'one') => promptOver({ rows: [{ id: 'one', cwd: '', status, startedAt: 0 }], readAt,
+  const over = (status: string, readAt: number, sub?: true, id = 'one') => promptOver([], { rows: [{ id: 'one', cwd: '', status, startedAt: 0 }], readAt,
     since: new Map([['one', 0]]) })(id, { id: 'q', at: 300, sub, kind: 'question', questions: [] });
   assert.deepEqual([over('busy', 301), over('idle', 301), over('waiting', 301), over('busy', 300)], [true, true, false, false]);
   // Claude Code lists an agent as busy while its subagent asks.
   assert.equal(over('busy', 301, true), false);
   assert.equal(over('busy', 301, undefined, 'unknown'), false);
-  assert.equal(promptOver(undefined)('one', { id: 'q', at: 300, kind: 'question', questions: [] }), false);
+  const ask = { id: 'q', at: 300, kind: 'question' as const, questions: [] };
+  assert.equal(promptOver([])('one', ask), false);
+  // `claude agents` lists the session of the hook under another ID.
+  const hooks = [{ host: 'claude' as const, id: 'hook', event: 'working' as const, cwd: '/atlas', at: 200 }];
+  const listed = { rows: [{ id: 'one', cwd: '/atlas', status: 'busy', startedAt: 0 }], readAt: 301, since: new Map([['one', 0]]) };
+  assert.equal(promptOver(hooks, listed)('hook', ask), true);
 });
 
 test('an agent takes a reply only when its turn is over and its issue is open', async t => {
@@ -185,7 +190,8 @@ test('an agent takes a reply only when its turn is over and its issue is open', 
   assert.deepEqual([row({ status: 'done' }).state, row({ status: 'done' }).replies, row({ status: 'done' }).idleSince], ['ended', true, 200]);
   // It was stopped, in the middle of its turn or after it.
   assert.equal(row({ status: 'stopped' }).replies, undefined);
-  assert.equal(row({ status: 'done', event: 'ended' }).replies, true);
+  const stopped = row({ status: 'done', event: 'ended' });
+  assert.deepEqual([stopped.replies, stopped.idleSince], [true, 200]);
   for (const more of [{ status: 'busy', event: 'working' }, { short: '' }, { readAt: 150 }, { terminal: true }]) {
     assert.equal(row(more).replies, undefined, JSON.stringify(more));
   }

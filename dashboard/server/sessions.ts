@@ -292,10 +292,14 @@ function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short
  * The hook that holds a prompt can outlive it: the tool's result, which ends it, comes only once an allowed command is done.
  * An agent that does not wait after the prompt began has left it. A subagent's prompt never shows as waiting.
  */
-export const promptOver = (agents?: Agents) => (session: string, ask: AgentAsk) => {
-  const agent = agents?.rows.find(row => row.id === session);
-  return !ask.sub && agent !== undefined && agent.status !== 'waiting' && agents!.readAt > ask.at;
-};
+export function promptOver(hooks: HookSession[], agents?: Agents) {
+  const listed = new Map(agents?.rows.map(row => [row.id, row]));
+  const claimed = sameFolder(hooks, listed);
+  return (session: string, ask: AgentAsk) => {
+    const agent = listed.get(claimed.get(session) ?? session);
+    return !ask.sub && agent !== undefined && agent.status !== 'waiting' && agents!.readAt > ask.at;
+  };
+}
 
 /** One row per session from the hook lines, `claude agents` and this dashboard's Codex threads, grouped and newest first. */
 export function merge(hooks: HookSession[], agents: Agents | undefined, places: Place[], now: number,
@@ -327,7 +331,11 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     classify(session, places.find(place => place.repo.folder === session.repo), notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested);
     // A review or a CI fix is still under way after the turn, and a finished issue has nothing to go on with.
     if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'pr-closed', 'done'].includes(session.phase ?? '')
-      && (row.state === 'finished' || session.phase === 'mockups' || isOpen(session, places))) session.replies = true;
+      && (row.state === 'finished' || session.phase === 'mockups' || isOpen(session, places))) {
+      session.replies = true;
+      // A stopped one has only the time of its stop, so its cache notice can come a little late.
+      if (has.hooked) session.idleSince ??= row.at;
+    }
     rows.push(session);
   };
   for (const thread of threads) {
@@ -503,8 +511,9 @@ export class Sessions {
     // The command can take seconds; this list uses the last answer and the next one the new.
     void this.agents.update();
     const agents = this.agents.current();
-    const asks = await this.asks.read(promptOver(agents));
-    const rows = this.rows = merge(this.watch.sessions(), agents, places, this.now(), this.threads(), notes, asks);
+    const hooks = this.watch.sessions();
+    const asks = await this.asks.read(promptOver(hooks, agents));
+    const rows = this.rows = merge(hooks, agents, places, this.now(), this.threads(), notes, asks);
     const paths = new Map(rows.flatMap(row => {
       const path = row.replies ? this.target(row.host, row.id)?.transcript : undefined;
       return path ? [[row, path] as const] : [];
@@ -527,7 +536,7 @@ export class Sessions {
     await this.watch.reconcile().catch(() => {});
     const agents = this.agents.current();
     const hooks = this.watch.sessions();
-    this.rows = merge(hooks, agents, places, this.now(), this.threads(), notes, await this.asks.read(promptOver(agents)));
+    this.rows = merge(hooks, agents, places, this.now(), this.threads(), notes, await this.asks.read(promptOver(hooks, agents)));
     return presence(this.rows, hooks, agents?.rows ?? [], this.threads(), Boolean(agents && agents.readAt >= started));
   }
 

@@ -491,7 +491,7 @@ test('starts and agent actions check the request, the issue and a live agent', a
   assert.equal((await post('/api/start', { ...good, folder: 'none' })).status, 404);
   assert.equal((await post('/api/start', { ...good, number: 99 })).status, 404);
   const busy = await post('/api/start', { ...good, number: 7 });
-  assert.deepEqual([busy.status, busy.body.message], [409, 'An agent already works on #7. Open it on the Agents screen.']);
+  assert.deepEqual([busy.status, busy.body.message], [409, 'An agent already works on #7. Open it in the Agents tab.']);
   assert.equal((await post('/api/start', { ...good, number: 4 })).status, 409);
   assert.deepEqual(asked, []);
   assert.equal((await post('/api/start', { ...good, context: 'Read the review' })).status, 200);

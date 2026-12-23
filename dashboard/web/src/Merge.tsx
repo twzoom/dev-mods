@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { DEFAULTS, mergeQuestion } from '../../../plugins/gh-status/hooks/gh';
 import { Confirm } from './Confirm';
-import type { MergeResult, Repo } from './state';
+import type { MergeResult, Pr, Repo } from './state';
 
 export type Merge = (folder: string, number: number, head: string) => Promise<MergeResult>;
 export type MergeTarget = { folder: string; number: number; head?: string };
-type Pr = NonNullable<Repo['prs']>[number];
 
 /** Asks before merging, runs it and reports through the current screen's note and failure. */
 export function useMerge(repos: Repo[], merge: Merge, onNote: (note: string) => void, onFailure: (failure: string) => void) {
@@ -47,8 +46,8 @@ export function useMerge(repos: Repo[], merge: Merge, onNote: (note: string) => 
 export const notReady = (pr: Pr) => pr.merge.state === 'ready' ? '' : pr.merge.reasons.join(', ') || pr.merge.state;
 
 /** Merge for one pull request: live when it is ready, else disabled with the reasons in its title. */
-export function MergeButton({ pr, busy, onMerge }: { pr: Pr; busy: boolean; onMerge: () => void }) {
+export function MergeButton({ pr, busy, onMerge, primary, text = 'Merge' }: { pr: Pr; busy: boolean; onMerge: () => void; primary?: boolean; text?: string }) {
   const reasons = notReady(pr);
-  return <button type="button" className="small" disabled={busy || reasons !== ''} onClick={onMerge}
-    title={reasons ? `Can't merge yet: ${reasons}` : undefined}>Merge</button>;
+  return <button type="button" className={primary ? 'primary small' : 'small'} disabled={busy || reasons !== ''} onClick={onMerge}
+    title={reasons ? `Can't merge yet: ${reasons}` : undefined}>{text}</button>;
 }

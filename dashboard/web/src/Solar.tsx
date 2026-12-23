@@ -5,7 +5,7 @@ import { craft, craftKinds, crack, planet, random, type CraftKind, type PlanetId
 import { savedCraft, saveCraft } from './craft';
 import { follow } from './follow';
 import { Pixels } from './Pixels';
-import { FixButtons, type Fix } from './Inbox';
+import { FixButtons, type Fix } from './Start';
 import { repoPath } from './routes';
 import type { InboxItem, Repo, Session, SessionGroup, ToolLimits, UsageState } from './state';
 import { conflicted, lastActivity, mainCi } from './summary';

@@ -159,6 +159,7 @@ export const sampleActions: Actions = {
   mergeReady: async () => ({ message: 'Sample data: nothing merged' }),
   batch: async (repo, request) => {
     if (!request) return { message: 'Sample data: nothing stopped' };
+    if ('id' in request) return { message: 'defer' in request ? 'Sample data: nothing deferred' : 'Sample data: nothing stopped' };
     const picked = (repo.issues ?? []).filter(issue => request.numbers.includes(issue.number))
       .map(({ number, title }) => ({ number, title, text: title }));
     const { issues, warnings, add } = order(picked, sampleLinks[repo.folder] ?? new Map(), []);

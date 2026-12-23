@@ -16,6 +16,8 @@ at a time, or `folder` and `stop: true` to stop it; a PR that changed or is not 
 `/api/batch` takes `folder`, `numbers` (1 to 50 open issues), `host` and optionally `preview: true`, which answers the order and
 starts nothing, or `folder` and `stop: true`. A refusal is a 409. The order's `warnings`
 name open dependencies outside the batch, and its `add` lists the ones that can be picked too.
+To confirm Stop batch or Defer, send `folder`, the batch `id`, the previewed `affected` issue numbers and either
+`stop: true` or `defer: <issue number>`. An outdated preview is a 409.
 `/api/search` takes `folder` and `query` (GitHub issue search). In sample mode nothing runs `gh`: merge answers
 `Sample data: nothing merged` and search matches title words.
 
@@ -170,6 +172,9 @@ agent or pull request makes it `started`, else it is `failed` after two minutes.
 host is paused, the Claude agents can't be listed (for a Codex batch too, unless Claude is off), the file can't be read or
 written, settings.json is not valid or the CLI is off or being updated. A batch never retries or resumes an agent;
 the owner's own start is taken over. A failing pull request counts as running while `server/ciFix.ts` works on it, which is why `start.ts` scans the fixes first. Only `liveTools` creates `Batches`.
+
+Defer records a `deferred` timestamp on a stopped or failed job and its waiting descendants. They stay in batch history
+and count toward completion without counting as merged. Other jobs and independent agent or PR requests continue.
 
 ## Changes on main and Clean up
 

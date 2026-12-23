@@ -48,6 +48,8 @@ main { padding: 24px; min-width: 0; }
 .inbox .chip { width: 68px; font-size: var(--font-secondary); font-weight: 600; letter-spacing: 0.04em; }
 .inbox .what { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .inbox a.button, .inbox button { display: flex; justify-content: center; align-items: center; width: 96px; min-height: 28px; border: 1px solid var(--border-strong); border-radius: 6px; color: var(--text); text-decoration: none; }
+.inbox .session-actions { display: flex; gap: 12px; margin-left: auto; }
+.inbox .session-actions button { width: auto; min-width: 96px; padding: 0 8px; white-space: nowrap; }
 .tool { font-weight: 600; }
 .claude { color: var(--tool-claude); }
 .codex { color: var(--tool-codex); }

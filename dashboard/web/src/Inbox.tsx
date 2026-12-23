@@ -93,7 +93,9 @@ export function InboxList({ items, now, hash, onGo, merging, onMerge, fix, onSes
     const { action, kind } = item;
     if (action.type === 'session') {
       // A session that offers neither, such as one in a terminal of its own, is found on the Agents screen.
-      return action.actions.length ? <SessionButtons item={item} onSession={onSession} busy={merging} />
+      // Kept together, so a narrow row never wraps between the two.
+      return action.actions.length
+        ? <span className="session-actions"><SessionButtons item={item} onSession={onSession} busy={merging} /></span>
         : link('/agents', 'Open agent', 'button');
     }
     if (action.type === 'conflict') return <FixButtons action={action} fix={fix} busy={merging} />;

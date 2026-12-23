@@ -215,6 +215,17 @@ export class GitHub {
       && node.repository.nameWithOwner.toLowerCase() === own) ? 'merged' : 'closed';
   }
 
+  /** Squash merges leave the original head outside the history of the default branch. */
+  async landed(repo: Repo, branch: string, head: string, base: string, active: () => boolean): Promise<number | undefined> {
+    const own = `${repo.owner}/${repo.name}`.toLowerCase();
+    const query = new URLSearchParams({ state: 'closed', head: repo.owner + ':' + branch, base, per_page: '5' });
+    const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/pulls?${query}`, [], active);
+    const match = body.find(pr => pr?.state === 'closed' && Number.isFinite(Date.parse(pr.merged_at))
+      && pr.head?.ref === branch && pr.head.sha === head && pr.head.repo?.full_name?.toLowerCase() === own
+      && pr.base?.ref === base && pr.base.repo?.full_name?.toLowerCase() === own && Number.isSafeInteger(pr.number));
+    return match?.number;
+  }
+
   /** A file's text at a ref, read again only when it changed. */
   async file(repo: Repo, path: string, ref: string, active = () => true, runner = this.runner): Promise<string> {
     const endpoint = `repos/${repo.owner}/${repo.name}/contents/${path}?ref=${ref}`;

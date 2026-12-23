@@ -69,6 +69,8 @@ use conditional GETs and are skipped while an issue's timestamp is unchanged. Lo
 After a GitHub refresh, `server/flights.ts` lists origin heads and fetches missing commits by ID.
 Local ref changes reuse those heads. `server/conflicts.ts` compares committed changes with the default branch,
 using a temporary object directory for trial merges. Only pairs with shared files need a trial merge.
+On GitHub refresh, a conflicting tip without an open PR can be verified as already merged by repository, branch,
+head and default base. Local scans reuse that evidence only for the same tip. Leave uncertain conflicts active.
 Issue bodies stay on the server. Start warns on exact paths tracked on the default branch.
 Fix conflict uses the existing Resume action with quoted branch and file names in its context.
 

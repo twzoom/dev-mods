@@ -141,6 +141,17 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   expect(conflictContext(action)).toMatch(/^[^\p{Cc}\u2028\u2029]{1,300}$/u);
 });
 
+it('offers inspection for a real conflict without an open issue', () => {
+  const action: ConflictAction = { type: 'conflict', folder: 'atlas', issues: [],
+    conflict: { branches: ['main', 'other'], files: ['map'], since: 1, tips: ['abc', 'def'], published: true } };
+  const page = () => render({ ...state, inbox: [{ ...items[0], kind: 'conflict', action }] }, 'home');
+  expect(page()).toContain('atlas/compare/abc...def');
+  expect(page()).toContain('No open issue');
+  action.conflict.published = false;
+  expect(page()).toContain('git diff abc def --');
+  expect(page()).not.toContain('Fix conflict');
+});
+
 it('a conflict can be fixed from its repo too', () => {
   const conflict = { branches: ['issue/2-map', 'issue/3-navigation'] as [string, string], files: ['src/map.py'], since: 1 };
   const flights = { branches: conflict.branches.map(name => ({ name, files: ['src/map.py'] })), shared: [], conflicts: [conflict] };

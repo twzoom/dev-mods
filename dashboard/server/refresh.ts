@@ -245,7 +245,8 @@ export class Refresh {
         } : undefined;
         entry.fetch = false;
         try {
-          const result = await scan(run, data, remote, this.now(), entry.scan?.flights, available);
+          const result = await scan(run, data, remote, this.now(), entry.scan?.flights, available,
+            (name, head, base) => this.github.landed(entry.repo, name, head, base, active));
           remote = result.remote;
           if (available) entry.fetchFailed = false;
           if (!entry.rescan) {

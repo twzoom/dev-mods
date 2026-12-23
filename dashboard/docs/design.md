@@ -92,10 +92,13 @@ The next step is the first button, filled only when the row needs the owner:
 | Mockups to review | Open mockups |
 | Ready to merge | Merge (asks first) |
 | CI failing | Open run, or Open PR without a run link |
-| Conflict | Fix conflict |
+| Conflict | Fix conflict for linked issues, otherwise compare on GitHub or inspect locally |
 | Batch needs you | Start or Resume, unless an agent holds the issue |
 | Update failed | Open Tools |
 | Not started, Paused | Start, Resume |
+
+Conflicting branch tips that already merged appear under Already merged on the repo screen, with a link to the PR
+and a way to review the branches. They leave Needs you until the branch changes or a new PR opens.
 
 Stop (asks first), Open transcript folder, Dismiss and the terminals of further agents are in the row's ⋯ menu, which names
 the agent when there is more than one. A row that needs the owner but has no button of its own offers Open repo.

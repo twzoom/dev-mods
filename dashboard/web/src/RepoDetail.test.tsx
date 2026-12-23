@@ -25,6 +25,14 @@ function use(step: (ready: ReturnType<typeof useMergeReady>) => void, actions: P
   return renderToStaticMarkup(<Harness />);
 }
 
+it('explains the old tip and links to the merged PR even with no active branches', () => {
+  const landed = { name: 'old', base: 'main', head: 'abc', pr: 42, local: false,
+    conflicts: [{ branches: ['main', 'old'] as [string, string], files: ['map.ts'], since: 0 }] };
+  const page = render({ flights: { branches: [], shared: [], conflicts: [], landed: [landed] } });
+  for (const part of ['Already merged', 'garden/pull/42', 'old merged into main', 'map.ts', 'Review branches']) expect(page).toContain(part);
+  expect(page).not.toContain('Fix conflict');
+});
+
 it('Merge ready counts the ready manual pull requests, asks first and lists the order', async () => {
   expect(render()).toContain('>Merge ready · 2</button>');
   expect(render({ viewer: undefined })).not.toContain('Merge ready');

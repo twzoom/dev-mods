@@ -4,6 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compare, localGit } from '../server/conflicts.ts';
 import { overlaps, scan } from '../server/flights.ts';
+import { inboxItems } from '../server/inbox.ts';
 import { parseIssues, parsePrs } from '../../plugins/gh-status/hooks/gh.ts';
 import { identify, repository, run } from './repository.ts';
 
@@ -100,6 +101,48 @@ test('fetch missing heads only on remote refresh, keep fork names separate and l
     return local(args, objects);
   }, data, result.remote, 2000, result.flights);
   assert.deepEqual(again.flights, result.flights);
+});
+
+test('an origin-only squash merge leaves history, not a conflict or overlap warning, until new work appears', async t => {
+  const { path } = await repository(t);
+  const name = 'issue/1-map';
+  const { oid } = await branch(path, name, { 'a.txt': 'old' });
+  run(path, 'push', '-q', 'origin', name);
+  run(path, 'checkout', '-q', 'main');
+  run(path, 'merge', '--squash', name);
+  run(path, 'commit', '-qm', 'squashed');
+  run(path, 'branch', '-D', name);
+  await writeFile(join(path, 'a.txt'), 'later');
+  run(path, 'commit', '-qam', 'change again');
+  const data = { defaultBranch: 'main', issues: parseIssues('[{"number":2,"title":"a.txt"}]'), prs: [] };
+  const local = localGit(path);
+  const available = () => {};
+  let calls = 0;
+  const landed = async (branch: string, head: string, base: string) => {
+    calls++;
+    assert.deepEqual([branch, head, base], [name, oid, 'main']);
+    return 7;
+  };
+  const result = await scan(local, data, undefined, 1000, undefined, available, landed);
+  assert.equal(result.flights.landed?.[0].pr, 7);
+  assert.equal(result.flights.landed?.[0].local, false);
+  assert.deepEqual(result.flights.landed?.[0].conflicts[0].files, ['a.txt']);
+  assert.deepEqual(result.flights.branches, []);
+  assert.equal(result.warnings.size, 0);
+  const alerts = (flights: typeof result.flights) => inboxItems({ repos: [{ folder: 'r', host: 'github.com', owner: 'o', name: 'r', flights }] });
+  assert.deepEqual(alerts(result.flights), []);
+  const again = await scan(local, data, result.remote, 2000, result.flights, undefined, landed);
+  assert.equal(again.flights.landed?.[0].pr, 7);
+  const open = { ...data, prs: parsePrs(JSON.stringify([{ number: 8, headRefName: name, headRefOid: oid }])) };
+  assert.equal(alerts((await scan(local, open, result.remote, 3000, result.flights, available, landed)).flights).length, 1);
+  const failed = await scan(local, data, undefined, 4000, undefined, available, async () => { throw Error('unavailable'); });
+  assert.equal(alerts(failed.flights).length, 1);
+  run(path, 'checkout', '-qb', name, oid);
+  await writeFile(join(path, 'a.txt'), 'fresh');
+  run(path, 'commit', '-qam', 'new work');
+  const moved = await scan(local, data, result.remote, 5000, result.flights, undefined, landed);
+  assert.equal(alerts(moved.flights).length, 1);
+  assert.equal(calls, 1);
 });
 
 test('an unpushed resolution cannot clear the conflict on a published PR', async t => {

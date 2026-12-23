@@ -3,11 +3,12 @@ import type { MergeStatus } from '../plugins/gh-status/hooks/gh.ts';
 
 export type Repo = { folder: string; host: string; owner: string; name: string };
 export type FileOverlap = { path: string; branches: string[] };
-export type BranchConflict = { branches: [string, string]; files: string[]; since: number };
+export type BranchConflict = { branches: [string, string]; files: string[]; since: number; tips?: string[]; published?: boolean };
 export type Flights = {
   branches: { name: string; files: string[]; issue?: number }[];
   shared: FileOverlap[];
   conflicts: BranchConflict[];
+  landed?: { name: string; head: string; base: string; pr: number; local: boolean; conflicts: BranchConflict[] }[];
 };
 export type WorkIssue = Issue & { inWork: boolean; notes: string[]; overlaps?: FileOverlap[] };
 export type MergePr = Pr & { merge: MergeStatus };

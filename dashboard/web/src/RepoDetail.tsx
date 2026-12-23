@@ -7,7 +7,7 @@ import { CleanupDialog, type CleanupActions } from './Cleanup';
 import { Header, type Status } from './Header';
 import { ciSymbols } from './Repos';
 import { SetupPane } from './Setup';
-import { FixButtons, type ConflictAction } from './Start';
+import { FixButtons, InspectConflict, type ConflictAction } from './Start';
 import type { InboxItem, Repo, Session, SessionHost, WorkIssue } from './state';
 import { Toast } from './Toast';
 import { AgentSwitch, useWork, type Act, type WorkActions } from './useWork';
@@ -136,11 +136,13 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
     {repo.flights && repo.flights.branches.length > 0 && <section className="section">
       <div className="section-head"><h2>Files in flight · {repo.flights.branches.length} branches</h2></div>
       <ul className="rows">
-        {repo.flights.conflicts.map(({ branches, files }) => {
+        {repo.flights.conflicts.map(conflict => {
+          const { branches, files } = conflict;
           const action = conflictOf(branches);
           return <li key={JSON.stringify(branches)}>
             <div><span className="failing">Conflict · {branches.join(' and ')} · {files.join(', ')}</span>
-              {action && <FixButtons small action={action} fix={work.fix} busy={work.busy} />}</div>
+              {action?.issues.length ? <FixButtons small action={action} fix={work.fix} busy={work.busy} />
+                : <InspectConflict repo={repo} conflict={conflict} />}</div>
           </li>;
         })}
         {repo.flights.shared.map(({ path, branches }) => <li key={path}>
@@ -152,6 +154,18 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
           </details>
         </li>)}
       </ul>
+    </section>}
+    {!!repo.flights?.landed?.length && <section className="section">
+      <div className="section-head"><h2>Already merged</h2></div>
+      <ul className="rows">{repo.flights.landed.map(({ name, base, pr, local, conflicts }) => <li key={name}>
+        <div><a href={`https://${repo.host}/${repo.owner}/${repo.name}/pull/${pr}`} target="_blank" rel="noreferrer">PR #{pr}</a>
+          {name} merged into {base}. Git still sees the old branch tip as separate.
+          {conflicts.map(c => <span className="secondary" key={JSON.stringify(c.branches)}>
+            Trial merge with {c.branches.find(b => b !== name)} conflicts in {c.files.join(', ')}.</span>)}
+          {local ? <button type="button" className="small" onClick={() => setCleaning(true)}>Review cleanup…</button>
+            : <a href={`https://${repo.host}/${repo.owner}/${repo.name}/branches`} target="_blank" rel="noreferrer">Review branches</a>}
+        </div>
+      </li>)}</ul>
     </section>}
     <BranchUpdates repo={repo} />
     <ActivitySection repo={repo} now={status.now} />

@@ -104,8 +104,37 @@ export function overlaps(data: Snapshot, flights: Flights, tracked: Set<string>)
   return warnings;
 }
 
+type Landed = (branch: string, head: string, base: string) => Promise<number | undefined>;
+
+/** Keep the trial merge for inspection, but remove verified leftovers from active work. */
+async function classify(flights: Flights, main: Tip, tips: Tip[], data: Snapshot, local: Heads, remote: Heads,
+  previous?: Flights, lookup?: Landed) {
+  if (!flights.conflicts.length || !data.defaultBranch) return;
+  const byName = new Map([main, ...tips].map(t => [t.name, t]));
+  const published = new Set([...remote.values(), ...data.prs.map(pr => pr.head)]);
+  for (const conflict of flights.conflicts) {
+    conflict.tips = conflict.branches.map(name => byName.get(name)!.oid);
+    conflict.published = conflict.tips.every(head => published.has(head));
+  }
+  const retired = new Set<string>();
+  for (const { name, oid } of tips) {
+    if ((remote.get(name) !== oid && local.get(name) !== oid) || data.prs.some(pr => !pr.fork && pr.branch === name)) continue;
+    const conflicts = flights.conflicts.filter(c => c.branches.includes(name));
+    if (!conflicts.length) continue;
+    const pr = previous?.landed?.find(t => t.name === name && t.head === oid && t.base === main.name)?.pr
+      ?? await lookup?.(name, oid, main.name).catch(() => undefined);
+    if (!pr) continue;
+    retired.add(name);
+    (flights.landed ??= []).push({ name, head: oid, base: main.name, pr, local: local.get(name) === oid, conflicts });
+  }
+  flights.branches = flights.branches.filter(t => !retired.has(t.name));
+  flights.conflicts = flights.conflicts.filter(c => !c.branches.some(name => retired.has(name)));
+  flights.shared = flights.shared.map(item => ({ ...item, branches: item.branches.filter(name => !retired.has(name)) }))
+    .filter(item => item.branches.length > 1);
+}
+
 export async function scan(run: Run, data: Snapshot, cached: Heads | undefined, now: number,
-  previous?: Flights, available?: () => void) {
+  previous?: Flights, available?: () => void, lookup?: Landed) {
   const refs = output(await run(['for-each-ref', '--format=%(objectname)%09%(refname)', 'refs/heads', 'refs/remotes/origin']));
   const local = heads(refs, 'refs/heads/');
   const tracking = heads(refs, 'refs/remotes/origin/');
@@ -114,6 +143,7 @@ export async function scan(run: Run, data: Snapshot, cached: Heads | undefined, 
     : cached ?? tracking;
   const { main, tips } = await resolveTips(run, data, local, remote);
   const flights = await compare(run, main, tips, now, previous);
+  await classify(flights, main, tips, data, local, remote, previous, available ? lookup : undefined);
   const files = flights.branches.length && data.issues.length
     ? output(await run(['ls-tree', '-r', '--name-only', '-z', main.oid])).split('\0') : [];
   return { remote, flights, warnings: overlaps(data, flights, new Set(files)) };

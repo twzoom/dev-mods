@@ -80,6 +80,25 @@ test('only ready manual PRs are watched together for closure or a new head', asy
   await assert.rejects(changed());
 });
 
+test('a squash merge must match the branch, head, repository and default base', async () => {
+  const own = { full_name: 'Example/Repo' };
+  const pr = { number: 9, state: 'closed', merged_at: '2026-01-01T00:00:00Z',
+    head: { repo: own, ref: 'issue/1-map', sha: 'abc' }, base: { repo: own, ref: 'main' } };
+  const github = new GitHub(() => async args => {
+    assert.match(args[5], /head=example%3Aissue%2F1-map/);
+    return { stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify([pr])}`, stderr: '', exitCode: 0 };
+  });
+  const check = (head = 'abc', base = 'main') => github.landed(repo, 'issue/1-map', head, base, () => true);
+  assert.equal(await check(), 9);
+  assert.equal(await check('def'), undefined);
+  assert.equal(await check('abc', 'trunk'), undefined);
+  pr.head.repo = { full_name: 'fork/repo' };
+  assert.equal(await check(), undefined);
+  pr.head.repo = own;
+  pr.merged_at = '';
+  assert.equal(await check(), undefined);
+});
+
 test('snapshot carries the default branch', async () => {
   const github = new GitHub(() => async args => {
     const endpoint = args[5];

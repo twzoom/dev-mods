@@ -74,7 +74,7 @@ function click(merge: Merge, prs: Pr[]) {
   let clicked = false;
   let shown: Work | undefined;
   function Harness() {
-    shown = useWork([{ ...repo, folder: 'garden', prs }], [], { merge, start: vi.fn(), act: vi.fn() });
+    shown = useWork([{ ...repo, folder: 'garden', prs }], [], { merge, resolveBatch: vi.fn(), start: vi.fn(), act: vi.fn() });
     if (!clicked) {
       clicked = true;
       shown.ask({ folder: 'garden', number: 8, head: 'x' });
@@ -125,7 +125,7 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   let clicked = false;
   let shown: Work | undefined;
   function Harness() {
-    shown = useWork([repo], ['codex'], { merge: vi.fn(), start, act: vi.fn() });
+    shown = useWork([repo], ['codex'], { resolveBatch: vi.fn(), merge: vi.fn(), start, act: vi.fn() });
     if (!clicked) { clicked = true; shown.fix(action, 3); }
     return shown.dialog ?? null;
   }
@@ -139,6 +139,17 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   expect(start).toHaveBeenCalledExactlyOnceWith(request);
   action.conflict.files = ['a\nb\u2028c' + '"'.repeat(400)];
   expect(conflictContext(action)).toMatch(/^[^\p{Cc}\u2028\u2029]{1,300}$/u);
+});
+
+it('offers inspection for a real conflict without an open issue', () => {
+  const action: ConflictAction = { type: 'conflict', folder: 'atlas', issues: [],
+    conflict: { branches: ['main', 'other'], files: ['map'], since: 1, tips: ['abc', 'def'], published: true } };
+  const page = () => render({ ...state, inbox: [{ ...items[0], kind: 'conflict', action }] }, 'home');
+  expect(page()).toContain('atlas/compare/abc...def');
+  expect(page()).toContain('No open issue');
+  action.conflict.published = false;
+  expect(page()).toContain('git diff abc def --');
+  expect(page()).not.toContain('Fix conflict');
 });
 
 it('a conflict can be fixed from its repo too', () => {

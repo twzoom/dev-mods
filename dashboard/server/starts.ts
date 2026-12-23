@@ -92,10 +92,16 @@ export class Agents implements AgentRequests {
   /** The Codex agents being started, which a stop of the dashboard would end. */
   pending() { return [...this.starting.values()].filter(name => name !== undefined); }
 
+  /** Whether an agent is being started on the issue, or was so recently that it may not be listed yet. */
+  startingOn(folder: string, number: number) {
+    const key = `${folder}#${number}`;
+    return this.starting.has(key) || this.now() - (this.recent.get(key) ?? -SETTLING) < SETTLING;
+  }
+
   async start(request: StartRequest): Promise<Reply<StartResult>> {
     const { repo, issue } = request;
     const key = `${repo.folder}#${issue.number}`;
-    if (this.starting.has(key) || this.now() - (this.recent.get(key) ?? -SETTLING) < SETTLING) {
+    if (this.startingOn(repo.folder, issue.number)) {
       return { status: 409, body: { message: `An agent for #${issue.number} was just started` } };
     }
     this.starting.set(key, request.host === 'codex' ? `${repo.name}-${issue.number}` : undefined);

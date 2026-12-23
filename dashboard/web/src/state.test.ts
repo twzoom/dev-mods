@@ -1,5 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import { merge, search, setHomeView, startAgent, streamStates, subscribe, update, type State } from './state';
+import { merge, resolveBatch, search, setHomeView, startAgent, streamStates, subscribe, update, type State } from './state';
+
+it('sends a confirmed deferral with the token and surfaces a stale preview refusal', async () => {
+  const request = { id: 'original', defer: 3, affected: [3, 7] };
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ message: 'The batch changed' }, { status: 409 }));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    await expect(resolveBatch('secret', 'garden', request)).rejects.toThrow('The batch changed');
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/api/batch', { method: 'POST',
+      headers: { 'X-Dashboard-Token': 'secret', 'Content-Type': 'application/json' }, body: JSON.stringify({ folder: 'garden', ...request }) });
+  } finally { vi.unstubAllGlobals(); }
+});
 
 describe('streamStates', () => {
   it('reads snapshots split across network chunks', async () => {

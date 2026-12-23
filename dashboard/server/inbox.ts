@@ -1,6 +1,7 @@
 import { failingRun, fixOf, issuePr } from '../ci.ts';
 import { isManual } from '../queue.ts';
-import type { BatchIssueView, CiFix, InboxItem, InboxKind, MergePr, RepoSnapshot, Session, ToolsState } from '../types.ts';
+import { affected } from '../batch.ts';
+import type { CiFix, InboxItem, InboxKind, MergePr, RepoSnapshot, Session, ToolsState } from '../types.ts';
 
 type Input = { repos: RepoSnapshot[]; sessions?: Session[]; tools?: ToolsState };
 
@@ -12,13 +13,6 @@ function agents(input: Input, include: (session: Session) => boolean, kind: Inbo
 }
 
 const sentence = (text: string) => text[0].toUpperCase() + text.slice(1);
-
-/** The issues that can't start before this one is done. Each comes after those it waits for. */
-function waiting(issues: BatchIssueView[], number: number) {
-  const held = new Set([number]);
-  for (const issue of issues) if (issue.state === 'waiting' && issue.after.some(item => held.has(item.number))) held.add(issue.number);
-  return [...held].slice(1).map(item => `#${item}`);
-}
 
 const hostName = { claude: 'Claude', codex: 'Codex' } as const;
 
@@ -103,8 +97,9 @@ const producers: ((input: Input) => InboxItem[])[] = [
     const item = { kind: 'batch' as const, repo: folder, action: { type: 'repo' as const, folder } };
     if (batchError) return [{ ...item, id: `batch-file:${folder}`, title: batchError, since: 0 }];
     return (batch?.issues ?? []).flatMap(({ number, reason, ask, pr }) => {
-      const held = waiting(batch!.issues, number);
-      if (!ask || (ask.elsewhere && !held.length)) return [];
+      if (!ask) return [];
+      const held = affected(batch!.issues, number).slice(1).map(item => `#${item}`);
+      if (ask.elsewhere && !held.length) return [];
       const others = held.length ? `${new Intl.ListFormat('en').format(held)} ${held.length > 1 ? 'wait' : 'waits'} for it` : '';
       return [{ ...item, id: `batch:${batch!.id}#${number}:${ask.kind}:${pr ?? '-'}`, number, since: ask.since,
         title: [sentence(reason), others].filter(Boolean).join(' · ') }];

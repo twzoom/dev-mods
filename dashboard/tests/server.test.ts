@@ -730,6 +730,15 @@ test('batch checks the request', async t => {
   assert.deepEqual(await post({ folder: 'garden', stop: true }), { status: 200, body: { message: 'stopped' } });
   assert.deepEqual(asked, [['garden', { numbers: [9], host: 'codex', preview: false }], ['garden', { numbers: [9], host: 'codex', preview: true }],
     ['garden', undefined]]);
+  const resolve = { folder: 'garden', id: 'b', affected: [9, 10], defer: 9 };
+  for (const bad of [{ id: '' }, { stop: true }, { defer: 10 }, { numbers: [9] }, { affected: [9, 9] }, { affected: [] }, { preview: true }]) {
+    assert.equal((await post({ ...resolve, ...bad })).status, 400);
+  }
+  assert.equal((await post(resolve, '')).status, 403);
+  assert.equal((await post(resolve)).status, 409);
+  assert.deepEqual(asked.at(-1), ['garden', { id: 'b', affected: [9, 10], defer: 9 }]);
+  assert.equal((await post({ ...resolve, defer: undefined, stop: true })).status, 409);
+  assert.deepEqual(asked.at(-1), ['garden', { id: 'b', affected: [9, 10], stop: true }]);
 });
 
 test('sample batches start nothing', async () => {

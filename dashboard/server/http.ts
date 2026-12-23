@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
 import type { AgentRequests } from './starts.ts';
-import type { BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction,
+import type { BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, RepoSnapshot, Session, SessionAction,
   SessionHost, StartAction, ToolsState, UsageState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { inboxItems } from './inbox.ts';
@@ -21,7 +21,7 @@ const types: Record<string, string> = {
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
 };
 
-export type BatchRequest = { numbers: number[]; host: SessionHost; preview: boolean };
+export type BatchRequest = { numbers: number[]; host: SessionHost; preview: boolean } | BatchResolution;
 
 export type Actions = {
   merge: (repo: RepoSnapshot, number: number, head: string) => Promise<MergeResult>;
@@ -170,7 +170,19 @@ export async function serve(options: {
     });
   }
   async function batch(request: IncomingMessage, response: ServerResponse) {
-    const { folder, numbers, preview, stop, ...body } = await readJson(request, 4 * 1024) ?? {};
+    const { folder, numbers, preview, stop, defer, id, affected, ...body } = await readJson(request, 4 * 1024) ?? {};
+    if (defer !== undefined || id !== undefined || affected !== undefined) {
+      const positive = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0;
+      const action = stop === true && defer === undefined ? { stop: true as const }
+        : stop === undefined && positive(defer) && Array.isArray(affected) && defer === affected[0] ? { defer } : undefined;
+      if (!action || typeof folder !== 'string' || typeof id !== 'string' || !id || numbers !== undefined
+        || preview !== undefined || body.host !== undefined || !Array.isArray(affected) || !affected.length || affected.length > 50
+        || new Set(affected).size !== affected.length || !affected.every(positive)) {
+        response.writeHead(400).end(); return;
+      }
+      await repository(response, folder, false, (repo, actions) => actions.batch(repo, { ...action, id, affected }));
+      return;
+    }
     const host = hosts.find(item => item === body.host);
     const asked = Array.isArray(numbers) && numbers.length > 0 && numbers.length <= 50 && new Set(numbers).size === numbers.length
       && numbers.every(number => Number.isSafeInteger(number) && number > 0) && host && (preview === undefined || preview === true)

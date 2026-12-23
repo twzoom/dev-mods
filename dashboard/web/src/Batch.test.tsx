@@ -92,6 +92,13 @@ it('shows a running batch in lanes with each issue\'s state and action', () => {
   expect(page.match(/class="card wait"/g)).toHaveLength(1);
 });
 
+it('keeps deferred jobs in history without suggesting they merged or offering to start them', () => {
+  const page = section({ batch: { ...batch, finished: 5, issues: [card(3, { state: 'failed', status: 'done', deferred: 4 })] } });
+  expect(page).toContain('0 of 1 merged');
+  expect(page).toContain('Deferred for this batch');
+  expect(page).not.toMatch(/✓|Start…|✗/);
+});
+
 it('folds a batch that is over, and shows a file that can not be read', () => {
   const stopped = section({ batch: { ...batch, stopped: 5 } });
   expect(stopped).toContain('<summary>Batch stopped · 1 of 5 merged · #3 and #2 did not start</summary>');

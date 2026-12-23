@@ -14,7 +14,7 @@ import { Tools } from './Tools';
 import { Usage } from './Usage';
 import type { Act } from './useWork';
 import { tabCounts, workItems } from './work';
-import { actOn, batchPlan, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, push, search, setHomeView, setPlanet, startAgent, startBatch, stopBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, batchPlan, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, push, search, setHomeView, setPlanet, startAgent, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
@@ -22,7 +22,7 @@ const noActions: RepoActions = {
   stopMergeReady: () => Promise.reject(new Error('Could not stop Merge ready')),
   batchPlan: () => Promise.reject(new Error('Could not order the issues')),
   startBatch: () => Promise.reject(new Error('Could not start the batch')),
-  stopBatch: () => Promise.reject(new Error('Could not stop the batch')),
+  resolveBatch: () => Promise.reject(new Error('Could not update the batch')),
   search: () => Promise.reject(new Error('Could not search issues')),
   start: ({ number }) => Promise.reject(new Error(`Could not start #${number}`)),
   changes: () => Promise.reject(new Error('Could not read the changes')),
@@ -54,7 +54,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   function content() {
     if (isTab(route)) {
       // The other tabs are lists, whatever view Home opens with.
-      return <Home repos={state?.repos} items={items} tab={route} inbox={state?.inbox} hosts={hosts} actions={{ start: actions.start, merge: actions.merge, act }}
+      return <Home repos={state?.repos} items={items} tab={route} inbox={state?.inbox} hosts={hosts} actions={{ ...actions, act }}
         notifications={notifications} view={route !== 'home' ? 'list' : solar ? 'solar' : view ?? state?.homeView ?? 'list'}
         sessions={state?.sessions} usage={state?.usage} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView} onBatch={onBatch} />;
     }
@@ -227,7 +227,7 @@ export function App() {
         stopMergeReady: name => stopMergeReady(location.hash.slice(1), name),
         batchPlan: (name, numbers, host) => batchPlan(location.hash.slice(1), name, numbers, host),
         startBatch: (name, numbers, host) => startBatch(location.hash.slice(1), name, numbers, host),
-        stopBatch: name => stopBatch(location.hash.slice(1), name),
+        resolveBatch: (name, request) => resolveBatch(location.hash.slice(1), name, request),
         search: (name, query) => search(location.hash.slice(1), name, query),
         start: request => startAgent(location.hash.slice(1), request),
         changes: name => changes(location.hash.slice(1), name),

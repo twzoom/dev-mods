@@ -219,6 +219,21 @@ test('a launcher that takes too long may still start its agent', async t => {
   assert.equal((await start()).status, 409);
 });
 
+test('a start counts from the first moment until its agent can be listed', async t => {
+  const { start, agents, clock } = await setup(t);
+  const on = () => agents.startingOn('grove', 7);
+  assert.equal(on(), false);
+  const starting = start();
+  assert.deepEqual([on(), agents.startingOn('grove', 8), agents.startingOn('other', 7)], [true, false, false]);
+  await starting;
+  assert.equal(on(), true);
+  clock.now += 30_000;
+  assert.equal(on(), false);
+  const failed = await setup(t, { fail: 'x' });
+  await failed.start();
+  assert.equal(failed.agents.startingOn('grove', 7), false);
+});
+
 test('a Codex start counts as an agent from the first moment', async t => {
   const { start, agents } = await setup(t);
   const starting = start({ host: 'codex' });

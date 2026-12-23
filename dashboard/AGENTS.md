@@ -16,6 +16,8 @@ at a time, or `folder` and `stop: true` to stop it; a PR that changed or is not 
 `/api/batch` takes `folder`, `numbers` (1 to 50 open issues), `host` and optionally `preview: true`, which answers the order and
 starts nothing, or `folder` and `stop: true`. A refusal is a 409. The order's `warnings`
 name open dependencies outside the batch, and its `add` lists the ones that can be picked too.
+To confirm Stop batch or Defer, send `folder`, the batch `id`, the previewed `affected` issue numbers and either
+`stop: true` or `defer: <issue number>`. An outdated preview is a 409.
 `/api/search` takes `folder` and `query` (GitHub issue search). In sample mode nothing runs `gh`: merge answers
 `Sample data: nothing merged` and search matches title words.
 
@@ -59,8 +61,9 @@ Use UTF-8 and node:path for filesystem operations.
 The server reads GitHub through the gh-status runner and shared parsers. It refreshes on action
 completion and versioned pr-flow notes, with a ten-minute backup interval. Git ref notifications
 read local Git state only. Automatic local Git reads disable configured fsmonitor commands. Keep
-the discovery root limited to trusted Git checkouts. Active checks are polled at 30-second intervals. Conditional GETs
-reuse ETags in memory, and host quotas slow periodic reads below 20% and suspend backup polls
+the discovery root limited to trusted Git checkouts. Active checks and ready manual PRs are polled at 30-second intervals.
+When a ready PR closes or moves, or a poll failed while PRs are ready, refresh the snapshot. Below 5% pause these PR polls too.
+Conditional GETs reuse ETags in memory, and host quotas slow periodic reads below 20% and suspend backup polls
 below 5%. Rate limits suspend GitHub reads for the affected host until the reset or retry time.
 Failed refreshes retain the last successful snapshot and timestamp. Issue comment pages, read for mockup replies,
 use conditional GETs and are skipped while an issue's timestamp is unchanged. Local plan state is read independently.
@@ -68,6 +71,8 @@ use conditional GETs and are skipped while an issue's timestamp is unchanged. Lo
 After a GitHub refresh, `server/flights.ts` lists origin heads and fetches missing commits by ID.
 Local ref changes reuse those heads. `server/conflicts.ts` compares committed changes with the default branch,
 using a temporary object directory for trial merges. Only pairs with shared files need a trial merge.
+On GitHub refresh, a conflicting tip without an open PR can be verified as already merged by repository, branch,
+head and default base. Local scans reuse that evidence only for the same tip. Leave uncertain conflicts active.
 Issue bodies stay on the server. Start warns on exact paths tracked on the default branch.
 Fix conflict uses the existing Resume action with quoted branch and file names in its context.
 
@@ -167,6 +172,9 @@ agent or pull request makes it `started`, else it is `failed` after two minutes.
 host is paused, the Claude agents can't be listed (for a Codex batch too, unless Claude is off), the file can't be read or
 written, settings.json is not valid or the CLI is off or being updated. A batch never retries or resumes an agent;
 the owner's own start is taken over. A failing pull request counts as running while `server/ciFix.ts` works on it, which is why `start.ts` scans the fixes first. Only `liveTools` creates `Batches`.
+
+Defer records a `deferred` timestamp on a stopped or failed job and its waiting descendants. They stay in batch history
+and count toward completion without counting as merged. Other jobs and independent agent or PR requests continue.
 
 ## Changes on main and Clean up
 

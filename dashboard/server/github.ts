@@ -1,8 +1,9 @@
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
-import { graphPrs, restRuns, parseOpenIssues, githubApiArgv, dashboardPrFields, dashboardCheckFields,
+import { graphPrs, restRuns, parseOpenIssues, githubApiArgv, dashboardPrFields, dashboardCheckFields, mergeStatus,
   dashboardPrPage, dashboardDefaultBranch, dashboardPending, dashboardChecksPending, validateRestRuns, validateRestIssues } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Repo } from './repos.ts';
+import { isManual } from '../queue.ts';
 import type { Quota } from '../types.ts';
 
 const VIEWER = 60 * 60_000;
@@ -162,12 +163,14 @@ export class GitHub {
     } while (cursor);
     const parsedRuns = restRuns(runs);
     const parsedPrs = graphPrs(prs);
+    const ready = parsedPrs.flatMap((pr, i) => isManual(pr.labels) && mergeStatus(pr).state === 'ready'
+      ? [{ id: prs[i].id as string, head: pr.head }] : []);
     const pending = dashboardPending(runs, prs);
     const issueBodies = new Map<number, string>(issues.map(r => [r.number, r.body ?? '']));
     const issueLinks = new Map<number, IssueLinks>(issues.map(r => [r.number, {
       blocked: Number.isFinite(r.issue_dependencies_summary?.blocked_by) ? r.issue_dependencies_summary.blocked_by > 0 : undefined,
       parts: Number.isFinite(r.sub_issues_summary?.total) ? r.sub_issues_summary.total > r.sub_issues_summary.completed : undefined }]));
-    return { defaultBranch, runs: parsedRuns, prs: parsedPrs, issueBodies, issueLinks,
+    return { defaultBranch, runs: parsedRuns, prs: parsedPrs, issueBodies, issueLinks, ...ready.length && { ready },
       ...parseOpenIssues(issues.map(r => JSON.stringify(r)).join('\n')), pending };
   }
 
@@ -210,6 +213,17 @@ export class GitHub {
     const own = `${repo.owner}/${repo.name}`.toLowerCase();
     return issue.closedByPullRequestsReferences.nodes.some(node => node.merged && node.baseRefName === base
       && node.repository.nameWithOwner.toLowerCase() === own) ? 'merged' : 'closed';
+  }
+
+  /** Squash merges leave the original head outside the history of the default branch. */
+  async landed(repo: Repo, branch: string, head: string, base: string, active: () => boolean): Promise<number | undefined> {
+    const own = `${repo.owner}/${repo.name}`.toLowerCase();
+    const query = new URLSearchParams({ state: 'closed', head: repo.owner + ':' + branch, base, per_page: '5' });
+    const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/pulls?${query}`, [], active);
+    const match = body.find(pr => pr?.state === 'closed' && Number.isFinite(Date.parse(pr.merged_at))
+      && pr.head?.ref === branch && pr.head.sha === head && pr.head.repo?.full_name?.toLowerCase() === own
+      && pr.base?.ref === base && pr.base.repo?.full_name?.toLowerCase() === own && Number.isSafeInteger(pr.number));
+    return match?.number;
   }
 
   /** A file's text at a ref, read again only when it changed. */
@@ -263,6 +277,17 @@ export class GitHub {
       .map(run => ({ id: run.id, workflow: run.name ?? '', url: run.html_url ?? '', conclusion: run.conclusion ?? '' }));
     return { total: runs.length, unfinished: runs.filter(run => run.status !== 'completed').length,
       failed: failures.length, failures };
+  }
+
+  /** A merge outside the dashboard sends no event. Read only the state and tip of ready manual PRs. */
+  async readyChanged(repo: Repo, ready: { id: string; head?: string }[], active: () => boolean) {
+    const query = 'query($ids:[ID!]!) { nodes(ids:$ids) { id ... on PullRequest { state headRefOid } } }';
+    const { nodes } = await this.graph(repo, ['-f', 'query=' + query, ...ready.flatMap(({ id }) => ['-f', 'ids[]=' + id])], active);
+    if (!Array.isArray(nodes) || nodes.length !== ready.length || nodes.some((node, i) =>
+      node?.id !== ready[i].id || !['OPEN', 'CLOSED', 'MERGED'].includes(node.state) || typeof node.headRefOid !== 'string')) {
+      throw Error('Invalid pull request states');
+    }
+    return nodes.some((node, i) => node.state !== 'OPEN' || node.headRefOid !== ready[i].head);
   }
 
   async checks(repo: Repo, ids: string[], active = () => true) {

@@ -68,6 +68,7 @@ test('conflict appears once and clears, with one fix for each applicable open is
   repo.issues = [];
   assert.deepEqual(conflicts()[0].action, { ...item.action, issues: [] });
   repo.flights!.conflicts = [];
+  assert.equal(repo.flights!.landed?.length, 1);
   assert.deepEqual(conflicts(), []);
 });
 

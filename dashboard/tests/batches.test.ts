@@ -7,6 +7,7 @@ import { setImmediate } from 'node:timers/promises';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { Batches, type BatchSource } from '../server/batches.ts';
 import { Refused } from '../server/git.ts';
+import { inboxItems } from '../server/inbox.ts';
 import type { LinkedIssue, Outcome } from '../server/github.ts';
 import type { Batch, CiStage, RepoSnapshot, Session } from '../types.ts';
 
@@ -22,7 +23,7 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
     claude: true, off: undefined as string | undefined, settings: true, open: new Set(Object.keys(bodies).map(Number)), inWork: new Set<number>(),
     prs: [] as NonNullable<RepoSnapshot['prs']>, sessions: [] as Session[], outcomes: new Map<number, Outcome>(),
     blocked: new Map<number, LinkedIssue[]>(), parts: new Map<number, LinkedIssue[]>(), asked: [] as number[], unsaid: false,
-    launched: [] as string[], replies: new Map<number, { status: number; message: string; maybe?: boolean }>(),
+    launched: [] as string[], starting: new Set<string>(), replies: new Map<number, { status: number; message: string; maybe?: boolean }>(),
     /** Runs while an agent is being started. */
     during: async (_number: number) => {} };
   const session = (issue: number, more: Partial<Session> = {}): Session => ({ host: 'claude', id: `s${issue}`, state: 'working', group: 'working',
@@ -63,6 +64,7 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
       world.sessions.push(session(number));
       return { status: 200, body: { message: 'started' } };
     },
+    startingOn: (folder, number) => world.starting.has(`${folder}#${number}`),
     unavailable: () => world.off, claudeOn: () => world.claude,
     atOnce: async () => { if (!world.settings) throw Error('Invalid settings.json key: batch'); return world.limit; },
   };
@@ -99,6 +101,103 @@ const refused = (message: RegExp | string) => (error: unknown) => {
   if (typeof message === 'string') assert.equal(error.message, message); else assert.match(error.message, message);
   return true;
 };
+
+test('defer persists a stopped job and its waiting descendants, leaving independent work alone', async t => {
+  const { world, batches, settle, scan, later, stored, restart, merge } = await setup(t,
+    { 1: '', 2: 'Depends on #1', 3: 'Depends on #2', 4: '', 5: 'Depends on #4' });
+  world.blocked.set(2, [{ repo: 'o/r', number: 4, open: true }]);
+  await batches().start(repo, [1, 2, 3, 4, 5], 'claude');
+  await settle();
+  const { id } = await stored();
+  const defer = { id, defer: 1, affected: [1, 2, 3] };
+  await assert.rejects(batches().stop(repo, defer), refused(/no longer/));
+  world.sessions = world.sessions.filter(item => item.issue !== 1);
+  later(3 * MINUTE);
+  const asks = async () => inboxItems({ repos: [await scan()] });
+  assert.match((await asks())[0].title, /#2 and #3 wait/);
+  await assert.rejects(batches().stop(repo, { ...defer, affected: [1, 2] }), refused(/changed/));
+  await assert.rejects(batches().stop(repo, { ...defer, id: 'old' }), refused(/changed/));
+  await batches().stop(repo, defer);
+  assert.deepEqual((await stored()).issues.filter(issue => issue.deferred).map(issue => issue.number), [1, 2, 3]);
+  await restart();
+  later(3 * MINUTE);
+  assert.deepEqual(await asks(), []);
+  merge(4);
+  await settle();
+  assert.deepEqual(world.launched, ['work 1 claude', 'work 4 claude', 'work 5 claude']);
+  merge(5);
+  await settle();
+  const batch = (await scan()).batch!;
+  assert.ok(batch.finished);
+  assert.deepEqual(batch.issues.filter(issue => issue.reason === 'deferred').map(issue => issue.number), [1, 2, 3]);
+  assert.deepEqual([...world.open], [1, 2, 3]);
+  await batches().start(repo, [1], 'claude');
+  await assert.rejects(batches().stop(repo, { id, affected: [1], stop: true }), refused(/changed/));
+});
+
+test('a fresh agent check protects the root and its waiting descendants even during stale scans', async t => {
+  const { batches, world, source, session, settle, scan, snapshot, stored } = await setup(t, { 1: '', 2: 'Depends on #1', 3: 'Depends on #2' });
+  world.replies.set(1, { status: 409, message: 'failed' });
+  await batches().start(repo, [1, 2, 3], 'codex');
+  await settle();
+  const before = await stored();
+  const request = { id: before.id, defer: 1, affected: [1, 2, 3] };
+  world.stale = true;
+  world.sessions = [session(2)];
+  await scan();
+  await assert.rejects(batches().stop(repo, request), refused(/#2 has an active agent/));
+  world.sessions = [session(1)];
+  await assert.rejects(batches().stop(repo, request), refused(/#1 has an active agent/));
+  world.sessions = [];
+  // Not listed yet: the owner's own start is under way, here or in another checkout.
+  await batches().scan([snapshot(), snapshot('second')], { sessions: [], read: true });
+  for (const at of ['checkout#1', 'checkout#3', 'second#2']) {
+    world.starting = new Set([at]);
+    await assert.rejects(batches().stop(repo, request), refused(new RegExp(`#${at.at(-1)} was just started`)));
+  }
+  world.starting = new Set(['checkout#4', 'other#1']);
+  world.read = false;
+  await assert.rejects(batches().stop(repo, request), refused(/verify/));
+  assert.deepEqual(await stored(), before);
+  source.look = async () => {
+    await batches().stop(repo);
+    return { sessions: [], read: true };
+  };
+  await assert.rejects(batches().stop(repo, request), refused(/No batch/));
+  assert.deepEqual((await stored()).issues, before.issues);
+});
+
+test('individual deferral and confirmed batch stop clear only their own requests', async t => {
+  const { world, batches, settle, scan, later, stored } = await setup(t, { 1: '', 2: '' });
+  await batches().start(repo, [1, 2], 'codex');
+  await settle();
+  world.sessions = [];
+  later(3 * MINUTE);
+  const asks = async () => inboxItems({ repos: [await scan()] }).map(item => item.number);
+  const { id } = await stored();
+  assert.deepEqual(await asks(), [2, 1]);
+  await batches().stop(repo, { id, defer: 1, affected: [1] });
+  assert.deepEqual(await asks(), [2]);
+  await assert.rejects(batches().stop(repo, { id, stop: true, affected: [1, 2] }), refused(/changed/));
+  await batches().stop(repo, { id, stop: true, affected: [2] });
+  assert.deepEqual(await asks(), []);
+  assert.equal(world.launched.length, 2);
+});
+
+test('a failed deferral save reports the problem and retries without relaunching the job', async t => {
+  const { world, batches, settle, scan, file, stored } = await setup(t, { 1: '' });
+  world.replies.set(1, { status: 409, message: 'failed' });
+  await batches().start(repo, [1], 'codex');
+  await settle();
+  const { id } = await stored();
+  await rm(file);
+  await mkdir(file);
+  await assert.rejects(batches().stop(repo, { id, affected: [1], defer: 1 }), refused(/could not be saved/));
+  await rm(file, { recursive: true });
+  await scan();
+  assert.ok((await stored()).finished);
+  assert.equal(world.launched.length, 1);
+});
 
 test('a chain starts one after another, each after a merge', async t => {
   const { world, batches, settle, merge, stored } = await setup(t, { 1: '', 2: 'Depends on #1', 3: '' });

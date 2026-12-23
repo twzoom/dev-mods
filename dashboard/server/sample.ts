@@ -108,6 +108,8 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
         ],
         shared: [{ path: 'src/atlas/map.py', branches: ['issue/2-coastline', 'issue/12-map-export'] }],
         conflicts: [{ branches: ['issue/2-coastline', 'issue/12-map-export'], files: ['src/atlas/map.py'], since: now - 60000 }],
+        landed: [{ name: 'issue/5-legend', head: 'sample-5', base: 'main', pr: 9, local: false,
+          conflicts: [{ branches: ['main', 'issue/5-legend'], files: ['src/atlas/map.py'], since: now - 3600000 }] }],
       },
       runs: [run(atlas, 1, 'main', 'fail', 180)],
       prs: [pr(atlas, 3, 'Draw the coastline', 'issue/2-coastline', 200, { mergeState: 'UNKNOWN' })],
@@ -159,6 +161,7 @@ export const sampleActions: Actions = {
   mergeReady: async () => ({ message: 'Sample data: nothing merged' }),
   batch: async (repo, request) => {
     if (!request) return { message: 'Sample data: nothing stopped' };
+    if ('id' in request) return { message: 'defer' in request ? 'Sample data: nothing deferred' : 'Sample data: nothing stopped' };
     const picked = (repo.issues ?? []).filter(issue => request.numbers.includes(issue.number))
       .map(({ number, title }) => ({ number, title, text: title }));
     const { issues, warnings, add } = order(picked, sampleLinks[repo.folder] ?? new Map(), []);

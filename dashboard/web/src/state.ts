@@ -108,8 +108,8 @@ export const batchPlan = (token: string, folder: string, numbers: number[], host
 export const startBatch = (token: string, folder: string, numbers: number[], host: SessionHost) =>
   post<{ message: string }>(token, '/api/batch', { folder, numbers, host }, 'Could not start the batch').then(data => data.message);
 
-export const stopBatch = (token: string, folder: string) =>
-  post<{ message: string }>(token, '/api/batch', { folder, stop: true }, 'Could not stop the batch').then(data => data.message);
+export const resolveBatch = (token: string, folder: string, request: import('../../types').BatchResolution) =>
+  post<{ message: string }>(token, '/api/batch', { folder, ...request }, 'Could not update the batch').then(data => data.message);
 
 export const search = (token: string, folder: string, query: string) =>
   post<{ issues: WorkIssue[] }>(token, '/api/search', { folder, query }, 'Could not search issues')

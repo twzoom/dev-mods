@@ -6,7 +6,7 @@ import { Menu } from './Menu';
 import { MergeButton } from './Merge';
 import { repoPath } from './routes';
 import { sessionColor, stateName } from './sessions';
-import { FixButtons } from './Start';
+import { FixButtons, InspectConflict } from './Start';
 import type { InboxItem, InboxKind, Pr, Session, SessionAction } from './state';
 import type { Work } from './useWork';
 import { hasAgent, shownSessions, type WorkItem } from './work';
@@ -96,11 +96,21 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
       title={`${what} #${issue.number} with a background ${hostNames[work.host]} agent. This uses tokens.`}>{text}</button>);
   }
 
+  const job = repo?.batch?.issues.find(entry => entry.number === number);
+  if (repo && job?.ask && !pick && (issue || asks.some(entry => entry.kind === 'batch'))) {
+    const stopped = job.ask.kind === 'stopped' || job.ask.kind === 'failed';
+    if (stopped) buttons.push(<button key="defer" type="button" className="small" disabled={work.busy}
+      title="Set this job and its waiting dependents aside for this batch" onClick={() => work.resolveBatch(repo, job.number)}>Defer…</button>);
+    if (stopped || asks.some(entry => entry.kind === 'batch')) buttons.push(<button key="stop-batch" type="button" className="small"
+      disabled={work.busy} onClick={() => work.resolveBatch(repo)}>Stop batch…</button>);
+  }
+
   // Nothing else to do here, so the repo's screen is the next step.
   if (needs && repo && showRepo && !buttons.length) buttons.push(<span key="repo">{link(repoPath(repo.folder), 'Open repo', 'button primary small')}</span>);
 
   function askButtons({ kind, action }: InboxItem): ReactNode[] {
     if (action.type === 'conflict' && action.issues.length) return [<FixButtons key="fix" small primary={main()} action={action} fix={work.fix} busy={work.busy} />];
+    if (action.type === 'conflict' && repo) return [<InspectConflict key="inspect" repo={repo} conflict={action.conflict} />];
     if (action.type === 'tools') return [<span key="tools">{link('/tools', 'Open Tools', main() ? 'button primary small' : 'button small')}</span>];
     if (action.type === 'link' && kind !== 'mockups') {
       return [<a key="link" className={main() ? 'button primary small' : 'button small'} href={action.url} target="_blank" rel="noreferrer">{action.url.includes('/pull/') ? 'Open PR' : 'Open run'}</a>];
@@ -126,6 +136,8 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
           {session.limited && <span className="muted" title="Codex reports only start and stop, so it never shows as waiting"> · start and stop only</span>}</span>)}
         {prs.map(pr => <PrLine key={pr.number} pr={pr} />)}
         {reasons.map(entry => <span key={entry.id} className="secondary">{entry.title}</span>)}
+        {ask?.action.type === 'conflict' && !ask.action.issues.length &&
+          <span className="secondary">Git found a conflict in a trial merge. No open issue is linked to these branches.</span>}
         {issue && <span className="tag" title="Model tier">{tierText(issue)}</span>}
         {mergeFirst(tags).map(tag => <span key={tag} className="tag">{tag}</span>)}
         {prs.some(pr => pr.branch === repo?.branch) && <span className="tag">checked out</span>}

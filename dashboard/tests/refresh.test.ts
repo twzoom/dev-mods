@@ -77,6 +77,58 @@ test('pending checks are polled once per interval, failures retain data, actions
   assert.equal(checks, previous);
 });
 
+test('an external merge refreshes ready PRs even during unrelated checks, respecting quotas and retrying errors', async t => {
+  let now = 1000000, fraction = 1, polls = 0, full = 0, merged = false, fail = false, badCheck = false;
+  const prs = parsePrs(JSON.stringify([{ number: 5, headRefName: 'issue/4-map', headRefOid: 'tip',
+    mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', labels: [{ name: 'merge:manual' }] }]));
+  class Fake extends GitHub {
+    override async snapshot() {
+      full++;
+      return { ...initial, pending: full === 1 ? [] : ['check'], prs: merged ? [] : prs,
+        ready: merged ? undefined : [{ id: 'x', head: 'tip' }] } as never;
+    }
+    override fraction() { return fraction; }
+    override async viewer() { return 'other'; }
+    override async checks() { if (badCheck) throw Error('bad check'); return true; }
+    override async readyChanged() { polls++; if (fail) throw Error('offline'); return merged; }
+    override async pull() { return { open: false, head: 'tip', base: 'main', fork: false, commit: 'merged' }; }
+  }
+  const refresh = new Refresh('.', new Fake(() => async () => { throw Error('unexpected command'); }), () => now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }));
+  t.after(() => refresh.close());
+  const tick = async () => { now += 30000; await refresh.reconcile([repo]); await setImmediate(); };
+  const row = () => refresh.state([repo]).repos[0];
+  await tick();
+  await tick();
+  assert.deepEqual([polls, full], [1, 1]);
+  fraction = .19;
+  await tick();
+  assert.equal(polls, 1);
+  fail = true;
+  await tick();
+  assert.equal(row().stale, true);
+  assert.equal(row().prs?.length, 1);
+  fail = false;
+  fraction = .04;
+  await tick(); await tick();
+  assert.equal(polls, 2);
+  fraction = 1;
+  await tick();
+  assert.deepEqual([full, row().stale], [2, false]);
+  badCheck = true;
+  merged = true;
+  await tick();
+  assert.equal(row().stale, true);
+  await tick();
+  assert.deepEqual([polls, full, row().prs, row().stale], [2, 3, [], false]);
+  badCheck = merged = false;
+  await refresh.action(repo, async () => {});
+  await setImmediate();
+  merged = true;
+  await tick();
+  assert.deepEqual([polls, full, row().prs], [3, 5, []]);
+});
+
 test('a session folder refreshes the repository that holds it', async t => {
   let full = 0;
   let locals = 0;
@@ -386,6 +438,34 @@ test('a mockup on an old issue is read past the hint limit, retried, linked and 
   updatedAt = 'second';
   await app.refresh(slug(repo));
   assert.equal((await row()).phase, 'idle');
+});
+
+test('a local rescan during a remote lookup keeps the verified merged tip', async t => {
+  const { path, root } = await repository(t);
+  const checkout = { ...repo, folder: 'checkout' };
+  run(path, 'checkout', '-qb', 'old');
+  await writeFile(join(path, 'a.txt'), 'old');
+  run(path, 'commit', '-qam', 'old');
+  run(path, 'checkout', '-q', 'main');
+  await writeFile(join(path, 'a.txt'), 'new');
+  run(path, 'commit', '-qam', 'new');
+  const lookup = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let calls = 0;
+  class Fake extends GitHub {
+    override async snapshot() { return { ...initial, defaultBranch: 'main', pending: [] } as never; }
+    override async landed() { calls++; lookup.resolve(); await release.promise; return 7; }
+  }
+  const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }));
+  t.after(() => refresh.close());
+  await refresh.reconcile([checkout]);
+  await lookup.promise;
+  const rescan = refresh.branches(checkout.folder);
+  release.resolve();
+  await rescan;
+  const { flights } = refresh.state([checkout]).repos[0];
+  assert.equal(calls, 1);
+  assert.equal(flights?.landed?.[0].pr, 7);
+  assert.deepEqual(flights?.conflicts, []);
 });
 
 test('branch checks retain a good scan on error and clear resolved conflicts on local refresh', async t => {

@@ -4,7 +4,8 @@ import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fixOf, isFixing, isFor, issuePr } from '../ci.ts';
 import { isManual } from '../queue.ts';
-import type { Batch, BatchIssue, BatchIssueView, BatchPlan, BatchView, Repo, RepoSnapshot, Session, SessionHost } from '../types.ts';
+import { affected } from '../batch.ts';
+import type { Batch, BatchIssue, BatchIssueView, BatchPlan, BatchResolution, BatchView, Repo, RepoSnapshot, Session, SessionHost } from '../types.ts';
 import { lanes, order, textLinks, type Link, type Picked } from './batchOrder.ts';
 import { Refused } from './git.ts';
 import { slug, type GitHub, type IssueLinks } from './github.ts';
@@ -30,6 +31,8 @@ export type BatchSource = {
   /** Asks for the sessions again. */
   look: () => Promise<Look>;
   start: AgentRequests['start'];
+  /** Whether an agent, also one the owner starts, is on its way for an issue and may not be listed yet. */
+  startingOn: (folder: string, number: number) => boolean;
   /** Whether Claude agents may be running here, so that they have to be listed before anything starts. */
   claudeOn: () => boolean;
   /** Why this CLI can't start an agent now. */
@@ -45,7 +48,7 @@ type Entry = {
   boot: number; preparing: boolean; launching?: number; launch?: Promise<void>; retryAt: number;
   /** The snapshot for which an issue's outcome was asked, and when to ask again after a failure. */
   asked: Map<number, { fetchedAt: number; again?: number }>;
-  views?: BatchIssueView[]; active: number;
+  views?: BatchIssueView[]; active: number; folders?: Set<string>;
 };
 
 const isCount = (value: unknown) => Number.isSafeInteger(value) && Number(value) > 0;
@@ -58,7 +61,7 @@ function parse(text: string, key: string): Batch {
     && Object.hasOwn(names, batch.host) && isCount(batch.at) && [batch.stopped, batch.finished].every(at => at === undefined || isCount(at))
     && Array.isArray(batch.issues) && batch.issues.length > 0 && batch.issues.every((issue: BatchIssue) => {
       const good = isCount(issue?.number) && !before.has(issue.number) && typeof issue.title === 'string' && states.includes(issue.state)
-        && [issue.at, issue.pr].every(value => value === undefined || isCount(value))
+        && [issue.at, issue.pr, issue.deferred].every(value => value === undefined || isCount(value))
         && (issue.error === undefined || typeof issue.error === 'string')
         && Array.isArray(issue.after) && issue.after.every(item => before.has(item?.number) && reasons.includes(item.why));
       before.add(issue?.number);
@@ -69,6 +72,10 @@ function parse(text: string, key: string): Batch {
 }
 
 const list = (numbers: number[]) => new Intl.ListFormat('en').format(numbers.map(number => `#${number}`));
+const settled = (issues: BatchIssue[]) => issues.every(issue => issue.deferred || issue.state === 'merged' || issue.state === 'closed');
+const workingAgent = (session: Session) => session.state === 'started' || session.state === 'working'
+  || ['plan-review', 'code-review', 'fixing-ci'].includes(session.phase ?? '');
+const askingAgent = (session: Session) => session.state === 'waiting' || session.phase === 'mockups';
 
 export class Batches {
   private readonly entries = new Map<string, Entry>();
@@ -215,11 +222,43 @@ export class Batches {
     } finally { entry.preparing = false; }
   }
 
-  /** Starts nothing more. Agents that run go on. */
-  async stop(repo: Repo) {
+  /** Stop the whole batch or set aside one stopped job and its waiting dependents. Running agents go on. */
+  async stop(repo: Repo, request?: BatchResolution) {
     const entry = await this.entry(repo);
-    if (!entry.batch || entry.batch.stopped || entry.batch.finished) throw new Refused(`No batch is running in ${repo.folder}`);
-    entry.batch = { ...entry.batch, stopped: this.now() };
+    // A manual start may have happened since the preview, even while the GitHub snapshot was stale.
+    const look = request && 'defer' in request ? await this.source.look() : undefined;
+    const { batch } = entry;
+    if (!batch || batch.stopped || batch.finished || entry.error) throw new Refused(`No batch is running in ${repo.folder}`);
+    const defer = request && 'defer' in request ? request.defer : undefined;
+    const numbers = affected(batch.issues, defer);
+    if (request && (batch.id !== request.id || numbers.length !== request.affected.length
+      || numbers.some((number, i) => number !== request.affected[i]))) throw new Refused('The batch changed. Check the affected issues again');
+    if (defer !== undefined) {
+      const issue = batch.issues.find(item => item.number === defer);
+      const ask = entry.views?.find(item => item.number === defer)?.ask;
+      if (!issue || issue.deferred || issue.pr || (entry.launching && numbers.includes(entry.launching))
+        || !(issue.state === 'started' && ask?.kind === 'stopped' || issue.state === 'failed' && ask?.kind === 'failed')) {
+        throw new Refused(`#${defer} is no longer a stopped batch job`);
+      }
+      if (!look || !this.listed(batch, look.read)) throw new Refused('Could not verify the running agents. Try again in a moment');
+      const folders = new Set([...entry.folders ?? [], repo.folder, batch.folder]);
+      const sessions = look.sessions.filter(s => s.repo && folders.has(s.repo));
+      for (const number of numbers) {
+        if ([...folders].some(folder => this.source.startingOn(folder, number))) {
+          throw new Refused(`An agent for #${number} was just started. Check the batch again`);
+        }
+        if (this.agents(sessions, number).some(s => workingAgent(s) || askingAgent(s) || s.phase === 'pr-open')) {
+          throw new Refused(`#${number} has an active agent. Check the batch again`);
+        }
+      }
+      const deferred = this.now();
+      const issues = batch.issues.map(item => numbers.includes(item.number) ? { ...item, deferred } : item);
+      entry.batch = { ...batch, issues, ...settled(issues) && { finished: deferred } };
+      try { await this.save(entry); }
+      catch { throw new Refused('Deferral could not be saved. It may be lost after a restart'); }
+      return { message: `Deferred ${list(numbers)} for this batch. Issues stay open` };
+    }
+    entry.batch = { ...batch, stopped: this.now() };
     try { await this.save(entry); }
     catch { throw new Refused('The batch stopped, but that could not be saved: it would go on after a restart'); }
     return { message: 'Batch stopped. Agents that run go on' };
@@ -232,6 +271,7 @@ export class Batches {
       const entry = await this.entry(group[0]);
       const repo = group.find(item => item.folder === entry.batch?.folder) ?? group[0];
       const folders = new Set(group.map(item => item.folder));
+      entry.folders = folders;
       return { entry, repo, sessions: look.sessions.filter(session => session.repo !== undefined && folders.has(session.repo)) };
     }));
     for (const { entry, repo, sessions } of all) {
@@ -270,7 +310,7 @@ export class Batches {
     const set = (number: number, change: Partial<BatchIssue>) => { void this.change(entry, batch.id, number, change).catch(() => {}); };
     for (const issue of batch.issues) {
       const { number, state } = issue;
-      if (state === 'merged' || entry.launching === number || (batch.stopped && state !== 'started' && state !== 'starting')) continue;
+      if (issue.deferred || state === 'merged' || entry.launching === number || (batch.stopped && state !== 'started' && state !== 'starting')) continue;
       const isOpen = repo.issues?.some(item => item.number === number) ?? false;
       const pr = this.pr(repo, number);
       if (isOpen && (pr || this.agents(sessions, number).length)) {
@@ -281,7 +321,7 @@ export class Batches {
       }
       if (!isOpen || (issue.pr && !pr && !repo.prs?.some(item => item.number === issue.pr))) this.ask(entry, batch.id, repo, issue, isOpen);
     }
-    if (entry.batch!.issues.every(issue => issue.state === 'merged' || issue.state === 'closed')) {
+    if (settled(entry.batch!.issues)) {
       entry.batch = { ...entry.batch!, finished: this.now() };
       void this.save(entry).catch(() => {});
     }
@@ -296,7 +336,7 @@ export class Batches {
     entry.asked.set(number, { fetchedAt });
     this.source.github.outcome(repo, number, repo.defaultBranch, pr).then(async outcome => {
       const issue = entry.batch?.id === id ? entry.batch.issues.find(item => item.number === number) : undefined;
-      if (this.closed || !issue || issue.state === 'merged') return;
+      if (this.closed || !issue || issue.deferred || issue.state === 'merged') return;
       if (outcome === 'merged') await this.change(entry, id, number, { state: 'merged', at: this.now(), error: undefined });
       else if (outcome === 'closed' && !isOpen && issue.state !== 'closed') {
         await this.change(entry, id, number, { state: 'closed', at: this.now(), error: undefined });
@@ -325,6 +365,7 @@ export class Batches {
     const running = (reason: string, active = false) => ({ status: 'running' as const, reason, active });
     const asks = (kind: NonNullable<BatchIssueView['ask']>['kind'], reason: string, since = at, elsewhere = false, active = false) =>
       ({ status: 'asks' as const, reason, ask: { kind, since, elsewhere }, active });
+    if (issue.deferred) return { status: 'done', reason: 'deferred' };
     if (issue.state === 'merged') return { status: 'done', reason: 'merged' };
     if (issue.state === 'closed') return asks('closed', 'was closed without a merged pull request');
     if (issue.state === 'failed') return asks('failed', issue.error ?? 'did not start');
@@ -335,10 +376,9 @@ export class Batches {
     if (entry.launching === issue.number) return running('is being started');
 
     const agents = this.agents(sessions, issue.number);
-    const working = agents.find(session => session.state === 'started' || session.state === 'working'
-      || ['plan-review', 'code-review', 'fixing-ci'].includes(session.phase ?? ''));
+    const working = agents.find(workingAgent);
     if (working) return running(`${names[working.host]} is working`, issue.pr === undefined);
-    const asking = agents.find(session => session.state === 'waiting' || session.phase === 'mockups');
+    const asking = agents.find(askingAgent);
     if (asking) {
       return asks('agent', asking.phase === 'mockups' ? 'has mockups to approve' : `${names[asking.host]} asks you something`,
         asking.at, true, issue.pr === undefined);
@@ -386,7 +426,7 @@ export class Batches {
     const { batch } = entry;
     if (!batch || batch.stopped || batch.finished || entry.error || this.closed) return;
     const state = new Map(batch.issues.map(issue => [issue.number, issue.state]));
-    const due = batch.issues.filter(issue => issue.state === 'waiting' && issue.after.every(item => state.get(item.number) === 'merged')
+    const due = batch.issues.filter(issue => !issue.deferred && issue.state === 'waiting' && issue.after.every(item => state.get(item.number) === 'merged')
       && repo.issues?.some(item => item.number === issue.number)).map(issue => issue.number).sort((a, b) => a - b);
     if (!due.length) return;
     const held = this.held(entry, batch, repo, atOnce, active);
@@ -408,7 +448,8 @@ export class Batches {
     const folder = new Set([repo.folder, batch.folder]);
     if (!this.listed(batch, look.read)) { entry.retryAt = this.now() + RETRY; return; }
     if (this.agents(look.sessions.filter(session => session.repo !== undefined && folder.has(session.repo)), number).length) return;
-    const allowed = () => !this.closed && entry.batch?.id === batch.id && !entry.batch.stopped;
+    const allowed = () => !this.closed && entry.batch?.id === batch.id && !entry.batch.stopped && !entry.batch.finished
+      && !entry.batch.issues.find(issue => issue.number === number)?.deferred;
     if (!allowed()) return;
     const waiting = { state: 'waiting' as const, at: undefined };
     try { await this.change(entry, batch.id, number, { state: 'starting', at: this.now(), error: undefined }); }

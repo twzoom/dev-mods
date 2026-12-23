@@ -6,6 +6,19 @@ import type { InboxItem, Repo, StartRequest, StartResult, WorkIssue } from './st
 export type Launch = (request: StartRequest) => Promise<StartResult>;
 export type ConflictAction = Extract<InboxItem['action'], { type: 'conflict' }>;
 
+/** Without an open issue there is no agent to resume. Inspect the same commits Git tested. */
+export function InspectConflict({ repo, conflict }: { repo: Repo; conflict: ConflictAction['conflict'] }) {
+  const { tips, published } = conflict;
+  if (!tips || published) {
+    const path = tips ? 'compare/' + tips.join('...') : 'branches';
+    return <a className="button small" target="_blank" rel="noreferrer" href={`https://${repo.host}/${repo.owner}/${repo.name}/${path}`}>
+      {tips ? 'Compare on GitHub' : 'Review branches'}</a>;
+  }
+  return <details><summary>Inspect locally</summary>
+    <div>Run in {repo.folder} to compare the two commits.</div><code>git diff {tips.join(' ')} --</code>
+  </details>;
+}
+
 export function workWarning(issue: WorkIssue, repo: Repo) {
   const incomplete = repo.flightPending ? 'Branch checks are still running.' : repo.flightError;
   const files = issue.overlaps?.map(({ path, branches }) => `${path} (${branches.join(', ')})`);

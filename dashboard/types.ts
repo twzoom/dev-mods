@@ -3,11 +3,12 @@ import type { MergeStatus } from '../plugins/gh-status/hooks/gh.ts';
 
 export type Repo = { folder: string; host: string; owner: string; name: string };
 export type FileOverlap = { path: string; branches: string[] };
-export type BranchConflict = { branches: [string, string]; files: string[]; since: number };
+export type BranchConflict = { branches: [string, string]; files: string[]; since: number; tips?: string[]; published?: boolean };
 export type Flights = {
   branches: { name: string; files: string[]; issue?: number }[];
   shared: FileOverlap[];
   conflicts: BranchConflict[];
+  landed?: { name: string; head: string; base: string; pr: number; local: boolean; conflicts: BranchConflict[] }[];
 };
 export type WorkIssue = Issue & { inWork: boolean; notes: string[]; overlaps?: FileOverlap[] };
 export type MergePr = Pr & { merge: MergeStatus };
@@ -46,6 +47,8 @@ export type BatchAfter = { number: number; why: 'link' | 'part' | 'files'; files
 /** `merged` is final. `at` is when the issue got its state, which is missing while it never left `waiting`. */
 export type BatchIssue = {
   number: number; title: string; after: BatchAfter[];
+  /** When the owner set this job aside for the rest of this batch. */
+  deferred?: number;
   state: 'waiting' | 'starting' | 'started' | 'failed' | 'merged' | 'closed'; at?: number; pr?: number; error?: string;
 };
 /** One repository's batch as its file holds it. `repo` is `host/owner/name`. */
@@ -55,6 +58,7 @@ export type Batch = {
 };
 /** Why a batch issue needs the owner. `elsewhere`: another Inbox item already asks it. */
 export type BatchAsk = { kind: 'agent' | 'stopped' | 'pr' | 'failed' | 'closed'; since: number; elsewhere?: boolean };
+export type BatchResolution = { id: string; affected: number[] } & ({ stop: true } | { defer: number });
 /** An issue's column: 0 waits for nothing, any other is one after the last it waits for. */
 export type BatchIssueView = BatchIssue & {
   lane: number; status: 'waiting' | 'running' | 'asks' | 'done'; reason: string; ask?: BatchAsk;

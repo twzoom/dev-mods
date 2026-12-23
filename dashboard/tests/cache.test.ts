@@ -41,7 +41,7 @@ test('a waiting agent is warned before the expiry, told after it and cleared by 
     const [warning] = await items(session(event), ended + 50 * minute, undefined, path);
     assert.equal(warning.title, `Claude's cache expires at ${time(ended + 60 * minute)}`);
     assert.equal(warning.since, ended + 50 * minute);
-    assert.deepEqual(warning.action, { type: 'session', host: 'claude', id: 'one', actions: ['terminal', 'stop'] });
+    assert.deepEqual(warning.action, { type: 'agents' });
     const [expired] = await items(session(event), ended + 60 * minute, undefined, path);
     assert.equal(expired.title, "Claude's cache has expired · 104k tokens of context");
     assert.equal(expired.id, warning.id);

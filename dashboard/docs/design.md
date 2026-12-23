@@ -43,27 +43,70 @@ The accent is below 4.5:1 on the dark surfaces, so it is only a fill, border or 
 
 ## Shell
 
-Sidebar: product name, then Home, Inbox (count badge in the accent), Repos (count), Agents (count), Usage, Tools
-("1 update" in violet), then a "Search or run a command" button with a Ctrl K hint. A count stays hidden until its
-data exists. Below 720px wide the sidebar stacks above the content.
-
-Home header: title, one line of totals and "updated N s ago", the List and Solar system switch, an Update tools
-button and a primary Start batch button.
+Sidebar: product name, a "Search or run…" button with a Ctrl K hint, then Home (the number of rows that need the owner, in the
+accent), Repos (count), Usage and Tools. A count stays hidden until its data exists, and at zero on Home. The sidebar stays in
+view while a page scrolls. Below 720px wide it stacks above the content.
 
 Every screen shows when it last refreshed and the last error, if any.
 When a GitHub host is rate limited, the header names the host and displays "GitHub limit reached, resumes at <time>".
+The calls left per host are listed in Usage; the header names a host only below 20%, where the server slows its reads.
+
+What an action did shows at the bottom right, wherever the page is scrolled. A note leaves after 8 seconds, a failure stays
+until it is closed.
+
+## Home
+
+One board for all repos, so that an issue can be started, followed, reviewed and merged without changing screens. The header has
+the List and Solar system switch, "Notifications: on/off" and a primary Start batch button. The notifications button asks the
+browser's permission the first time; the choice stays in that browser.
+
+The tabs are All, Needs you (count in the accent), Agents (issues with a session that is not over), Pull requests and Not
+started. Each has its own address and filters the same rows. Beside them are a filter on title and number, a repo picker and, when
+both CLIs are on, the "Start with" Claude and Codex switch, which is kept in that browser.
+
+A row is one piece of work: an issue with its agents, pull requests and what it asks of the owner. A pull request or session
+without an issue, a conflict, failing CI on main and a failed update are rows of their own. Every row is in one section:
+
+| Section | What it holds |
+|---|---|
+| Needs you | An Inbox item that is not being fixed, or an agent that needs input |
+| Agents working | A session in a turn, or an automatic CI fix under way |
+| Pull requests | An open pull request, ready ones first |
+| Paused | In work without a working agent |
+| Not started | Nobody works on it. All shows the first 8 and links to the rest |
+| Finished | Only sessions that are over; folded |
+
+Sections are newest first. Empty ones are left out. When nothing needs the owner, All says "✓ Nothing needs you right now."
+
+## Rows
+
+Home and a repo's screen use the same row: the status with a dot in its color, the repo and number, the title (a link to GitHub),
+its age and its buttons. Below the title are the agents in their tool color, each pull request with its merge state and reasons,
+what an Inbox item says, the tier and labels. Below 1040px the row stacks.
+
+The next step is the first button, filled only when the row needs the owner:
+
+| Status | Main button |
+|---|---|
+| Waiting for permission, Asking a question, Waiting to resume, Cache running out | Open terminal |
+| Mockups to review | Open mockups |
+| Ready to merge | Merge (asks first) |
+| CI failing | Open run, or Open PR without a run link |
+| Conflict | Fix conflict |
+| Batch needs you | Start or Resume, unless an agent holds the issue |
+| Update failed | Open Tools |
+| Not started, Paused | Start, Resume |
+
+Stop (asks first), Open transcript folder, Dismiss and the terminals of further agents are in the row's ⋯ menu, which names
+the agent when there is more than one. A row that needs the owner but has no button of its own offers Open repo.
 
 ## Agents
 
-From the approved mockups for [#105](https://github.com/twzoom/dev-mods/issues/105). Sessions are grouped Needs
-input, Inactive, Working and Completed, in that order, with a count. Empty groups are hidden. A row shows
-the tool in its color, the repo and issue, and the status below. Below it, muted text shows the branch, worktree, last event and
-its age, omitting repeated events. Codex rows add that Codex reports only start and stop, so it never shows as
-waiting, except for agents this dashboard started. The sidebar count excludes ended sessions and hides at zero.
+Sessions show on their issue's row (see Rows). The group below is the session's own, which decides the row's section and color. A Codex session this dashboard did not start adds "start and stop only", as
+Codex reports nothing else for it and it never shows as waiting.
 
-A last line has the small buttons that session offers: Open terminal, Stop (asks first), Open transcript folder and Dismiss.
-Dismiss is for Codex sessions this dashboard did not start, as nothing tells when they close. It moves the row to
-Completed without stopping Codex; new activity brings the row back.
+Dismiss is for those sessions, as nothing tells when they close. It moves the row to
+Finished without stopping Codex; new activity brings the row back.
 For a live Codex session, the title of Open terminal explains that joining keeps the current turn running.
 
 | Status | Group and color | When shown | Owner needed |
@@ -91,18 +134,16 @@ is in review.
 
 ## Starting agents
 
-On a repo's screen each issue has a Work button, or Resume for an issue in work. One click starts a background agent.
-While an agent is working, needs you, idle or has a PR open, the issue appears under In work and a link to the Agents
-screen shows its state. The header has a Claude and Codex switch, kept in that browser, when both are
-on. The result shows in the header. An issue without a clear model label starts
-with the balanced tier. Work asks first if branch checks are incomplete or the issue names files another branch
+Each issue has a Start button, or Resume for an issue in work. One click starts a background agent.
+While an agent is working, needs you, idle or has a PR open, its row shows the agent's state instead of the button. An issue without a clear model label starts
+with the balanced tier. Start asks first if branch checks are incomplete or the issue names files another branch
 changes, listing the known paths and branches.
 
 ## Batch
 
 From the approved mockups for [#109](https://github.com/twzoom/dev-mods/issues/109). Start batch on Home or in the command
-palette asks for the repo first. The Issues head of a repo has the same button, disabled while a batch runs there. It turns
-Work and Resume into checkboxes, also under In work, with a bar that counts the picked issues, Pick all and Start batch….
+palette asks for the repo first. The Not started head of a repo has the same button, disabled while a batch runs there. It turns
+Start and Resume into checkboxes, also under Pull requests and In work, with a bar that counts the picked issues, Pick all and Start batch….
 
 Before anything starts, a dialog shows the order: one column per step (Starts first, Then, After that), where each card says
 that it starts now, is already in work or which issues it waits for and why. Its main button names how many
@@ -123,9 +164,15 @@ columns. A card that has not started has a dashed border.
 A stopped or finished batch is one line that opens to show its columns, until the next batch replaces it. Below 720px the
 columns stack.
 
+## Repo screen
+
+The work comes first, by kind: a running batch, Changes on main, Pull requests, In work (without a pull request) and Not
+started, with the search over all open issues in its head. Below it is the state of the repository: CI, Files in flight,
+Branch updates and Activity.
+
 ## Branches
 
-The Branches column counts open branches and shows conflicts in the failing color. Files in flight on the repo
+The Repos table counts each repo's agents that are not over, and names those asking in pink. The Branches column counts open branches and shows conflicts in the failing color. Files in flight on the repo
 screen lists conflicts first, then shared paths with the branches that change them. Expand a branch to see its files.
 Shared paths alone do not trigger the red crack in Solar system.
 
@@ -134,9 +181,8 @@ that are behind the default branch with the reason they were not updated, and, w
 updated on GitHub that the machine they are worked on has to pull. Activity, the last section and hidden when empty, shows
 the last 10 updates, merges, stopped runs and agents stopped for a closed pull request, newest first, with their commit and age.
 
-Every open pull request has a small Merge button, on the repo screen's rows and on an Agents row in PR open (beside the
-reasons, muted). It is live only when the pull request is ready, and asks first. Otherwise it stays, disabled, and its title
-and the muted text say why: draft, conflicts, checks failing, behind the base branch, checks running. The Home screen's
+Every open pull request has a small Merge button on its row. It is live only when the pull request is ready, and asks first.
+Otherwise it stays, disabled, and its title and the row say why: draft, conflicts, checks failing, behind the base branch, checks running. The Home screen's
 Solar panel has no list of pull requests and offers Merge only through its main button.
 
 ## Merge ready
@@ -147,16 +193,10 @@ request, what it waits for and what comes next, beside a Stop button, which stop
 
 ## Inbox
 
-From the approved mockups for [#111](https://github.com/twzoom/dev-mods/issues/111). One row per item, newest first:
-a label, the repo and issue or PR, what happened, its age and its main action. ASKING, RESUME and MOCKUPS use asking pink,
-READY (the passing color) is a merge:manual PR ready to merge, FAILING (the failing color) is CI on main or on an issue's PR, STOPPED (the
-failing color) is a Merge ready run that could not go on, with Open repo;
-BATCH (asking pink) is a batch issue that needs the owner, naming the issues that wait for it, with Open repo;
-a kind without a label shows its name, muted. The actions are Open agent (the Agents screen), Merge (asks first) and
-Open run, Open PR (a failing issue PR without a run link), Resume agent and Open mockups. The empty screen says "Nothing needs you right now." The header's "Notifications: on/off" button asks the
-browser's permission the first time; the choice stays in that browser. The sidebar count is hidden at zero.
-
-Home's List view shows the same rows under "Needs you" above the repos, and leaves the section out when empty.
+From the approved mockups for [#111](https://github.com/twzoom/dev-mods/issues/111). Its items are the Needs you rows of
+Home, each on the row of its issue or pull request when it has one. An item's most pressing kind names the row's status: agents,
+mockups and batches in asking pink, a merge:manual PR ready to merge in the passing color, and failing CI, conflicts, a
+stopped Merge ready run and a failed update in the failing color. A kind without a label shows its name, muted.
 
 | Inbox kind | When shown | Clears when | Owner needed |
 |---|---|---|---|
@@ -172,19 +212,18 @@ Home's List view shows the same rows under "Needs you" above the repos, and leav
 | conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
 
 When CI fails on the head of an issue's open PR, the dashboard resumes that issue's agent by itself: once per head and,
-unless `ci.attempts` says otherwise, twice per PR. Meanwhile the row says who is on it, offers Open agent and sends no
+unless `ci.attempts` says otherwise, twice per PR. Meanwhile the row is under Agents working, says who is on it and sends no
 notification. Once the failure is the owner's (the fixes ran out, the fix ended without a new commit, it did not start,
 `ci.autoFix` is off, the PR comes from a fork or is labeled `ci:manual`), the row says why and notifies.
 
-CACHE (asking pink) is a Claude agent that waits while its prompt cache runs out: "Claude's cache expires at <time>"
-from `cache.warnMinutes` (default 10) before the end of `cache.claudeMinutes` (default 60), then "Claude's cache has
-expired" with the context size from the transcript's last usage entry. Its actions are Open terminal and Stop (asks
-first), or Open agent when the session offers neither. It sends no notification and no message to the agent. Codex agents
-are left out unless `cache.codexMinutes` is set.
+A cache item (asking pink, "Cache running out") is a Claude agent that waits while its prompt cache runs out: "Claude's
+cache expires at <time>" from `cache.warnMinutes` (default 10) before the end of `cache.claudeMinutes` (default 60), then
+"Claude's cache has expired" with the context size from the transcript's last usage entry. Its main button is Open
+terminal, unless something else on the row is more pressing, and Stop is in the ⋯ menu. It sends no notification and no
+message to the agent. Codex agents are left out unless `cache.codexMinutes` is set. The Solar panel takes this item only
+when the repo has no other.
 
-The Solar panel takes a CACHE item's action only when the repo has no other item.
-
-CONFLICT rows name both branches and the affected files. Fix conflict offers each linked open issue and asks
+Conflict rows, also in a repo's Files in flight, name both branches and the affected files. Fix conflict offers each linked open issue and asks
 before resuming its agent, naming the tool and the token cost. A conflict without a linked issue has no fix button.
 
 ## Tools
@@ -194,7 +233,7 @@ daily run and a primary Update all button; while running it names the CLI being 
 sections, first Agent CLIs: one row per CLI with its name in its tool color, version and install method, the last
 result (✓ in the passing color, ✗ in the failing color, a skip or wait muted, Updating… in the running color),
 whether its plugins match main, and an Update button, disabled while running and for a CLI that is off or not
-installed. A failed update is a FAILED Inbox item with Open Tools.
+installed. A failed update is an Inbox item with Open Tools.
 
 ## Usage
 
@@ -204,7 +243,7 @@ by side, stacked when narrow: the label, the percent left, a bar in the tool col
 reset with its day and time (hours and minutes, days and hours for a weekly limit). A limit whose reset time has
 passed shows 100% left; a 5-hour card then has no reset line. A tool without numbers says why, and a failed read adds
 its error in the failing color under the last cards. Below, "Tokens per issue, last 7 days" has one table per repo,
-with input and output per tool.
+with input and output per tool, and "GitHub calls left" has one row per host.
 
 ## Setup pane
 
@@ -234,7 +273,8 @@ Single-key shortcuts show beside their actions. They are ignored while typing.
 | --- | --- |
 | Ctrl K (Cmd K on macOS) | Open or close the command palette |
 | Esc | Close the palette, else the Setup pane |
-| h, i, r, a, u, t | Home, Inbox, Repos, Agents, Usage, Tools |
+| h, i, a, p, n | Home and its tabs: Needs you, Agents, Pull requests, Not started |
+| r, u, t | Repos, Usage, Tools |
 | l, s | List view, Solar system view (on Home) |
 
 ## Solar system

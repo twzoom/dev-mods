@@ -2,7 +2,7 @@ import type { BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem
   ToolsState, UsageState, WorkIssue } from '../../types';
 import type { Planets } from '../../planets';
 export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
-  RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue } from '../../types';
+  RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue, InboxKind, MergePr as Pr } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
@@ -125,7 +125,7 @@ export type StartRequest = { folder: string; number: number; action: StartAction
 export const startAgent = (token: string, request: StartRequest) =>
   post<StartResult>(token, '/api/start', request, `Could not start #${request.number}`);
 
-export const actOn = (token: string, session: Pick<Session, 'host' | 'id'>, action: SessionAction) =>
+export const actOn = (token: string, session: Session, action: SessionAction) =>
   post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action }, 'Could not reach that agent')
     .then(data => data.message);
 

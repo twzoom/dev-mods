@@ -17,7 +17,7 @@ const usage: UsageState = { tokens: [], limits: [
   { id: 'claude', name: 'Claude', state: 'ok', windows: [{ id: '5h', label: '5-hour', remaining: 62, readAt: 0 }] },
   { id: 'codex', name: 'Codex', state: 'off', windows: [] },
 ] };
-const merger = { fix: () => {}, onSession: () => {}, merging: false, ask: () => {} };
+const merger = { fix: () => {}, merging: false, ask: () => {} };
 
 const render = (more: Partial<Parameters<typeof Solar>[0]> = {}) => renderToStaticMarkup(
   <Solar repos={[repo('atlas', 'fail'), repo('garden', 'pass'), repo('quiet')]} inbox={[item]}
@@ -105,12 +105,9 @@ it('only conflicts crack planets', () => {
   expect(page).toContain('Fix conflict');
 });
 
-it('a newer cache warning does not hide the other action, and is offered alone', () => {
+it('a newer cache warning does not hide the other action', () => {
   const warning: InboxItem = { id: 'k', kind: 'agent-cache', title: "Claude's cache has expired", since: 9, repo: 'atlas',
-    action: { type: 'session', host: 'claude', id: 'one', actions: ['terminal', 'stop'] } };
-  const both = render({ inbox: [warning, item], initial: { planet: 'atlas' } });
-  expect(both).toContain('Open run');
-  expect(both).not.toContain('>Stop</button>');
-  const alone = render({ inbox: [warning], initial: { planet: 'atlas' } });
-  for (const text of ['class="primary">Open terminal</button>', '>Stop</button>']) expect(alone).toContain(text);
+    action: { type: 'agents' } };
+  expect(render({ inbox: [warning, item], initial: { planet: 'atlas' } })).toContain('Open run');
+  expect(render({ inbox: [warning], initial: { planet: 'atlas' } })).toContain('Open agent');
 });

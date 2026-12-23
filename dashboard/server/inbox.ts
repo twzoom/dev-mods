@@ -65,8 +65,7 @@ const producers: ((input: Input) => InboxItem[])[] = [
       id: `agent-cache:${host}:${id}:${session.idleSince}`, kind: 'agent-cache' as const, repo: session.repo, place: session.folder,
       number: session.issue, title: cache.expired ? `${name}'s cache has expired${context}` : `${name}'s cache expires at ${time}`,
       since: cache.expired ? cache.expiresAt : cache.warnedAt,
-      action: { type: 'session' as const, host, id,
-        actions: (session.actions ?? []).filter(action => action === 'terminal' || action === 'stop') },
+      action: { type: 'agents' as const },
     }];
   }),
   input => [...new Map((input.sessions ?? []).flatMap(session => {

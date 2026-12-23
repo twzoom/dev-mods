@@ -1,0 +1,145 @@
+import type { ReactNode } from 'react';
+import { ago, mergeFirst, tierText } from '../../../plugins/gh-status/hooks/gh';
+import { follow } from './follow';
+import { hostNames } from './host';
+import { Menu } from './Menu';
+import { MergeButton } from './Merge';
+import { repoPath } from './routes';
+import { sessionColor, stateName } from './sessions';
+import { FixButtons } from './Start';
+import type { InboxItem, InboxKind, Pr, Session, SessionAction } from './state';
+import type { Work } from './useWork';
+import { hasAgent, shownSessions, type WorkItem } from './work';
+
+const askStatus: Record<string, [string, string]> = {
+  'agent-resume': ['Waiting to resume', 'asking'], mockups: ['Mockups to review', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
+  'ci-failing': ['CI failing', 'failing'], conflict: ['Conflict', 'failing'], 'update-failed': ['Update failed', 'failing'],
+  'merge-stopped': ['Merge stopped', 'failing'], batch: ['Batch needs you', 'asking'], 'agent-cache': ['Cache running out', 'asking'],
+};
+/** Items whose status already says all that their title does. */
+const plain: InboxKind[] = ['agent-waiting', 'agent-resume', 'mockups', 'pr-ready'];
+const prStatus = { ready: ['Ready to merge', 'passing'], waiting: ['Not ready yet', 'running'], blocked: ['Blocked', 'failing'] } as const;
+const mergeText = { ready: ['passing', '✓ ready to merge'], waiting: ['running', '● waiting'], blocked: ['failing', '✗ blocked'] } as const;
+
+/** The row's one status, in words and its color. */
+export function statusOf(item: WorkItem): [string, string] {
+  const [ask] = item.asks, [session] = item.sessions;
+  if (item.stage === 'needs') {
+    if (ask && !ask.fixing && ask.kind !== 'agent-waiting') return askStatus[ask.kind] ?? [ask.kind, 'muted'];
+    return session ? [stateName(session), 'asking'] : ['Needs you', 'asking'];
+  }
+  if (item.stage === 'working') return [session?.group === 'working' ? stateName(session) : 'CI failing', 'running'];
+  if (item.stage === 'pr') {
+    const [text, color] = prStatus[(item.prs.find(pr => pr.merge.state === 'ready') ?? item.prs[0]).merge.state];
+    return [text, color];
+  }
+  if (item.stage === 'todo') return ['Not started', 'muted'];
+  return [shownSessions(item)[0] ? stateName(shownSessions(item)[0]) : 'No agent', 'muted'];
+}
+
+const labels: Record<SessionAction, string> = { terminal: 'Open terminal', stop: 'Stop…', transcript: 'Open transcript folder', dismiss: 'Dismiss' };
+const hints = (session: Session, action: SessionAction) =>
+  action === 'terminal' && session.host === 'codex' && session.actions?.includes('stop') ? 'Joins the same Codex session without interrupting its work'
+    : action === 'dismiss' ? 'Moves it to Finished. This does not stop Codex, and new activity brings it back' : undefined;
+
+function PrLine({ pr }: { pr: Pr }) {
+  const [color, text] = mergeText[pr.merge.state];
+  return <span><a href={pr.url} target="_blank" rel="noreferrer">PR #{pr.number}</a>{' '}
+    <span className={color}>{text}{pr.merge.reasons.length > 0 && `: ${pr.merge.reasons.join(', ')}`}</span>
+    {!!pr.failures?.length && <span className="failing"> · failing: {pr.failures.join(', ')}</span>}</span>;
+}
+
+/** The checkbox of a row while issues are picked for a batch. */
+export type Pick = { checked: boolean; onToggle: () => void };
+
+/** One piece of work: where it stands, what it is, and what can be done with it next. */
+export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }: {
+  item: WorkItem; now: number; work: Work; pick?: Pick; showRepo?: boolean; hash: string; onGo: (path: string) => void;
+}) {
+  const { repo, issue, prs, asks, number } = item;
+  const [status, color] = statusOf(item);
+  const sessions = shownSessions(item);
+  const needs = item.stage === 'needs';
+  // The status column already says where the first agent stands.
+  const told = needs && asks[0] && ['agent-waiting', 'agent-resume', 'mockups'].includes(asks[0].kind);
+  const link = (address: string, text: string, className?: string) =>
+    <a className={className} href={address + hash} onClick={event => follow(event, address + hash, onGo)}>{text}</a>;
+
+  const reasons = asks.filter(ask => !plain.includes(ask.kind) && ask.title !== item.title);
+  const tags = [...new Set([...prs.flatMap(pr => pr.labels), ...issue?.labels ?? []])].filter(label => !label.toLowerCase().startsWith('model:'));
+
+  // The next step comes first; the main one of a row that needs the owner is filled.
+  const buttons: ReactNode[] = [];
+  const main = () => needs && !buttons.length;
+  const mockups = item.sessions.find(session => session.phase === 'mockups' && session.mockupsUrl)?.mockupsUrl;
+  if (mockups) {
+    buttons.push(<a key="mockups" className={main() ? 'button primary small' : 'button small'} href={mockups} target="_blank" rel="noreferrer">Open mockups</a>);
+  }
+  const act = (session: Session, action: SessionAction) => () => work.act(session, action);
+  const reachable = sessions.find(session => session.actions?.includes('terminal'));
+  // A cache warning is answered in the terminal too, unless something on the row is more pressing.
+  const asking = reachable?.group === 'needs-input' || reachable !== undefined && asks[0]?.kind === 'agent-cache';
+  const terminal = reachable && <button key="terminal" type="button" className={asking && main() ? 'primary small' : 'small'} disabled={work.busy}
+    title={hints(reachable, 'terminal')} onClick={act(reachable, 'terminal')}>{labels.terminal}</button>;
+  if (asking) buttons.push(terminal);
+  for (const pr of prs) {
+    buttons.push(<MergeButton key={`merge-${pr.number}`} pr={pr} busy={work.busy} primary={pr.merge.state === 'ready' && main()}
+      text={prs.length > 1 ? `Merge #${pr.number}` : 'Merge'} onMerge={() => work.ask({ folder: item.place, number: pr.number })} />);
+  }
+  const ask = asks.find(entry => !entry.fixing);
+  if (ask) buttons.push(...askButtons(ask));
+  if (terminal && !asking) buttons.push(terminal);
+  if (issue && repo && !pick && !hasAgent(item)) {
+    const [action, text, what] = issue.inWork || prs.length ? ['resume', 'Resume', 'Resume'] as const : ['work', 'Start', 'Start work on'] as const;
+    buttons.push(<button key="start" type="button" className={main() ? 'primary small' : 'small'} disabled={work.busy}
+      onClick={() => work.start(repo, issue, action)}
+      title={`${what} #${issue.number} with a background ${hostNames[work.host]} agent. This uses tokens.`}>{text}</button>);
+  }
+
+  // Nothing else to do here, so the repo's screen is the next step.
+  if (needs && repo && showRepo && !buttons.length) buttons.push(<span key="repo">{link(repoPath(repo.folder), 'Open repo', 'button primary small')}</span>);
+
+  function askButtons({ kind, action }: InboxItem): ReactNode[] {
+    if (action.type === 'conflict' && action.issues.length) return [<FixButtons key="fix" small primary={main()} action={action} fix={work.fix} busy={work.busy} />];
+    if (action.type === 'tools') return [<span key="tools">{link('/tools', 'Open Tools', main() ? 'button primary small' : 'button small')}</span>];
+    if (action.type === 'link' && kind !== 'mockups') {
+      return [<a key="link" className={main() ? 'button primary small' : 'button small'} href={action.url} target="_blank" rel="noreferrer">{action.url.includes('/pull/') ? 'Open PR' : 'Open run'}</a>];
+    }
+    return [];
+  }
+
+  const extra = item.sessions.flatMap(session => (session.actions ?? []).filter(action => !(action === 'terminal' && session === reachable))
+    .map(action => ({ session, action })));
+  const several = new Set(extra.map(({ session }) => session)).size > 1;
+
+  return <li className={needs ? 'work needs' : 'work'}>
+    <span className={`status ${color}`}>{status}</span>
+    <div className="what">
+      <div className="title">{pick && issue && <input type="checkbox" checked={pick.checked} onChange={pick.onToggle} aria-label={`Pick #${issue.number}`} />}
+        {(showRepo || number !== undefined) && <span className="where">{showRepo && (repo ? link(repoPath(repo.folder), item.place) : item.place)}
+          {number !== undefined && <span className="muted">{showRepo && ' '}#{number}</span>}</span>}
+        {item.url ? <a className="name" href={item.url} target="_blank" rel="noreferrer">{item.title}</a> : <span className="name">{item.title}</span>}</div>
+      <div className="details">
+        {sessions.map((session, index) => <span key={`${session.host}:${session.id}`} title={session.worktree && `worktree ${session.worktree}`}>
+          <span className={`tool ${session.host}`}>{hostNames[session.host]}</span>
+          {(index > 0 || !told && stateName(session) !== status) && <>{' '}<span className={sessionColor(session)}>{stateName(session)}</span></>}
+          {session.limited && <span className="muted" title="Codex reports only start and stop, so it never shows as waiting"> · start and stop only</span>}</span>)}
+        {prs.map(pr => <PrLine key={pr.number} pr={pr} />)}
+        {reasons.map(entry => <span key={entry.id} className="secondary">{entry.title}</span>)}
+        {issue && <span className="tag" title="Model tier">{tierText(issue)}</span>}
+        {mergeFirst(tags).map(tag => <span key={tag} className="tag">{tag}</span>)}
+        {prs.some(pr => pr.branch === repo?.branch) && <span className="tag">checked out</span>}
+        {issue?.milestone && <span className="muted">⚑ {issue.milestone}</span>}
+        {issue?.notes.filter(text => !prs.some(pr => text === `PR #${pr.number}`)).map(text => <span key={text} className="muted">{text}</span>)}
+      </div>
+    </div>
+    <span className="age muted">{item.at > 0 && `${ago(new Date(item.at).toISOString(), now)} ago`}</span>
+    <div className="row-actions">{buttons}
+      {extra.length > 0 && <Menu label={`More actions for ${[item.place, number && `#${number}`].filter(Boolean).join(' ')}`}>
+        {extra.map(({ session, action }) => <button key={`${session.host}:${session.id}:${action}`} type="button" disabled={work.busy}
+          title={hints(session, action)} onClick={act(session, action)}>{labels[action]}
+          {several && <span className="muted"> {hostNames[session.host]} · {stateName(session)}</span>}</button>)}
+      </Menu>}
+    </div>
+  </li>;
+}

@@ -362,7 +362,7 @@ export class Batches {
     if (this.now() - Math.max(at, entry.boot) < SETTLE) return running('was just started', true);
     if (repo.stale || (repo.fetchedAt ?? 0) < last || !this.listed(batch, read)) return running('is being checked');
     if (issue.state === 'starting') {
-      const error = 'may not have started, as the dashboard closed. Look at the Agents screen, then start it again';
+      const error = 'may not have started, as the dashboard closed. Look at the Agents tab, then start it again';
       void this.change(entry, batch.id, issue.number, { state: 'failed', at: this.now(), error }).catch(() => {});
       return asks('failed', error, this.now());
     }

@@ -156,7 +156,6 @@ export type UsageState = { limits: ToolLimits[]; tokens: RepoTokens[]; tokensAt?
 export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'agent-cache';
 export type InboxAction =
   | { type: 'agents' }
-  | { type: 'session'; host: SessionHost; id: string; actions: Extract<SessionAction, 'terminal' | 'stop'>[] }
   | { type: 'tools' }
   | { type: 'conflict'; folder: string; conflict: BranchConflict; issues: number[] }
   | { type: 'merge'; folder: string; number: number; head: string }

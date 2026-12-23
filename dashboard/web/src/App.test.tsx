@@ -15,10 +15,10 @@ const render = (next?: State, route: Route = 'home', error = '') =>
 
 it('sidebar lists screens and only available counts', () => {
   const page = render(state);
-  for (const label of ['Home', 'Inbox', 'Repos', 'Agents', 'Usage', 'Tools']) expect(page).toContain(`<span>${label}</span>`);
+  for (const label of ['Home', 'Repos', 'Usage', 'Tools']) expect(page).toContain(`<span>${label}</span>`);
   expect(page.match(/class="count[^"]*"/g)).toEqual(['class="count"']);
   expect(page).toContain('<span>Repos</span><em class="count">1</em>');
-  expect(page).toContain('Search or run a command <kbd>Ctrl K</kbd>');
+  expect(page).toContain('Search or run… <kbd>Ctrl K</kbd>');
   expect(page).toContain('Sample data');
 });
 
@@ -28,6 +28,7 @@ it('shell states and status line', () => {
   expect(failed).toContain('role="alert">Could not load repositories');
   expect(failed).toContain('Retrying…');
   expect(render({ ...state, repos: [] })).toContain('No repositories found');
+  expect(render({ ...state, repos: [] }, 'repos')).toContain('No repositories found');
   for (const route of ['home', 'inbox', 'repos'] as const) expect(render(state, route)).toContain('updated 5 s ago');
   expect(render({ ...state, error: 'root is gone' }, 'usage')).toContain('role="alert">root is gone');
   expect(render(state, 'repos')).toContain('href="/repos/atlas"');
@@ -41,14 +42,16 @@ it('shell states and status line', () => {
 
 it('home header and both views', () => {
   const list = render(state);
-  for (const text of ['<h1>Home</h1>', '1 repo · updated 5 s ago', 'List', 'Solar system', 'Update tools', 'Start batch']) {
+  for (const text of ['<h1>Home</h1>', '1 repo · updated 5 s ago', 'List', 'Solar system', 'Notifications: off', 'Start batch']) {
     expect(list).toContain(text);
   }
-  expect(list).toContain('href="/repos/atlas"');
+  expect(list).toContain('class="tabs"');
   const solar = render({ ...state, homeView: 'solar' });
   expect(solar).toContain('class="scene"');
   expect(solar).toContain('aria-label="atlas no CI runs"');
-  expect(solar).not.toContain('href="/repos/atlas"');
+  expect(solar).not.toContain('class="tabs"');
+  // The other tabs are lists, whatever Home opens with.
+  expect(render({ ...state, homeView: 'solar' }, 'agents')).toContain('class="tabs"');
 });
 
 it('view switch follows state', () => {
@@ -68,17 +71,17 @@ it('palette shows shortcuts', () => {
   expect(page).toContain('<span>Start batch</span>');
 });
 
-it('shows calls left for each GitHub host', () => {
-  const html = render({ ...state, budgets: {
-    'github.com': { core: { remaining: 100, limit: 5000, reset: 0 } },
+it('shows calls left for each GitHub host in Usage, and elsewhere only when few are left', () => {
+  const budgets = {
+    'github.com': { core: { remaining: 4000, limit: 5000, reset: 0 } },
     'example.test': { core: { remaining: 0, limit: 1000, reset: 0 } },
     'unknown.test': {},
-  } });
-  expect(html).toContain('github.com');
-  expect(html).toContain('example.test');
-  expect(html).toContain('calls left');
-  expect(html).toContain('0 / 1,000 calls left');
-  expect(html).toContain('calls left unknown');
+  };
+  const usage = render({ ...state, budgets }, 'usage');
+  for (const text of ['GitHub calls left', 'github.com', 'core: 4,000 / 5,000', 'core: 0 / 1,000', 'unknown.test', '>unknown</span>']) expect(usage).toContain(text);
+  const home = render({ ...state, budgets });
+  expect(home).toContain('example.test · core: 0 / 1,000 calls left');
+  expect(home).not.toContain('github.com ·');
 });
 
 it('shows a host rate limit until its deadline', () => {
@@ -108,12 +111,16 @@ it('repos table columns and order', () => {
   expect(page).toContain('<td class="failing">✗ failing</td>');
   expect(page).toContain('— no runs');
   expect(page.indexOf('>atlas</a>')).toBeLessThan(page.indexOf('>alpha</a>'));
+  const agent = { host: 'claude' as const, state: 'working' as const, last: 'working', at: 0, repo: 'atlas', limited: false };
+  const counted = render({ ...state, sessions: [{ ...agent, id: 'a', group: 'working' }, { ...agent, id: 'b', group: 'needs-input' },
+    { ...agent, id: 'c', group: 'completed' }] }, 'repos').replaceAll('<!-- -->', '');
+  expect(counted).toContain('<td>2<span class="asking"> · 1 asking</span></td>');
 });
 
 it('repo detail matches the pane', () => {
   const page = renderToStaticMarkup(<Dashboard state={{ ...state, repos: [{ ...full, stale: true }] }} route="repo"
     folder="atlas" error="" now={6000} />).replaceAll('<!-- -->', '');
-  for (const heading of ['CI · 1', 'Pull requests · 2', 'In work · 1', 'Issues · 1']) expect(page).toContain(heading);
+  for (const heading of ['CI · 1', 'Pull requests · 2', 'In work · 1', 'Not started · 1']) expect(page).toContain(heading);
   expect(page).toContain('example/atlas · main ↑1 ~2 · GitHub data 5s ago');
   expect(page).toContain('GitHub refresh failed; showing the last data');
   // Every pull request has one; the blocked one is disabled and says why.
@@ -122,7 +129,9 @@ it('repo detail matches the pane', () => {
   expect(page).toContain('✓ ready to merge');
   expect(page).toContain('✗ blocked: draft');
   expect(page.indexOf('merge:manual')).toBeLessThan(page.indexOf('>bug<'));
-  expect(page).toContain('[balanced]');
+  expect(page).toContain('title="Model tier">balanced</span>');
+  // The work comes before the repository's own state.
+  expect(page.indexOf('Not started · 1')).toBeLessThan(page.indexOf('CI · 1'));
   expect(page).toContain('⚑ Spring');
   expect(page).toContain('PR #10');
   for (const url of ['run/1', 'pull/8', 'pull/10', 'issues/7', 'issues/9']) expect(page).toContain(`href="https://example.test/${url}"`);
@@ -143,8 +152,8 @@ it('agents screen and its count of unfinished sessions', () => {
   const session = { host: 'claude' as const, state: 'working' as const, last: 'working', at: 1000, repo: 'atlas', limited: false };
   const sessions = [{ ...session, id: 'a', group: 'working' as const }, { ...session, id: 'b', group: 'completed' as const }];
   const page = render({ ...state, sessions }, 'agents');
-  expect(page).toContain('<span>Agents</span><em class="count">1</em>');
-  expect(page).toContain('aria-label="Working"');
+  expect(page).toContain('>Agents<em class="count">1</em></a>');
+  expect(page).toContain('aria-label="Agents working"');
   expect(render(state, 'agents')).toContain('No agent sessions yet');
 });
 
@@ -163,27 +172,27 @@ it('starts agents in one click and moves live issues into In work', () => {
   const detail = (codex: boolean, sessions: Session[] = []) => renderToStaticMarkup(<Dashboard state={{ ...state, repos: [full], sessions,
     tools: { rows: [tool('claude'), tool('codex', codex)] } }} route="repo" folder="atlas" error="" now={6000} hash="#secret" />).replaceAll('<!-- -->', '');
   const page = detail(true);
-  expect([...page.matchAll(/>(Work|Resume|Plan)<\/button>/g)].map(match => match[1])).toEqual(['Resume', 'Work']);
+  expect([...page.matchAll(/>(Start|Resume|Plan)<\/button>/g)].map(match => match[1])).toEqual(['Resume', 'Start']);
   expect(page).toContain('title="Start work on #9 with a background Claude agent. This uses tokens."');
-  expect(page).toContain('aria-label="Agent for Work and Resume"');
-  expect(detail(false)).not.toContain('aria-label="Agent for Work and Resume"');
+  expect(page).toContain('aria-label="Agent for Start and Resume"');
+  expect(detail(false)).not.toContain('aria-label="Agent for Start and Resume"');
   const session: Session = { host: 'codex', id: 'a', state: 'waiting', group: 'needs-input', last: 'waiting', at: 0, repo: 'atlas', issue: 7, limited: false };
   const live = detail(true, [session]);
-  expect(live).toContain('<a class="asking" href="/agents#secret">Codex needs you</a>');
+  expect(live).toContain('<span class="status asking">Waiting for you</span>');
   expect(live).not.toContain('>Resume</button>');
   expect(detail(true, [{ ...session, limited: true }])).toContain('>Resume</button>');
-  for (const [group, label] of [['working', 'is working'], ['needs-input', 'needs you'], ['review', 'idle']] as const) {
+  for (const [group, label] of [['working', 'Working'], ['needs-input', 'Waiting for you'], ['review', 'Idle']] as const) {
     const active = detail(true, [{ ...session, issue: 9, group }]);
     expect(active).toContain('In work · 2');
-    expect(active).toContain('Issues · 0');
-    expect(active).toContain(`href="/agents#secret">Codex ${label}</a>`);
-    expect(active).not.toContain('>Work</button>');
+    expect(active).toContain('Not started · 0');
+    expect(active).toMatch(new RegExp(`<span class="status \\w+">${label}</span>`));
+    expect(active).not.toContain('>Start</button>');
   }
   for (const ended of [{ ...session, issue: 9, group: 'completed' as const, state: 'ended' as const }, { ...session, issue: 9, limited: true }, { ...session, issue: 9, repo: 'other' }]) {
     const inactive = detail(true, [ended]);
     expect(inactive).toContain('In work · 1');
-    expect(inactive).toContain('Issues · 1');
-    expect(inactive).toContain('>Work</button>');
+    expect(inactive).toContain('Not started · 1');
+    expect(inactive).toContain('>Start</button>');
   }
 });
 
@@ -191,10 +200,10 @@ it('names a review on the repo row and offers no second start on finished work',
   const session: Session = { host: 'claude', id: 'a', state: 'working', group: 'working', last: 'working', at: 0, repo: 'atlas', issue: 9, limited: false };
   const detail = (more: Partial<Session>) => renderToStaticMarkup(<Dashboard state={{ ...state, repos: [full], sessions: [{ ...session, ...more }] }}
     route="repo" folder="atlas" error="" now={6000} />).replaceAll('<!-- -->', '');
-  expect(detail({ phase: 'code-review' })).toMatch(/<a class="running" href="\/agents">Claude Code review<\/a>/);
+  expect(detail({ phase: 'code-review' })).toContain('<span class="status running">Code review</span>');
   const done = detail({ phase: 'done', group: 'completed' });
-  expect(done).toMatch(/<a class="muted" href="\/agents">Claude Done<\/a>/);
-  expect(done).not.toContain('>Work</button>');
+  expect(done).toContain('<span class="status muted">Done</span>');
+  expect(done).not.toContain('>Start</button>');
 });
 
 it('shows overlaps and warns before Work even if shared files merge cleanly', () => {

@@ -1,28 +1,25 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { ago, mergeFirst, runTiming, sortedRows, tierText } from '../../../plugins/gh-status/hooks/gh';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ago, runTiming, sortedRows } from '../../../plugins/gh-status/hooks/gh';
 import { ActivitySection, BranchUpdates, useMergeReady, type ReadyActions } from './Branches';
 import { ChangesSection, type ChangeActions } from './Changes';
-import { liveAgent, stateName, sessionColor } from './Agents';
 import { BatchSection, useBatch, type BatchActions } from './Batch';
 import { CleanupDialog, type CleanupActions } from './Cleanup';
 import { Header, type Status } from './Header';
-import { MergeButton, useMerge } from './Merge';
 import { ciSymbols } from './Repos';
 import { SetupPane } from './Setup';
-import { useStart, workWarning } from './Start';
-import { follow } from './follow';
-import { hostNames, saveHost, savedHost } from './host';
-import type { MergeResult, Repo, Session, SessionHost, StartAction, StartRequest, StartResult, WorkIssue } from './state';
+import { FixButtons, type ConflictAction } from './Start';
+import type { InboxItem, Repo, Session, SessionHost, WorkIssue } from './state';
+import { Toast } from './Toast';
+import { AgentSwitch, useWork, type Act, type WorkActions } from './useWork';
+import { hasAgent, workItems, type WorkItem } from './work';
+import { WorkRow } from './WorkRow';
 
-export type RepoActions = ChangeActions & CleanupActions & ReadyActions & BatchActions & {
-  merge: (folder: string, number: number, head: string) => Promise<MergeResult>;
+export type RepoActions = ChangeActions & CleanupActions & ReadyActions & BatchActions & Omit<WorkActions, 'act'> & {
   search: (folder: string, query: string) => Promise<WorkIssue[]>;
-  start: (request: StartRequest) => Promise<StartResult>;
 };
 
 const runClass = { pass: 'passing', pending: 'running', fail: 'failing' } as const;
-const mergeText = { ready: ['passing', '✓ ready to merge'], waiting: ['running', '● waiting'], blocked: ['failing', '✗ blocked'] } as const;
-const checkMark = { pass: ['passing', '✓'], pending: ['running', '●'], fail: ['failing', '✗'], none: ['muted', '–'] } as const;
+const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'));
 
 function Section({ title, count, recent, onSort, empty, control, children }: {
   title: string; count: number; recent?: boolean; onSort?: () => void; empty: string; control?: ReactNode; children: ReactNode;
@@ -37,63 +34,42 @@ function Section({ title, count, recent, onSort, empty, control, children }: {
   </section>;
 }
 
-const Link = ({ url }: { url: string }) => <a href={url} target="_blank" rel="noreferrer">Link</a>;
-
-/** The checkbox of a row while issues are picked for a batch. */
-type Pick = { checked: boolean; onToggle: () => void };
-type Starts = { host: SessionHost; busy: boolean; agentsLink: (session: Session) => ReactNode; onStart: (issue: WorkIssue, action: StartAction) => void };
-
-function IssueRow({ issue, agent, pick, host, busy, agentsLink, onStart }: { issue: WorkIssue; agent?: Session; pick?: Pick } & Starts) {
-  const button = (action: StartAction, label: string, what: string) =>
-    <button type="button" className="small" disabled={busy} onClick={() => onStart(issue, action)}
-      title={`${what} #${issue.number} with a background ${hostNames[host]} agent. This uses tokens.`}>{label}</button>;
-  return <li>
-    <div>{pick && <input type="checkbox" checked={pick.checked} onChange={pick.onToggle} aria-label={`Pick #${issue.number}`} />}
-      {agent ? agentsLink(agent) : !pick && <>
-      {issue.inWork ? button('resume', 'Resume', 'Resume') : button('work', 'Work', 'Start work on')}</>}
-      <Link url={issue.url} /><span className="secondary">[{tierText(issue)}]</span><span>#{issue.number} · {issue.title}</span></div>
-    <div className="details">
-      {mergeFirst(issue.labels).map(label => <span key={label} className="muted">{label}</span>)}
-      {issue.milestone && <span className="muted">⚑ {issue.milestone}</span>}
-      {issue.notes.length > 0 && <span className="secondary">{issue.notes.join(' · ')}</span>}
-    </div>
-  </li>;
-}
-
-export function RepoDetail({ repo, status, actions, pane = false, onPane = () => {}, picking = false, onPick = () => {}, sessions = [], hosts = ['claude'], hash = '', onGo = () => {} }: {
-  repo: Repo; status: Status; actions: RepoActions; pane?: boolean; onPane?: (open: boolean) => void;
+/** One repository: its work by kind, then the state of its checkout and branches. */
+export function RepoDetail({ repo, status, actions, act = noAct, pane = false, onPane = () => {}, picking = false, onPick = () => {}, sessions = [], inbox = [], hosts = ['claude'], hash = '', onGo = () => {} }: {
+  repo: Repo; status: Status; actions: RepoActions; act?: Act; pane?: boolean; onPane?: (open: boolean) => void;
   picking?: boolean; onPick?: (picking: boolean) => void;
-  sessions?: Session[]; hosts?: SessionHost[]; hash?: string; onGo?: (path: string) => void;
+  sessions?: Session[]; inbox?: InboxItem[]; hosts?: SessionHost[]; hash?: string; onGo?: (path: string) => void;
 }) {
-  const [preferred, setPreferred] = useState(savedHost);
-  const host = hosts.includes(preferred) ? preferred : hosts[0] ?? 'claude';
+  const work = useWork([repo], hosts, { start: actions.start, merge: actions.merge, act });
+  const { setNote, setFailure } = work;
   const [recent, setRecent] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
   // A new object on every submit, so the same words search again.
   const [searched, setSearched] = useState<{ query: string }>();
   const [found, setFound] = useState<{ query: string; issues: WorkIssue[] }>();
   const [searchFailure, setSearchFailure] = useState('');
-  const [note, setNote] = useState('');
   const [cleaning, setCleaning] = useState(false);
-  const [failure, setFailure] = useState('');
-  const launch = useStart(actions.start, setNote, setFailure);
-  const merger = useMerge([repo], actions.merge, setNote, setFailure);
   const ready = useMergeReady(repo, actions, setNote, setFailure);
-  const batch = useBatch({ repo, sessions, host, actions, picking, onPick, onNote: setNote, onFailure: setFailure });
+  const batch = useBatch({ repo, sessions, host: work.host, actions, picking, onPick, onNote: setNote, onFailure: setFailure });
   const sort = (section: string) => () => setRecent(current => ({ ...current, [section]: !current[section] }));
-  const sorted = <T extends { number: number; updatedAt?: string }>(rows: T[], section: string) =>
-    sortedRows(rows, recent[section]);
 
   const counts = [repo.ahead && `↑${repo.ahead}`, repo.behind && `↓${repo.behind}`, repo.dirty && `~${repo.dirty}`];
   const totals = [`${repo.owner}/${repo.name}`, [repo.branch, ...counts].filter(Boolean).join(' '),
     repo.fetchedAt && `GitHub data ${ago(new Date(repo.fetchedAt).toISOString(), status.now)} ago`].filter(Boolean).join(' · ');
-  const error = [status.error, repo.flightError, repo.stale && 'GitHub refresh failed; showing the last data', failure, searchFailure].filter(Boolean).join(' · ');
+  const error = [status.error, repo.flightError, repo.stale && 'GitHub refresh failed; showing the last data', searchFailure].filter(Boolean).join(' · ');
 
   const runs = repo.runs ?? [];
-  const prs = repo.prs ?? [];
-  const isInWork = (issue: WorkIssue) => issue.inWork || !!liveAgent(sessions, repo.folder, issue.number);
-  const inWork = (repo.issues ?? []).filter(isInWork);
-  const listed = found ? found.issues : (repo.issues ?? []).filter(issue => !isInWork(issue));
+  // Conflicts and failing runs on main have their own sections here.
+  const items = useMemo(() => workItems({ repos: [repo], sessions: sessions.filter(session => session.repo === repo.folder),
+    inbox: inbox.filter(ask => ask.repo === repo.folder) }).filter(item => item.issue || item.prs.length || item.sessions.length), [repo, sessions, inbox]);
+  const prs = items.filter(item => item.prs.length > 0);
+  const waiting = items.filter(item => item.issue && !item.prs.length && !item.issue.inWork && !hasAgent(item));
+  const inWork = items.filter(item => !item.prs.length && !waiting.includes(item) && (item.issue || item.stage !== 'done'));
+  const listed = found ? workItems({ repos: [{ ...repo, issues: found.issues }], sessions: sessions.filter(session => session.repo === repo.folder) })
+    .filter(item => item.issue) : waiting;
+
+  const conflictOf = (branches: string[]) => inbox.map(ask => ask.action).find((action): action is ConflictAction =>
+    action.type === 'conflict' && action.folder === repo.folder && action.conflict.branches.join('\n') === branches.join('\n'));
 
   // As in the pane, a search runs again whenever GitHub data refreshes. A failure keeps the last results.
   useEffect(() => {
@@ -106,17 +82,9 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
     return () => { current = false; };
   }, [searched, repo.fetchedAt]);
 
-  function startAgent(picked: WorkIssue, action: StartAction, agent: SessionHost) {
-    const current = repo.issues?.find(item => item.number === picked.number) ?? picked;
-    launch.start({ folder: repo.folder, number: picked.number, action, host: agent }, action === 'work' ? workWarning(current, repo) : undefined);
-  }
-
-  const issueRow = (issue: WorkIssue) => <IssueRow key={issue.number} issue={issue} host={host} busy={launch.busy}
-    pick={picking ? { checked: batch.picked.includes(issue.number), onToggle: () => batch.toggle(issue.number) } : undefined}
-    agent={liveAgent(sessions, repo.folder, issue.number)}
-    agentsLink={session => <a className={sessionColor(session)} href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>
-      {hostNames[session.host]} {session.phase ? stateName(session) : session.group === 'working' ? 'is working' : session.group === 'review' ? 'idle' : 'needs you'}</a>}
-    onStart={(picked, action) => startAgent(picked, action, host)} />;
+  const rows = (list: WorkItem[], section: string) => sortedRows(list.map(item => ({ item, number: item.number ?? 0,
+    updatedAt: new Date(item.at).toISOString() })), recent[section]).map(({ item }) => <WorkRow key={item.key} item={item} now={status.now} work={work}
+    hash={hash} onGo={onGo} pick={picking && item.issue ? { checked: batch.picked.includes(item.issue.number), onToggle: () => batch.toggle(item.issue!.number) } : undefined} />);
 
   function search() {
     const text = query.trim();
@@ -131,25 +99,50 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
   }
 
   return <>
-    <Header title={repo.folder} totals={totals} note={note} status={{ ...status, error }}>
-      {hosts.length > 1 && <fieldset className="switch" aria-label="Agent for Work and Resume">{hosts.map(id => <label key={id}>
-        <input type="radio" name="agent" checked={host === id} onChange={() => { setPreferred(id); saveHost(id); }} />{hostNames[id]}</label>)}
-      </fieldset>}
+    <Header title={repo.folder} totals={totals} status={{ ...status, error }}>
+      <AgentSwitch work={work} />
       <button type="button" onClick={() => setCleaning(true)}>Clean up…</button>
       <button type="button" aria-pressed={pane} onClick={() => onPane(!pane)}>
         Setup{repo.setup?.differences ? ` · ${repo.setup.differences} differ` : ''}
       </button>
     </Header>
     <div className={pane ? 'split' : undefined}><div>
-    <BatchSection repo={repo} sessions={sessions} now={status.now} busy={batch.busy || launch.busy} hash={hash} onGo={onGo} onStop={batch.stop}
-      onStart={issue => startAgent(issue, issue.inWork ? 'resume' : 'work', repo.batch!.host)} />
+    <BatchSection repo={repo} sessions={sessions} now={status.now} busy={batch.busy || work.merging} hash={hash} onGo={onGo} onStop={batch.stop}
+      onStart={issue => work.start(repo, issue, issue.inWork ? 'resume' : 'work', repo.batch!.host)} />
     <ChangesSection repo={repo} actions={actions} onNote={setNote} onFailure={setFailure} />
+    {repo.fetchedAt === undefined ? <p className="empty">Waiting for GitHub…</p> : <>
+      <Section title="Pull requests" count={prs.length} empty="none open" recent={recent.prs} onSort={sort('prs')} control={ready.control}>
+        {rows(prs, 'prs')}
+      </Section>
+      <Section title="In work" count={inWork.length} empty="nothing in work" recent={recent.work} onSort={sort('work')}>
+        {rows(inWork, 'work')}
+      </Section>
+      <Section title={found ? `Issues matching "${found.query}"` : 'Not started'} count={listed.length}
+        empty={found ? 'no matches' : 'none waiting'} recent={recent.issues} onSort={sort('issues')} control={<>
+          <form className="issue-search" onSubmit={event => { event.preventDefault(); search(); }}>
+            <input type="search" value={query} maxLength={256} aria-label="Search all open issues" placeholder="Search all open issues"
+              onChange={event => { setQuery(event.target.value); if (!event.target.value) clear(); }} />
+            <button type="submit" className="small">Search</button>
+          </form>{batch.control}</>}>
+        {rows(listed, 'issues')}
+      </Section>
+      {batch.bar}
+      <Section title="CI" count={runs.length} empty="no runs">{runs.map(run => <li key={run.id}>
+        <div><span className={runClass[run.state]}>{ciSymbols[runClass[run.state]]}</span>
+          <a href={run.url} target="_blank" rel="noreferrer">{run.workflow}</a><span className="muted">{run.branch}</span>
+          <span className="details muted">{runTiming(run, status.now)}</span></div>
+      </li>)}</Section>
+    </>}
     {repo.flights && repo.flights.branches.length > 0 && <section className="section">
       <div className="section-head"><h2>Files in flight · {repo.flights.branches.length} branches</h2></div>
       <ul className="rows">
-        {repo.flights.conflicts.map(({ branches, files }) => <li key={JSON.stringify(branches)}>
-          <div className="failing">Conflict · {branches.join(' and ')} · {files.join(', ')}</div>
-        </li>)}
+        {repo.flights.conflicts.map(({ branches, files }) => {
+          const action = conflictOf(branches);
+          return <li key={JSON.stringify(branches)}>
+            <div><span className="failing">Conflict · {branches.join(' and ')} · {files.join(', ')}</span>
+              {action && <FixButtons small action={action} fix={work.fix} busy={work.busy} />}</div>
+          </li>;
+        })}
         {repo.flights.shared.map(({ path, branches }) => <li key={path}>
           <div><span className="running">Shared</span>{path}<span className="secondary">{branches.join(' · ')}</span></div>
         </li>)}
@@ -161,49 +154,12 @@ export function RepoDetail({ repo, status, actions, pane = false, onPane = () =>
       </ul>
     </section>}
     <BranchUpdates repo={repo} />
-    {repo.fetchedAt === undefined ? <p className="empty">Waiting for GitHub…</p> : <>
-      <Section title="CI" count={runs.length} empty="no runs">{runs.map(run => <li key={run.id}>
-        <div><span className={runClass[run.state]}>{ciSymbols[runClass[run.state]]}</span>
-          <a href={run.url} target="_blank" rel="noreferrer">{run.workflow}</a><span className="muted">{run.branch}</span></div>
-        <div className="details muted">{runTiming(run, status.now)}</div>
-      </li>)}</Section>
-      <Section title="Pull requests" count={prs.length} empty="none open" recent={recent.prs} onSort={sort('prs')} control={ready.control}>
-        {sorted(prs, 'prs').map(pr => {
-          const [checkClass, mark] = checkMark[pr.checks];
-          const [mergeClass, text] = mergeText[pr.merge.state];
-          return <li key={pr.number}>
-            <div><MergeButton pr={pr} busy={merger.merging} onMerge={() => merger.ask({ folder: repo.folder, number: pr.number })} />
-              <Link url={pr.url} /><span className={checkClass}>{mark}</span>
-              <span>#{pr.number}{pr.isDraft && ' [draft]'} · {pr.title}{pr.branch === repo.branch && ' ◀'}</span></div>
-            {!!pr.failures?.length && <div className="details failing">failing: {pr.failures.join(', ')}</div>}
-            <div className="details">
-              <span className={mergeClass}>{text}{pr.merge.reasons.length > 0 && `: ${pr.merge.reasons.join(', ')}`}</span>
-              {mergeFirst(pr.labels).map(label => <span key={label} className="muted">{label}</span>)}
-            </div>
-          </li>;
-        })}
-      </Section>
-      <Section title="In work" count={inWork.length} empty="nothing in work" recent={recent.work} onSort={sort('work')}>
-        {sorted(inWork, 'work').map(issueRow)}
-      </Section>
-      <form className="issue-search" onSubmit={event => { event.preventDefault(); search(); }}>
-        <input value={query} maxLength={256} aria-label="Search all open issues" placeholder="Search all open issues"
-          onChange={event => setQuery(event.target.value)} />
-        <button type="submit">Search</button>
-        <button type="button" onClick={() => { setQuery(''); clear(); }}>Clear</button>
-      </form>
-      <Section title={found ? `Issues matching "${found.query}"` : 'Issues'} count={listed.length}
-        empty={found ? 'no matches' : 'none waiting'} recent={recent.issues} onSort={sort('issues')} control={batch.control}>
-        {sorted(listed, 'issues').map(issueRow)}
-      </Section>
-      {batch.bar}
-    </>}
     <ActivitySection repo={repo} now={status.now} />
     </div>{pane && <SetupPane repo={repo} onClose={() => onPane(false)} />}</div>
-    {launch.dialog}
+    <Toast note={work.note} failure={work.failure} />
+    {work.dialog}
     {ready.dialog}
     {batch.dialog}
     {cleaning && <CleanupDialog folder={repo.folder} actions={actions} onClose={() => setCleaning(false)} />}
-    {merger.dialog}
   </>;
 }

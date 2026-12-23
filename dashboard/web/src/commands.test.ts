@@ -10,8 +10,8 @@ it('palette lists screens, repos and actions', () => {
     { ...tool, id: 'codex', name: 'Codex CLI', state: 'on' }, { ...tool, id: 'claude', name: 'Claude Code', state: 'off' },
   ]);
   expect(commands.map(command => [command.group, command.label, command.key])).toEqual([
-    ['Screens', 'Home', 'h'], ['Screens', 'Inbox', 'i'], ['Screens', 'Repos', 'r'],
-    ['Screens', 'Agents', 'a'], ['Screens', 'Usage', 'u'], ['Screens', 'Tools', 't'],
+    ['Screens', 'Home', 'h'], ['Screens', 'Home: Needs you', 'i'], ['Screens', 'Home: Agents', 'a'],
+    ['Screens', 'Home: Pull requests', 'p'], ['Screens', 'Home: Not started', 'n'], ['Screens', 'Repos', 'r'], ['Screens', 'Usage', 'u'], ['Screens', 'Tools', 't'],
     ['Repos', 'atlas (example/atlas)', undefined],
     ['Actions', 'Switch to List view', 'l'], ['Actions', 'Switch to Solar system view', 's'],
     ['Actions', 'Update all tools', undefined], ['Actions', 'Update Codex CLI now', undefined],
@@ -31,8 +31,8 @@ it('shortcuts', () => {
   expect(shortcutFor({ key: 'k', ctrlKey: true, target: { tagName: 'INPUT', type: 'text' } })).toBe('palette');
   expect(shortcutFor({ key: 'k', metaKey: true })).toBe('palette');
   expect(shortcutFor({ key: 'Escape' })).toBe('close');
-  expect(['h', 'i', 'r', 'a', 'u', 't'].map(key => shortcutFor({ key })))
-    .toEqual(['screen:home', 'screen:inbox', 'screen:repos', 'screen:agents', 'screen:usage', 'screen:tools']);
+  expect(['h', 'i', 'r', 'a', 'p', 'n', 'u', 't'].map(key => shortcutFor({ key })))
+    .toEqual(['screen:home', 'screen:inbox', 'screen:repos', 'screen:agents', 'screen:pulls', 'screen:issues', 'screen:usage', 'screen:tools']);
   expect(shortcutFor({ key: 's', target: { tagName: 'INPUT', type: 'radio' } })).toBe('view:solar');
   expect(shortcutFor({ key: 'l' })).toBe('view:list');
   for (const ignored of [

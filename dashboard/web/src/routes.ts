@@ -1,16 +1,29 @@
 import { craftKinds } from './art';
 
+/** The tabs of Home. Each has its own address, and all show the same rows. */
+export const tabs = [
+  { id: 'home', label: 'All', path: '/', key: 'h' },
+  { id: 'inbox', label: 'Needs you', path: '/inbox', key: 'i' },
+  { id: 'agents', label: 'Agents', path: '/agents', key: 'a' },
+  { id: 'pulls', label: 'Pull requests', path: '/pulls', key: 'p' },
+  { id: 'issues', label: 'Not started', path: '/issues', key: 'n' },
+] as const;
+
+/** The sidebar. */
 export const screens = [
   { id: 'home', label: 'Home', path: '/', key: 'h' },
-  { id: 'inbox', label: 'Inbox', path: '/inbox', key: 'i' },
   { id: 'repos', label: 'Repos', path: '/repos', key: 'r' },
-  { id: 'agents', label: 'Agents', path: '/agents', key: 'a' },
   { id: 'usage', label: 'Usage', path: '/usage', key: 'u' },
   { id: 'tools', label: 'Tools', path: '/tools', key: 't' },
 ] as const;
 
+export type TabId = typeof tabs[number]['id'];
 export type ScreenId = typeof screens[number]['id'];
-export type Route = ScreenId | 'repo' | 'notFound';
+export type Route = ScreenId | TabId | 'repo' | 'notFound';
+
+export const isTab = (route: Route): route is TabId => tabs.some(tab => tab.id === route);
+/** Every address with a key and a command: Home's tabs, then the other screens. */
+export const places = [...tabs.map((tab, index) => index ? { ...tab, label: `Home: ${tab.label}` } : screens[0]), ...screens.slice(1)];
 
 export const repoPath = (folder: string) => `/repos/${encodeURIComponent(folder)}`;
 
@@ -25,7 +38,7 @@ export function parseRoute(pathname: string): Route {
   // The review preview opens /index.html.
   const path = pathname === '/index.html' ? '/' : pathname.replace(/(.)\/+$/, '$1');
   if (repoFolder(path)) return 'repo';
-  return screens.find(screen => screen.path === path)?.id ?? 'notFound';
+  return places.find(place => place.path === path)?.id ?? 'notFound';
 }
 
 /** The pane a screen address opens beside the screen. */

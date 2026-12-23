@@ -1,0 +1,143 @@
+import { expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Dashboard } from './App';
+import { ago, stateName } from './sessions';
+import type { Route } from './routes';
+import type { InboxItem, Pr, Session, State, WorkIssue } from './state';
+import { useWork, type Work } from './useWork';
+
+const session = (id: string, group: Session['group'], more: Partial<Session> = {}): Session => ({
+  host: 'claude', id, group, state: 'working', last: 'working', at: 0, repo: 'atlas', limited: false, ...more,
+});
+const issue = (number: number, more: Partial<WorkIssue> = {}): WorkIssue => ({ number, title: `Issue ${number}`,
+  url: `https://example.test/issues/${number}`, labels: [], assignees: [], milestone: '', createdAt: '', status: '', inWork: false, notes: [], ...more });
+const pr = (merge: Pr['merge'], more: Partial<Pr> = {}): Pr => ({ number: 4, title: 'Change', branch: 'issue/3-x', base: 'main',
+  url: 'https://example.test/pull/4', head: 'abc', author: 'me', review: '', checks: 'pass', isDraft: false, conflicts: false,
+  behind: false, mergeState: 'CLEAN', closes: [], labels: ['merge:auto'], merge, ...more });
+const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas', fetchedAt: 1 };
+const state: State = { sample: true, repos: [repo], updated: 1000, error: '', homeView: 'list' };
+const render = (more: Partial<State>, route: Route = 'home') => renderToStaticMarkup(
+  <Dashboard state={{ ...state, ...more }} route={route} error="" now={120000} hash="#secret" />).replaceAll('<!-- -->', '');
+/** The buttons and button-like links of a page's rows, in order. */
+const actions = (page: string) => [...page.matchAll(/<div class="row-actions">.*?<\/div>(?=<\/li>)/g)]
+  .map(([row]) => [...row.matchAll(/<(?:button|a)\b([^>]*)>([^<]*)/g)].map(([, attributes, text]) =>
+    [text, attributes.includes('primary') && 'main', attributes.includes('disabled') && 'disabled'].filter(Boolean).join(' ')));
+
+it('starts issues, reaches agents, merges and opens mockups from one screen', () => {
+  const page = render({
+    repos: [{ ...repo, issues: [issue(1), issue(3, { inWork: true }), issue(5), issue(6), issue(7, { inWork: true })], prs: [pr({ state: 'ready', reasons: [] })] }],
+    sessions: [session('a', 'needs-input', { issue: 5, state: 'waiting', notification: 'permission_prompt', actions: ['terminal', 'stop'] }),
+      session('b', 'needs-input', { issue: 6, phase: 'mockups', mockupsUrl: 'https://example.test/m', actions: ['terminal'] }),
+      session('c', 'review', { issue: 3, phase: 'pr-open', pr: 4 })],
+    inbox: [{ id: 'agent-waiting:claude:a', kind: 'agent-waiting', repo: 'atlas', number: 5, title: 'Claude is waiting', since: 9, action: { type: 'agents' } },
+      { id: 'mockups:https://example.test/m', kind: 'mockups', repo: 'atlas', number: 6, title: 'Mockups to approve', since: 8, action: { type: 'link', url: 'https://example.test/m' } }],
+  });
+  expect(actions(page)).toEqual([['Open terminal main', 'Stop…'], ['Open mockups main', 'Open terminal'], ['Merge'], ['Resume'], ['Start']]);
+  const places = ['Needs you · 2', 'Pull requests · 1', 'Paused · 1', 'Not started · 1'].map(title => page.indexOf(`<h2>${title}</h2>`));
+  expect(places[0]).toBeGreaterThan(0);
+  expect(places).toEqual([...places].sort((a, b) => a - b));
+  for (const text of ['Waiting for permission', 'Mockups to review', 'href="https://example.test/m" target="_blank" rel="noreferrer">Open mockups',
+    '✓ ready to merge', 'title="Start work on #1 with a background Claude agent. This uses tokens."']) expect(page).toContain(text);
+});
+
+it('each tab has its own address and shows only its rows', () => {
+  const more = { repos: [{ ...repo, issues: [issue(1)], prs: [pr({ state: 'blocked', reasons: ['conflicts'] })] }], sessions: [session('a', 'working', { issue: 9 })] };
+  const shown = (route: Route) => [...render(more, route).matchAll(/<h2>([^<]*)<\/h2>/g)].map(([, title]) => title);
+  expect(shown('home')).toEqual(['Agents working · 1', 'Pull requests · 1', 'Not started · 1']);
+  expect(shown('agents')).toEqual(['Agents working · 1']);
+  expect(shown('pulls')).toEqual(['Pull requests · 1']);
+  expect(shown('issues')).toEqual(['Not started · 1']);
+  expect(shown('inbox')).toEqual([]);
+  const page = render(more, 'agents');
+  for (const path of ['/', '/inbox', '/agents', '/pulls', '/issues']) expect(page).toContain(`href="${path}#secret"`);
+  expect(page).toMatch(/href="\/agents#secret" aria-current="page"/);
+  // Home stays marked in the sidebar.
+  expect(page).toMatch(/href="\/#secret" aria-current="page"[^>]*><span>Home/);
+});
+
+it('says so when there is nothing to show', () => {
+  const quiet = { repos: [{ ...repo, issues: [issue(1)] }], inbox: [] };
+  expect(render(quiet)).toContain('✓ Nothing needs you right now.');
+  expect(render(quiet)).not.toContain('count badge');
+  expect(render(quiet, 'inbox')).toContain('Nothing needs you right now.');
+  expect(render({}, 'agents')).toContain('agent-events plugin');
+  expect(render({}, 'pulls')).toContain('No open pull requests.');
+  expect(render({ repos: [{ ...repo, fetchedAt: undefined }] })).toContain('Waiting for GitHub: atlas');
+});
+
+it('lists a few issues to start and links to the rest', () => {
+  const repos = [{ ...repo, issues: Array.from({ length: 12 }, (_, index) => issue(index + 1)) }];
+  expect(actions(render({ repos }))).toHaveLength(8);
+  expect(render({ repos })).toContain('href="/issues#secret">Show all 12</a>');
+  expect(actions(render({ repos }, 'issues'))).toHaveLength(12);
+});
+
+it('offers only the actions of each session, the rare ones in a menu', () => {
+  const row = (more: Partial<Session>) => render({ sessions: [session('a', 'working', more)] }, 'agents');
+  expect(actions(row({}))).toEqual([[]]);
+  expect(actions(row({ actions: ['terminal', 'stop', 'transcript'] }))).toEqual([['Open terminal', 'Stop…', 'Open transcript folder']]);
+  expect(row({ actions: ['terminal'] })).not.toContain('<details class="menu"');
+  expect(row({ host: 'codex', actions: ['terminal', 'stop'] })).toContain('without interrupting');
+  expect(row({ host: 'codex', actions: ['terminal'] })).not.toContain('without interrupting');
+  expect(row({ host: 'codex', limited: true, actions: ['dismiss'] })).toContain('does not stop Codex');
+});
+
+it('tells two agents on one issue apart', () => {
+  const page = render({ sessions: [session('a', 'working', { issue: 7, phase: 'fixing-ci', at: 2, actions: ['terminal', 'stop'] }),
+    session('b', 'working', { issue: 7, at: 1, actions: ['terminal', 'stop'] })] }, 'agents');
+  expect(page).toContain('Agents working · 1');
+  for (const text of ['Stop…<span class="muted"> Claude · Fixing CI</span>', 'Open terminal<span class="muted"> Claude · Working</span>']) expect(page).toContain(text);
+});
+
+it('offers no second agent while one holds the issue, and says why a pull request cannot merge', () => {
+  const page = (merge: Pr['merge'], more: Partial<Session>) => render({ repos: [{ ...repo, issues: [issue(3)], prs: [pr(merge)] }],
+    sessions: [session('a', 'review', { issue: 3, ...more })] }, 'pulls');
+  expect(actions(page({ state: 'blocked', reasons: ['draft'] }, {}))).toEqual([['Merge disabled']]);
+  expect(page({ state: 'blocked', reasons: ['draft'] }, {})).toContain('✗ blocked: draft');
+  expect(actions(page({ state: 'ready', reasons: [] }, { state: 'ended', group: 'completed' }))).toEqual([['Merge', 'Resume']]);
+  expect(actions(page({ state: 'ready', reasons: [] }, { limited: true }))).toEqual([['Merge', 'Resume']]);
+});
+
+it('names each phase', () => {
+  const rows: [Session['phase'], string][] = [['plan-review', 'Plan review'], ['code-review', 'Code review'], ['fixing-ci', 'Fixing CI'],
+    ['mockups', 'Mockup review'], ['pr-open', 'PR open'], ['done', 'Done'], ['idle', 'Idle'], ['unknown', 'Activity unknown']];
+  for (const [phase, text] of rows) expect(stateName(session('a', 'review', { phase }))).toBe(text);
+  for (const [merged, text] of [[true, 'PR #7 merged'], [false, 'PR #7 closed']] as const) {
+    expect(stateName(session('a', 'completed', { phase: 'pr-closed', closedPr: { number: 7, merged, branch: 'issue/3-x' } }))).toBe(text);
+  }
+  expect(stateName(session('a', 'completed', { state: 'ended', last: 'moved to a terminal' }))).toBe('Moved to terminal');
+  expect(stateName(session('a', 'completed', { state: 'ended', last: 'ended' }))).toBe('Session ended');
+  expect(stateName(session('a', 'needs-input', { notification: 'elicitation_dialog' }))).toBe('Asking a question');
+  expect(stateName(session('a', 'needs-input', { notification: 'idle_prompt' }))).toBe('Waiting for you');
+  expect([ago(0, 5000), ago(0, 7200000), ago(0, 3 * 86400000)]).toEqual(['5 s ago', '2 h ago', '3 d ago']);
+});
+
+it('stops an agent only after the owner confirms', () => {
+  const act = vi.fn(async () => 'Stopped');
+  let shown: Work | undefined;
+  let clicked = false;
+  function Harness() {
+    shown = useWork([repo], ['claude'], { act, start: vi.fn(), merge: vi.fn() });
+    if (!clicked) { clicked = true; shown.act(session('a', 'working', { issue: 7 }), 'stop'); }
+    return shown.dialog ?? null;
+  }
+  expect(renderToStaticMarkup(<Harness />)).toContain('Stop Claude on atlas #7? This interrupts its work.');
+  const dialog = shown!.dialog!;
+  dialog.props.onAnswer(false);
+  expect(act).not.toHaveBeenCalled();
+  dialog.props.onAnswer(true);
+  expect(act).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a' }), 'stop');
+});
+
+it('finished work is folded away', () => {
+  const page = render({ sessions: [session('a', 'completed', { state: 'ended', last: 'ended' })] });
+  expect(page).toContain('<summary>Finished · 1</summary>');
+  expect(page).not.toMatch(/<details class="group" open/);
+});
+
+it('an Inbox kind without a label still shows', () => {
+  const later: InboxItem = { id: 'd', kind: 'later-kind' as InboxItem['kind'], place: 'notes', title: 'Something new', since: 1000,
+    action: { type: 'link', url: 'https://example.test/log' } };
+  const page = render({ inbox: [later] }, 'inbox');
+  for (const text of ['later-kind', 'Something new', 'notes', 'https://example.test/log']) expect(page).toContain(text);
+});

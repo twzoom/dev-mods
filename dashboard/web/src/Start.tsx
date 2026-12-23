@@ -52,3 +52,14 @@ export function useStart(launch: Launch, note: (text: string) => void, fail: (te
   }} /> : undefined;
   return { start, busy, dialog };
 }
+
+export type Fix = (action: ConflictAction, number: number) => void;
+
+export function FixButtons({ action, fix, busy, primary, small }: {
+  action: ConflictAction; fix: Fix; busy: boolean; primary?: boolean; small?: boolean;
+}) {
+  return action.issues.map(number => <button type="button" key={number} disabled={busy}
+    className={[primary && 'primary', small && 'small'].filter(Boolean).join(' ') || undefined} onClick={() => fix(action, number)}
+    title={`Resume #${number} to fix this conflict. This uses tokens.`}>
+    Fix conflict{action.issues.length > 1 && ` #${number}`}</button>);
+}

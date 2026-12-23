@@ -32,7 +32,10 @@ with the balanced tier when the issue has no clear model label.
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
 `state.inbox` lists what needs the owner. `server/inbox.ts` derives it from each scan with one producer per kind;
-nothing is stored. A new kind adds a producer, its `InboxKind` in `types.ts` and its label in `web/src/Inbox.tsx`.
+nothing is stored. A new kind adds a producer, its `InboxKind` in `types.ts` and its status in `web/src/WorkRow.tsx`.
+
+`web/src/work.ts` joins issues, sessions, pull requests and Inbox items into the rows of Home and the repo screens, and gives each
+one stage. Every session and Inbox item must end up on a row. `web/src/useWork.tsx` holds what a row can do.
 
 ## Settings and state
 
@@ -65,13 +68,13 @@ use conditional GETs and are skipped while an issue's timestamp is unchanged. Lo
 After a GitHub refresh, `server/flights.ts` lists origin heads and fetches missing commits by ID.
 Local ref changes reuse those heads. `server/conflicts.ts` compares committed changes with the default branch,
 using a temporary object directory for trial merges. Only pairs with shared files need a trial merge.
-Issue bodies stay on the server. Work warns on exact paths tracked on the default branch.
+Issue bodies stay on the server. Start warns on exact paths tracked on the default branch.
 Fix conflict uses the existing Resume action with quoted branch and file names in its context.
 
 Agent sessions come from the agent-events hook's files in `events/sessions/`, one per session, merged with
 `claude agents --json --all` (read at most every 15 seconds). A `finished` or `waiting` line refreshes that
 session's repository, coalescing GitHub reads within two minutes while updating local Git state immediately.
-Rows are grouped Needs input, Working, Inactive, Completed, newest first. A hook line whose ID `claude agents` does not list
+Sessions are grouped Needs input, Working, Inactive, Completed, newest first. A hook line whose ID `claude agents` does not list
 joins the one listed agent in its folder when both are alone there. Sessions of one `<repo>-<issue>` agent on one host are one
 row, the newest; older ones stay only while they need the owner or a terminal holds them.
 `Refresh.working({ repo, host })` says whether a repository or CLI has a session working,
@@ -89,7 +92,7 @@ address, which a screenshot step names as `path`.
 
 `server/starts.ts` calls py-flow's launcher through gh-status's `coding()`, with its preview and key checks.
 Never build an agent command here. Agents start in the main checkout and are named
-`<repo>-<issue>`, which tells the Agents screen their issue. Claude runs as a background session of its own
+`<repo>-<issue>`, which tells the dashboard their issue. Claude runs as a background session of its own
 service and outlives the dashboard. Codex runs on the local Codex daemon. Start it with
 `codex app-server daemon start` and connect via `codex app-server proxy`. The dashboard bridges one private
 WebSocket handshake on loopback to the proxy, then closes the listener. Open terminal uses

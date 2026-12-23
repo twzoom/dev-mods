@@ -1,5 +1,5 @@
 import { Header, type Status } from './Header';
-import type { IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState } from './state';
+import type { Budgets, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState } from './state';
 
 const when = (at: number) =>
   new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -78,6 +78,18 @@ function totals({ limits }: UsageState) {
     low && `lowest: ${low.tool.name} ${low.item.label} ${low.item.remaining}% left`].filter(Boolean).join(' · ');
 }
 
+/** What each GitHub host still answers in this window. */
+function Calls({ budgets }: { budgets: Budgets }) {
+  const hosts = Object.entries(budgets);
+  if (!hosts.length) return null;
+  return <section className="section" aria-label="GitHub calls left">
+    <div className="section-head"><h2>GitHub calls left</h2></div>
+    <ul className="rows">{hosts.map(([host, resources]) => <li key={host}><div><span>{host}</span>
+      <span className="muted">{Object.entries(resources).map(([name, quota]) =>
+        `${name}: ${quota.remaining.toLocaleString()} / ${quota.limit.toLocaleString()}`).join(' · ') || 'unknown'}</span></div></li>)}</ul>
+  </section>;
+}
+
 export function Usage({ usage, status }: { usage?: UsageState; status: Status }) {
   return <>
     <Header title="Usage" totals={usage?.limits.length ? totals(usage) : undefined} status={status} />
@@ -86,5 +98,6 @@ export function Usage({ usage, status }: { usage?: UsageState; status: Status })
         : <p className="empty">Reading the limits…</p>}
       <Tokens repos={usage.tokens} counted={usage.tokensAt !== undefined} />
     </>}
+    <Calls budgets={status.budgets ?? {}} />
   </>;
 }

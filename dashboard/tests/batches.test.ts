@@ -338,7 +338,7 @@ test('a Codex batch also needs the list of Claude agents, unless Claude is off',
 
 test('a start that may still happen is never repeated', async t => {
   const { world, batches, settle, session } = await setup(t, { 1: '', 2: '' });
-  world.replies.set(1, { status: 502, message: '#1 took too long and may still start. Look at the Agents screen first.', maybe: true });
+  world.replies.set(1, { status: 502, message: '#1 took too long and may still start. Look at the Agents tab first.', maybe: true });
   world.replies.set(2, { status: 409, message: 'GitHub limit reached' });
   // The limit is reached while the agent is being started.
   world.during = async () => { world.paused = true; };

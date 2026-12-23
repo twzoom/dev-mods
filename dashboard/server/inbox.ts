@@ -52,7 +52,8 @@ const producers: ((input: Input) => InboxItem[])[] = [
   input => agents(input, session => session.resume === true, 'agent-resume', 'needs you to resume it'),
   ({ sessions }) => (sessions ?? []).flatMap(session => {
     const { cache, host, id } = session;
-    if (!cache) return [];
+    // An agent whose process ended is not waiting for anyone. Its row says so beside Continue.
+    if (!cache || session.group === 'completed') return [];
     const name = hostName[host];
     const context = cache.context === undefined ? '' : ` · ${Math.round(cache.context / 1000)}k tokens of context`;
     const time = new Date(cache.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

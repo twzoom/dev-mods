@@ -14,8 +14,9 @@ function tokens(data: any): number | undefined {
 /** The context size by the transcript's last usage entry. */
 export const contextSize = (path: string) => newest(path, tokens);
 
-/** A waiting agent: its turn ended and it has nothing left to do by itself. */
-const idle = (session: Session) => session.idleSince !== undefined && (session.group === 'needs-input' || session.group === 'review');
+/** A waiting agent: its turn ended and it has nothing left to do by itself, or its idle process ended and a message goes on in it. */
+const idle = (session: Session) => session.idleSince !== undefined
+  && (session.group === 'needs-input' || session.group === 'review' || session.replies === true);
 
 /** Marks the sessions whose prompt cache is about to expire or has expired. Reads no transcript before the expiry. */
 export class CacheClock {

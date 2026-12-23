@@ -127,9 +127,13 @@ What agents ask and say goes to the page only: never to `events/`, the activity 
 
 - Claude: agent-events' `ask.py` hook offers each prompt of a background session as a file in `asks/`, and `server/asks.ts` hands it the
   answer. The terminal's own dialog stays open beside it, and the first answer counts. An answer the hook did not take is withdrawn.
-  A file not touched for a while belongs to a hook that is gone. `asks/` is as private as the token, and no protection against
+  A file not touched for a while belongs to a hook that is gone. A prompt is over for good once `claude agents`, asked again before
+  each answer, says that its agent no longer waits. A subagent's prompt (`sub`) shows as `busy` there (Claude Code 2.1.357), so for
+  that one only the subagent's transcript tells, once the call has its result. `asks/` is as private as the token, and no protection against
   programs that run as the owner.
 - Codex: `server/threads.ts` keeps the app-server's approval and question requests open until the owner answers here or in a terminal.
+  A command that asks for wider access than the sandbox stays in the terminal. The server may leave that field out for this client,
+  so look again before turning on Codex's `exec_permission_approvals`, which is off by default in 0.180.
 - A reply to Claude is `claude stop <short>` and then `claude --bg --resume <id> -- <text>`, which keeps the session, its name and its
   settings. Without the stop, Claude Code starts a copy; one that starts anyway is stopped. A reply to Codex starts a turn.
 - `Agents.reply` asks `claude agents` again first and refuses when the session went on, has a terminal, or another agent works on the

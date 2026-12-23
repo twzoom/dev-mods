@@ -116,7 +116,7 @@ same session. Open terminal stays beside it as a second choice.
 | Last message | What the agent said last, scrolled to its end, and a reply box | Continue, which sends "Proceed.", and Reply |
 
 A question or permission is always open. The last message is open when the row waits for that agent, and otherwise folded under
-"Last message of Claude", also for an agent whose idle process ended. Typed text turns Continue off, so that it is not lost. It is
+"Last message of Claude", also for an agent whose idle process ended; if its cache has expired, that stands beside Continue. Typed text turns Continue off, so that it is not lost. It is
 also not offered while mockups wait, as that decision belongs on the issue. What is typed or picked stays until it is sent, also
 when the row moves. A new permission ignores clicks for a moment, as one may be meant for the prompt before it.
 

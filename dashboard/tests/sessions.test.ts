@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, presence, type Agents, type Place } from '../server/sessions.ts';
+import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
 import { Threads } from '../server/threads.ts';
 
 const fixtures = join(import.meta.dirname, 'fixtures', 'sessions');
@@ -143,22 +143,31 @@ test('review phases, real asks, idle agents and PR completion use the current tu
   assert.equal(row([]).phase, 'done');
 });
 
-test('a prompt held out to the page shows until the agent was seen to go on', async t => {
+test('a prompt held out to the page makes its agent wait', async t => {
   const { places, root } = await setup(t);
   const cwd = join(root, 'atlas', '.claude', 'worktrees', '12');
   const ask = { id: 'q', at: 300, kind: 'question' as const, questions: [] };
   const asks = new Map([['one', [ask]]]);
   const agent = (status: string) => ({ id: 'one', short: 'aaaaaaaa', status, cwd });
-  const row = (hooks: Parameters<typeof merge>[0], status: string, since: number) =>
-    merge(hooks, { rows: [agent(status)], readAt: 500, since: new Map([['one', since]]) }, places, 600, [], [], asks)[0];
+  const row = (hooks: Parameters<typeof merge>[0], status: string) =>
+    merge(hooks, { rows: [agent(status)], readAt: 250, since: new Map([['one', 100]]) }, places, 600, [], [], asks)[0];
   const working = [{ host: 'claude' as const, id: 'one', event: 'working', cwd, at: 200 }];
   for (const hooks of [[], working]) {
-    const found = row(hooks, 'busy', 100);
+    const found = row(hooks, 'busy');
     assert.deepEqual([found.state, found.group, found.at, found.notification, found.asks, found.replies],
       ['waiting', 'needs-input', 300, 'elicitation_dialog', [ask], undefined]);
-    assert.equal(row(hooks, 'waiting', 400).asks?.length, 1);
-    assert.deepEqual([row(hooks, 'busy', 400).asks?.length || 0, row(hooks, 'busy', 400).group], [0, 'working']);
+    assert.equal(row(hooks, 'waiting').asks?.length, 1);
   }
+});
+
+test('a prompt is over once its agent was seen not to wait since', () => {
+  const over = (status: string, readAt: number, sub?: true, id = 'one') => promptOver({ rows: [{ id: 'one', cwd: '', status, startedAt: 0 }], readAt,
+    since: new Map([['one', 0]]) })(id, { id: 'q', at: 300, sub, kind: 'question', questions: [] });
+  assert.deepEqual([over('busy', 301), over('idle', 301), over('waiting', 301), over('busy', 300)], [true, true, false, false]);
+  // Claude Code lists an agent as busy while its subagent asks.
+  assert.equal(over('busy', 301, true), false);
+  assert.equal(over('busy', 301, undefined, 'unknown'), false);
+  assert.equal(promptOver(undefined)('one', { id: 'q', at: 300, kind: 'question', questions: [] }), false);
 });
 
 test('an agent takes a reply only when its turn is over and its issue is open', async t => {
@@ -200,14 +209,21 @@ test('the list carries the prompts and the last message, and only for agents tha
   await mkdir(join(directory, 'asks'));
   const id = 'a'.repeat(16);
   await writeFile(join(directory, 'asks', `two.${id}.ask`), JSON.stringify({ v: 1, id, session: 'two', tool: 'Bash', input: { command: 'ls' }, time: now }));
-  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', 5], ['two', 5]]),
-    rows: [{ id: 'one', short: 'aaaaaaaa', status: 'idle', cwd }, { id: 'two', short: 'bbbbbbbb', status: 'busy', cwd }] }) };
+  let status = 'waiting', readAt = now;
+  const agents = { update: async () => {}, current: () => ({ readAt, since: new Map([['one', 5], ['two', 5]]),
+    rows: [{ id: 'one', short: 'aaaaaaaa', status: 'idle', cwd }, { id: 'two', short: 'bbbbbbbb', status, cwd }] }) };
   const list = new Sessions(directory, () => {}, () => now, agents as never);
   open.push(list);
   const rows = Object.fromEntries((await list.list(places)).map(row => [row.id, row]));
   assert.deepEqual([rows.one.replies, rows.one.message, rows.one.asks], [true, 'Shall I go on?', undefined]);
   assert.deepEqual([rows.two.replies, rows.two.message, rows.two.asks?.[0].id, rows.two.state], [undefined, undefined, id, 'waiting']);
   assert.equal(list.row('claude', 'two'), rows.two);
+  // Answered in a terminal: the prompt does not come back with the next one.
+  status = 'busy'; readAt = now + 1;
+  assert.equal((await list.list(places)).find(row => row.id === 'two')?.asks, undefined);
+  status = 'waiting';
+  assert.equal((await list.list(places)).find(row => row.id === 'two')?.asks, undefined);
+  await assert.rejects(list.asks.answer('two', id, { allow: true }), /already answered/);
 });
 
 test('agent rows with unusable ids are dropped', () => {

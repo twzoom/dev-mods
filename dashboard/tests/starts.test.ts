@@ -266,9 +266,12 @@ test('answers reach the CLI that asked, and a refusal is a 409', async t => {
   assert.deepEqual(await agents.answer('claude', 'one', 'q', { answers: { Which: ['Red'] } }), { status: 200, body: { message: 'Answered Claude' } });
   assert.equal((await agents.answer('codex', 'two', '1-0', { allow: false })).body.message, 'Denied Codex');
   assert.equal((await agents.answer('codex', 'two', '2-0', { allow: true })).body.message, 'Allowed Codex once');
-  assert.deepEqual(log.slice(0, 2), ['claude ["one","q",{"answers":{"Which":["Red"]}}]', 'codex ["two","1-0",{"allow":false}]']);
+  assert.deepEqual(log.slice(0, 3), ['look', 'claude ["one","q",{"answers":{"Which":["Red"]}}]', 'codex ["two","1-0",{"allow":false}]']);
   const refused = await setup(t, { fail: 'answer' });
   assert.deepEqual(await refused.agents.answer('claude', 'one', 'q', { allow: true }), { status: 409, body: { message: 'That was already answered' } });
+  const unread = await setup(t, { read: false });
+  assert.match((await unread.agents.answer('claude', 'one', 'q', { allow: true })).body.message, /could not be read/);
+  assert.deepEqual(unread.log, ['look']);
 });
 
 test('a reply stops the idle process and goes on in the same session', async t => {
@@ -286,6 +289,19 @@ test('a reply stops the idle process and goes on in the same session', async t =
   const codex = await setup(t, { sessions: [{ ...resting, host: 'codex' }] });
   assert.equal((await codex.agents.reply('codex', 'one', 50, 'Proceed.')).body.message, 'Codex goes on with #7');
   assert.ok(codex.log.includes('reply one Proceed.'));
+});
+
+test('a stopped session is no longer in the terminal that was opened on it', async t => {
+  const target: Target = { ...claudeTarget, actions: ['terminal', 'stop'], cwd: '/grove' };
+  const { agents } = await setup(t, { sessions: [resting], target, resumed: went('aaaaaaaa') });
+  await agents.act('claude', 'one', 'terminal');
+  assert.equal((await agents.reply('claude', 'one', 50, 'Proceed.')).status, 409);
+  await agents.act('claude', 'one', 'stop');
+  assert.equal((await agents.reply('claude', 'one', 50, 'Proceed.')).status, 200);
+  const rested = await setup(t, { sessions: [{ ...resting, state: 'ended' }], target, resumed: went('aaaaaaaa') });
+  await rested.agents.act('claude', 'one', 'terminal');
+  assert.equal((await rested.agents.reply('claude', 'one', 50, 'Proceed.')).status, 200);
+  assert.equal(rested.agents.inTerminal('claude', 'one'), false);
 });
 
 test('a copy is stopped and a failed resume says that the agent is kept', async t => {

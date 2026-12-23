@@ -30,6 +30,7 @@ export type AgentRequests = {
 };
 
 const names = { claude: 'Claude', codex: 'Codex' } as const;
+const UNREAD = 'Claude\'s agents could not be read. Try again in a moment.';
 const verbs = { work: 'Work', resume: 'Resume' } as const;
 
 /** `claude agents` takes a moment to list a new agent, so a second click could start another one. */
@@ -210,7 +211,12 @@ export class Agents implements AgentRequests {
 
   answer(host: SessionHost, id: string, ask: string, answer: AskAnswer) {
     return this.alone(host, id, async () => {
-      await (host === 'codex' ? this.options.threads.answer(id, ask, answer) : this.options.answerClaude(id, ask, answer));
+      if (host === 'codex') await this.options.threads.answer(id, ask, answer);
+      else {
+        // A terminal can have answered since the last scan. The look closes such a prompt, so that its hook gets nothing.
+        if (!(await this.options.look()).read) throw new Refused(UNREAD);
+        await this.options.answerClaude(id, ask, answer);
+      }
       return 'answers' in answer ? `Answered ${names[host]}` : answer.allow ? `Allowed ${names[host]} once` : `Denied ${names[host]}`;
     });
   }
@@ -229,7 +235,7 @@ export class Agents implements AgentRequests {
     return this.alone(host, id, async () => {
       const { read, sessions } = await this.options.look();
       const session = sessions.find(item => item.host === host && item.id === id);
-      if (host === 'claude' && !read) throw new Refused('Claude\'s agents could not be read. Try again in a moment.');
+      if (host === 'claude' && !read) throw new Refused(UNREAD);
       const held = this.held(session, at);
       if (held) throw new Refused(held);
       const { repo, issue } = session!;
@@ -257,6 +263,8 @@ export class Agents implements AgentRequests {
     const stop = (short: string) => run(['claude', 'stop', short]);
     try {
       if (state !== 'ended' && (await stop(target.short)).exitCode) throw new Error(`Claude did not take the message: ${failure.text || 'no answer'}`);
+      // No process, no terminal on it.
+      this.attached.delete(id);
       const result = await run(['claude', '--bg', '--resume', id, '--', text]);
       if (result.exitCode) {
         throw new Error(failure.slow ? 'Claude took too long and may still go on. Look at the agent first.'
@@ -304,6 +312,7 @@ export class Agents implements AgentRequests {
       const { run, failure } = launcher(this.options.root, this.options.invoke);
       const result = await run(['claude', 'stop', target.short!]);
       if (result.exitCode) throw new Error(`Claude did not stop: ${failure.text || 'no answer'}`);
+      this.attached.delete(id);
       await this.options.changed().catch(() => {});
     }
     return `Stopped ${names[host]}`;

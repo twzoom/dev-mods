@@ -8,6 +8,9 @@ import type { AgentAsk, AskAnswer, AskQuestion } from '../types.ts';
 const FRESH = 10_000;
 /** After the machine slept every file looks old for a moment, so a stale one goes only after it stayed so. */
 const FORGET = 60_000;
+/** These tools describe a call in words of the agent, which are no part of what runs. */
+const COMMENTED = ['Bash', 'PowerShell'];
+const COMMENT = 1000;
 /** A prompt longer than this can't be judged on a row, so it stays in the terminal. */
 const SHOWN = 20_000;
 const FILE = /^([\w-]{1,128})\.([a-f0-9]{16})\.(ask|answer|taken|part)$/;
@@ -20,7 +23,7 @@ const lines = (mark: string, text: string) => text.split('\n').map(line => mark 
 
 /** A tool call with every one of its fields, the ones that matter most first. */
 export function describe(input: Record<string, unknown>): string {
-  const { command, file_path: path, content, old_string: before, new_string: after, description: _said, ...rest } = input;
+  const { command, file_path: path, content, old_string: before, new_string: after, ...rest } = input;
   const plain = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
   return visible([
     ...command !== undefined ? [plain(command)] : [],
@@ -36,7 +39,7 @@ export function describe(input: Record<string, unknown>): string {
 export function permission(id: string, at: number, tool: string, text: string, reason?: unknown): AgentAsk | undefined {
   if (!text.trim() || text.length > SHOWN) return;
   return { id, at, kind: 'permission', tool: visible(tool), text,
-    ...typeof reason === 'string' && reason && { reason: visible(reason).slice(0, 1000) } };
+    ...typeof reason === 'string' && reason && { reason: visible(reason.length > COMMENT ? `${reason.slice(0, COMMENT)}…` : reason) } };
 }
 
 /** Claude names a question by its text. */
@@ -78,14 +81,15 @@ export class Asks {
   /** Per file name, what it asks; `undefined` when only the terminal can show it. */
   private open = new Map<string, Open | undefined>();
   private stale = new Map<string, number>();
-  private sent = new Set<string>();
+  /** Answered here or elsewhere. Their hook can still be there for a while. */
+  private closed = new Set<string>();
 
   constructor(directory: string, now = Date.now, patience = 5000) {
     this.folder = join(directory, 'asks'); this.now = now; this.patience = patience;
   }
 
-  /** What each session waits for, oldest first. */
-  async read(): Promise<Map<string, AgentAsk[]>> {
+  /** What each session waits for, oldest first. A prompt that is once `over` never comes back. */
+  async read(over: (session: string, ask: AgentAsk) => boolean = () => false): Promise<Map<string, AgentAsk[]>> {
     const open: typeof this.open = new Map();
     const stale: typeof this.stale = new Map();
     for (const name of await readdir(this.folder).catch(() => [] as string[])) {
@@ -104,10 +108,11 @@ export class Asks {
     }
     this.open = open;
     this.stale = stale;
-    for (const id of this.sent) if (!open.has(id)) this.sent.delete(id);
+    for (const id of this.closed) if (!open.has(id)) this.closed.delete(id);
+    for (const [id, item] of open) if (item && over(item.session, item.ask)) this.closed.add(id);
     const found = new Map<string, AgentAsk[]>();
     for (const [id, item] of open) {
-      if (!item || this.sent.has(id)) continue;
+      if (!item || this.closed.has(id)) continue;
       found.set(item.session, [...found.get(item.session) ?? [], item.ask].sort((a, b) => a.at - b.at));
     }
     return found;
@@ -118,23 +123,26 @@ export class Asks {
     try { line = JSON.parse(await readFile(path, 'utf8')); } catch { return; }
     if (line?.v !== 1 || line.id !== id || line.session !== session || !Number.isSafeInteger(line.time)
       || typeof line.tool !== 'string' || typeof line.input !== 'object' || !line.input) return;
+    const sub = line.agent ? { sub: true as const } : {};
     if (line.tool === 'AskUserQuestion') {
       const asked = questions(line.input);
-      return asked && { session, ask: { id, at: line.time, kind: 'question', questions: asked } };
+      return asked && { session, ask: { id, at: line.time, ...sub, kind: 'question', questions: asked } };
     }
-    const ask = permission(id, line.time, line.tool, describe(line.input), line.input.description);
-    return ask && { session, ask };
+    const { description, ...call } = line.input;
+    const comment = COMMENTED.includes(line.tool) && typeof description === 'string' && description.length <= COMMENT;
+    const ask = permission(id, line.time, line.tool, describe(comment ? call : line.input), comment ? description : undefined);
+    return ask && { session, ask: { ...ask, ...sub } };
   }
 
   /** Hands the answer to the hook. It resolves once the agent took it. */
   async answer(session: string, id: string, answer: AskAnswer): Promise<void> {
     const found = this.open.get(id);
-    if (!found || found.session !== session || this.sent.has(id)) throw new Refused(GONE);
+    if (!found || found.session !== session || this.closed.has(id)) throw new Refused(GONE);
     check(found.ask, answer);
     const name = join(this.folder, `${session}.${id}`);
     const waits = async () => this.now() - (await stat(`${name}.ask`).catch(() => ({ mtimeMs: 0 }))).mtimeMs <= FRESH;
     // Set before the first wait, so a second click finds it.
-    this.sent.add(id);
+    this.closed.add(id);
     let taken = false;
     try {
       if (!await waits()) throw new Refused(GONE);
@@ -149,6 +157,6 @@ export class Asks {
       // Whoever removes the file has the answer: the hook by renaming it, or this.
       taken = await rm(`${name}.answer`).then(() => false, error => error.code === 'ENOENT');
       if (!taken) throw new Refused(await waits() ? 'The agent did not take the answer. Try again, or answer it in its terminal.' : GONE);
-    } finally { if (!taken) this.sent.delete(id); }
+    } finally { if (!taken) this.closed.delete(id); }
   }
 }

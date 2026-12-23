@@ -36,6 +36,8 @@ function shown(id: string, { method, params, at }: Pending, changes?: Change[]):
     const { command, cwd, reason, networkApprovalContext: network } = params;
     // Input for a running terminal means nothing without that terminal.
     if (params.kind !== undefined && params.kind !== 'command') return;
+    // More than the command: it would run with wider access than the sandbox gives.
+    if (params.additionalPermissions) return;
     const text = [command, network && `network access: ${network.protocol} ${network.host}`, cwd && `cwd: ${cwd}`];
     return command || network ? permission(id, at, 'Command', visible(text.filter(Boolean).join('\n')), reason) : undefined;
   }

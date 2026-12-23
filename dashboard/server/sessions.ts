@@ -288,6 +288,15 @@ function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short
   return actions;
 }
 
+/**
+ * The hook that holds a prompt can outlive it: the tool's result, which ends it, comes only once an allowed command is done.
+ * An agent that does not wait after the prompt began has left it. A subagent's prompt never shows as waiting.
+ */
+export const promptOver = (agents?: Agents) => (session: string, ask: AgentAsk) => {
+  const agent = agents?.rows.find(row => row.id === session);
+  return !ask.sub && agent !== undefined && agent.status !== 'waiting' && agents!.readAt > ask.at;
+};
+
 /** One row per session from the hook lines, `claude agents` and this dashboard's Codex threads, grouped and newest first. */
 export function merge(hooks: HookSession[], agents: Agents | undefined, places: Place[], now: number,
   threads: LiveThread[] = [], notes: FlowNote[] = [], asks = new Map<string, AgentAsk[]>()): Session[] {
@@ -295,9 +304,6 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
   const listed = new Map(agents?.rows.map(row => [row.id, row]));
   const claimed = sameFolder(hooks, listed);
   const rows: Session[] = [];
-  /** The hook that shows a prompt can outlive it, so one that the agent was seen to leave since is over. */
-  const waitsFor = (id: string, agent?: Agent) => asks.get(id)?.filter(ask =>
-    !agent || agent.status === 'waiting' || agents!.since.get(agent.id)! <= ask.at);
   const add = (row: Omit<Session, 'group' | 'limited' | 'terminal' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder' | 'actions'>,
     cwd?: string, has: { short?: string; transcript?: string; terminal?: boolean; turnAt?: number; confirmedIdle?: boolean;
       /** Hook lines tell of this session, so `at` is when its turn ended. */
@@ -359,7 +365,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
         // `claude stop` ends a session with a hook line, which its service does not.
         rested: hook.event === 'finished' && resting(agent),
         open: Boolean(agent?.short) && !hook.terminal && (state === 'finished' && agent!.status === 'idle' && agents!.readAt >= at || resting(agent)),
-        asks: waitsFor(hook.id, agent) });
+        asks: asks.get(hook.id) });
   }
   for (const agent of listed.values()) {
     const state = stateOf(agent.status);
@@ -367,7 +373,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     if (state === 'ended' && now - at > HIDE_AFTER) continue;
     add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd,
       { ...agent, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle',
-        open: Boolean(agent.short) && (agent.status === 'idle' || resting(agent)), asks: waitsFor(agent.id, agent) });
+        open: Boolean(agent.short) && (agent.status === 'idle' || resting(agent)), asks: asks.get(agent.id) });
   }
   const kept = oneRowPerAgent(rows, places);
   offerResume(kept);
@@ -496,8 +502,9 @@ export class Sessions {
     await this.watch.reconcile().catch(() => {});
     // The command can take seconds; this list uses the last answer and the next one the new.
     void this.agents.update();
-    const asks = await this.asks.read();
-    const rows = this.rows = merge(this.watch.sessions(), this.agents.current(), places, this.now(), this.threads(), notes, asks);
+    const agents = this.agents.current();
+    const asks = await this.asks.read(promptOver(agents));
+    const rows = this.rows = merge(this.watch.sessions(), agents, places, this.now(), this.threads(), notes, asks);
     const paths = new Map(rows.flatMap(row => {
       const path = row.replies ? this.target(row.host, row.id)?.transcript : undefined;
       return path ? [[row, path] as const] : [];
@@ -520,7 +527,7 @@ export class Sessions {
     await this.watch.reconcile().catch(() => {});
     const agents = this.agents.current();
     const hooks = this.watch.sessions();
-    this.rows = merge(hooks, agents, places, this.now(), this.threads(), notes, await this.asks.read());
+    this.rows = merge(hooks, agents, places, this.now(), this.threads(), notes, await this.asks.read(promptOver(agents)));
     return presence(this.rows, hooks, agents?.rows ?? [], this.threads(), Boolean(agents && agents.readAt >= started));
   }
 

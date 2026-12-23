@@ -298,6 +298,7 @@ test('what the page can\'t show in full or allow once stays in the terminal', as
   ask(3, 'item/fileChange/requestApproval', { ...base, itemId: 'unknown' });
   ask(4, 'item/commandExecution/requestApproval', { ...base, kind: 'writeStdin', command: 'y' });
   ask(5, 'item/commandExecution/requestApproval', { ...base, command: 'x'.repeat(20_001) });
+  ask(8, 'item/commandExecution/requestApproval', { ...base, command: 'ls', additionalPermissions: { network: { enabled: true } } });
   ask(6, 'item/permissions/requestApproval', { ...base, permissions: {} });
   assert.equal(threads.list()[0].asks, undefined);
   ask(7, 'item/commandExecution/requestApproval', { ...base, command: 'ls' });

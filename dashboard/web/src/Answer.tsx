@@ -71,20 +71,24 @@ function Questions({ session, ask, work }: { session: Session; ask: Extract<Agen
   </form>;
 }
 
-/** How long a new prompt ignores clicks, as one meant for the prompt before it can still be on its way. */
+/** How long something new ignores clicks, as one meant for what was there before can still be on its way. */
 const SETTLE = 600;
+function useSettled(what: unknown) {
+  const shown = useRef(0);
+  useEffect(() => { shown.current = performance.now(); }, [what]);
+  return () => performance.now() - shown.current >= SETTLE;
+}
 
 function Permission({ session, ask, work }: { session: Session; ask: Extract<AgentAsk, { kind: 'permission' }>; work: Work }) {
   const [reason, setReason, clear] = useDraft(`${keyOf(session)}:${ask.id}`, '');
-  const shown = useRef(0);
-  useEffect(() => { shown.current = performance.now(); }, []);
+  const settled = useSettled(ask.id);
   const name = hostNames[session.host];
   const send = (answer: AskAnswer) => () => {
-    if (performance.now() - shown.current < SETTLE) return;
+    if (!settled()) return;
     void work.answer(session, ask, answer).then(sent => { if (sent) clear(); });
   };
   return <section className="talk" aria-label={`Permission for ${name}`}>
-    <p>{name} wants to use {ask.tool}{ask.reason && <span className="muted"> · {ask.reason}</span>}</p>
+    <p>{ask.sub && 'A subagent of '}{name} wants to use {ask.tool}{ask.reason && <span className="muted"> · {ask.reason}</span>}</p>
     <pre className="call" tabIndex={0} aria-label="The whole call">{ask.text}</pre>
     <div className="actions">
       <button type="button" className="primary small" disabled={work.busy || reason.trim() !== ''}
@@ -102,22 +106,28 @@ export const PROCEED = 'Proceed.';
 
 function Message({ session, main, work }: { session: Session; main: boolean; work: Work }) {
   const [text, setText, clear] = useDraft(keyOf(session), '');
+  const settled = useSettled(session.at);
   const box = useRef<HTMLParagraphElement>(null);
   // What it asks for is at the end.
   useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [session.message]);
   const name = hostNames[session.host];
   const typed = text.trim() !== '';
-    return <section className="talk" aria-label={`Last message of ${name}`}>
+  const { cache } = session;
+  // The row of an agent that still runs has an item that says it.
+  const cold = session.group === 'completed' && cache?.expired
+    && `Its cache has expired${cache.context === undefined ? '' : ` · ${Math.round(cache.context / 1000)}k tokens of context`}`;
+  return <section className="talk" aria-label={`Last message of ${name}`}>
     {session.message ? <p ref={box} className="message" tabIndex={0}>{session.message}</p>
       : <p className="muted">{name} ended its turn. Its last message could not be read here.</p>}
     <textarea rows={2} value={text} maxLength={8000} aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}…`} onChange={event => setText(event.target.value)} />
     <div className="actions">
       {/* A decision on mockups belongs on the issue, so a bare go-ahead is not offered there. */}
       {session.phase !== 'mockups' && <button type="button" className={main && !typed ? 'primary small' : 'small'} disabled={work.busy || typed}
-        title={typed ? 'Send your reply, or empty it first' : `Tells ${name} to proceed in the same session. This uses tokens.`} onClick={() => void work.reply(session, PROCEED)}>Continue</button>}
+        title={typed ? 'Send your reply, or empty it first' : `Tells ${name} to proceed in the same session. This uses tokens.`} onClick={() => { if (settled()) void work.reply(session, PROCEED); }}>Continue</button>}
       <button type="button" className={main && typed ? 'primary small' : 'small'} disabled={work.busy || !typed}
         title="Goes on in the same session. This uses tokens."
         onClick={() => void work.reply(session, text.trim()).then(sent => { if (sent) clear(); })}>Reply</button>
+      {cold && <span className="asking">{cold}</span>}
     </div>
   </section>;
 }

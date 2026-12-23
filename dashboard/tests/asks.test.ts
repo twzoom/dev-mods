@@ -65,6 +65,33 @@ test('a permission prompt shows the whole call', async t => {
   assert.deepEqual(data, { allow: false, reason: 'Not now' });
 });
 
+test('a description is part of the call unless it only comments on a command', async t => {
+  const { asks, offer } = await setup(t);
+  const long = 'y'.repeat(1001);
+  const inputs: [string, object, string, string?][] = [
+    ['mcp__issues__create', { title: 'x', description: long }, `title: x\ndescription: ${long}`],
+    ['mcp__run__job', { description: { run: 'rm' } }, 'description: {\n  "run": "rm"\n}'],
+    ['Bash', { command: 'ls', description: long }, `ls\ndescription: ${long}`],
+    ['PowerShell', { command: 'ls', description: 'List' }, 'ls', 'List'],
+  ];
+  for (const [index, [tool, input]] of inputs.entries()) await offer(tool, input, String(index).repeat(16), 'one', index);
+  const shown = (await asks.read()).get('one') as (AgentAsk & { kind: 'permission' })[];
+  assert.deepEqual(shown.map(ask => [ask.text, ask.reason]), inputs.map(([, , text, reason]) => [text, reason]));
+});
+
+test('a prompt that is over stays gone and takes no answer', async t => {
+  const { asks, folder, offer } = await setup(t);
+  const later = 'b'.repeat(16);
+  await offer('Bash', { command: 'ls' });
+  await writeFile(join(folder, `one.${later}.ask`), JSON.stringify({ v: 1, id: later, session: 'one', agent: 'sub', tool: 'Bash', input: { command: 'pwd' }, time: 2000 }));
+  assert.equal((await asks.read()).get('one')?.length, 2);
+  const [ask, ...more] = (await asks.read((session, item) => session === 'one' && !item.sub)).get('one')!;
+  assert.deepEqual([ask.id, ask.sub, more.length], [later, true, 0]);
+  assert.equal((await asks.read()).get('one')?.length, 1);
+  await assert.rejects(asks.answer('one', id, { allow: false }), /already answered/);
+  assert.equal((await readdir(folder)).length, 2);
+});
+
 test('hidden characters and every field of a tool call show', () => {
   assert.equal(describe({ command: 'ls\r\n\u202egnp\u0007 é', timeout: 5 }), 'ls\n\\u{202e}gnp\\u{7} é\ntimeout: 5');
   assert.equal(describe({ file_path: 'a.txt', old_string: 'one\ntwo', new_string: 'three', replace_all: true }),

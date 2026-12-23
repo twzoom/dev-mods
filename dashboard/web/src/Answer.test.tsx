@@ -48,6 +48,7 @@ it('a question and a permission are answered on the row, and the terminal is no 
   for (const text of ['aria-label="Question from Claude"', 'Color · </span>Which color?', 'type="radio"', 'type="checkbox"', 'placeholder="Something else…"',
     '<button type="submit" class="primary small" disabled="">Send</button>', '<button type="button" class="small">Open terminal</button>']) expect(asked).toContain(text);
   const allowed = page({ sessions: [session({ asks: [permission, { ...permission, id: 'later' }] })], inbox: inbox('agent-waiting', 'agent-waiting:claude:a:p') });
+  expect(page({ sessions: [session({ asks: [{ ...permission, sub: true }] })] })).toContain('A subagent of Claude wants to use Bash');
   for (const text of ['Claude wants to use Bash', 'Tidy up', 'rm &lt;old&gt;\nls</pre>', '>Allow once</button>', '>Deny</button>', '1 more after this']) expect(allowed).toContain(text);
 });
 
@@ -64,6 +65,11 @@ it('the last message is folded while the row waits for something else', () => {
   const folded = page({ sessions: [session({ ...idle, state: 'ended', group: 'completed', phase: undefined, resume: undefined })] });
   expect(folded).toContain('<summary class="muted">Last message of Claude</summary>');
   expect(folded).toMatch(/class="small" title="Tells Claude/);
+  expect(folded).not.toContain('cache');
+  const cold = page({ sessions: [session({ ...idle, state: 'ended', group: 'completed', phase: undefined, resume: undefined,
+    cache: { expiresAt: 1, warnedAt: 0, expired: true, context: 143_000 } })] });
+  expect(cold).toContain('Its cache has expired · 143k tokens of context');
+  expect(cold).toContain('Paused · 1');
   const mockups = page({ sessions: [session({ ...idle, phase: 'mockups', resume: undefined, mockupsUrl: 'https://example.test/m' })],
     inbox: [{ ...inbox('mockups', 'mockups:https://example.test/m')[0], action: { type: 'link', url: 'https://example.test/m' } }] });
   expect(mockups).toContain('<button type="button" class="primary small">Review mockups</button>');

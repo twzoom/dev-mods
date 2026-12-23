@@ -20,6 +20,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 POLL = 0.25
+# A waiting hook touches its file all the time, so an old one belongs to a hook that was killed.
+STALE = 600
+OURS = re.compile(r"[\w-]{1,128}\.[0-9a-f]{16}\.(ask|answer|taken|part)", re.ASCII)
 TAIL = 1024 * 1024
 LIMIT = 256 * 1024
 # Its answer is a plan's approval, which this can't show.
@@ -40,12 +43,32 @@ def write(path: Path, data: object) -> None:
     part.replace(path)
 
 
+def sweep(folder: Path) -> None:
+    """Remove what killed hooks left, as the text must not stay when no dashboard runs."""
+    for path in folder.iterdir():
+        with contextlib.suppress(OSError):
+            if OURS.fullmatch(path.name) and time.time() - path.stat().st_mtime > STALE:
+                path.unlink()
+
+
+def transcript_of(payload: dict[str, object]) -> Path | None:
+    """Return the transcript that gets the call: a subagent has its own beside its parent's."""
+    parent, agent = payload.get("transcript_path"), payload.get("agent_id")
+    if not isinstance(parent, str):
+        return None
+    if not agent:
+        return Path(parent)
+    if not isinstance(agent, str) or not re.fullmatch(r"[\w-]{1,128}", agent, re.ASCII):
+        return None
+    return Path(parent).with_suffix("") / "subagents" / f"agent-{agent}.jsonl"
+
+
 class Settled:
     """Tell from the transcript that the tool call got its result from elsewhere."""
 
-    def __init__(self, transcript: object, tool: str, given: object) -> None:
+    def __init__(self, transcript: Path | None, tool: str, given: object) -> None:
         """Remember the call to look for."""
-        self.path = Path(transcript) if isinstance(transcript, str) else None
+        self.path = transcript
         self.tool = tool
         self.given = given
         self.offset = -1
@@ -154,8 +177,11 @@ def ask(payload: object) -> object | None:
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     question = folder / f"{session}.{name}.ask"
     answer = folder / f"{session}.{name}.answer"
-    settled = Settled(payload.get("transcript_path"), tool, given)
+    settled = Settled(transcript_of(payload), tool, given)
     line = {"v": 1, "id": name, "session": session, "tool": tool, "input": given}
+    if payload.get("agent_id"):
+        line["agent"] = payload["agent_id"]
+    sweep(folder)
     try:
         write(question, line | {"time": time.time_ns() // 1_000_000})
         while not settled.check():

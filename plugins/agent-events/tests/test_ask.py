@@ -153,6 +153,47 @@ def test_ends_when_the_terminal_answered(tmp_path: Path, start: Start) -> None:
     assert list(path.parent.iterdir()) == []
 
 
+def test_follows_the_transcript_of_a_subagent(tmp_path: Path, start: Start) -> None:
+    parent = tmp_path / "t.jsonl"
+    parent.write_text("", encoding="utf-8")
+    own = tmp_path / "t" / "subagents" / "agent-a1.jsonl"
+    own.parent.mkdir(parents=True)
+    call = {"type": "tool_use", "id": "one", "name": "Bash", "input": COMMAND}
+    own.write_text(
+        json.dumps({"message": {"content": [call]}}) + "\n", encoding="utf-8"
+    )
+    process = start(payload(transcript_path=str(parent), agent_id="a1"))
+    path = question(tmp_path)
+    assert json.loads(path.read_text(encoding="utf-8"))["agent"] == "a1"
+    with pytest.raises(subprocess.TimeoutExpired):
+        process.wait(timeout=1)
+
+    done = {"type": "tool_result", "tool_use_id": "one"}
+    with own.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"message": {"content": [done]}}) + "\n")
+    assert result(process) is None
+
+
+def test_removes_what_a_killed_hook_left(tmp_path: Path, start: Start) -> None:
+    folder = tmp_path / ".dev-mods" / "asks"
+    folder.mkdir(parents=True)
+    old, fresh, other = (
+        folder / name
+        for name in (f"x.{'a' * 16}.ask", f"x.{'b' * 16}.ask", "notes.txt")
+    )
+    for path in (old, fresh, other):
+        path.write_text("{}", encoding="utf-8")
+    for path in (old, other):
+        os.utime(path, (time.time() - 3600,) * 2)
+    process = start(payload())
+    while len(list(folder.glob("abc-123.*.ask"))) == 0:
+        time.sleep(0.02)
+
+    assert (old.exists(), fresh.exists(), other.exists()) == (False, True, True)
+    answer(next(folder.glob("abc-123.*.ask")), {"allow": True})
+    assert result(process) == {"behavior": "allow"}
+
+
 def test_ends_when_its_file_is_removed(tmp_path: Path, start: Start) -> None:
     process = start(payload())
     question(tmp_path).unlink()

@@ -121,7 +121,8 @@ export type AskQuestion = {
   /** More than one option may be picked, and an answer in own words is allowed. */
   multi: boolean; other: boolean;
 };
-export type AgentAsk = { id: string; at: number } & (
+/** `sub`: a subagent asks, which the status of its agent does not show. */
+export type AgentAsk = { id: string; at: number; sub?: true } & (
   | { kind: 'question'; questions: AskQuestion[] }
   /** `text` is the whole call, with nothing left out. */
   | { kind: 'permission'; tool: string; text: string; reason?: string });

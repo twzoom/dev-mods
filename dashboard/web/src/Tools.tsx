@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
 import { ago } from '../../../plugins/gh-status/hooks/gh';
 import { Header, type Status } from './Header';
-import type { ToolRow, ToolsState } from './state';
+import type { ToolRow, ToolsState, VoiceState } from './state';
 
-type Props = { tools: ToolsState; now: number; onUpdate: (tool?: string) => void };
+type Props = { tools: ToolsState; voice?: VoiceState; now: number; onUpdate: (tool?: string) => void };
 /** A screen is a list of sections, so a later feature adds one here. */
 const sections: { id: string; title: string; render: (props: Props) => ReactNode }[] = [
   { id: 'clis', title: 'Agent CLIs', render: props => <Clis {...props} /> },
+  { id: 'voice', title: 'Dictation', render: ({ voice }) => voice && <Dictation voice={voice} /> },
 ];
 
 const installs: Record<string, string> = {
@@ -51,6 +52,45 @@ function Clis(props: Props) {
   </li>)}</ul>;
 }
 
+const MODELS = 'https://huggingface.co/ggerganov/whisper.cpp/tree/main';
+const outside = (url: string, text: string) => <a href={url} target="_blank" rel="noreferrer">{text}</a>;
+
+/** How to get what is missing. The dashboard installs nothing itself. */
+function Install({ voice: { platform, whisper, model } }: { voice: VoiceState }) {
+  const windows = platform === 'win32';
+  return <ol className="steps">
+    {whisper !== 'found' && (windows ? <li>Open the {outside('https://github.com/ggml-org/whisper.cpp/releases', 'whisper.cpp releases')} and
+      download <code>whisper-bin-x64.zip</code> of the newest <code>b…</code> build, as the <code>v…</code> releases have no downloads. Unpack
+      it to a folder that stays, and set <code>voice.whisper</code> to the <code>whisper-cli.exe</code> in it.</li>
+      : platform === 'darwin' ? <li>Run <code>brew install whisper.cpp</code>. It puts <code>whisper-cli</code> on PATH.</li>
+        : <li>Install {outside('https://github.com/ggml-org/whisper.cpp', 'whisper.cpp')} so that <code>whisper-cli</code> is on PATH.</li>)}
+    {model !== 'found' && <li>Download a {outside(MODELS, 'model file')} and set <code>voice.model</code> to it. <code>ggml-base.en.bin</code> (142 MB,
+      English) is a fast start.</li>}
+    <li>The settings are in <code>~/.dev-mods/settings.json</code>, with full paths and forward slashes. They count without a restart:
+      <pre>{windows ? `"voice": {
+  "whisper": "C:/Tools/whisper/whisper-cli.exe",
+  "model": "C:/Tools/whisper/ggml-base.en.bin"
+}` : `"voice": {
+  "model": "/Users/you/whisper/ggml-base.en.bin"
+}`}</pre></li>
+  </ol>;
+}
+
+function Dictation({ voice }: { voice: VoiceState }) {
+  const { ready, whisper, model, name, error } = voice;
+  const line = (state: VoiceState['model'], unset: string) => <span className={state === 'found' ? 'passing' : state === 'missing' ? 'failing' : 'details muted'}>
+    {state === 'found' ? '✓ Found' : state === 'missing' ? '✗ The file in the settings is not there' : unset}</span>;
+  return <>
+    {error ? <p className="failing">{error}</p> : <ul className="rows tools">
+      <li><span className="name">whisper-cli</span><span className="version" /><span className="result">{line(whisper, 'Not on PATH and not in the settings')}</span></li>
+      <li><span className="name">Model</span><span className="version">{name}</span><span className="result">{line(model, 'Not set')}</span></li>
+    </ul>}
+    <p className="hint">{ready ? 'Text boxes have a Dictate button. Speech is written down on this machine and the recording is deleted right after.'
+      : 'Without these two, text boxes have no Dictate button.'}</p>
+    {!ready && !error && <Install voice={voice} />}
+  </>;
+}
+
 function totals({ rows, running, nextRun }: ToolsState, now: number) {
   const on = rows.filter(row => row.state === 'on');
   const failed = on.filter(row => row.failure).length;
@@ -59,8 +99,8 @@ function totals({ rows, running, nextRun }: ToolsState, now: number) {
     running ? 'updating' : hours !== undefined && `next daily run in ${hours} h`].filter(Boolean).join(' · ');
 }
 
-export function Tools({ tools, status, note, onUpdate }: {
-  tools?: ToolsState; status: Status; note?: string; onUpdate: (tool?: string) => void;
+export function Tools({ tools, voice, status, note, onUpdate }: {
+  tools?: ToolsState; voice?: VoiceState; status: Status; note?: string; onUpdate: (tool?: string) => void;
 }) {
   const error = [status.error, tools?.error].filter(Boolean).join(' · ');
   const current = tools?.running?.current;
@@ -72,9 +112,9 @@ export function Tools({ tools, status, note, onUpdate }: {
         onClick={() => onUpdate()}>Update all</button>
     </Header>
     {tools && (tools.rows.length
-      ? sections.map(section => <section className="section" key={section.id} aria-label={section.title}>
+      ? sections.filter(section => section.id !== 'voice' || voice).map(section => <section className="section" key={section.id} aria-label={section.title}>
         <div className="section-head"><h2>{section.title}</h2></div>
-        {section.render({ tools, now: status.now, onUpdate })}
+        {section.render({ tools, voice, now: status.now, onUpdate })}
       </section>)
       : <p className="empty">Reading the installed CLIs…</p>)}
   </>;

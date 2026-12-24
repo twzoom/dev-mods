@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { TextBox } from './Dictate';
+import { useDictating } from './dictation';
 import { DropBox } from './DropBox';
 import { boxes, useFiles } from './files';
 import { hostNames } from './host';
@@ -131,7 +133,9 @@ function Message({ session, main, row, work }: { session: Session; main: boolean
   useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [session.message]);
   const name = hostNames[session.host];
   const files = useFiles(row);
-  const typed = text.trim() !== '' || files.items.length > 0 || files.copying;
+  const spoken = `reply:${keyOf(session)}`;
+  const dictating = useDictating(spoken);
+  const typed = text.trim() !== '' || files.items.length > 0 || files.copying || dictating;
   const { cache } = session;
   // The row of an agent that still runs has an item that says it.
   const cold = session.group === 'completed' && cache?.expired
@@ -139,13 +143,13 @@ function Message({ session, main, row, work }: { session: Session; main: boolean
   return <section className="talk" aria-label={`Last message of ${name}`}>
     {session.message ? <p ref={box} className="message" tabIndex={0}>{session.message}</p>
       : <p className="muted">{name} ended its turn. Its last message could not be read here.</p>}
-    <textarea rows={2} value={text} maxLength={8000} aria-label={`Reply to ${name}`} placeholder={`Reply to ${name}…`} onChange={event => setText(event.target.value)} />
+    <TextBox id={spoken} rows={2} value={text} maxLength={8000} label={`Reply to ${name}`} placeholder={`Reply to ${name}…`} onText={setText} />
     <DropBox id={row} label={`Reply to ${name}`} />
     <div className="actions">
       {/* A decision on mockups belongs on the issue, so a bare go-ahead is not offered there. */}
       {session.phase !== 'mockups' && <button type="button" className={main && !typed ? 'primary small' : 'small'} disabled={work.busy || typed}
         title={typed ? 'Send your reply and files, or remove them first' : `Tells ${name} to proceed in the same session. This uses tokens.`} onClick={() => { if (settled()) void work.reply(session, PROCEED); }}>Continue</button>}
-      <button type="button" className={main && typed ? 'primary small' : 'small'} disabled={work.busy || !typed || files.copying}
+      <button type="button" className={main && typed ? 'primary small' : 'small'} disabled={work.busy || !typed || files.copying || dictating}
         title="Goes on in the same session. This uses tokens."
         onClick={() => void work.reply(session, text.trim(), row).then(sent => { if (sent) clear(); })}>Reply</button>
       {cold && <span className="asking">{cold}</span>}

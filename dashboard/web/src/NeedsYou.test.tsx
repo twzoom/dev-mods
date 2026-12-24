@@ -100,7 +100,7 @@ it('says so when the PR is gone', () => {
   expect(click(vi.fn<Merge>(), []).shown.failure).toBe('#8 is no longer open');
 });
 
-it('a resume item opens the terminal and a mockup item its mockups', () => {
+it('an agent without replies still offers mockup review in the dashboard', () => {
   const session: Session = { host: 'claude', id: 'r', state: 'finished', group: 'needs-input', phase: 'idle', resume: true, last: 'finished', at: 0,
     repo: 'atlas', issue: 1, limited: false, actions: ['terminal'] };
   const sessions: Session[] = [session, { ...session, id: 'm', issue: 2, phase: 'mockups', resume: false, mockupsUrl: 'https://example.test/m' }];
@@ -110,7 +110,16 @@ it('a resume item opens the terminal and a mockup item its mockups', () => {
   ] }, 'inbox');
   expect(page).toContain('Waiting to resume</span>');
   expect(page).toContain('<button type="button" class="primary small">Open terminal</button>');
-  expect(page).toContain('href="https://example.test/m" target="_blank" rel="noreferrer">Open mockups</a>');
+  expect(page).toContain('<button type="button" class="primary small">Review mockups</button>');
+  expect(page).not.toContain('Open mockups');
+});
+
+it('offers one review before the mockup link arrives, even with another agent on the issue', () => {
+  const agent: Session = { host: 'codex', id: 'm', state: 'finished', group: 'needs-input', phase: 'mockups', last: 'finished',
+    at: 5, repo: 'atlas', issue: 2, limited: true };
+  const sessions = [agent, { ...agent, id: 'other', limited: false, terminal: true }];
+  const page = render({ ...state, sessions, inbox: [] }, 'inbox');
+  expect(page.match(/>Review mockups<\/button>/g)).toHaveLength(1);
 });
 
 it('confirms conflict resume and keeps its context for model selection', () => {

@@ -79,12 +79,11 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
   /** Its form is what the row waits for, so it is open and has the row's main button. */
   const opened = (session: Session) => Boolean(session.asks?.length)
     || needs && session.phase !== 'mockups' && (ask ? waits.includes(ask.kind) : session.group === 'needs-input');
-  const mockups = item.sessions.find(session => session.phase === 'mockups' && session.mockupsUrl);
-  if (mockups && repo && number !== undefined && answers.includes(mockups)) {
+  // The decision goes on the issue even if no session can take a message.
+  const mockups = item.sessions.find(session => session.phase === 'mockups');
+  if (mockups && repo && number !== undefined) {
     buttons.push(<button key="mockups" type="button" className={main() ? 'primary small' : 'small'} disabled={work.busy}
       onClick={() => work.review(repo.folder, number, mockups)}>Review mockups</button>);
-  } else if (mockups) {
-    buttons.push(<a key="mockups" className={main() ? 'button primary small' : 'button small'} href={mockups.mockupsUrl} target="_blank" rel="noreferrer">Open mockups</a>);
   }
   const act = (session: Session, action: SessionAction) => () => work.act(session, action);
   const reachable = sessions.find(session => session.actions?.includes('terminal'));

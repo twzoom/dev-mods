@@ -291,6 +291,20 @@ test('a reply stops the idle process and goes on in the same session', async t =
   assert.ok(codex.log.includes('reply one Proceed.'));
 });
 
+test('a reply that would end running work needs the owner\'s word', async t => {
+  const on = { id: 'b1', kind: 'command' as const, description: 'secret words', state: 'running' as const };
+  const busy: Session = { ...resting, state: 'working', group: 'working', waits: { state: 'running', on, since: 1 }, work: [on] };
+  const { agents, calls } = await setup(t, { sessions: [busy], target: claudeTarget, resumed: went('aaaaaaaa') });
+  assert.deepEqual(await agents.reply('claude', 'one', 50, 'Proceed.'), { status: 409,
+    body: { message: 'That agent still waits on a background command, which this would end. Look at it again.' } });
+  assert.deepEqual(calls, []);
+  assert.equal((await agents.reply('claude', 'one', 50, 'Proceed.', true)).status, 200);
+  assert.deepEqual(calls[0], ['stop', 'aaaaaaaa']);
+  // Codex goes on beside it.
+  const codex = await setup(t, { sessions: [{ ...busy, host: 'codex' }] });
+  assert.equal((await codex.agents.reply('codex', 'one', 50, 'Proceed.')).status, 200);
+});
+
 test('a stopped session is no longer in the terminal that was opened on it', async t => {
   const target: Target = { ...claudeTarget, actions: ['terminal', 'stop'], cwd: '/grove' };
   const { agents } = await setup(t, { sessions: [resting], target, resumed: went('aaaaaaaa') });

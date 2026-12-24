@@ -27,8 +27,8 @@ function setup({ small = true, status = 200, held = undefined as string | undefi
   });
   const replies: string[] = [];
   const agent = { status, held };
-  const make = () => new MockupReviews({ github, ready: () => agent.held, reply: async (_host, _id, _at, text) => {
-    replies.push(text);
+  const make = () => new MockupReviews({ github, ready: () => agent.held, reply: async (_host, _id, _at, text, ends) => {
+    replies.push(text + (ends ? ' (ends)' : ''));
     return { status: agent.status, body: { message: agent.status === 200 ? 'on' : 'it went on' } };
   } });
   const posts = () => calls.filter(args => args.includes('POST')).length;
@@ -58,6 +58,12 @@ test('a decision is posted before the agent goes on', async () => {
   await assert.rejects(reviews.review(repo, 9, { ...request, approve: false, text: ' ' }), /Say what to change/);
   await reviews.review(repo, 9, { ...request, approve: false, text: 'Larger\r\ntype' });
   assert.match(comments[2].body, /^\*\*Changes to the mockups\*\*\n\nLarger\ntype\n\nThis is about/);
+});
+
+test('the owner\'s word that going on ends running work is passed on', async () => {
+  const { reviews, replies } = setup();
+  await reviews.review(repo, 9, { ...request, ends: true });
+  assert.match(replies[0], / \(ends\)$/);
 });
 
 test('trying again does not post a second comment, also after a restart', async () => {

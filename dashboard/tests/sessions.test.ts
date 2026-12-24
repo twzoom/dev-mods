@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
 import { Threads } from '../server/threads.ts';
+import { CacheClock } from '../server/cache.ts';
 
 const fixtures = join(import.meta.dirname, 'fixtures', 'sessions');
 
@@ -585,6 +586,8 @@ test('running work holds resume, cache and presence', async t => {
   assert.deepEqual(presence(rows(), hooks, agents.rows, [], true).places.map(({ working, busy }) => [working, busy]), [[true, true]]);
   const idle = row({ status: 'idle', tasks: [], launches: [] });
   assert.deepEqual([idle.phase, idle.resume, idle.waits?.state, idle.idleSince], ['idle', true, 'none', HOUR]);
+  const warned = async (session: typeof idle) => (await new CacheClock(() => 9 * HOUR).mark([session], { claudeMinutes: 60, warnMinutes: 10 }, () => undefined))[0].cache;
+  assert.deepEqual([await warned(row()), (await warned(idle))?.expired], [undefined, true]);
   // It asks the owner while the subagent runs.
   const asks = new Map([['one', [{ id: 'q', at: HOUR + 1, kind: 'question' as const, questions: [] }]]]);
   assert.deepEqual([row({ asks }).state, row({ asks }).work?.[0].state], ['waiting', 'running']);

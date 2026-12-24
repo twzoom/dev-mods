@@ -308,6 +308,9 @@ test('a stuck issue holds the later ones and says why', async t => {
   assert.equal(await first(), 'asks: Claude asks you something');
   world.sessions = [session(1, { state: 'finished', phase: 'mockups' })];
   assert.equal(await first(), 'asks: has mockups to approve');
+  // It still runs something of its own, but only the owner can move it on.
+  world.sessions = [session(1, { state: 'working', phase: 'mockups' })];
+  assert.equal(await first(), 'asks: has mockups to approve');
   world.sessions = [session(1, { state: 'finished', phase: 'idle' })];
   assert.equal(await first(), 'started');
   later(3 * MINUTE);

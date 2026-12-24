@@ -165,7 +165,9 @@ export type AskAnswer = { answers: Record<string, string[]> } | { allow: boolean
 export type Mockups = { comment: number; url: string; images: { index: number; label: string }[]; missing: number };
 export type MockupImage = { type: string; data: string };
 /** The owner's decision on the Mockups comment `comment`, for the agent that waits since `at`. */
-export type MockupReview = { comment: number; approve: boolean; text: string; host: SessionHost; id: string; at: number };
+export type MockupReview = { comment: number; approve: boolean; text: string; host: SessionHost; id: string; at: number;
+  /** The owner knows that going on ends what the agent still runs. */
+  ends?: true };
 export type SessionAction = 'terminal' | 'stop' | 'transcript' | 'dismiss';
 export type StartAction = 'work' | 'resume';
 /** `maybe` marks a start that failed to answer and may still happen. */
@@ -211,7 +213,7 @@ export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };
 export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string };
 /** `tokens` covers the last 7 days, as counted at `tokensAt`. */
 export type UsageState = { limits: ToolLimits[]; tokens: RepoTokens[]; tokensAt?: number };
-export type InboxKind = 'agent-waiting' | 'agent-resume' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'agent-cache';
+export type InboxKind = 'agent-waiting' | 'agent-resume' | 'agent-stalled' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'agent-cache';
 export type InboxAction =
   | { type: 'agents' }
   | { type: 'tools' }

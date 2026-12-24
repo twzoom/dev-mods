@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { mkdir, open, readFile, rename, unlink, link } from 'node:fs/promises';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
@@ -6,21 +6,28 @@ import { setTimeout } from 'node:timers/promises';
 
 type Lock = { pid: number; started?: string; port?: number; token?: string };
 
-function alive(pid: number): boolean {
+export function alive(pid: number): boolean {
   if (!Number.isSafeInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; }
   catch (error) { return (error as NodeJS.ErrnoException).code !== 'ESRCH'; }
 }
 
+const started = (pid: number): [string, string[]] => process.platform === 'win32'
+  ? ['powershell.exe', ['-NoProfile', '-Command',
+    `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToUniversalTime().Ticks }`]]
+  : ['ps', ['-p', String(pid), '-o', 'lstart=']];
+
 function identity(pid: number): string | undefined {
   if (!alive(pid)) return;
-  const result = process.platform === 'win32'
-    ? spawnSync('powershell.exe', ['-NoProfile', '-Command',
-      `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToUniversalTime().Ticks }`],
-      { encoding: 'utf8', windowsHide: true })
-    : spawnSync('ps', ['-p', String(pid), '-o', 'lstart='], { encoding: 'utf8' });
+  const result = spawnSync(...started(pid), { encoding: 'utf8', windowsHide: true });
   return result.status === 0 ? result.stdout.trim() || undefined : undefined;
 }
+
+/** When the process started, which tells it from a later one with the same number. It does not hold up the server. */
+export const identify = (pid: number) => new Promise<string | undefined>(done => {
+  if (!alive(pid)) { done(undefined); return; }
+  execFile(...started(pid), { encoding: 'utf8', windowsHide: true }, (error, stdout) => done(error ? undefined : stdout.trim() || undefined));
+});
 
 function current(lock: Lock): boolean {
   return !!lock.started && identity(lock.pid) === lock.started;

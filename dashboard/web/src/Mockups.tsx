@@ -38,7 +38,7 @@ export function MockupView({ label, found, images = {}, problem, text, busy, url
   </Modal>;
 }
 
-/** Shows the latest mockups of an issue. The decision is posted on it, and the agent goes on. */
+/** Shows the latest mockups of an issue and records the decision there. */
 export function MockupDialog({ folder, number, agent, url, actions, onDone, onCancel }: {
   folder: string; number: number; agent: Pick<MockupReview, 'host' | 'id' | 'at'>; url?: string; actions: MockupActions;
   onDone: (message: string) => void; onCancel: () => void;

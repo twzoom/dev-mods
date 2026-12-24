@@ -8,7 +8,7 @@ const sha = 'a'.repeat(40);
 const picture = (name: string, base = 'https://git.example.test/rosa/garden') => `[![${name}](${base}/blob/${sha}/9/${name}.png?raw=true)](${base})`;
 const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]).toString('base64');
 
-function setup({ small = true, status = 200, held = undefined as string | undefined } = {}) {
+function setup({ small = true, status = 200, canReply = true } = {}) {
   const comments = [{ id: 3, author_association: 'OWNER', created_at: new Date(3000).toISOString(),
     body: `**Mockups**\n\n${picture('01-wide')}\n${picture('02-narrow')}\n![far](https://example.test/x.png)` }];
   const calls: string[][] = [];
@@ -26,8 +26,8 @@ function setup({ small = true, status = 200, held = undefined as string | undefi
     return { stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(body)}`, stderr: '', exitCode: 0 };
   });
   const replies: string[] = [];
-  const agent = { status, held };
-  const make = () => new MockupReviews({ github, ready: () => agent.held, reply: async (_host, _id, _at, text) => {
+  const agent = { status, canReply };
+  const make = () => new MockupReviews({ github, canReply: () => agent.canReply, reply: async (_host, _id, _at, text) => {
     replies.push(text);
     return { status: agent.status, body: { message: agent.status === 200 ? 'on' : 'it went on' } };
   } });
@@ -62,20 +62,31 @@ test('a decision is posted before the agent goes on', async () => {
 
 test('trying again does not post a second comment, also after a restart', async () => {
   const { reviews, make, replies, posts, agent } = setup({ status: 409 });
-  const failed = { ok: false, message: 'Your approval is on #9, but the agent did not go on: it went on' };
-  assert.deepEqual(await reviews.review(repo, 9, request), failed);
-  agent.held = 'it is gone';
-  assert.deepEqual(await make().review(repo, 9, request), { ...failed, message: failed.message.replace('it went on', 'it is gone') });
-  agent.held = undefined;
+  const posted = { ok: true, message: 'Posted your approval on #9. The agent was not notified.' };
+  assert.deepEqual(await reviews.review(repo, 9, request), posted);
+  agent.canReply = false;
+  assert.deepEqual(await make().review(repo, 9, request), posted);
+  agent.canReply = true;
   agent.status = 200;
   assert.equal((await reviews.review(repo, 9, request)).ok, true);
   assert.deepEqual([posts(), replies.length], [1, 2]);
 });
 
-test('newer mockups or a busy agent stop a decision before it is posted', async () => {
-  const { reviews, comments, posts, replies, agent } = setup({ held: 'That agent went on' });
-  await assert.rejects(reviews.review(repo, 9, request), /Nothing was posted: That agent went on/);
-  agent.held = undefined;
+test('a decision needs no agent reply and survives a dashboard restart', async () => {
+  for (const approve of [true, false]) {
+    const { reviews, make, comments, posts, replies } = setup({ canReply: false });
+    const decision = { ...request, approve, text: approve ? '' : 'Larger type' };
+    const word = approve ? 'approval' : 'request for changes';
+    const saved = { ok: true, message: `Posted your ${word} on #9. The agent was not notified.` };
+    assert.deepEqual(await reviews.review(repo, 9, decision), saved);
+    assert.match(comments[1].body, approve ? /Mockups approved/ : /Larger type/);
+    assert.deepEqual(await make().review(repo, 9, decision), saved);
+    assert.deepEqual([posts(), replies.length], [1, 0]);
+  }
+});
+
+test('newer mockups stop a decision even when the agent cannot take a reply', async () => {
+  const { reviews, comments, posts, replies } = setup({ canReply: false });
   comments.push({ ...comments[0], id: 4, created_at: new Date(4000).toISOString() });
   await assert.rejects(reviews.review(repo, 9, request), Outdated);
   await assert.rejects(reviews.image(repo, 9, 3, 0), Outdated);

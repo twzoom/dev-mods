@@ -87,7 +87,7 @@ export function waitOf(input: WaitInput): { work: AgentWork[]; waits?: Waits } {
     // Something runs that nobody named. It is not idle, and nothing is lost.
     if (process?.status === 'busy') return { state: 'running', since: endedAt };
     const scheduled = (snapshot?.crons ?? 0) > 0 && process?.status !== 'gone' && { scheduled: true as const };
-    const last = awaited.toSorted((a, b) => (a.endedAt ?? endedAt) - (b.endedAt ?? endedAt)).at(-1);
+    const last = awaited.sort((a, b) => (a.endedAt ?? endedAt) - (b.endedAt ?? endedAt)).at(-1);
     if (last && !scheduled) {
       const since = last.endedAt ?? endedAt;
       return { state: now - since < GRACE ? 'waking' : 'stalled', on: plain(last), since };

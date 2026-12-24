@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { affected } from '../../batch';
+import { hasWork } from '../../waits';
 import type { BatchResolution } from '../../types';
 import { Confirm } from './Confirm';
 import { MockupDialog, type MockupActions } from './Mockups';
 import { hostNames, saveHost, savedHost } from './host';
+import { endsText, stopText } from './sessions';
 import { useMerge, type Merge } from './Merge';
 import { conflictContext, useStart, workWarning, type Fix, type Launch } from './Start';
 import type { AgentAsk, AskAnswer, Repo, Session, SessionAction, SessionHost, StartAction, WorkIssue } from './state';
@@ -12,7 +14,8 @@ export type Act = (session: Session, action: SessionAction) => Promise<string>;
 /** What the owner tells an agent. Each answers with what was done. */
 export type TalkActions = MockupActions & {
   answer: (session: Session, ask: AgentAsk, answer: AskAnswer) => Promise<string>;
-  reply: (session: Session, text: string) => Promise<string>;
+  /** `ends`: the owner knows that this ends what the agent still runs. */
+  reply: (session: Session, text: string, ends?: true) => Promise<string>;
 };
 export type WorkActions = { start: Launch; merge: Merge; act: Act; talk: TalkActions;
   resolveBatch: (folder: string, request: BatchResolution) => Promise<string> };
@@ -25,6 +28,7 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
   const [acting, setActing] = useState(false);
   const [stopping, setStopping] = useState<Session>();
   const [resolution, setResolution] = useState<{ folder: string; request: BatchResolution; question: string }>();
+  const [ending, setEnding] = useState<{ session: Session; decide: (confirmed: boolean) => void }>();
   const [reviewing, setReviewing] = useState<{ folder: string; number: number; session: Session }>();
   const host = hosts.includes(preferred) ? preferred : hosts[0] ?? 'claude';
   const launch = useStart(actions.start, setNote, setFailure);
@@ -64,6 +68,15 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
     finally { setActing(false); }
   }
 
+  /** Claude's next turn begins with a new process, so what the old one still runs ends. Codex goes on beside it. */
+  function reply(session: Session, text: string): Promise<boolean> {
+    if (session.host !== 'claude' || !hasWork(session)) return run(() => actions.talk.reply(session, text));
+    return new Promise(done => setEnding({ session, decide: confirmed => {
+      setEnding(undefined);
+      done(confirmed ? run(() => actions.talk.reply(session, text, true)) : false);
+    } }));
+  }
+
   const where = stopping && [stopping.repo ?? stopping.folder ?? 'an unknown folder', stopping.issue && `#${stopping.issue}`].filter(Boolean).join(' ');
   const dialog = launch.dialog ?? merger.dialog ?? (resolution && <Confirm question={resolution.question}
     answer={'defer' in resolution.request ? 'Defer' : 'Stop batch'}
@@ -71,8 +84,9 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
       setResolution(undefined);
       if (confirmed) void run(() => actions.resolveBatch(resolution.folder, resolution.request));
     }} />) ?? (stopping && <Confirm answer="Stop"
-    question={`Stop ${hostNames[stopping.host]} on ${where}? This interrupts its work.`}
-    onAnswer={confirmed => { setStopping(undefined); if (confirmed) void run(() => actions.act(stopping, 'stop')); }} />) ?? (reviewing && <MockupDialog
+    question={`Stop ${hostNames[stopping.host]} on ${where}? This interrupts its work.${stopText(stopping)}`}
+    onAnswer={confirmed => { setStopping(undefined); if (confirmed) void run(() => actions.act(stopping, 'stop')); }} />) ?? (ending && <Confirm answer="Go on"
+    question={endsText(ending.session)} onAnswer={ending.decide} />) ?? (reviewing && <MockupDialog
     folder={reviewing.folder} number={reviewing.number} url={reviewing.session.mockupsUrl} actions={actions.talk}
     // The agent can move on, or its idle process end, while the dialog is open.
     agent={sessions.find(({ host: tool, id }) => tool === reviewing.session.host && id === reviewing.session.id) ?? reviewing.session}
@@ -82,7 +96,7 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
     start, fix, ask: merger.ask, resolveBatch,
     act: (session: Session, action: SessionAction) => { if (action === 'stop') setStopping(session); else void run(() => actions.act(session, action)); },
     answer: (session: Session, ask: AgentAsk, answer: AskAnswer) => run(() => actions.talk.answer(session, ask, answer)),
-    reply: (session: Session, text: string) => run(() => actions.talk.reply(session, text)),
+    reply,
     review: (folder: string, number: number, session: Session) => setReviewing({ folder, number, session }),
     merging: merger.merging || launch.busy, busy: merger.merging || launch.busy || acting,
     note, setNote, failure, setFailure, dialog,

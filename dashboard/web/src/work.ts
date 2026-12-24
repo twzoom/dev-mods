@@ -19,7 +19,7 @@ export type WorkItem = {
 };
 
 /** The most pressing first: it names the row's status and its main action. */
-const urgency: InboxKind[] = ['agent-waiting', 'mockups', 'pr-ready', 'agent-resume', 'ci-failing', 'conflict', 'merge-stopped', 'batch', 'update-failed', 'agent-cache'];
+const urgency: InboxKind[] = ['agent-waiting', 'mockups', 'pr-ready', 'agent-resume', 'agent-stalled', 'ci-failing', 'conflict', 'merge-stopped', 'batch', 'update-failed', 'agent-cache'];
 const rank = (kind: InboxKind) => (urgency.indexOf(kind) + 1) || urgency.length + 1;
 
 const time = (text?: string) => Date.parse(text ?? '') || 0;
@@ -86,7 +86,7 @@ export function workItems({ repos, sessions = [], inbox = [] }: { repos: Repo[];
       const session = sessions.find(item => id === `${kind}:${item.host}:${item.id}:${item.idleSince}`);
       return session && bySession.get(session);
     }
-    if (kind === 'agent-waiting' || kind === 'agent-resume' || kind === 'mockups') {
+    if (kind === 'agent-waiting' || kind === 'agent-resume' || kind === 'agent-stalled' || kind === 'mockups') {
       // What an agent waits for ends its item's ID, so that each question is an item of its own.
       const session = sessions.find(item => id === `${kind}:${item.host}:${item.id}` || id.startsWith(`${kind}:${item.host}:${item.id}:`)
         || (action.type === 'link' && kind === 'mockups' && item.mockupsUrl === action.url));

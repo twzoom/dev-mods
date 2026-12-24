@@ -11,9 +11,9 @@ test('producers build each kind and drop gone causes', () => {
   const repos = sampleSnapshot(now);
   const items = inboxItems({ repos, sessions: sampleSessions(now) });
   assert.deepEqual(items.map(item => item.kind),
-    ['conflict', 'agent-waiting', 'agent-cache', 'ci-failing', 'agent-resume', 'batch', 'mockups', 'agent-cache', 'pr-ready', 'batch', 'ci-failing']);
+    ['conflict', 'agent-waiting', 'agent-cache', 'ci-failing', 'agent-resume', 'batch', 'mockups', 'agent-stalled', 'agent-cache', 'pr-ready', 'batch', 'ci-failing']);
   assert.deepEqual(items.map(item => item.since), [...items.map(item => item.since)].sort((a, b) => b - a));
-  const [, , , , , , , , pr, , ci] = items;
+  const [, , , , , , , , , pr, , ci] = items;
   assert.deepEqual(pr.action, { type: 'merge', folder: 'garden', number: 8, head: 'sample-8' });
   assert.equal(pr.title, 'Add the watering schedule');
   assert.deepEqual([ci.id, ci.repo, ci.title], ['ci-failing:atlas:1', 'atlas', 'Tests failed on main']);
@@ -24,6 +24,11 @@ test('producers build each kind and drop gone causes', () => {
   atlas.flights!.conflicts = [];
   garden.batch = undefined;
   assert.deepEqual(inboxItems({ repos, sessions: [] }), []);
+});
+
+test('the sample shows every way an agent can wait', () => {
+  const found = sampleSessions(now).flatMap(({ waits }) => waits ? [`${waits.state} ${waits.on?.kind ?? ''}`.trim()] : []);
+  for (const wait of ['running subagent', 'running command', 'stalled subagent', 'none', 'unknown']) assert.ok(found.includes(wait), wait);
 });
 
 test('a sample agent starts waiting every other half minute', () => {

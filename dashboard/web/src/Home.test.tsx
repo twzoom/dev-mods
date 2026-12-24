@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
-import { ago, stateName } from './sessions';
+import { ago, stateName, waitText } from './sessions';
 import type { Route } from './routes';
 import type { InboxItem, Pr, Repo, Session, State, WorkIssue } from './state';
 import { useWork, type TalkActions, type Work } from './useWork';
@@ -131,7 +131,7 @@ it('offers no second agent while one holds the issue, and says why a pull reques
 
 it('names each phase', () => {
   const rows: [Session['phase'], string][] = [['plan-review', 'Plan review'], ['code-review', 'Code review'], ['fixing-ci', 'Fixing CI'],
-    ['mockups', 'Mockup review'], ['pr-open', 'PR open'], ['done', 'Done'], ['idle', 'Idle'], ['unknown', 'Activity unknown']];
+    ['mockups', 'Mockup review'], ['pr-open', 'PR open'], ['done', 'Done'], ['idle', 'Idle'], ['stalled', 'Stalled'], ['unknown', 'Activity unknown']];
   for (const [phase, text] of rows) expect(stateName(session('a', 'review', { phase }))).toBe(text);
   for (const [merged, text] of [[true, 'PR #7 merged'], [false, 'PR #7 closed']] as const) {
     expect(stateName(session('a', 'completed', { phase: 'pr-closed', closedPr: { number: 7, merged, branch: 'issue/3-x' } }))).toBe(text);
@@ -143,16 +143,53 @@ it('names each phase', () => {
   expect([ago(0, 5000), ago(0, 7200000), ago(0, 3 * 86400000)]).toEqual(['5 s ago', '2 h ago', '3 d ago']);
 });
 
+it('says what an agent waits on, or that it waits on nothing', () => {
+  const now = 100 * 60_000;
+  const text = (waits: Session['waits'], more: Partial<Session> = {}) => waitText(session('a', 'working', { waits, ...more }), now);
+  const reviewer = { id: 'r', kind: 'subagent', type: 'py-flow:reviewer', state: 'running' } as const;
+  const since = now - 4 * 60_000;
+  expect(text({ state: 'running', on: reviewer, since })).toBe('Waiting on reviewer, 4 min');
+  expect(text({ state: 'running', on: { ...reviewer, type: 'general-purpose' }, more: 2, since })).toBe('Waiting on a subagent and 2 more, 4 min');
+  expect(text({ state: 'running', on: { id: 'c', kind: 'command', state: 'running' }, since })).toBe('Waiting on a background command, 4 min');
+  expect(text({ state: 'running', since })).toBe('Something it started still runs');
+  expect(text({ state: 'waking', on: { ...reviewer, state: 'finished', endedAt: since } })).toBe('Reviewer finished, its next turn should start');
+  expect(text({ state: 'stalled', on: { ...reviewer, state: 'failed', endedAt: since } })).toBe('Reviewer failed 4 min ago, but no turn followed');
+  expect(text({ state: 'stalled', on: { ...reviewer, state: 'stopped' } })).toBe('Reviewer is gone, but no turn followed');
+  expect(text({ state: 'none', since })).toBe('Not waiting on anything for 4 min');
+  expect(text({ state: 'none', since, scheduled: true })).toBe('Waiting on a scheduled wake-up');
+  expect(text({ state: 'unknown', since })).toBe("Can't tell whether it waits on anything");
+  // It waits for the owner, or it is over.
+  expect(text({ state: 'none', since }, { group: 'needs-input', phase: 'mockups' })).toBeUndefined();
+  expect(text({ state: 'none', since }, { group: 'needs-input', phase: 'idle' })).toBe('Not waiting on anything for 4 min');
+  expect(text({ state: 'none', since }, { group: 'completed' })).toBeUndefined();
+});
+
+it('a stalled agent asks for the owner and its main button goes on', () => {
+  const work = [{ id: 'r', kind: 'subagent', type: 'py-flow:reviewer', state: 'failed', startedAt: 0, endedAt: 60_000 }] as const;
+  const stalled = session('a', 'needs-input', { issue: 3, state: 'finished', phase: 'stalled', actions: ['terminal'], replies: true, message: 'Wait',
+    work: [...work], waits: { state: 'stalled', on: work[0], since: 60_000 } });
+  const page = render({ repos: [{ ...repo, issues: [issue(3, { inWork: true })] }], sessions: [stalled],
+    inbox: [{ id: 'agent-stalled:claude:a:60000', kind: 'agent-stalled', repo: 'atlas', number: 3, title: 'Claude stalled', since: 60_000, action: { type: 'agents' } }] });
+  expect(page).toContain('<span class="status asking">Stalled</span>');
+  expect(page).toContain('Reviewer failed 1 min ago, but no turn followed');
+  expect(page).toMatch(/class="primary small"[^>]*>Continue</);
+  expect(page).not.toContain('Claude stalled');
+});
+
 it('stops an agent only after the owner confirms', () => {
   const act = vi.fn(async () => 'Stopped');
   let shown: Work | undefined;
   let clicked = false;
+  let running: Session['work'] = [];
   function Harness() {
     shown = useWork([repo], ['claude'], { act, resolveBatch: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions });
-    if (!clicked) { clicked = true; shown.act(session('a', 'working', { issue: 7 }), 'stop'); }
+    if (!clicked) { clicked = true; shown.act(session('a', 'working', { issue: 7, work: running }), 'stop'); }
     return shown.dialog ?? null;
   }
   expect(renderToStaticMarkup(<Harness />)).toContain('Stop Claude on atlas #7? This interrupts its work.');
+  clicked = false;
+  running = [{ id: 'r', kind: 'subagent', type: 'Explore', state: 'running' }, { id: 'c', kind: 'command', state: 'running' }, { id: 'd', kind: 'command', state: 'running' }];
+  expect(renderToStaticMarkup(<Harness />)).toContain('It also ends what it still runs: Explore and a background command (2).');
   const dialog = shown!.dialog!;
   dialog.props.onAnswer(false);
   expect(act).not.toHaveBeenCalled();

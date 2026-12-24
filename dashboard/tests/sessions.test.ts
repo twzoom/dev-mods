@@ -540,3 +540,130 @@ test('a session listed under two IDs and a restarted agent are one row', async t
     undefined, places, 30);
   assert.deepEqual(asking.map(row => [row.id, row.group]), [['old', 'needs-input'], ['new', 'working']]);
 });
+
+const HOUR = 3600_000;
+
+/** A Claude agent on issue 12 whose turn ended at 1 h, with a reviewer it started 5 minutes before. */
+async function waiting(t: import('node:test').TestContext) {
+  const { places, root } = await setup(t);
+  const place = places[0];
+  const cwd = join(root, 'atlas', '.claude', 'worktrees', '12');
+  place.issues = [{ number: 12, url: 'https://github.com/example/atlas/issues/12', title: 'Map', labels: [], assignees: [], milestone: '', status: '' }];
+  place.fetchedAt = 2 * HOUR;
+  const reviewer = { id: 'a1', toolUseId: 'call', kind: 'subagent' as const, type: 'py-flow:reviewer', description: 'secret words', startedAt: HOUR - 300_000 };
+  type Options = { status?: string; tasks?: { id: string; type?: string }[]; launches?: import('../types.ts').Launch[]; now?: number; event?: import('../types.ts').SessionState;
+    turnAt?: number; since?: number; notes?: Parameters<typeof merge>[5]; more?: Parameters<typeof merge>[0]; asks?: Parameters<typeof merge>[6] };
+  const parts = ({ status = 'busy', event = 'finished', turnAt = HOUR - 600_000, since = HOUR - 600_000,
+    tasks = [{ id: 'a1', type: 'subagent' }], more = [] }: Options) => ({
+    hooks: [{ host: 'claude' as const, id: 'one', event, cwd, at: HOUR, turnAt, snapshot: { at: HOUR, tasks, crons: 0 } }, ...more],
+    agents: { rows: [{ id: 'one', short: 'aaaaaaaa', status, cwd, startedAt: 0 }, ...more.map(hook => ({ id: hook.id, short: 'bbbbbbbb', status: 'idle', cwd, startedAt: 0 }))],
+      readAt: HOUR + 10_000, since: new Map([['one', since], ...more.map(hook => [hook.id, 0] as const)]) } });
+  const rows = (options: Options = {}) => {
+    const { hooks, agents } = parts(options);
+    return merge(hooks, agents, places, options.now ?? HOUR + 20_000, [], options.notes ?? [], options.asks, new Map([['one', options.launches ?? [reviewer]]]));
+  };
+  return { place, places, reviewer, parts, rows, row: (options?: Options) => rows(options).find(row => row.id === 'one')!, url: 'github.com/example/atlas' };
+}
+
+test('a turn that ended with work running is Working', async t => {
+  const { row, place } = await waiting(t);
+  // The agent was busy since before its turn ended, which says nothing about a new turn.
+  const found = row();
+  assert.deepEqual([found.state, found.group, found.phase, found.at, found.idleSince], ['working', 'working', undefined, HOUR, undefined]);
+  assert.deepEqual([found.waits?.state, found.waits?.on?.type, found.work?.length], ['running', 'py-flow:reviewer', 1]);
+  assert.equal(row({ tasks: [], launches: [] }).group, 'working');
+  place.prs = [{ number: 50, branch: 'issue/12-map', closes: [], title: 'Map', author: '', url: '', isDraft: false,
+    review: '', checks: 'pass', conflicts: false, behind: false, mergeState: 'CLEAN', labels: [] }];
+  assert.deepEqual([row().phase, row().group, row().pr], [undefined, 'working', 50]);
+  assert.equal(row({ status: 'idle', tasks: [], launches: [] }).phase, 'pr-open');
+});
+
+test('running work holds resume, cache and presence', async t => {
+  const { row, rows, parts } = await waiting(t);
+  assert.deepEqual([row().resume, row().replies, row().idleSince], [undefined, true, undefined]);
+  const { hooks, agents } = parts({});
+  assert.deepEqual(presence(rows(), hooks, agents.rows, [], true).places.map(({ working, busy }) => [working, busy]), [[true, true]]);
+  const idle = row({ status: 'idle', tasks: [], launches: [] });
+  assert.deepEqual([idle.phase, idle.resume, idle.waits?.state, idle.idleSince], ['idle', true, 'none', HOUR]);
+  // It asks the owner while the subagent runs.
+  const asks = new Map([['one', [{ id: 'q', at: HOUR + 1, kind: 'question' as const, questions: [] }]]]);
+  assert.deepEqual([row({ asks }).state, row({ asks }).work?.[0].state], ['waiting', 'running']);
+});
+
+test('work that ended without a new turn stalls the agent', async t => {
+  const { row, reviewer } = await waiting(t);
+  const launches = [{ ...reviewer, endedAt: HOUR + 5000, result: 'failed' as const }];
+  const soon = row({ status: 'idle', launches });
+  assert.deepEqual([soon.group, soon.waits?.state], ['working', 'waking']);
+  const lost = row({ status: 'idle', launches, now: HOUR + 5000 + 60_000 });
+  assert.deepEqual([lost.phase, lost.group, lost.state, lost.waits?.on?.state, lost.replies, lost.resume], ['stalled', 'needs-input', 'finished', 'failed', true, undefined]);
+  const next = row({ event: 'working', launches, now: HOUR + 5000 + 60_000 });
+  assert.deepEqual([next.phase, next.waits], [undefined, undefined]);
+});
+
+test('a review lasts as long as its reviewer', async t => {
+  const { row, reviewer, url } = await waiting(t);
+  const notes = [{ repo: url, number: 12, kind: 'code-review', at: reviewer.startedAt - 1000 }];
+  assert.deepEqual([row({ notes }).phase, row({ notes }).waits?.state, row({ notes }).replies], ['code-review', 'running', undefined]);
+  // Another wake-up began a turn since.
+  assert.equal(row({ notes, turnAt: HOUR - 1000 }).phase, 'code-review');
+  assert.equal(row({ notes, turnAt: HOUR - 1000, event: 'working' }).phase, 'code-review');
+  assert.equal(row({ notes, turnAt: HOUR - 1000, launches: [{ ...reviewer, endedAt: HOUR - 2000, result: 'finished' }], tasks: [] }).phase, undefined);
+  assert.equal(row({ notes, status: 'idle', tasks: [], launches: [] }).phase, 'idle');
+});
+
+test('work lost with its process', async t => {
+  const { row, rows, place } = await waiting(t);
+  const now = HOUR + 90_000;
+  const lost = row({ status: 'done', now });
+  assert.deepEqual([lost.phase, lost.state, lost.group, lost.replies], ['stalled', 'ended', 'needs-input', true]);
+  // Nothing was running, or someone stopped it.
+  for (const options of [{ tasks: [], launches: [] }, { event: 'ended' as const }]) {
+    const over = row({ status: 'done', now, ...options });
+    assert.deepEqual([over.phase, over.group, over.waits, over.work], [undefined, 'completed', undefined, undefined]);
+  }
+  const newer = { host: 'claude' as const, id: 'two', event: 'finished' as const, cwd: join(place.path, '.claude', 'worktrees', '12'), at: HOUR + 50_000 };
+  assert.equal(rows({ status: 'done', now, more: [newer] }).find(item => item.id === 'one')?.group, 'completed');
+  place.issues = [];
+  assert.equal(row({ status: 'done', now }).group, 'completed');
+});
+
+test('a session this dashboard can\'t look into says so', () => {
+  const [foreign] = merge([{ host: 'codex', id: 'x', event: 'finished', at: 10 }], undefined, [], 20);
+  assert.deepEqual([foreign.limited, foreign.waits?.state], [true, 'unknown']);
+  const [listed] = merge([], { rows: [{ id: 'y', cwd: '', status: 'idle', startedAt: 1 }], readAt: 10, since: new Map([['y', 1]]) }, [], 20);
+  assert.equal(listed.waits?.state, 'unknown');
+});
+
+test('hook lines keep what ran and when the process began, also after a restart of the dashboard', async t => {
+  const { directory, sessions, places, root, open } = await setup(t);
+  const cwd = join(root, 'atlas', '.claude', 'worktrees', '12');
+  const transcript = join(directory, 'one.jsonl');
+  const now = Date.now();
+  const iso = (ago: number) => new Date(now - ago).toISOString();
+  await writeFile(transcript, [
+    { type: 'assistant', timestamp: iso(90_000), message: { content: [{ type: 'tool_use', id: 'c', name: 'Agent', input: { subagent_type: 'Explore', description: 'Find it' } }] } },
+    { type: 'user', timestamp: iso(89_000), message: { content: [{ type: 'tool_result', tool_use_id: 'c' }] }, toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a1' } },
+  ].map(item => JSON.stringify(item) + '\n').join(''));
+  const hook = (event: string, time: number, more = {}) => JSON.stringify({ v: 1, event, session: 'one', cwd, transcript, time, ...more }) + '\n';
+  const path = join(sessions, 'claude-one.jsonl');
+  await writeFile(path, hook('started', now - 100_000, { source: 'startup' }) + hook('working', now - 95_000)
+    + hook('finished', now - 60_000, { tasks: [{ id: 'a1', type: 'subagent' }, { id: '../x' }, 7], crons: 0 }));
+  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', 5]]), rows: [{ id: 'one', short: 'aaaaaaaa', status: 'busy', cwd }] }) };
+  const list = async () => {
+    const found = new Sessions(directory, () => {}, () => now, agents as never);
+    open.push(found);
+    const [row] = await found.list(places);
+    return { row, recorded: found.recorded()[0], presence: await found.presence(places) };
+  };
+  const first = await list();
+  assert.deepEqual([first.row.waits?.state, first.row.waits?.on?.description, first.row.group], ['running', 'Find it', 'working']);
+  assert.deepEqual([first.recorded.snapshot, first.recorded.bornAt], [{ at: now - 60_000, tasks: [{ id: 'a1', type: 'subagent' }], crons: 0 }, now - 100_000]);
+  assert.equal(first.presence.places[0].working, true);
+  assert.deepEqual((await list()).row, first.row);
+  await appendFile(path, hook('started', now - 50_000, { source: 'compact' }) + hook('working', now - 49_000));
+  assert.equal((await list()).recorded.snapshot?.tasks?.length, 1);
+  await appendFile(path, hook('started', now - 40_000, { source: 'resume' }));
+  const resumed = (await list()).recorded;
+  assert.deepEqual([resumed.snapshot, resumed.bornAt], [undefined, now - 40_000]);
+});

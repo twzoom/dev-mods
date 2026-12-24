@@ -6,7 +6,7 @@ import type { AppServer } from './codex.ts';
 import type { HookSession } from './sessions.ts';
 import { check, GONE, permission, visible } from './asks.ts';
 import { Refused } from './git.ts';
-import type { AgentAsk, AskAnswer, SessionState } from '../types.ts';
+import type { AgentAsk, AskAnswer, Launch, SessionState } from '../types.ts';
 
 export type LiveThread = {
   id: string; name: string; cwd: string; transcript?: string; state: SessionState; at: number;
@@ -19,6 +19,8 @@ export type LiveThread = {
   last?: string;
   /** What it waits for, as far as the page can show and answer it. */
   asks?: AgentAsk[];
+  /** What it launched. */
+  work?: Launch[];
 };
 type Line = { id: string; cwd?: string; transcript?: string; name?: string; turnAt?: number };
 

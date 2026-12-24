@@ -89,7 +89,7 @@ export type RepoSnapshot = Repo & {
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';
 export type SessionGroup = 'needs-input' | 'review' | 'working' | 'completed';
-export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'pr-open' | 'pr-closed' | 'done' | 'idle' | 'unknown';
+export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'stalled' | 'pr-open' | 'pr-closed' | 'done' | 'idle' | 'unknown';
 /** A pull request that left the open list: when it was merged or closed, and which of the two. */
 export type ClosedPr = { pr: number; branch: string; merged: boolean; at: number };
 /** Something an agent launched, as its transcript or Codex tells it. Without `endedAt` no end was seen. */
@@ -100,6 +100,26 @@ export type Launch = {
   result?: 'finished' | 'failed' | 'stopped' | 'unknown';
   /** When a subagent last wrote to its transcript. */
   activeAt?: number;
+};
+/** One thing an agent launched, as the page lists it. */
+export type AgentWork = {
+  id: string; kind: Launch['kind']; type?: string; description?: string;
+  /** `unknown`: it is over, but nothing told how. */
+  state: 'running' | 'finished' | 'failed' | 'stopped' | 'unknown';
+  startedAt?: number; endedAt?: number;
+  /** A running subagent that showed no activity since then for a long time. */
+  quietSince?: number;
+};
+/** After a turn: what the agent waits for. `waking`: it is over, and the next turn should begin any moment. */
+export type Waits = {
+  state: 'running' | 'waking' | 'stalled' | 'none' | 'unknown';
+  /** The oldest that runs, or the last that ended. Without it nothing named what runs. */
+  on?: AgentWork;
+  /** How many others run. */
+  more?: number;
+  since?: number;
+  /** A scheduled wake-up will start a turn. */
+  scheduled?: true;
 };
 export type Session = {
   host: SessionHost; id: string; state: SessionState; group: SessionGroup; last: string; at: number;
@@ -122,6 +142,10 @@ export type Session = {
   actions?: SessionAction[];
   /** What it waits for, when the page can show and answer it. */
   asks?: AgentAsk[];
+  /** The subagents of the current or last turn and everything it launched that still runs. */
+  work?: AgentWork[];
+  /** Only after a turn. */
+  waits?: Waits;
   /** Its turn ended, so the owner's next message goes on in the same session. `message` is what it said last. */
   replies?: boolean; message?: string;
 };

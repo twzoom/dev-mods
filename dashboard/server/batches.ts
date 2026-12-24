@@ -1,11 +1,12 @@
 // Starts the issues of a batch, each once the pull requests of the issues it waits for have merged.
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { readFile, rename } from 'node:fs/promises';
+import { join } from 'node:path';
 import { fixOf, isFixing, isFor, issuePr } from '../ci.ts';
 import { isManual } from '../queue.ts';
 import { affected } from '../batch.ts';
 import type { Batch, BatchIssue, BatchIssueView, BatchPlan, BatchResolution, BatchView, Repo, RepoSnapshot, Session, SessionHost } from '../types.ts';
+import { replaceFile } from './atomic.ts';
 import { lanes, order, textLinks, type Link, type Picked } from './batchOrder.ts';
 import { Refused } from './git.ts';
 import { slug, type GitHub, type IssueLinks } from './github.ts';
@@ -120,15 +121,7 @@ export class Batches {
   /** Puts `next`, or the batch as it is by then, in place of the file as a whole. */
   private save(entry: Entry, next?: Batch): Promise<void> {
     const saved = entry.work.then(async () => {
-      const file = this.file(entry.repo);
-      const temporary = `${file}.${randomUUID()}.tmp`;
-      await mkdir(dirname(file), { recursive: true });
-      try {
-        const handle = await open(temporary, 'wx', 0o600);
-        try { await handle.writeFile(JSON.stringify(next ?? entry.batch, null, 2) + '\n', 'utf8'); await handle.sync(); }
-        finally { await handle.close(); }
-        await rename(temporary, file);
-      } finally { await rm(temporary, { force: true }); }
+      await replaceFile(this.file(entry.repo), JSON.stringify(next ?? entry.batch, null, 2) + '\n', rename);
       if (next) entry.batch = next;
       entry.unsaved = false;
     });

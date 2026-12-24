@@ -13,6 +13,7 @@ import type { Queued } from './mergeReady.ts';
 import { readyPrs } from '../queue.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
+import { Gone, Malformed, SHARE, type ShareRequests } from './shares.ts';
 import { isStyle, pickPlanet, type Planets } from '../planets.ts';
 
 type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; tools?: ToolsState; usage?: UsageState };
@@ -52,6 +53,8 @@ const WORDS = 8000;
 const words = (value: unknown, limit = WORDS): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= limit && !value.includes('\0');
 const whole = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 
+const isShare = (value: unknown): value is string => typeof value === 'string' && SHARE.test(value);
+
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 
 /** A small JSON object from the page; anything else is undefined. */
@@ -87,6 +90,7 @@ export async function serve(options: {
   actions?: Actions;
   update?: (tool?: string) => Promise<{ status: number; message: string }>;
   agents?: AgentRequests;
+  shares?: ShareRequests;
 }) {
   const token = randomBytes(32).toString('hex');
   const readSnapshot = async (): Promise<Snapshot & { inbox: InboxItem[] }> => {
@@ -271,11 +275,12 @@ export async function serve(options: {
     }
   }
   async function start(request: IncomingMessage, response: ServerResponse) {
-    const { folder, number, context, ...body } = await readJson(request) ?? {};
+    const { folder, number, context, share: files, ...body } = await readJson(request) ?? {};
     const action = startActions.find(item => item === body.action);
     const host = hosts.find(item => item === body.host);
     if (typeof folder !== 'string' || !Number.isSafeInteger(number) || !action || !host
-      || (context !== undefined && !(typeof context === 'string' && CONTEXT.test(context)))) {
+      || (context !== undefined && !(typeof context === 'string' && CONTEXT.test(context)))
+      || (files !== undefined && (!isShare(files) || context !== undefined))) {
       response.writeHead(400).end(); return;
     }
     const repo = state.repos.find(item => item.folder === folder);
@@ -286,7 +291,8 @@ export async function serve(options: {
       && session.state !== 'ended')) {
       answer(response, 409, { message: `An agent already works on #${number}. Open it in the Agents tab.` }); return;
     }
-    const reply = await options.agents.start({ repo, issue, action, host, context: context as string | undefined });
+    const reply = await options.agents.start({ repo, issue, action, host,
+      context: context as string | undefined, ...files !== undefined && { share: files as string } });
     answer(response, reply.status, reply.body);
   }
   async function act(request: IncomingMessage, response: ServerResponse) {
@@ -300,14 +306,15 @@ export async function serve(options: {
   }
   /** An answer to what an agent waits for: per question the picked labels and own words, or a decision with an optional reason. */
   async function answerAsk(request: IncomingMessage, response: ServerResponse) {
-    const { id, ask, answers, allow, reason, ...body } = await readJson(request, 64 * 1024) ?? {};
+    const { id, ask, answers, allow, reason, shares, ...body } = await readJson(request, 64 * 1024) ?? {};
     const host = hosts.find(item => item === body.host);
     let given: AskAnswer | undefined;
-    if (answers === undefined && typeof allow === 'boolean' && (reason === undefined || (!allow && words(reason)))) {
+    if (answers === undefined && shares === undefined && typeof allow === 'boolean' && (reason === undefined || (!allow && words(reason)))) {
       given = { allow, ...reason !== undefined && { reason: reason as string } };
     } else if (allow === undefined && reason === undefined && typeof answers === 'object' && answers
-      && Object.values(answers).every(item => strings(item) && item.length <= 50 && item.every(text => words(text)))) {
-      given = { answers: answers as Record<string, string[]> };
+      && Object.values(answers).every(item => strings(item) && item.length <= 50 && item.every(text => words(text)))
+      && (shares === undefined || (typeof shares === 'object' && shares && Object.values(shares).every(isShare)))) {
+      given = { answers: answers as Record<string, string[]>, ...shares !== undefined && { shares: shares as Record<string, string> } };
     }
     if (typeof id !== 'string' || typeof ask !== 'string' || !host || !given) { response.writeHead(400).end(); return; }
     if (!options.agents) { response.writeHead(404).end(); return; }
@@ -316,13 +323,36 @@ export async function serve(options: {
     void scan();
   }
   async function reply(request: IncomingMessage, response: ServerResponse) {
-    const { id, at, text, ...body } = await readJson(request, 64 * 1024) ?? {};
+    const { id, at, text, share: files, ...body } = await readJson(request, 64 * 1024) ?? {};
     const host = hosts.find(item => item === body.host);
-    if (typeof id !== 'string' || !whole(at) || !words(text) || !host) { response.writeHead(400).end(); return; }
+    if (typeof id !== 'string' || !whole(at) || !(words(text) || (text === '' && files !== undefined)) || !host
+      || (files !== undefined && !isShare(files))) { response.writeHead(400).end(); return; }
     if (!options.agents) { response.writeHead(404).end(); return; }
-    const sent = await options.agents.reply(host, id, at, text.replace(/\r\n?/g, '\n').trim());
+    const sent = await options.agents.reply(host, id, at, (text as string).replace(/\r\n?/g, '\n').trim(), files as string | undefined);
     answer(response, sent.status, sent.body);
     void scan();
+  }
+  /** Answers what became of dropped files. Their names stay out of the console. */
+  async function dropped(response: ServerResponse, run: (shares: ShareRequests) => Promise<object>) {
+    if (!options.shares) { response.writeHead(404).end(); return; }
+    try { answer(response, 200, await run(options.shares)); }
+    catch (error) {
+      // The page is gone, and its upload with it.
+      if (response.destroyed) return;
+      if (error instanceof Malformed) { answer(response, 400, { message: error.message }); return; }
+      if (error instanceof Refused) { answer(response, 409, { message: error.message, ...error instanceof Gone && { gone: true } }); return; }
+      console.error('Dashboard shares: a request failed');
+      answer(response, 500, { message: 'The files could not be copied' });
+    }
+  }
+  async function share(request: IncomingMessage, response: ServerResponse) {
+    if (request.headers['content-type'] !== 'application/x-dev-mods-share') { response.writeHead(400).end(); return; }
+    await dropped(response, shares => shares.add(request));
+  }
+  async function shareRemove(request: IncomingMessage, response: ServerResponse) {
+    const { share: id, item } = await readJson(request) ?? {};
+    if (!isShare(id) || !whole(item)) { response.writeHead(400).end(); return; }
+    await dropped(response, async shares => { await shares.remove(id, item); return {}; });
   }
   async function mockups(request: IncomingMessage, response: ServerResponse) {
     const { folder, number } = await readJson(request) ?? {};
@@ -405,6 +435,8 @@ export async function serve(options: {
       if (request.method === 'POST' && pathname === '/api/agent') { await guarded(act, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/answer') { await guarded(answerAsk, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/reply') { await guarded(reply, request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/share') { await share(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/share-remove') { await shareRemove(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/mockups') { await mockups(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/mockup-image') { await mockupImage(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/mockup-review') { await mockupReview(request, response); return; }

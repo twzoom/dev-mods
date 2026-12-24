@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { serve, type State } from '../server/http.ts';
 import { Refused } from '../server/git.ts';
 import { Outdated } from '../server/mockups.ts';
+import { Shares } from '../server/shares.ts';
 import { acquire } from '../server/lock.ts';
 import { build } from '../server/build.ts';
 import { request } from 'node:http';
@@ -839,4 +840,83 @@ test('sample mode starts no CI fix', async t => {
   assert.equal(made, 0);
   // Only the made-up fix that shows what one looks like.
   assert.deepEqual(state.repos.flatMap(repo => repo.ciFixes ?? []).map(fix => [fix.pr, fix.stage]), [[10, 'fixing']]);
+});
+
+/** A drop as the page sends it: the manifest, then the bytes. */
+const dropping = (items: object[], data: string, more: object = {}) => `${JSON.stringify({ ...more, items })}\n${data}`;
+const plain = (name: string, size: number) => ({ name, folder: false, files: [{ path: [], size }] });
+
+test('dropped files need the token and never reach the console', async t => {
+  const web = await fixture(t);
+  const said: string[] = [];
+  t.mock.method(console, 'error', (...args: unknown[]) => { said.push(args.join(' ')); });
+  const samples = sampleSnapshot(Date.now());
+  const sent: unknown[] = [];
+  const shares = new Shares(web, { protect: async () => true });
+  const done = { status: 200, body: { message: 'Done' } };
+  const app = await serve({ web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: samples }), shares,
+    agents: { ...sampleAgents, start: async ({ share, context }) => { sent.push(['start', share, context]); return done; },
+      answer: async (...args) => { sent.push(args); return done; }, reply: async (...args) => { sent.push(args); return done; } } });
+  t.after(app.close);
+  const post = async (path: string, body: string | object, { token = app.token, type = 'application/x-dev-mods-share' } = {}) => {
+    const json = typeof body !== 'string';
+    const response = await fetch(`http://127.0.0.1:${app.port}${path}`, { method: 'POST', body: json ? JSON.stringify(body) : body,
+      headers: { 'X-Dashboard-Token': token, 'Content-Type': json ? 'application/json' : type } });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : undefined };
+  };
+  const one = dropping([plain('secret plan.txt', 4)], 'data');
+  assert.equal((await post('/api/share', one, { token: '' })).status, 403);
+  assert.equal((await post('/api/share-remove', { share: '0'.repeat(16), item: 1 }, { token: '' })).status, 403);
+  assert.equal((await post('/api/share', one, { type: 'text/plain' })).status, 400);
+  assert.equal((await post('/api/share', 'secret plan')).status, 400);
+  const foreign = await new Promise<number | undefined>((success, failure) => {
+    const call = request({ port: app.port, host: '127.0.0.1', path: '/api/share', method: 'POST', headers: { Host: 'example.com',
+      'X-Dashboard-Token': app.token } }, response => { response.resume(); success(response.statusCode); });
+    call.on('error', failure).end(one);
+  });
+  assert.equal(foreign, 403);
+  const refused = await post('/api/share', dropping([plain('aux.txt', 5_000_000)], 'x'.repeat(5_000_000)));
+  assert.deepEqual([refused.status, /reserved/.test(refused.body.message)], [409, true]);
+
+  const { status, body: { share, items } } = await post('/api/share', one);
+  assert.deepEqual([status, items], [200, [{ id: 1, name: 'secret plan.txt', folder: false, files: 1, size: 4 }]]);
+  assert.equal(await readFile(join(web, 'shares', share, 'files/1/secret plan.txt'), 'utf8'), 'data');
+  const missing = await post('/api/share', dropping([plain('secret plan.txt', 4)], 'data', { share: '0'.repeat(16) }));
+  assert.deepEqual([missing.status, missing.body.gone], [409, true]);
+
+  const garden = samples.find(repo => repo.folder === 'garden')!;
+  const start = { folder: 'garden', number: garden.issues!.find(issue => issue.number === 15)?.number ?? garden.issues![0].number, action: 'work', host: 'claude' };
+  const who = { host: 'claude', id: 'one' };
+  for (const [path, body] of [['start', { ...start, share: '../x' }], ['start', { ...start, share, context: 'x' }],
+    ['reply', { ...who, at: 5, text: '' }], ['reply', { ...who, at: 5, text: 'x', share: 'x' }],
+    ['answer', { ...who, ask: 'q', answers: { a: [] }, shares: { a: 'x' } }], ['answer', { ...who, ask: 'q', allow: true, shares: { a: share } }],
+    ['share-remove', { share: '..', item: 1 }], ['share-remove', { share, item: 'a' }], ['share-remove', { share, item: 0 }]] as const) {
+    assert.equal((await post(`/api/${path}`, body)).status, 400, JSON.stringify([path, body]));
+  }
+  assert.equal((await post('/api/start', { ...start, share })).status, 200);
+  assert.equal((await post('/api/reply', { ...who, at: 5, text: '', share })).status, 200);
+  assert.equal((await post('/api/answer', { ...who, ask: 'q', answers: { a: [] }, shares: { a: share } })).status, 200);
+  assert.deepEqual(sent, [['start', share, undefined], ['claude', 'one', 5, '', share], ['claude', 'one', 'q', { answers: { a: [] }, shares: { a: share } }]]);
+  assert.equal((await post('/api/share-remove', { share, item: 1 })).status, 200);
+  assert.ok(!said.some(line => line.includes('secret plan') || line.includes('aux')), said.join('\n'));
+});
+
+test('sample mode keeps no dropped files', async t => {
+  const directory = await fixture(t);
+  let made = 0;
+  const app = await launch(['--sample', '--port', '45181'], { directory, checkout: fileURLToPath(new URL('../../', import.meta.url)),
+    build: async () => {}, browser: () => {}, tools: () => { made++; throw Error('No tools in sample mode'); } });
+  t.after(() => app!.close());
+  const post = (path: string, body: string, type: string) => fetch(`http://127.0.0.1:${app!.port}${path}`, { method: 'POST', body,
+    headers: { 'X-Dashboard-Token': app!.token, 'Content-Type': type } }).then(async response => ({ status: response.status, body: await response.json() }));
+  const drop = 'application/x-dev-mods-share';
+  const first = await post('/api/share', dropping([plain('a.txt', 1)], 'x'), drop);
+  const { share, items } = first.body;
+  assert.deepEqual([first.status, items.length], [200, 1]);
+  const second = await post('/api/share', dropping([plain('b.txt', 1)], 'x', { share }), drop);
+  assert.ok(second.body.share === share && second.body.items[0].id > items[0].id);
+  assert.equal((await post('/api/share', dropping([plain('..', 1)], 'x'), drop)).status, 409);
+  assert.equal((await post('/api/share-remove', JSON.stringify({ share, item: items[0].id }), 'application/json')).status, 200);
+  assert.deepEqual([made, await stat(join(directory, 'shares')).catch(() => 'none')], [0, 'none']);
 });

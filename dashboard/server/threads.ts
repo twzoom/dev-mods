@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { CodexThread } from '../../plugins/gh-status/hooks/gh.ts';
 import type { AppServer } from './codex.ts';
 import type { HookSession } from './sessions.ts';
-import { check, GONE, permission, visible } from './asks.ts';
+import { check, GONE, permission, visible, type Blocks } from './asks.ts';
 import { Refused } from './git.ts';
 import type { AgentAsk, AskAnswer, SessionState } from '../types.ts';
 
@@ -92,7 +92,7 @@ export class Threads {
   }
 
   /** Answers what the agent waits for. */
-  async answer(id: string, ask: string, answer: AskAnswer): Promise<void> {
+  async answer(id: string, ask: string, answer: AskAnswer, blocks: Blocks = new Map()): Promise<void> {
     const found = this.asks(id).find(item => item.id === ask);
     const key = ask.slice(0, ask.lastIndexOf('-'));
     const pending = this.pending.get(key);
@@ -103,7 +103,8 @@ export class Threads {
     // The connection may have ended meanwhile, and its requests with it.
     if (this.pending.get(key) !== pending) throw new Refused(GONE);
     server.respond(pending.request, 'answers' in answer
-      ? { answers: Object.fromEntries(Object.entries(answer.answers).map(([key, answers]) => [key, { answers }])) }
+      ? { answers: Object.fromEntries(Object.entries(answer.answers).map(([key, answers]) =>
+        [key, { answers: [...answers, ...blocks.has(key) ? [blocks.get(key)!] : []] }])) }
       : { decision: answer.allow ? 'accept' : 'decline' });
     this.pending.delete(key);
     if (!('allow' in answer) || answer.allow || !answer.reason) return;

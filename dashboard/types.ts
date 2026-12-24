@@ -126,8 +126,17 @@ export type AgentAsk = { id: string; at: number; sub?: true } & (
   | { kind: 'question'; questions: AskQuestion[] }
   /** `text` is the whole call, with nothing left out. */
   | { kind: 'permission'; tool: string; text: string; reason?: string });
-/** The picked labels and own words per question, or the decision on a permission. */
-export type AskAnswer = { answers: Record<string, string[]> } | { allow: boolean; reason?: string };
+/** The picked labels and own words per question, with the ID of the files shared for one, or the decision on a permission. */
+export type AskAnswer = { answers: Record<string, string[]>; shares?: Record<string, string> } | { allow: boolean; reason?: string };
+/** The first line of an upload; the bytes of all files follow it in this order. `path` is what lies below the item, empty for a plain file. */
+export type DropManifest = {
+  /** The share that the items join; without it they start one. */
+  share?: string;
+  items: { name: string; folder: boolean; files: { path: string[]; size: number }[] }[];
+};
+/** One dropped file or folder that the dashboard keeps a copy of. */
+export type SharedItem = { id: number; name: string; folder: boolean; files: number; size: number };
+export type Dropped = { share: string; items: SharedItem[] };
 /** The latest Mockups comment of an issue. `missing` counts its images that only GitHub can show. */
 export type Mockups = { comment: number; url: string; images: { index: number; label: string }[]; missing: number };
 export type MockupImage = { type: string; data: string };

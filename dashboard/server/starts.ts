@@ -12,12 +12,16 @@ import { folderCommand, open, terminalCommand, windowsTerminal, type Open } from
 import type { Target } from './sessions.ts';
 import { Refused } from './git.ts';
 import type { Look } from './batches.ts';
+import { sharedBlock, startLine, type Shared, type Shares } from './shares.ts';
+import type { Blocks } from './asks.ts';
 import type { AskAnswer, Repo, Session, SessionAction, SessionHost, StartAction, StartResult, WorkIssue } from '../types.ts';
 
 export type StartRequest = {
   repo: Repo; issue: Pick<WorkIssue, 'number' | 'title' | 'url' | 'labels'>; action: StartAction; host: SessionHost;
   /** One line added to the prompt, such as where a new review is. */
   context?: string;
+  /** The ID of files the owner shares, which take the place of `context`. */
+  share?: string;
 };
 export type Reply<T = { message: string }> = { status: number; body: T };
 export type AgentRequests = {
@@ -25,12 +29,14 @@ export type AgentRequests = {
   act: (host: SessionHost, id: string, action: SessionAction) => Promise<Reply>;
   /** Answers the question or permission prompt `ask` of a session. */
   answer: (host: SessionHost, id: string, ask: string, answer: AskAnswer) => Promise<Reply>;
-  /** Sends the owner's message to a session whose turn ended at `at`, which goes on with it. */
-  reply: (host: SessionHost, id: string, at: number, text: string) => Promise<Reply>;
+  /** Sends the owner's message, or only files, to a session whose turn ended at `at`, which goes on with it. */
+  reply: (host: SessionHost, id: string, at: number, text: string, share?: string) => Promise<Reply>;
 };
 
 const names = { claude: 'Claude', codex: 'Codex' } as const;
 const UNREAD = 'Claude\'s agents could not be read. Try again in a moment.';
+/** The most a start adds to its prompt. */
+const CONTEXT = 300;
 const verbs = { work: 'Work', resume: 'Resume' } as const;
 
 /** `claude agents` takes a moment to list a new agent, so a second click could start another one. */
@@ -71,9 +77,9 @@ export type AgentsOptions = {
   threads: { start: (thread: CodexThread) => Promise<string>; stop: (id: string) => Promise<void>;
     handOver: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
     dismiss: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
-    answer: (id: string, ask: string, answer: AskAnswer) => Promise<void>; reply: (id: string, text: string) => Promise<void> };
+    answer: (id: string, ask: string, answer: AskAnswer, blocks?: Blocks) => Promise<void>; reply: (id: string, text: string) => Promise<void> };
   /** Hands an answer to Claude's hook. */
-  answerClaude: (id: string, ask: string, answer: AskAnswer) => Promise<void>;
+  answerClaude: (id: string, ask: string, answer: AskAnswer, blocks?: Blocks) => Promise<void>;
   /** The sessions after asking `claude agents` again. */
   look: () => Promise<Look>;
   session: (host: SessionHost, id: string) => Target | undefined;
@@ -83,6 +89,8 @@ export type AgentsOptions = {
   invoke?: (file: string, args: string[], options: object) => Promise<unknown>; open?: (command: Open) => Promise<void>;
   terminal?: () => string | undefined;
   available?: (host: string) => void;
+  /** Absent, no files can be shared. */
+  shares?: Pick<Shares, 'use'>;
 };
 
 export class Agents implements AgentRequests {
@@ -110,7 +118,23 @@ export class Agents implements AgentRequests {
     return this.starting.has(key) || this.now() - (this.recent.get(key) ?? -SETTLING) < SETTLING;
   }
 
-  async start(request: StartRequest): Promise<Reply<StartResult>> {
+  /** Runs a send with the files it names, which count as sent unless it is refused. */
+  private async sharing<T extends { message: string }>(ids: string[], run: (shared: Map<string, Shared>) => Promise<Reply<T>>) {
+    if (!ids.length) return run(new Map());
+    if (!this.options.shares) return { status: 409, body: { message: 'Files can\'t be shared here' } } as Reply<T>;
+    return await this.options.shares.use(ids, run) as Reply<T>;
+  }
+
+  async start({ share, ...request }: StartRequest): Promise<Reply<StartResult>> {
+    if (!share) return this.begin(request);
+    return this.sharing([share], async shared => {
+      const context = startLine(shared.get(share)!);
+      if (context.length > CONTEXT) return { status: 409, body: { message: 'The path of the shared files is too long for a start. Send them as a reply.' } };
+      return this.begin({ ...request, context });
+    });
+  }
+
+  private async begin(request: StartRequest): Promise<Reply<StartResult>> {
     const { repo, issue } = request;
     const key = `${repo.folder}#${issue.number}`;
     if (this.startingOn(repo.folder, issue.number)) {
@@ -210,15 +234,18 @@ export class Agents implements AgentRequests {
   }
 
   answer(host: SessionHost, id: string, ask: string, answer: AskAnswer) {
-    return this.alone(host, id, async () => {
-      if (host === 'codex') await this.options.threads.answer(id, ask, answer);
+    const shares = Object.entries('answers' in answer && answer.shares || {});
+    return this.sharing(shares.map(([, share]) => share), shared => this.alone(host, id, async () => {
+      const blocks: Blocks | undefined = shares.length
+        ? new Map(shares.map(([question, share]) => [question, sharedBlock(shared.get(share)!)])) : undefined;
+      if (host === 'codex') await this.options.threads.answer(id, ask, answer, blocks);
       else {
         // A terminal can have answered since the last scan. The look closes such a prompt, so that its hook gets nothing.
         if (!(await this.options.look()).read) throw new Refused(UNREAD);
-        await this.options.answerClaude(id, ask, answer);
+        await this.options.answerClaude(id, ask, answer, blocks);
       }
       return 'answers' in answer ? `Answered ${names[host]}` : answer.allow ? `Allowed ${names[host]} once` : `Denied ${names[host]}`;
-    });
+    }));
   }
 
   /** Why the owner's message can't go to this session now. `at` is when its turn ended, as the page showed it. */
@@ -231,8 +258,9 @@ export class Agents implements AgentRequests {
     if (!session.replies || session.at !== at) return 'That agent went on since this page showed it. Look at it again.';
   }
 
-  reply(host: SessionHost, id: string, at: number, text: string) {
-    return this.alone(host, id, async () => {
+  reply(host: SessionHost, id: string, at: number, words: string, share?: string) {
+    return this.sharing(share ? [share] : [], shared => this.alone(host, id, async () => {
+      const text = [words, share && sharedBlock(shared.get(share)!)].filter(Boolean).join('\n\n');
       const { read, sessions } = await this.options.look();
       const session = sessions.find(item => item.host === host && item.id === id);
       if (host === 'claude' && !read) throw new Refused(UNREAD);
@@ -250,7 +278,7 @@ export class Agents implements AgentRequests {
         else await this.goOn(session!, text);
       } finally { this.starting.delete(key); }
       return `${names[host]} goes on${issue ? ` with #${issue}` : ''}`;
-    });
+    }));
   }
 
   /** The session's next turn. Claude Code takes a message only for a session without a process, else it starts a copy. */

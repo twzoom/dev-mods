@@ -7,7 +7,7 @@ import { cacheSettings, loadSettings, savePlanet, saveSettings } from './setting
 import { cacheStep } from './cache.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleAgents, sampleSetup, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
+  sampleAgents, sampleSetup, sampleShares, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
@@ -23,6 +23,7 @@ import { Batches } from './batches.ts';
 import { CiFixer } from './ciFix.ts';
 import { PrStops } from './prStops.ts';
 import { MockupReviews } from './mockups.ts';
+import { Shares } from './shares.ts';
 import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
 import { tokenReader, UsageReader } from './usage.ts';
@@ -40,7 +41,7 @@ function browser(port: number, token: string) {
 }
 
 type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; prStops?: PrStops; batches?: Batches;
-  mockups?: MockupReviews;
+  mockups?: MockupReviews; shares?: Shares;
   agents?: AgentRequests & { pending?: () => string[]; inTerminal?: Agents['inTerminal'] }; threads?: Threads };
 
 /** Defer updates during a live turn, including when Codex is waiting for an approval. */
@@ -74,10 +75,12 @@ function liveTools(refresh: Refresh, root: string): Live {
     tokens: tokenReader(checkout, context.system, cwd => updateRunner(cwd, 2 * 60_000)),
   });
   void threads.recover(refresh.recordedSessions());
+  const shares = new Shares(directory);
+  shares.start();
   const agents = new Agents({ root, system: context.system, threads,
     session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged(),
-    available: host => refresh.github.assertAvailable(host),
-    answerClaude: (id, ask, answer) => refresh.answerClaude(id, ask, answer), look: () => refresh.look() });
+    shares, available: host => refresh.github.assertAvailable(host),
+    answerClaude: (...answer) => refresh.answerClaude(...answer), look: () => refresh.look() });
   const mockups = new MockupReviews({ github: refresh.github, reply: (host, id, at, text) => agents.reply(host, id, at, text),
     ready: (host, id, at) => agents.held(refresh.knownSession(host, id), at) });
   const mergeReady = refresh.mergeReady = new MergeReady(refresh.source());
@@ -98,7 +101,7 @@ function liveTools(refresh: Refresh, root: string): Live {
     sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout) });
   const prStops = new PrStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
     log: refresh.source().log, inTerminal: (host, id) => agents.inTerminal(host, id) });
-  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups };
+  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups, shares };
 }
 
 const ASK_AGAIN = 10_000;
@@ -206,6 +209,7 @@ export async function launch(args: string[], options: Options = {
         reviewMockups: (repo, number, request) => refresh!.action(repo, () => mockups().review(repo, number, request)),
       } : sampleActions,
       agents: sample ? sampleAgents : live?.agents,
+      shares: sample ? sampleShares : live?.shares,
       homeView: settings?.homeView,
       planets: settings ? settings.planets : samplePlanets,
       setPlanet: settings && ((folder, style) => savePlanet(options.directory, options.checkout, folder, style)),
@@ -231,6 +235,7 @@ export async function launch(args: string[], options: Options = {
       await usage?.close();
       await live?.threads?.close();
       await updates?.close();
+      live?.shares?.close();
       refresh?.close();
       await running.close();
       await lock?.release?.();
@@ -241,6 +246,7 @@ export async function launch(args: string[], options: Options = {
   } catch (error) {
     await usage?.close();
     await updates?.close();
+    live?.shares?.close();
     refresh?.close();
     await lock?.release?.();
     throw error;

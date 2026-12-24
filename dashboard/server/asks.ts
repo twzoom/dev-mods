@@ -62,14 +62,20 @@ export function check(ask: AgentAsk, answer: AskAnswer) {
     if (!('allow' in answer)) throw new Refused('That agent asks for a permission. Look at it again.');
     return;
   }
+  const shares = 'answers' in answer && answer.shares || {};
   const fits = 'answers' in answer && Object.keys(answer.answers).length === ask.questions.length
+    && Object.keys(shares).every(key => ask.questions.some(({ id, other }) => id === key && other))
     && ask.questions.every(({ id, options, multi, other }) => {
       const given = Object.hasOwn(answer.answers, id) ? answer.answers[id] : [];
-      return given.length > 0 && (multi || given.length === 1) && given.every(text => text.trim() !== '')
+      // Shared files are an answer of their own, beside or without another.
+      return (given.length > 0 || Object.hasOwn(shares, id)) && (multi || given.length <= 1) && given.every(text => text.trim() !== '')
         && given.filter(text => !options.some(option => option.label === text)).length <= (other ? 1 : 0);
     });
   if (!fits) throw new Refused('Answer every question. If that agent asks something else now, look at it again.');
 }
+
+/** What an agent is told of the files shared for a question, by the question's ID. */
+export type Blocks = ReadonlyMap<string, string>;
 
 export const GONE = 'That was already answered, or the agent no longer waits for it.';
 type Open = { ask: AgentAsk; session: string };
@@ -135,7 +141,7 @@ export class Asks {
   }
 
   /** Hands the answer to the hook. It resolves once the agent took it. */
-  async answer(session: string, id: string, answer: AskAnswer): Promise<void> {
+  async answer(session: string, id: string, answer: AskAnswer, blocks: Blocks = new Map()): Promise<void> {
     const found = this.open.get(id);
     if (!found || found.session !== session || this.closed.has(id)) throw new Refused(GONE);
     check(found.ask, answer);
@@ -148,7 +154,8 @@ export class Asks {
       if (!await waits()) throw new Refused(GONE);
       await mkdir(this.folder, { recursive: true });
       const data = 'answers' in answer
-        ? { answers: Object.fromEntries(Object.entries(answer.answers).map(([key, given]) => [key, given.join(', ')])) } : answer;
+        ? { answers: Object.fromEntries(Object.entries(answer.answers).map(([key, given]) =>
+          [key, [given.join(', '), blocks.get(key)].filter(Boolean).join('\n\n')])) } : answer;
       await writeFile(`${name}.part`, JSON.stringify(data), { mode: 0o600 });
       await rename(`${name}.part`, `${name}.answer`);
       const until = performance.now() + this.patience;

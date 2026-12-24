@@ -17,7 +17,7 @@ const NAME = 'desk.tail1234.ts.net';
 async function setup(t: TestContext, state: object = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'tailscale-'));
   await writeFile(join(directory, 'state.json'), JSON.stringify(state));
-  const tunnel = new Tailscale({ directory, system: liveSystem(), find: () => ({ command: [process.execPath, script, directory] }), patience: 5000, every: 50 });
+  const tunnel = new Tailscale({ directory, system: liveSystem(), find: () => ({ command: [process.execPath, script, directory] }), patience: 30_000, every: 50 });
   t.after(async () => { await tunnel.close(); await rm(directory, { recursive: true, force: true, maxRetries: 5 }); });
   const record = join(directory, 'remote', 'route.json');
   return { directory, tunnel, record, links: [] as string[],
@@ -99,12 +99,14 @@ test('the link is kept when the CLI prints it and ends', async t => {
 });
 
 test('nothing is sent to the number of a child that ended by itself', async t => {
-  const { tunnel, set } = await setup(t, { config: { TCP: { 443: { HTTPS: true } } } });
+  const { tunnel, set, directory } = await setup(t, { config: { TCP: { 443: { HTTPS: true } } } });
   const kill = t.mock.method(process, 'kill');
   await assert.rejects(tunnel.open(4999, NAME, () => {}), /already uses port 443/);
   await tunnel.close();
-  await set({ brief: 1500 });
-  await (await tunnel.open(4999, NAME, () => {})).ended;
+  await set({});
+  const { ended } = await tunnel.open(4999, NAME, () => {});
+  await writeFile(join(directory, 'end'), '');
+  await ended;
   await tunnel.close();
   assert.deepEqual(kill.mock.calls.filter(call => call.arguments[1] !== 0), []);
 });
@@ -120,8 +122,9 @@ test('a child without a readable start time is ended', async t => {
 });
 
 test('a route that ends by itself says so', async t => {
-  const { tunnel, record } = await setup(t, { brief: 3000 });
+  const { tunnel, record, directory } = await setup(t);
   const { ended } = await tunnel.open(4999, NAME, () => {});
+  await writeFile(join(directory, 'end'), '');
   await ended;
   assert.equal(existsSync(record), false);
 });
@@ -170,6 +173,25 @@ test('a route left by a crash is ended, and no other process', async t => {
   await endLeftover(directory);
   assert.ok(await gone(left));
   assert.ok(alive(other));
+});
+
+test('a new route waits while an earlier one can\'t be told apart', async t => {
+  const { directory, record } = await setup(t);
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, detached: process.platform !== 'win32' });
+  t.after(() => { child.kill(); });
+  let unreadable = true;
+  const tunnel = new Tailscale({ directory, system: liveSystem(), find: () => ({ command: [process.execPath, script, directory] }), patience: 30_000, every: 50,
+    identify: async pid => unreadable ? undefined : identify(pid) });
+  t.after(() => tunnel.close());
+  await mkdir(join(directory, 'remote'));
+  const left = JSON.stringify({ v: 1, port: 1, pid: child.pid, started: await identify(child.pid!) });
+  await writeFile(record, left);
+  await assert.rejects(tunnel.open(4999, NAME, () => {}), error => (error as Error).message.includes(`process ${child.pid}.`));
+  assert.ok(alive(child.pid!));
+  assert.equal(await readFile(record, 'utf8'), left);
+  unreadable = false;
+  await tunnel.open(4999, NAME, () => {});
+  assert.ok(await gone(child.pid!));
 });
 
 test('the CLI is found on both systems', () => {

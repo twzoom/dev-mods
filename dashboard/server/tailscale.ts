@@ -139,6 +139,11 @@ export class Tailscale implements Tunnel {
     const { closes } = this;
     const cli = this.cli();
     const target = `http://127.0.0.1:${port}`;
+    // The record names one process only. One that a crash left and that can't be told apart must not drop out of it.
+    let left = '';
+    await endLeftover(this.directory, line => { left = line; }, this.identify);
+    if (left) throw new Problem(left);
+    if (closes !== this.closes) throw new Problem('Phone access was stopped.');
     await save(this.directory, { v: 1, port });
     if (closes !== this.closes) throw new Problem('Phone access was stopped.');
     const [file, ...first] = cli.command;

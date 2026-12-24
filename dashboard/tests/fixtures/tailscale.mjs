@@ -31,6 +31,6 @@ if (args[0] === 'status') {
     if (state.consent === 'exits') process.exit(0);
     const look = setInterval(() => { if (existsSync(join(folder, 'allowed'))) { clearInterval(look); up(); } }, 20);
   } else if (!state.silent) up();
-  setInterval(() => {}, 1000);
-  if (state.brief) setTimeout(() => { rmSync(join(folder, 'route.json')); process.exit(0); }, state.brief);
+  // The test says when it ends, as a busy machine can take seconds to notice that it is up.
+  setInterval(() => { if (existsSync(join(folder, 'end'))) { rmSync(join(folder, 'route.json'), { force: true }); process.exit(0); } }, 20);
 } else fail(`unexpected: ${args.join(' ')}`);

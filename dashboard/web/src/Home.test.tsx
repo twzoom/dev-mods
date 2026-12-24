@@ -63,11 +63,11 @@ it('starts issues, reaches agents, merges and opens mockups from one screen', ()
     inbox: [{ id: 'agent-waiting:claude:a', kind: 'agent-waiting', repo: 'atlas', number: 5, title: 'Claude is waiting', since: 9, action: { type: 'agents' } },
       { id: 'mockups:https://example.test/m', kind: 'mockups', repo: 'atlas', number: 6, title: 'Mockups to approve', since: 8, action: { type: 'link', url: 'https://example.test/m' } }],
   });
-  expect(actions(page)).toEqual([['Open terminal main', 'Stop…'], ['Open mockups main', 'Open terminal'], ['Merge'], ['Resume'], ['Start']]);
+  expect(actions(page)).toEqual([['Open terminal main', 'Stop…'], ['Review mockups main', 'Open terminal'], ['Merge'], ['Resume'], ['Start']]);
   const places = ['Needs you · 2', 'Pull requests · 1', 'Paused · 1', 'Not started · 1'].map(title => page.indexOf(`<h2>${title}</h2>`));
   expect(places[0]).toBeGreaterThan(0);
   expect(places).toEqual([...places].sort((a, b) => a - b));
-  for (const text of ['Waiting for permission', 'Mockups to review', 'href="https://example.test/m" target="_blank" rel="noreferrer">Open mockups',
+  for (const text of ['Waiting for permission', 'Mockups to review', '>Review mockups</button>',
     '✓ ready to merge', 'title="Start work on #1 with a background Claude agent. This uses tokens."']) expect(page).toContain(text);
 });
 

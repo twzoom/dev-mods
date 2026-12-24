@@ -17,8 +17,8 @@ type Tools = {
   github: Pick<GitHub, 'latestMockups' | 'comment' | 'image'>;
   /** Tells the agent, as the page's Reply does. */
   reply: (host: SessionHost, id: string, at: number, text: string, ends?: boolean) => Promise<Reply>;
-  /** Why the agent could not go on now, if so. */
-  ready: (host: SessionHost, id: string, at: number, ends?: boolean) => string | undefined;
+  /** Whether the same agent can still take a message about this issue. */
+  canReply: (repo: Repo, number: number, request: MockupReview) => boolean;
 };
 
 /** The images of a Mockups comment that are in the issue's own repository, at a fixed commit. */
@@ -73,7 +73,7 @@ export class MockupReviews {
     return { type: 'image/png', data: await this.tools.github.image(repo, image.path, image.ref) };
   }
 
-  /** Posts the decision once, then lets the agent go on. */
+  /** Posting the decision completes the review. Resuming the agent is best effort. */
   async review(repo: Repo, number: number, request: MockupReview): Promise<WriteResult> {
     const key = `${repo.folder}#${number}`;
     if (this.busy.has(key)) throw new Refused('A decision on these mockups is already being posted');
@@ -84,22 +84,21 @@ export class MockupReviews {
       if (!approve && !said) throw new Refused('Say what to change');
       const found = await this.read(repo, number);
       if (found.id !== comment) throw new Outdated('Newer mockups were posted. Nothing was sent; look at them first.');
-      const held = this.tools.ready(host, id, at, ends);
       const body = approve ? [`**Mockups approved**`, `This approves [these mockups](${found.url}).`, said].filter(Boolean).join('\n\n')
         : [`**Changes to the mockups**`, said, `This is about [these mockups](${found.url}).`].join('\n\n');
       const mark = marker(comment, body);
       let url = this.posted.get(mark) ?? found.decisions.get(mark);
-      if (!url && held) throw new Refused(`Nothing was posted: ${held}`);
       if (!url) {
         url = await this.tools.github.comment(repo, number, `${body}\n\n${mark}`);
         this.posted.set(mark, url);
       }
-      const word = approve ? 'approval' : 'request for changes';
-      const reply = held ? { status: 409, body: { message: held } } : await this.tools.reply(host, id, at, approve
+      const saved = `Posted your ${approve ? 'approval' : 'request for changes'} on #${number}`;
+      const posted = { ok: true, message: `${saved}. The agent was not notified.` };
+      if (!this.tools.canReply(repo, number, request)) return posted;
+      const reply = await this.tools.reply(host, id, at, approve
         ? `I approved the mockups in this comment on the issue: ${url}\nProceed.`
         : `I asked for changes to the mockups in this comment on the issue: ${url}\nRevise them.`, ends);
-      return reply.status === 200 ? { ok: true, message: `Posted your ${word} on #${number}, and the agent goes on` }
-        : { ok: false, message: `Your ${word} is on #${number}, but the agent did not go on: ${reply.body.message}` };
+      return reply.status === 200 ? { ok: true, message: `${saved}, and the agent goes on` } : posted;
     } finally { this.busy.delete(key); }
   }
 }

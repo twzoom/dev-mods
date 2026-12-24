@@ -41,7 +41,7 @@ export function MockupView({ label, found, images = {}, problem, warning, text, 
   </Modal>;
 }
 
-/** Shows the latest mockups of an issue. The decision is posted on it, and the agent goes on. */
+/** Shows the latest mockups of an issue and records the decision there. */
 export function MockupDialog({ folder, number, agent, url, actions, onDone, onCancel }: {
   folder: string; number: number; agent: Session; url?: string; actions: MockupActions;
   onDone: (message: string) => void; onCancel: () => void;
@@ -74,7 +74,8 @@ export function MockupDialog({ folder, number, agent, url, actions, onDone, onCa
   }, [folder, number, round]);
 
   /** The dialog says it, so a decision from here is the owner's word. */
-  const ends = agent.host === 'claude' && hasWork(agent);
+  // An agent that takes no message goes on with its work.
+  const ends = agent.host === 'claude' && agent.replies && hasWork(agent);
 
   async function decide(approve: boolean) {
     if (!found) return;

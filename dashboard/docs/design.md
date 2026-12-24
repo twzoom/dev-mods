@@ -90,7 +90,7 @@ The next step is the first button, filled only when the row needs the owner:
 |---|---|
 | Waiting for permission, Asking a question | In the row's form (see Answering an agent), otherwise Open terminal |
 | Waiting to resume, Cache running out | Continue, or Open terminal when the agent takes no message |
-| Mockups to review | Review mockups, or Open mockups (GitHub) when the agent takes no message |
+| Mockups to review | Review mockups |
 | Ready to merge | Merge (asks first) |
 | CI failing | Open run, or Open PR without a run link |
 | Conflict | Fix conflict for linked issues, otherwise compare on GitHub or inspect locally |
@@ -124,8 +124,8 @@ There is no "always allow". A call too long to show in full, a plan's approval a
 terminal, or by a Codex this dashboard does not follow) have only Open terminal.
 
 Review mockups opens a dialog with the images of the latest Mockups comment, a comment box, Request changes (needs words) and
-Approve. The decision is posted on the issue, and then the agent goes on. When newer mockups were posted meanwhile, nothing is sent
-and the dialog shows them. When the agent could not go on, the dialog stays and sends only the missing part again.
+Approve. When newer mockups were posted meanwhile, nothing is sent and the dialog shows them. The dashboard posts the decision
+on the issue and closes the dialog even if the agent cannot take a message. It tells the owner whether the agent was notified.
 
 ## Agents
 

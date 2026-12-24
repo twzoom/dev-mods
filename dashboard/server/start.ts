@@ -79,7 +79,10 @@ function liveTools(refresh: Refresh, root: string): Live {
     available: host => refresh.github.assertAvailable(host),
     answerClaude: (id, ask, answer) => refresh.answerClaude(id, ask, answer), look: () => refresh.look() });
   const mockups = new MockupReviews({ github: refresh.github, reply: (host, id, at, text) => agents.reply(host, id, at, text),
-    ready: (host, id, at) => agents.held(refresh.knownSession(host, id), at) });
+    canReply: (repo, number, { host, id, at }) => {
+      const session = refresh.knownSession(host, id);
+      return session?.repo === repo.folder && session.issue === number && session.phase === 'mockups' && !agents.held(session, at);
+    } });
   const mergeReady = refresh.mergeReady = new MergeReady(refresh.source());
   const keeper = refresh.keeper = new Keeper(refresh.source(), (key, number) => mergeReady.queued(key, number));
   const batches = new Batches(directory, {

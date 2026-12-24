@@ -381,6 +381,39 @@ test('an empty plan prompt names the option and submits nothing', { options: { p
   await ui.unmount()
 })
 
+for (const answer of ['Merge', 'Cancel']) {
+  test(`Merge only takes the commit that was confirmed: ${answer}`, async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    let head = 'a'.repeat(40)
+    const merges: string[][] = []
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('ui.toast', () => ({ value: undefined }) as never)
+    on('process.run', (_, e) => {
+      const what = e.argv.slice(0, 3).join(' ')
+      if (what === 'gh pr merge') merges.push([...e.argv])
+      const stdout = what.startsWith('gh repo') ? JSON.stringify({ nameWithOwner: 'a/b' })
+        : what === 'gh pr list' ? JSON.stringify([{ number: 12, title: 'Dark', headRefName: 'x', headRefOid: head, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN' }])
+          : what === 'gh pr view' ? 'OPEN' : ''
+      return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    })
+    on('tool.call', { tool: 'AskUserQuestion' }, async (_, e) => {
+      const { questions } = e as unknown as { questions: { question: string }[] }
+      // An agent pushes and the pane refreshes while the question is open.
+      head = 'b'.repeat(40)
+      await $.command.run(REFRESH)
+      return { result: { questions, answers: { [questions[0]!.question]: answer } } } as never
+    })
+    await $.command.run(REFRESH)
+    const ui = await $.ui.mount(PANE)
+
+    await ui.press({ key: 'merge-12' })
+    expect(merges).toEqual(answer === 'Cancel' ? []
+      : [['gh', 'pr', 'merge', '12', '--squash', '--delete-branch', '--match-head-commit', 'a'.repeat(40)]])
+    await ui.unmount()
+  })
+}
+
 for (const answer of ['Plan here', 'Cancel']) {
   test(`plan in a session with history asks first: ${answer}`, async ($, on) => {
     mock.clock(on)

@@ -13,6 +13,7 @@ import type { FlowNote } from './watch.ts';
 import type { Issue, Pr } from '../../plugins/gh-status/types/index.d.ts';
 
 const AGENTS_EVERY = 15000;
+const NOTE_SLACK = 60_000;
 const HIDE_AFTER = 7 * 24 * 3600000;
 const EVENTS: SessionState[] = ['started', 'working', 'waiting', 'finished', 'ended'];
 const GROUPS: SessionGroup[] = ['needs-input', 'working', 'review', 'completed'];
@@ -339,7 +340,9 @@ export function promptOver(hooks: HookSession[], agents?: Agents) {
 /** One row per session from the hook lines, `claude agents` and this dashboard's Codex threads, grouped and newest first. */
 export function merge(hooks: HookSession[], agents: Agents | undefined, places: Place[], now: number,
   threads: LiveThread[] = [], notes: FlowNote[] = [], asks = new Map<string, AgentAsk[]>(),
-  launches = new Map<string, Launch[]>()): Session[] {
+  launches = new Map<string, Launch[]>(),
+  /** When each session was last seen with an open prompt of `asks`. */
+  seen = new Map<string, number>()): Session[] {
   const live = new Map(threads.map(thread => [thread.id, thread]));
   const listed = new Map(agents?.rows.map(row => [row.id, row]));
   const claimed = sameFolder(hooks, listed);
@@ -407,10 +410,10 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       const interrupted = agent.status === 'idle' && (state === 'started' || state === 'working');
       // Restarted in the middle of a turn, which nothing goes on with.
       const cut = interrupted && hook.source === 'resume' && agents!.readAt > hook.at;
-      // A subagent asked after the turn, and that prompt is gone. While it is open the agent shows as busy too, so that takes the
-      // word of the prompt's own hook, which only background sessions have.
+      // A subagent asked after the turn, and that prompt is gone. While it is open the agent shows as busy too, so a busy one counts
+      // only if the prompt was seen in `asks` before. Not every prompt gets there.
       const answered = hook.overAt !== undefined && agents!.readAt > hook.at && !asks.has(hook.id)
-        && (agent.status === 'idle' || resumed && agent.short !== undefined);
+        && (agent.status === 'idle' || resumed && (seen.get(hook.id) ?? 0) >= hook.at);
       if (gone(agent) && agents!.readAt >= hook.at) { state = 'ended'; notification = undefined; }
       else if (cut) { state = 'finished'; last = agent.status; }
       else if (answered) { state = last = 'finished'; at = hook.overAt!; notification = undefined; }
@@ -425,7 +428,8 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     const read = agents && agents.readAt > hook.at ? agents.readAt : undefined;
     const process = hook.host !== 'claude' || read === undefined ? undefined
       : !agent || gone(agent) ? 'gone' : busyStatus(agent.status) ? 'busy' : agent.status === 'idle' ? 'idle' : undefined;
-    const rested = hook.event === 'finished' && resting(agent);
+    const rested = (hook.event === 'finished' || hook.overAt !== undefined) && resting(agent);
+    if (rested) at = hook.overAt ?? hook.at;
     add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name ?? hook.name },
       hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal, hooked: true,
         // A read from before the turn finished says nothing about the session being idle now.
@@ -435,7 +439,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
         open: Boolean(agent?.short) && !hook.terminal && (state === 'finished' && process !== undefined || resting(agent)),
         asks: asks.get(hook.id),
         wait: state === 'ended' && !rested ? undefined : {
-          turnAt, endedAt: state === 'finished' ? at : rested ? hook.at : undefined, interrupted: hook.event !== 'finished' && hook.overAt === undefined,
+          turnAt, endedAt: state === 'finished' || rested ? at : undefined, interrupted: hook.event !== 'finished' && hook.overAt === undefined,
           launches: launches.get(hook.id), snapshot: hook.snapshot, bornAt: hook.bornAt,
           process: process && { status: process, readAt: read!, since: agent && agents!.since.get(agent.id) } } });
   }
@@ -513,9 +517,12 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
   const { waits, work } = session;
   // A wake-up starts a new turn, while the reviewer of an earlier one goes on.
   const current = (note: FlowNote) => note.at >= turnAt || note.kind !== 'mockups' && reviewing(note);
-  /** Whether its reviewer is at work or just handing over: a subagent started since, and one that is called so if there is any. */
+  /**
+   * Whether its reviewer is at work or just handing over: a subagent started since, and one that is called so if there is any.
+   * The call can be a moment older than the note, when the agent makes both at once. Without a start nothing speaks against it.
+   */
   const reviewing = (note: FlowNote) => {
-    const since = work?.filter(item => item.kind === 'subagent' && (item.startedAt ?? 0) >= note.at) ?? [];
+    const since = work?.filter(item => item.kind === 'subagent' && (item.startedAt ?? note.at) >= note.at - NOTE_SLACK) ?? [];
     const named = since.filter(item => /review/i.test(item.type ?? ''));
     return (named.length ? named : since).some(item => item.state === 'running' || waits?.state === 'waking' && waits.on?.id === item.id);
   };
@@ -628,7 +635,7 @@ export class Sessions {
     }));
     const read = await this.launches.read([...paths.values()]);
     const launches = new Map([...paths].flatMap(([id, path]) => { const found = read.get(path); return found ? [[id, found] as const] : []; }));
-    return merge(hooks, agents, places, this.now(), this.threads(), notes, asks, launches);
+    return merge(hooks, agents, places, this.now(), this.threads(), notes, asks, launches, this.asks.seen);
   }
 
   /** The sessions as their hook lines tell them. */

@@ -51,7 +51,7 @@ function items({ launches = [], snapshot, bornAt = 0, process, endedAt, now }: W
     // The host saw it running after this end, so it was started again in a way the transcript does not tell.
     const stale = task && launch.endedAt !== undefined && launch.endedAt < snapshot!.at - LATE;
     if (launch.endedAt !== undefined && !stale) return { ...item, state: launch.result ?? 'unknown', endedAt: launch.endedAt };
-    if (startedAt < bornAt) return { ...item, state: 'stopped', endedAt: bornAt };
+    if (startedAt < bornAt && !(task && snapshot!.at >= bornAt)) return { ...item, state: 'stopped', endedAt: bornAt };
     // The host did not name it when a later turn ended: it ended unseen.
     if (snapshot?.tasks && !task && startedAt <= snapshot.at) return { ...item, state: 'unknown' };
     if (activeAt !== undefined && now - activeAt > QUIET) item.quietSince = activeAt;
@@ -97,7 +97,8 @@ export function waitOf(input: WaitInput): { work: AgentWork[]; waits?: Waits } {
     if (last && !scheduled) {
       // Without a time, it ended no earlier than the agent can have gone idle.
       const since = last.endedAt ?? Math.max(endedAt, process?.since ?? 0);
-      return { state: now - since < GRACE ? 'waking' : 'stalled', on: plain(last), since };
+      // Nothing wakes an agent whose process is gone.
+      return { state: now - since < GRACE && process?.status !== 'gone' ? 'waking' : 'stalled', on: plain(last), since };
     }
     const known = launches !== undefined && (input.complete || snapshot?.tasks !== undefined || process?.status === 'idle');
     return { state: known ? 'none' : 'unknown', since: endedAt, ...scheduled };

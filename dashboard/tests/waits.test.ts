@@ -5,6 +5,7 @@ import type { Launch } from '../types.ts';
 
 const END = 1_000_000_000;
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const launch = (id: string, more: Partial<Launch> = {}): Launch =>
   ({ id, toolUseId: `call-${id}`, kind: 'subagent', type: 'py-flow:reviewer', description: `Look at ${id}`, startedAt: END - 5 * MINUTE, ...more });
 const task = (id: string, type = 'subagent') => ({ id, type });
@@ -96,6 +97,8 @@ test('says when it can\'t tell', () => {
 test('what an earlier process launched is over', () => {
   const { work, waits } = after({ launches: [launch('a')], snapshot: undefined, bornAt: END - MINUTE, ...read('idle') });
   assert.deepEqual([work[0].state, waits?.state], ['stopped', 'none']);
+  // It runs again under the same ID, as the new process said.
+  assert.equal(after({ launches: [launch('a')], snapshot: { at: END, tasks: [task('a')] }, bornAt: END - MINUTE }).waits?.state, 'running');
 });
 
 test('work of a kind the transcript does not launch ends too', () => {
@@ -123,6 +126,8 @@ test('without a time of the end the grace period starts when the agent went idle
   const { waits } = after({ ...input, now: idleAt + 1000 });
   assert.deepEqual([waits?.state, waits?.since], ['waking', idleAt]);
   assert.equal(after({ ...input, now: idleAt + GRACE }).waits?.state, 'stalled');
+  // Nothing can wake it any more, so its state does not go back.
+  assert.equal(after({ ...input, process: { status: 'gone', readAt: idleAt + HOUR, since: idleAt + HOUR }, now: idleAt + HOUR }).waits?.state, 'stalled');
 });
 
 test('later signs of life win over an older idle read', () => {

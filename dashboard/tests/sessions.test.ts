@@ -641,6 +641,11 @@ test('a review ends with its reviewer, whatever else runs', async t => {
     const found = row({ notes, tasks, launches: [over, { ...other, ...more }] });
     assert.deepEqual([found.phase, found.waits?.state, found.waits?.on?.id, found.replies], [undefined, 'running', 'b1', true]);
   }
+  // Both calls went out at once, or its transcript can't be read.
+  assert.equal(row({ notes: [{ ...notes[0], at: reviewer.startedAt + 1000 }], turnAt: HOUR - 1000 }).phase, 'code-review');
+  const { places, parts } = await waiting(t);
+  const { hooks, agents } = parts({});
+  assert.equal(merge(hooks, agents, places, HOUR + 20_000, [], notes)[0].phase, 'code-review');
   // It hands over, or is the only subagent and goes by another name, or nothing names what runs.
   assert.equal(row({ notes, status: 'idle', launches: [over] }).phase, 'code-review');
   assert.equal(row({ notes, launches: [{ ...reviewer, type: 'general-purpose' }] }).phase, 'code-review');
@@ -650,17 +655,20 @@ test('a review ends with its reviewer, whatever else runs', async t => {
 test('a subagent\'s prompt after the turn holds the row only while it is open', async t => {
   const { places, reviewer, parts } = await waiting(t);
   const at = HOUR + 5000;
-  const row = (status: string, { asks = new Map(), background = true, launches = [reviewer] as import('../types.ts').Launch[], now = at + 20_000 } = {}) => {
+  const row = (status: string, { asks = new Map(), seen = at + 1000, launches = [reviewer] as import('../types.ts').Launch[], now = at + 20_000 } = {}) => {
     const { hooks: [hook], agents } = parts({ status });
     return merge([{ ...hook, event: 'waiting', at, overAt: HOUR, notification: 'permission_prompt' }],
-      { ...agents, rows: [{ ...agents.rows[0], short: background ? 'aaaaaaaa' : undefined }] }, places, now, [], [], asks, new Map([['one', launches]]))[0];
+      agents, places, now, [], [], asks, new Map([['one', launches]]), new Map([['one', seen]]))[0];
   };
   assert.deepEqual([row('busy').state, row('busy').waits?.state, row('busy').at, row('busy').notification], ['working', 'running', HOUR, undefined]);
   const lost = row('idle', { launches: [{ ...reviewer, endedAt: at + 1, result: 'finished' }], now: at + 90_000 });
   assert.deepEqual([lost.phase, lost.group], ['stalled', 'needs-input']);
-  // It is open, also when only the terminal can show it. Without its hook nobody knows.
+  // Claude's service ends the idle process some time later.
+  const ended = row('done', { launches: [{ ...reviewer, endedAt: at + 1, result: 'finished' }], now: at + HOUR });
+  assert.deepEqual([ended.phase, ended.group, ended.at, ended.state], ['stalled', 'needs-input', HOUR, 'ended']);
+  // It is open, also when only the terminal can show it. One that never was in `asks` can still be open.
   assert.equal(row('busy', { asks: new Map([['one', []]]) }).state, 'waiting');
-  assert.equal(row('busy', { background: false }).state, 'waiting');
+  assert.equal(row('busy', { seen: at - 1 }).state, 'waiting');
   assert.equal(row('waiting').state, 'waiting');
 });
 

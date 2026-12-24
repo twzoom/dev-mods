@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { Threads } from '../server/threads.ts';
-import type { AppServer } from '../server/codex.ts';
+import { CodexError, type AppServer } from '../server/codex.ts';
 
 const agent = { cwd: '/orchard', model: 'configured', effort: 'high', prompt: 'Work #7', name: 'orchard-7' };
 
 /** An app-server that records requests and lets a test send its notifications. */
 function fake({ stuck = false, fail = '', late = false, release = 'immediate', loaded = [] as string[], items = undefined as object[] | undefined,
-  children = {} as Record<string, string>, unread = { times: 0 } } = {}) {
+  children = {} as Record<string, string>, unread = { times: 0, answered: false } } = {}) {
   const sent: [string, any][] = [];
   const listeners = new Map<string, (params: unknown) => void>();
   let exit = () => {};
@@ -31,7 +31,7 @@ function fake({ stuck = false, fail = '', late = false, release = 'immediate', l
       if (method === 'thread/loaded/list') return { data: loaded };
       if (method === 'thread/resume') return { thread: { id: params.threadId, cwd: agent.cwd, path: '/sessions/one.jsonl',
         status: { type: 'active', activeFlags: ['waitingOnApproval'] }, turns: [{ id: 'continuing', status: 'inProgress', items }] } };
-      if (method === 'thread/read' && unread.times-- > 0) throw new Error('no answer');
+      if (method === 'thread/read' && unread.times-- > 0) throw new (unread.answered ? CodexError : Error)('not read');
       if (method === 'thread/read') return { thread: { status: { type: children[params.threadId] ?? 'notLoaded' } } };
       if (method === 'thread/start') return { thread: { id: `thread-${++threads}`, path: '/rollouts/one.jsonl' } };
       if (method === 'turn/start') return { turn: { id: `turn-${params.threadId}` } };
@@ -387,7 +387,7 @@ test('a rejoined thread keeps what it still runs', async () => {
 });
 
 test('a subagent runs until Codex says otherwise, and how it ended can come later', async () => {
-  const { threads, emit, clean } = await setup({ loaded: ['one'], items: [activity('started')], unread: { times: 2 } });
+  const { threads, emit, clean } = await setup({ loaded: ['one'], items: [activity('started')], unread: { times: 5, answered: false } });
   await threads.recover([{ host: 'codex', id: 'one', event: 'working', at: 4000, turnAt: 5500, cwd: '/orchard', name: 'orchard-7' }]);
   const result = () => { const [item] = threads.list()[0].work!; return [item.endedAt, item.result]; };
   assert.deepEqual(result(), [undefined, undefined]);
@@ -399,5 +399,16 @@ test('a subagent runs until Codex says otherwise, and how it ended can come late
   assert.deepEqual(result(), [5000, 'failed']);
   for (const type of ['active', 'systemError']) emit('thread/status/changed', { threadId: 'child', status: { type } });
   assert.deepEqual(result(), [5000, 'unknown']);
+  await clean();
+});
+
+test('a subagent that Codex knows nothing of is over after a few answers', async () => {
+  const unread = { times: 1000, answered: true };
+  const { threads, sent, clean } = await setup({ loaded: ['one'], items: [activity('started')], unread });
+  await threads.recover([{ host: 'codex', id: 'one', event: 'working', at: 4000, turnAt: 5500, cwd: '/orchard', name: 'orchard-7' }]);
+  const item = () => threads.list()[0].work![0];
+  assert.equal(item().result, undefined);
+  for (let tries = 0; item().result === undefined && tries < 200; tries++) await setTimeout(10);
+  assert.deepEqual([item().result, sent.filter(([method]) => method === 'thread/read').length], ['unknown', 3]);
   await clean();
 });

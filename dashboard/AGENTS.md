@@ -121,7 +121,8 @@ looks at agents that wait for the owner needs `hasWork`.
 - A `finished` line can also name workflows, monitors and other kinds. Only their notice or the end of the process ends them.
 - A plan or code review lasts after the turn as long as a subagent started since its note, one named after a review if there is any.
 - After the turn a subagent can ask the owner. `overAt` keeps the end of the turn meanwhile. The agent shows as `busy` with the prompt
-  open as well, so for background sessions the prompt's file in `asks/` tells when it is answered, and for others the next hook line.
+  open as well, so only a prompt whose file was seen in `asks/` is known to be answered once that is gone. For any other the next hook line tells.
+  An MCP elicitation, for one, has no file.
 - A message can run a finished subagent again under the same ID. Its end then names the tool call that sent the message.
 - `GRACE` (60 s) is how long an ended wait may take to start a turn: 99 of 100 did within 3 minutes, 95 within 7 seconds.
   `QUIET` (15 min) only marks a subagent, as a command it waits for can take 10 minutes.
@@ -129,7 +130,7 @@ looks at agents that wait for the owner needs `hasWork`.
   after a merge until it ends.
 - Codex reports the end of commands and subagents on the parent thread, also after its turn (0.180). In a turn its commands are not
   listed, as nothing tells which ones the turn waits for. A subagent's own thread tells that it is over, the parent thread how. After a
-  reconnection `thread/read` tells which still work; one without an answer counts as running and is asked again.
+  reconnection `thread/read` tells which still work; one without an answer counts as running and is asked again, unless Codex answers with an error three times.
 - Descriptions and commands go to the page only, as what agents ask does (see Answering agents).
 
 ## Starting agents

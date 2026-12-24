@@ -81,6 +81,8 @@ export class Asks {
   /** Per file name, what it asks; `undefined` when only the terminal can show it. */
   private open = new Map<string, Open | undefined>();
   private stale = new Map<string, number>();
+  /** When each session last had a prompt open, also one that only the terminal can show. */
+  readonly seen = new Map<string, number>();
   /** Answered here or elsewhere. Their hook can still be there for a while. */
   private closed = new Set<string>();
 
@@ -111,6 +113,7 @@ export class Asks {
       if (kind !== 'ask') continue;
       const item = this.open.has(id) ? this.open.get(id) : await this.parse(path, session, id);
       open.set(id, item);
+      this.seen.set(session, this.now());
       if (!item) found.set(session, []);
     }
     this.open = open;

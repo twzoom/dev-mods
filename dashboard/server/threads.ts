@@ -2,7 +2,7 @@
 import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CodexThread } from '../../plugins/gh-status/hooks/gh.ts';
-import type { AppServer } from './codex.ts';
+import { CodexError, type AppServer } from './codex.ts';
 import type { HookSession } from './sessions.ts';
 import { check, GONE, permission, visible } from './asks.ts';
 import { Refused } from './git.ts';
@@ -59,6 +59,8 @@ function shown(id: string, { method, params, at }: Pending, changes?: Change[]):
 
 const waitingForOwner = (flags?: string[]) => flags?.some(flag => ['waitingOnApproval', 'waitingOnUserInput'].includes(flag));
 
+/** How often Codex may answer with an error about a subagent before it counts as gone. */
+const REFUSALS = 3;
 const NAMES = 200;
 const brief = (value: string) => { const text = value.replace(/\s+/g, ' ').trim(); return text.length > NAMES ? `${text.slice(0, NAMES)}…` : text; };
 const AGENT_STATES: Record<string, Launch['result']> = { completed: 'finished', errored: 'failed', interrupted: 'stopped', shutdown: 'stopped', notFound: 'stopped' };
@@ -312,11 +314,14 @@ export class Threads {
   }
 
   /** Asks whether a subagent still works. Without an answer it counts as running, and is asked again. */
-  private async settle(server: AppServer, item: Launch): Promise<void> {
-    const child = await server.request('thread/read', { threadId: item.id }).catch(() => undefined) as { thread?: { status?: { type?: string } } } | undefined;
+  private async settle(server: AppServer, item: Launch, refused = 0): Promise<void> {
+    const child = await server.request('thread/read', { threadId: item.id }).catch(error => {
+      refused = error instanceof CodexError ? refused + 1 : 0;
+      return refused < REFUSALS ? undefined : {};
+    }) as { thread?: { status?: { type?: string } } } | undefined;
     // Its own events can have told meanwhile, and the connection or its agent can be gone.
     if (item.endedAt !== undefined || this.closed || ![...this.live.values()].some(({ work }) => work?.includes(item))) return;
-    if (!child) setTimeout(() => { void this.settle(server, item); }, this.patience).unref();
+    if (!child) setTimeout(() => { void this.settle(server, item, refused); }, this.patience).unref();
     else if (child.thread?.status?.type !== 'active') Object.assign(item, { endedAt: this.now(), result: 'unknown' });
   }
 

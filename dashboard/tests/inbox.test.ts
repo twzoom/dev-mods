@@ -39,11 +39,13 @@ test('a sample agent starts waiting every other half minute', () => {
 
 test('a stalled agent asks without saying what it ran, and each stall is an item of its own', () => {
   const on = { id: 'a1', kind: 'subagent' as const, description: 'secret words', type: 'secret:reviewer', state: 'failed' as const, endedAt: 70 };
-  const stalled = (since: number) => inboxItems({ repos: [], sessions: [{ host: 'claude', id: 'one', state: 'finished', group: 'needs-input', phase: 'stalled',
-    last: 'finished', at: 10, repo: 'atlas', issue: 12, limited: false, work: [on], waits: { state: 'stalled', on, since } }] });
-  assert.deepEqual(stalled(70), [{ id: 'agent-stalled:claude:one:70', kind: 'agent-stalled', repo: 'atlas', place: undefined, number: 12,
+  const stalled = (since: number, at = 10) => inboxItems({ repos: [], sessions: [{ host: 'claude', id: 'one', state: 'finished', group: 'needs-input', phase: 'stalled',
+    last: 'finished', at, repo: 'atlas', issue: 12, limited: false, work: [on], waits: { state: 'stalled', on, since } }] });
+  assert.deepEqual(stalled(70), [{ id: 'agent-stalled:claude:one:10', kind: 'agent-stalled', repo: 'atlas', place: undefined, number: 12,
     title: 'Claude stalled: what it waited on is over', since: 70, action: { type: 'agents' } }]);
-  assert.notEqual(stalled(80)[0].id, stalled(70)[0].id);
+  // The same stall, whose end is known better by now, and the stall of a later turn.
+  assert.equal(stalled(80)[0].id, stalled(70)[0].id);
+  assert.notEqual(stalled(80, 20)[0].id, stalled(80)[0].id);
 });
 
 test('each question of an agent is an item of its own', () => {

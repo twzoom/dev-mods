@@ -63,6 +63,9 @@ type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => vo
 type Connection = { child: Child | Daemon; pending: Map<number, Pending>; ready: Promise<unknown>; exited: Promise<void> };
 type Message = { id?: number | string; method?: string; params?: unknown; result?: unknown; error?: { message?: string } };
 
+/** What Codex itself answered, unlike a timeout or a lost connection. */
+export class CodexError extends Error {}
+
 export class AppServer {
   private connection?: Connection;
   private nextId = 1;
@@ -202,7 +205,7 @@ export class AppServer {
     const request = connection.pending.get(message.id as number);
     if (!request) return;
     connection.pending.delete(message.id as number);
-    if (message.error) request.reject(new Error(message.error.message ?? 'codex app-server request failed'));
+    if (message.error) request.reject(new CodexError(message.error.message ?? 'codex app-server request failed'));
     else request.resolve(message.result);
   }
 }

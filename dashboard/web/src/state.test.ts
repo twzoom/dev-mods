@@ -45,7 +45,7 @@ it('authenticates the initial state and reconnecting event stream', async () => 
   const states: State[] = [];
   const errors: string[] = [];
   try {
-    const finished = subscribe('secret', controller.signal, state => {
+    const finished = subscribe(() => 'secret', controller.signal, state => {
       states.push(state);
       if (state === next || state.repos.length) controller.abort();
     }, error => errors.push(error));
@@ -74,7 +74,7 @@ it('retries until the first state loads', async () => {
     .mockResolvedValueOnce(Response.json(initial)));
   const errors: string[] = [];
   try {
-    const finished = subscribe('secret', controller.signal, () => controller.abort(), error => errors.push(error));
+    const finished = subscribe(() => 'secret', controller.signal, () => controller.abort(), error => errors.push(error));
     await vi.runAllTimersAsync();
     await finished;
     expect(errors).toEqual(['Could not load repositories']);
@@ -163,4 +163,34 @@ it('a refused start is an error', async () => {
   reply(200, { message: 'Started' });
   expect(await startAgent('t', request)).toEqual({ message: 'Started' });
   vi.unstubAllGlobals();
+});
+
+it('renews a phone\'s token before each connection and gives a silent one up', async () => {
+  vi.useFakeTimers();
+  const controller = new AbortController();
+  const initial: State = { sample: true, repos: [], updated: 1, error: '', homeView: 'list' };
+  let current = '';
+  const tokens = ['first', 'second'];
+  const used: string[] = [];
+  const renew = vi.fn(async () => { const next = tokens.shift(); if (!next) throw new Error('This phone is no longer paired.'); current = next; });
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options: { signal: AbortSignal; headers: Record<string, string> }) => {
+    used.push(`${url} ${options.headers['X-Dashboard-Token']}`);
+    if (url === '/api/state') return Response.json(initial);
+    // It never sends anything, like a connection that the phone's network dropped.
+    return new Response(new ReadableStream({ start: stream => options.signal.addEventListener('abort', () => stream.error(new Error('aborted'))) }));
+  }));
+  const errors: string[] = [];
+  try {
+    const finished = subscribe(() => current, controller.signal, () => {}, message => { errors.push(message); if (errors.length === 3) controller.abort(); },
+      { renew, quiet: 60_000 });
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(errors).toEqual([]);
+    await vi.runAllTimersAsync();
+    await finished;
+    expect(used).toEqual(['/api/state first', '/api/events first', '/api/events second']);
+    expect(errors).toEqual(['Disconnected from dashboard. Reconnecting…', 'Disconnected from dashboard. Reconnecting…', 'This phone is no longer paired.']);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });

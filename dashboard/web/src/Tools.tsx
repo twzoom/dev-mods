@@ -2,13 +2,16 @@ import { useContext, type ReactNode } from 'react';
 import { ago } from '../../../plugins/gh-status/hooks/gh';
 import { VoiceReady } from './Dictate';
 import { Header, type Status } from './Header';
-import type { ToolRow, ToolsState, VoiceState } from './state';
+import { PhoneAccess, type PhoneActions } from './PhoneAccess';
+import type { RemoteState, ToolRow, ToolsState, VoiceState } from './state';
 
-type Props = { tools: ToolsState; voice?: VoiceState; now: number; onUpdate: (tool?: string) => void };
+type Phones = { remote?: RemoteState; phone: boolean; phones: PhoneActions };
+type Props = Phones & { tools: ToolsState; voice?: VoiceState; now: number; onUpdate: (tool?: string) => void };
 /** A screen is a list of sections, so a later feature adds one here. */
 const sections: { id: string; title: string; render: (props: Props) => ReactNode }[] = [
   { id: 'clis', title: 'Agent CLIs', render: props => <Clis {...props} /> },
   { id: 'voice', title: 'Dictation', render: ({ voice }) => voice && <Dictation voice={voice} /> },
+  { id: 'phones', title: 'Phone access', render: ({ remote, now, phone, phones }) => remote && <PhoneAccess remote={remote} now={now} phone={phone} actions={phones} /> },
 ];
 
 const installs: Record<string, string> = {
@@ -103,7 +106,7 @@ function totals({ rows, running, nextRun }: ToolsState, now: number) {
     running ? 'updating' : hours !== undefined && `next daily run in ${hours} h`].filter(Boolean).join(' · ');
 }
 
-export function Tools({ tools, voice, status, note, onUpdate }: {
+export function Tools({ tools, voice, remote, phone, phones, status, note, onUpdate }: Phones & {
   tools?: ToolsState; voice?: VoiceState; status: Status; note?: string; onUpdate: (tool?: string) => void;
 }) {
   const error = [status.error, tools?.error].filter(Boolean).join(' · ');
@@ -116,9 +119,9 @@ export function Tools({ tools, voice, status, note, onUpdate }: {
         onClick={() => onUpdate()}>Update all</button>
     </Header>
     {tools && (tools.rows.length
-      ? sections.filter(section => section.id !== 'voice' || voice).map(section => <section className="section" key={section.id} aria-label={section.title}>
+      ? sections.filter(section => (section.id !== 'voice' || voice) && (section.id !== 'phones' || remote)).map(section => <section className="section" key={section.id} aria-label={section.title}>
         <div className="section-head"><h2>{section.title}</h2></div>
-        {section.render({ tools, voice, now: status.now, onUpdate })}
+        {section.render({ tools, voice, remote, phone, phones, now: status.now, onUpdate })}
       </section>)
       : <p className="empty">Reading the installed CLIs…</p>)}
   </>;

@@ -368,6 +368,16 @@ installed. A failed update is an Inbox item with Open Tools.
 Dictation is the second section: whisper-cli and the model file, each ✓ Found, muted when it is not set up, or ✗ when the settings name
 a file that is not there. Below stand the steps for what is missing, for the system the dashboard runs on.
 
+Phone access is the third section. Its first row says whether it is on: "✓ On at https://…" in the passing color, "Starting…" in the running
+color, ✗ and one line in the failing color, with an Allow HTTPS link when Tailscale asks for it, or a muted "Off" with how to turn it on and what an HTTPS
+certificate makes public. Below it is one row per phone: its name, "Connected now" or its last use, and Remove, which asks first.
+
+Pair a phone, on the desktop only, opens a QR code (dark on white, with a border of 4 modules), the link, the code in large letters
+and the time left. When the phone is paired it says "✓ iPhone is paired". A code that expired or no longer counts asks for a new one.
+
+An unpaired browser sees one page: "Pair this phone", where to get a code, the code (filled in from the link), a name and one button.
+It uses the colors above and the system's own font, as it loads nothing else.
+
 ## Usage
 
 Batch starts compare percent used against 80% for five hours and 90% for a week by default. Each percentage can

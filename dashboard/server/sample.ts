@@ -4,9 +4,11 @@ import { randomBytes } from 'node:crypto';
 import { listed, readDrop, type ShareRequests } from './shares.ts';
 import { readRecording, type VoiceRequests } from './voice.ts';
 import { HEADER, RATE } from '../voice.ts';
-import type { AgentWork, BatchIssueView, BatchView, Dropped, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, VoiceState, WorkIssue } from '../types.ts';
+import type { AgentWork, BatchIssueView, BatchView, Dropped, RemoteDevice, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, VoiceState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import { lanes, order, type Link } from './batchOrder.ts';
+import { Refused } from './git.ts';
+import type { RemoteRequests } from './remote.ts';
 import { limitWait, startLimits, usageForStart } from '../startLimits.ts';
 import type { Actions } from './http.ts';
 import type { AgentRequests } from './starts.ts';
@@ -230,6 +232,24 @@ export const sampleVoice: VoiceRequests = {
     return { text: `Sample data: ${seconds.toFixed(1)} s of sound, not written down.` };
   },
 };
+
+/** Made-up phones and a code that pairs nothing. No second listener opens and Tailscale never runs. */
+export function sampleRemote(now = Date.now()): RemoteRequests {
+  let devices: RemoteDevice[] = [
+    { id: '1'.repeat(16), name: 'iPhone', added: now - 9 * 86_400_000, used: now - 20_000, connected: true },
+    { id: '2'.repeat(16), name: 'Old Android phone', added: now - 60 * 86_400_000, used: now - 31 * 86_400_000, connected: false },
+  ];
+  let expires = 0;
+  return {
+    state: () => ({ mode: 'on', address: 'https://desk.example.ts.net/', devices, ...expires > Date.now() && { pairing: { expires } } }),
+    pair: async () => {
+      expires = Date.now() + 10 * 60_000;
+      return { code: 'SAMP-1E00', link: 'https://desk.example.ts.net/pair#SAMP-1E00', expires };
+    },
+    remove: async id => { devices = devices.filter(device => device.id !== id); },
+    turnOn: async () => { throw new Refused('The running dashboard shows sample data, so phone access stays off. Stop it first.'); },
+  };
+}
 
 let sampleItem = 1;
 /** Reads and checks a drop as the real one does, and keeps nothing. */

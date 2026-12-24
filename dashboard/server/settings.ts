@@ -22,6 +22,8 @@ export type Settings = {
   cache?: { claudeMinutes?: number; codexMinutes?: number; warnMinutes?: number; [key: string]: unknown };
   /** Absolute paths. Without `whisper` it is `whisper-cli` on PATH. */
   voice?: { whisper?: string; model?: string; [key: string]: unknown };
+  /** Lets paired phones in through `tailscale serve`. Off without it. */
+  remote?: 'tailscale';
   [key: string]: unknown;
 };
 
@@ -94,6 +96,7 @@ export function validate(value: unknown, checkout: string): Settings {
       if (path !== undefined && !(typeof path === 'string' && isAbsolute(path))) invalid(`voice.${key}`);
     }
   }
+  if (settings.remote !== undefined && settings.remote !== 'tailscale') invalid('remote');
   if (!homeViews.includes(settings.homeView as HomeView)) invalid('homeView');
   return settings;
 }

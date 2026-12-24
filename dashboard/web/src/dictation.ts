@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { HEADER, MAX_SECONDS, RATE, VOICE } from '../../voice';
+import { token } from './session';
 import { transcribe } from './state';
 
 /** Samples between -1 and 1 as a 16-bit mono WAV file. */
@@ -207,7 +208,7 @@ async function convert(sound: Blob): Promise<Blob> {
   return encodeWav(mix(Array.from({ length: heard.numberOfChannels }, (_, index) => heard.getChannelData(index))));
 }
 
-export const dictation = new Dictation({ record, convert, transcribe: (wav, signal) => transcribe(location.hash.slice(1), wav, signal) });
+export const dictation = new Dictation({ record, convert, transcribe: (wav, signal) => transcribe(token(), wav, signal) });
 
 export const useDictation = () => useSyncExternalStore(dictation.subscribe, dictation.get, dictation.get);
 

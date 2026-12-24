@@ -14,47 +14,56 @@ async function folders(directory: string): Promise<string[]> {
 export class RefWatch {
   private watchers = new Map<string, { watcher: FSWatcher; identity: string }>();
   private closed = false;
-  private reconciling = false;
+  private reconciling?: Promise<void>;
+  private again = false;
   private readonly folder: string;
   private readonly changed: () => void;
   constructor(folder: string, changed: () => void) { this.folder = folder; this.changed = changed; }
 
-  async reconcile() {
-    if (this.closed || this.reconciling) return;
-    this.reconciling = true;
-    try {
-      const { head, common } = await gitDirectories(this.folder);
-      const paths = new Set([head, common, ...await folders(join(common, 'refs')), ...await folders(join(common, 'worktrees'))]);
-      for (const [path, entry] of this.watchers) {
-        if (!paths.has(path)) { entry.watcher.close(); this.watchers.delete(path); }
-      }
-      for (const path of paths) {
+  /** A folder can be replaced after a run has listed it, so a call during that run makes it look once more. */
+  reconcile(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+    if (this.reconciling) { this.again = true; return this.reconciling; }
+    const run = async () => {
+      try {
+        do { this.again = false; await this.look(); } while (this.again && !this.closed);
+      } finally { this.reconciling = undefined; }
+    };
+    return this.reconciling = run();
+  }
+
+  private async look() {
+    const { head, common } = await gitDirectories(this.folder);
+    const paths = new Set([head, common, ...await folders(join(common, 'refs')), ...await folders(join(common, 'worktrees'))]);
+    for (const [path, entry] of this.watchers) {
+      if (!paths.has(path)) { entry.watcher.close(); this.watchers.delete(path); }
+    }
+    for (const path of paths) {
+      if (this.closed) return;
+      try {
+        const info = await stat(path);
         if (this.closed) return;
-        try {
-          const info = await stat(path);
+        const identity = `${info.dev}:${info.ino}:${info.birthtimeMs}`;
+        const existing = this.watchers.get(path);
+        if (existing?.identity === identity) continue;
+        if (existing) { existing.watcher.close(); this.watchers.delete(path); this.changed(); }
+        const watcher = watch(path, (_event, name) => {
           if (this.closed) return;
-          const identity = `${info.dev}:${info.ino}:${info.birthtimeMs}`;
-          const existing = this.watchers.get(path);
-          if (existing?.identity === identity) continue;
-          if (existing) { existing.watcher.close(); this.watchers.delete(path); this.changed(); }
-          const watcher = watch(path, (_event, name) => {
-            if (this.closed) return;
-            if (path !== head && path !== common || !name || /^(HEAD|packed-refs|refs|worktrees|config)(\.lock)?$/.test(name)) {
-              this.changed();
-              void this.reconcile().catch(() => {});
-            }
-          });
-          watcher.on('error', () => {
-            watcher.close();
-            if (this.watchers.get(path)?.watcher === watcher) {
-              this.watchers.delete(path);
-              if (!this.closed) this.changed();
-            }
-          });
-          this.watchers.set(path, { watcher, identity });
-        } catch { /* The directory may be replaced by Git. */ }
-      }
-    } finally { this.reconciling = false; }
+          if (path !== head && path !== common || !name || /^(HEAD|packed-refs|refs|worktrees|config)(\.lock)?$/.test(name)) {
+            this.changed();
+            void this.reconcile().catch(() => {});
+          }
+        });
+        watcher.on('error', () => {
+          watcher.close();
+          if (this.watchers.get(path)?.watcher === watcher) {
+            this.watchers.delete(path);
+            if (!this.closed) this.changed();
+          }
+        });
+        this.watchers.set(path, { watcher, identity });
+      } catch { /* The directory may be replaced by Git. */ }
+    }
   }
 
   close() { this.closed = true; for (const entry of this.watchers.values()) entry.watcher.close(); this.watchers.clear(); }

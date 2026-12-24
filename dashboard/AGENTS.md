@@ -253,6 +253,7 @@ same client to review the installed versions and verify new trust entries from a
 
 Threads append named lines to `events/sessions/`, as Codex has no hook for an end.
 `terminal: true` records a terminal joining. On reconnection, rejoin named sessions still loaded by the daemon.
+An update of Codex refuses connections, so `recover` tries again until it was answered about each of them.
 Session paths never go to the page. Never call `claude rm`: it can delete a worktree. The one
 exception is Clean up (below).
 
@@ -319,7 +320,7 @@ after a restart. Only the live view and Inbox carry the reason. Individual start
 `/api/changes` (`folder`), `/api/commit` (`folder`, `head`, `files`, `message`, `secrets`) and `/api/push`
 (`folder`, `head`) work on a main checkout that is on `main` and follows `origin/main`; anything else is a 409 with
 the reason. `server/git.ts` passes the message and paths to git through files, commits only the named files and
-refuses a moved HEAD or an unconfirmed secret file. Push fetches first, refuses a diverged main and never forces.
+refuses a moved HEAD or an unconfirmed secret file. Git that is killed leaves its `index.lock`, so whatever writes gets `WRITE` as its limit. Push fetches first, refuses a diverged main and never forces.
 
 `/api/cleanup` with `folder` lists, and with `ids` also removes (`server/cleanup.ts`). Only branches whose PR merged
 at their current head are removed: issue branches through py-flow's cleanup (`cleanupArgv`), others with

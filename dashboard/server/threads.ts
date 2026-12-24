@@ -142,6 +142,11 @@ export class Threads {
   private readonly attached = new WeakSet<AppServer>();
   private readonly starting = new Set<Promise<string>>();
   private recovering = 0;
+  /** Sessions that nobody has asked Codex about since the connection was lost, by ID. */
+  private readonly lost = new Map<string, HookSession>();
+  private retry?: NodeJS.Timeout;
+  /** How many times in a row Codex could not be asked. */
+  private failures = 0;
   private pending = new Map<string, Pending>();
   /** The file changes of items that are not done yet, which an approval names only by their ID. */
   private changes = new Map<string, Change[]>();
@@ -324,6 +329,7 @@ export class Threads {
   /** Stay subscribed so Stop, approvals, usage and the current turn still track the same agent. */
   handOver(session: Line) {
     const thread = this.live.get(session.id);
+    this.lost.delete(session.id);
     if (thread) thread.terminal = true;
     return this.write(thread?.state ?? 'ended', { ...session, turnAt: thread?.turnAt }, { terminal: true });
   }
@@ -331,6 +337,7 @@ export class Threads {
   /** The owner says that a session this dashboard does not follow is over, also one a terminal had. */
   async dismiss(session: Line) {
     if (this.live.has(session.id)) throw new Error('That Codex session is open here. Stop it instead.');
+    this.lost.delete(session.id);
     await this.write('ended', session, { terminal: false });
   }
 
@@ -338,6 +345,7 @@ export class Threads {
   async recover(sessions: HookSession[]) {
     const candidates = sessions.filter(s => s.host === 'codex' && s.name && s.event !== 'ended');
     if (!candidates.length || this.closed) return;
+    for (const session of candidates) this.lost.set(session.id, session);
     this.recovering++;
     try {
       const server = await this.connect();
@@ -345,17 +353,41 @@ export class Threads {
       const { data } = await server.request('thread/loaded/list', {}) as { data: string[] };
       for (const session of candidates) {
         if (this.closed) return;
+        // Dismissed or rejoined meanwhile.
+        if (this.lost.get(session.id) !== session) continue;
         if (!data.includes(session.id)) {
+          this.lost.delete(session.id);
           if (!session.terminal) void this.write('ended', session);
           continue;
         }
-        await this.rejoin(server, session).catch(error => console.error('Dashboard Codex rejoin:', error.message));
+        try {
+          await this.rejoin(server, session);
+          this.lost.delete(session.id);
+        } catch (error) {
+          // Without an answer the connection is gone again; what Codex refuses it refuses the next time too.
+          if (!(error instanceof CodexError)) throw error;
+          this.lost.delete(session.id);
+          console.error('Dashboard Codex rejoin:', error.message);
+        }
       }
+      this.failures = 0;
     } catch (error) {
       // Losing the connection is not evidence that any agent has stopped.
-      console.error('Dashboard Codex recovery:', (error as Error).message);
-    } finally { this.recovering--; }
+      if (!this.failures++) console.error('Dashboard Codex recovery:', (error as Error).message);
+    } finally {
+      this.recovering--;
+      this.recoverLater();
+    }
     await this.writing;
+  }
+
+  /** An update of Codex ends the connection and refuses a new one until it is done. */
+  private recoverLater() {
+    if (this.closed || !this.lost.size || this.retry) return;
+    this.retry = setTimeout(() => {
+      this.retry = undefined;
+      void this.recover([...this.lost.values()]);
+    }, this.patience * 2 ** Math.min(this.failures, 5)).unref();
   }
 
   private async rejoin(server: AppServer, session: HookSession) {
@@ -393,6 +425,7 @@ export class Threads {
   /** Only stop work that has no terminal. Closing the client releases the other subscriptions. */
   async close() {
     this.closed = true;
+    clearTimeout(this.retry);
     await Promise.allSettled([...this.starting]);
     await Promise.allSettled(this.list().filter(thread => !thread.terminal).map(thread => this.stop(thread.id)));
     await this.writing;

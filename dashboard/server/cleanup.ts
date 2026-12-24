@@ -5,7 +5,7 @@ import { realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { cleanupArgv, mergedPr, type Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Presence } from './sessions.ts';
-import { git, say } from './git.ts';
+import { git, say, WRITE } from './git.ts';
 import type { CleanupItem, CleanupPlan, CleanupResult } from '../types.ts';
 
 export type CleanupContext = {
@@ -131,7 +131,7 @@ async function removeBranch(context: CleanupContext, item: CleanupItem) {
       : say(result.stdout) || 'cleaned up'}`;
   }
   if (worktree) {
-    const removed = await git(context.path, ['worktree', 'remove', '--', worktree]);
+    const removed = await git(context.path, ['worktree', 'remove', '--', worktree], WRITE);
     if (removed.code) return `${branch}: kept, ${say(removed.stderr)}`;
   }
   const deleted = await git(context.path, ['update-ref', '-d', `refs/heads/${branch}`, pr.head]);

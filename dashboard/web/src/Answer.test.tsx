@@ -5,6 +5,7 @@ import { Dashboard } from './App';
 import { boxes } from './files';
 import { MockupView } from './Mockups';
 import type { AgentAsk, AskQuestion, InboxItem, Mockups, Session, State, WorkIssue } from './state';
+import type { ReviewActions } from './Review';
 import { useWork, type TalkActions, type Work, type WorkActions } from './useWork';
 import { workItems } from './work';
 
@@ -100,7 +101,7 @@ it('mockups can be approved once they are shown, and changes need words', () => 
 function play(talk: Partial<TalkActions>, sessions: Session[], step: (work: Work) => void) {
   let work!: Work, stepped = false;
   function Harness() {
-    work = useWork([repo], ['claude'], { act: vi.fn(), resolveBatch: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: talk as TalkActions }, sessions);
+    work = useWork([repo], ['claude'], { act: vi.fn(), resolveBatch: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: talk as TalkActions, reviews: {} as ReviewActions }, sessions);
     if (!stepped) { stepped = true; step(work); }
     return null;
   }

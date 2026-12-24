@@ -19,7 +19,7 @@ export const screens = [
 
 export type TabId = typeof tabs[number]['id'];
 export type ScreenId = typeof screens[number]['id'];
-export type Route = ScreenId | TabId | 'repo' | 'notFound';
+export type Route = ScreenId | TabId | 'repo' | 'review' | 'notFound';
 
 export const isTab = (route: Route): route is TabId => tabs.some(tab => tab.id === route);
 /** Every address with a key and a command: Home's tabs, then the other screens. */
@@ -27,17 +27,25 @@ export const places = [...tabs.map((tab, index) => index ? { ...tab, label: `Hom
 
 export const repoPath = (folder: string) => `/repos/${encodeURIComponent(folder)}`;
 
-/** The folder a `/repos/<folder>` address names. */
+/** The diff of a pull request. `send` opens it with the dialog that sends the review. */
+export const reviewPath = (folder: string, pr: number, send = false) => `${repoPath(folder)}/pulls/${pr}${send ? '?send=review' : ''}`;
+
+const REVIEW = /^\/repos\/[^/]+\/pulls\/([1-9]\d{0,8})\/*$/;
+
+/** The folder that a repository's address, or one below it, names. */
 export function repoFolder(pathname: string): string | undefined {
-  const segment = /^\/repos\/([^/]+)\/*$/.exec(pathname)?.[1];
+  const segment = /^\/repos\/([^/]+)\/*$/.exec(pathname.replace(/\/pulls\/[1-9]\d{0,8}\/*$/, ''))?.[1];
   try { return segment && decodeURIComponent(segment); }
   catch { return undefined; }
 }
 
+/** The pull request that a `/repos/<folder>/pulls/<number>` address names. */
+export const pullNumber = (pathname: string): number | undefined => Number(REVIEW.exec(pathname)?.[1]) || undefined;
+
 export function parseRoute(pathname: string): Route {
   // The review preview opens /index.html.
   const path = pathname === '/index.html' ? '/' : pathname.replace(/(.)\/+$/, '$1');
-  if (repoFolder(path)) return 'repo';
+  if (repoFolder(path)) return pullNumber(path) ? 'review' : 'repo';
   return places.find(place => place.path === path)?.id ?? 'notFound';
 }
 
@@ -47,6 +55,9 @@ export const paneFrom = (search: string) =>
 
 /** Whether a `/repos/<folder>?pick=batch` address opens the repo with issues to pick. */
 export const pickFrom = (search: string) => new URLSearchParams(search).get('pick') === 'batch';
+
+/** Whether a `/repos/<folder>/pulls/<number>?send=review` address opens the dialog that sends the review. */
+export const sendFrom = (search: string) => new URLSearchParams(search).get('send') === 'review';
 
 /** What a `/?view=solar` address opens: the solar view without saving it, an agent style and a planet's panel. */
 export function solarFrom(search: string) {

@@ -40,6 +40,10 @@ with `outdated: true` for newer mockups.
 of all files in that order. It answers the share's ID and its items. `/api/share-remove` takes `share` and `item`. A refusal is a 409,
 with `gone: true` and the `share` when its copies are no longer there.
 
+`/api/review` (`folder`, `number`) answers a PR's diff with the owner's draft. `/api/review-draft` takes one `change` more (`ReviewChange` in
+`types.ts`) and answers the draft as it is then. `/api/review-send` (also `head`, `rev`, `summary`) posts it, and `/api/review-resume` (also
+`host`, for when a new agent has to start) tells the agent. A refusal is a 409, with `outdated: true` when the page has to read again.
+
 `/api/transcribe` takes a recording (`audio/wav`, 16 kHz mono 16-bit, at most 12 MB) and answers its `text`. A second one at a time is a 409.
 
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
@@ -189,6 +193,23 @@ What agents ask and say goes to the page only: never to `events/`, the activity 
 - `server/messages.ts` reads the last message from the end of the transcript, only for sessions that take a reply.
 - `server/mockups.ts` shows PNG images of the issue's own repository at a full commit ID, read through the API. It posts the decision with a
   hidden marker, so that a second try after a failed reply posts nothing twice.
+
+## Reviews
+
+- The diff is GitHub's own (`pulls/{n}/files`), never local git's, because GitHub takes a comment only on a line of its patch. `diff.ts`
+  reads the patches and follows lines, for the server and the page.
+- A draft is a file in `~/.dev-mods/reviews/<host>/<owner>/<name>/<pr>.json`. One `Reviews` in `server/reviews.ts` is its only writer: the
+  page sends one change at a time, and it counts only once the file is written. A file that can't be read is never
+  overwritten; Discard moves it aside. `state.repos[].reviews` tells the pages of a change by its `rev`.
+- A comment keeps the commit and line it was written on. Each read of the diff finds its line on the newest head again, and one that is not certain
+  is lost, never guessed. Lost ones go into the review's summary with their file and line.
+- Sending posts one Comment review through `gh api` on the repository's own host, with the draft's ID in a hidden mark. The draft is
+  locked before the request. Without a clear answer it stays locked until the PR's reviews show the mark, or a minute has passed
+  without it, so a review is neither lost nor posted twice.
+- `review.ts` decides how the agent learns of it, for the page and the server alike: not during a turn, then as a reply in its session, or
+  with a new start. The text only names the review's address; the agent reads the comments from GitHub.
+- Comments go to the page and to GitHub only: never to the state, `events/`, the activity file, an Inbox item or the console. Sample mode
+  keeps drafts in memory and posts nothing.
 
 ## Shared files
 

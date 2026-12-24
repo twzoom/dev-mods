@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { graphPrs, restRuns, parseOpenIssues, githubApiArgv, dashboardPrFields, dashboardCheckFields, mergeStatus,
   dashboardPrPage, dashboardDefaultBranch, dashboardPending, dashboardChecksPending, validateRestRuns, validateRestIssues } from '../../plugins/gh-status/hooks/gh.ts';
@@ -16,6 +17,27 @@ const PNG = 'iVBORw0KGgo';
 export type LinkedIssue = { repo: string; number: number; open: boolean };
 /** Whether an issue has open blockers or open sub-issues. `undefined`: the list did not say, so ask for them. */
 export type IssueLinks = { blocked: boolean | undefined; parts: boolean | undefined };
+/** GitHub answered with an error. `reason` is its own text, which can repeat what was sent: match it, never show or log it. */
+export class RequestFailed extends Error {
+  readonly status: number;
+  readonly reason: string;
+  constructor(status: number, reason: string) { super('GitHub request failed'); this.status = status; this.reason = reason; }
+}
+/** The host takes no requests until its limit resets, so nothing was sent. */
+export class Paused extends Error {}
+class Truncated extends Error {}
+/** A pull request's file as GitHub lists it. `sha` is the blob, `patch` is missing when GitHub shows no lines. */
+export type PullFile = { path: string; from?: string; status: string; sha: string; additions: number; deletions: number; patch?: string };
+export type PullDiff = {
+  title: string; url: string; open: boolean; branch: string; base: string; author: string; commits: number;
+  head: string; mergeBase: string; additions: number; deletions: number;
+  /** How many files changed, which can be more than GitHub lists. */
+  changed: number; files: PullFile[];
+};
+export type ReviewComment = { path: string; line: number; side: 'LEFT' | 'RIGHT'; body: string };
+/** GitHub lists no more files of a pull request. */
+const LISTED = 3000;
+type MakeRunner = (repo: Repo, input?: string) => Runner;
 export type Outcome = 'open' | 'merged' | 'closed';
 type Page = { body: any; etag?: string; next?: string; markers?: CommentMarker[] };
 
@@ -35,15 +57,25 @@ function response(text: string) {
   return { status: Number(match[1]), headers, body: text.slice(separator.index + separator[0].length) };
 }
 
+/** GitHub's explanation of an error, for comparison only. */
+function reasonOf(body: string) {
+  try {
+    const { message, errors } = JSON.parse(body);
+    return [message, ...Array.isArray(errors) ? errors.map(item => typeof item === 'string' ? item : item?.message) : []].filter(item => typeof item === 'string').join(' ');
+  } catch { return ''; }
+}
+
+const encoded = (path: string) => path.split('/').map(encodeURIComponent).join('/');
+
 export class GitHub {
   private pages = new Map<string, Page>();
   private quotas = new Map<string, Map<string, Quota>>();
   private pauses = new Map<string, number>();
   private queues = new Map<string, Promise<unknown>>();
   private viewers = new Map<string, { login: string; at: number }>();
-  private readonly runner: (repo: Repo) => Runner;
+  private readonly runner: MakeRunner;
   private readonly now: () => number;
-  constructor(runner: (repo: Repo) => Runner, now = Date.now) { this.runner = runner; this.now = now; }
+  constructor(runner: MakeRunner, now = Date.now) { this.runner = runner; this.now = now; }
 
   budgets(hosts = [...this.quotas.keys()]) {
     return Object.fromEntries(hosts.map(host => [host, Object.fromEntries(
@@ -68,27 +100,27 @@ export class GitHub {
 
   assertAvailable(host: string) {
     const until = this.pausedUntil(host);
-    if (until) throw Error(`GitHub limit reached, resumes at ${new Date(until).toLocaleTimeString()}`);
+    if (until) throw new Paused(`GitHub limit reached, resumes at ${new Date(until).toLocaleTimeString()}`);
   }
 
-  private async request(repo: Repo, endpoint: string, fields: string[], active: () => boolean, runner = this.runner, keep = true): Promise<Page> {
+  private async request(repo: Repo, endpoint: string, fields: string[], active: () => boolean, runner = this.runner, keep = true, input?: string): Promise<Page> {
     // Serialize calls sharing a host so each request sees the last quota headers.
     const previous = this.queues.get(repo.host) ?? Promise.resolve();
     const current = previous.catch(() => {}).then(() => {
       if (!active()) throw Error('Refresh cancelled');
-      return this.fetchPage(repo, endpoint, fields, runner, keep);
+      return this.fetchPage(repo, endpoint, fields, runner, keep, input);
     });
     this.queues.set(repo.host, current);
     try { return await current; }
     finally { if (this.queues.get(repo.host) === current) this.queues.delete(repo.host); }
   }
 
-  private async fetchPage(repo: Repo, endpoint: string, fields: string[], runner: (repo: Repo) => Runner, keep: boolean): Promise<Page> {
+  private async fetchPage(repo: Repo, endpoint: string, fields: string[], runner: MakeRunner, keep: boolean, input?: string): Promise<Page> {
     this.assertAvailable(repo.host);
     const key = `${slug(repo)}:${endpoint}`;
     const previous = fields.length ? undefined : this.pages.get(key);
     const args = githubApiArgv(repo.host, endpoint, fields, previous?.etag);
-    const result = await runner(repo)(args);
+    const result = await runner(repo, input)(args);
     const { status, headers, body } = response(result.stdout);
     const remaining = Number(headers.get('x-ratelimit-remaining'));
     const limit = Number(headers.get('x-ratelimit-limit'));
@@ -105,7 +137,7 @@ export class GitHub {
       resources.set(headers.get('x-ratelimit-resource') ?? 'core', { remaining, limit, reset });
       this.quotas.set(repo.host, resources);
     }
-    if (result.isStdoutTruncated) throw Error('GitHub response truncated');
+    if (result.isStdoutTruncated) throw new Truncated('GitHub response truncated');
     const link = /<([^>]+)>;\s*rel="next"/.exec(headers.get('link') ?? '')?.[1];
     const next = link ? new URL(link).searchParams.get('page') : undefined;
     if (link && (!next || !/^\d+$/.test(next))) throw Error('Invalid pagination');
@@ -113,13 +145,15 @@ export class GitHub {
       if (headers.has('link')) previous.next = next ?? undefined;
       return previous;
     }
-    if (status < 200 || status >= 300 || result.exitCode) throw Error('GitHub request failed');
+    if (status < 200 || status >= 300 || result.exitCode) throw new RequestFailed(status, reasonOf(body));
     let parsed = JSON.parse(body);
     if (parsed.errors?.length) throw Error('GitHub GraphQL request failed');
-    if (endpoint.includes('/actions/runs?')) validateRestRuns(parsed);
-    if (endpoint.includes('/issues?')) validateRestIssues(parsed);
+    // Anchored, as the path of a file can hold the same words.
+    const list = /^repos\/[^/]+\/[^/]+\/(actions\/runs|issues|issues\/\d+\/comments)\?/.exec(endpoint)?.[1];
+    if (list === 'actions/runs') validateRestRuns(parsed);
+    if (list === 'issues') validateRestIssues(parsed);
     let markers: CommentMarker[] | undefined;
-    if (endpoint.includes('/comments?')) {
+    if (list?.endsWith('/comments')) {
       if (!Array.isArray(parsed)) throw Error('Invalid comments');
       markers = parsed.flatMap(c => {
         const at = Date.parse(c.created_at);
@@ -331,16 +365,101 @@ export class GitHub {
     return body.html_url;
   }
 
-  /** A PNG file's content as base64. */
-  async image(repo: Repo, path: string, ref: string): Promise<string> {
+  /** A file's content at a commit as base64. Nothing of it is kept. */
+  private async content(repo: Repo, path: string, ref: string): Promise<string | undefined> {
     const base = `repos/${repo.owner}/${repo.name}`;
-    const file = (await this.request(repo, `${base}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`, [], () => true, undefined, false)).body;
+    const file = (await this.request(repo, `${base}/contents/${encoded(path)}?ref=${ref}`, [], () => true, undefined, false)).body;
     // The first request leaves out the content of a file over 1 MB.
     const content = file?.content || typeof file?.sha !== 'string' ? file?.content
       : (await this.request(repo, `${base}/git/blobs/${file.sha}`, [], () => true, undefined, false)).body.content;
-    const data = typeof content === 'string' ? content.replace(/\s/g, '') : '';
-    if (!data.startsWith(PNG)) throw Error('GitHub image unavailable');
+    return typeof content === 'string' ? content.replace(/\s/g, '') : undefined;
+  }
+
+  /** A PNG file's content as base64. */
+  async image(repo: Repo, path: string, ref: string): Promise<string> {
+    const data = await this.content(repo, path, ref);
+    if (!data?.startsWith(PNG)) throw Error('GitHub image unavailable');
     return data;
+  }
+
+  /** A file's text at a commit; nothing when there is no such file. */
+  async text(repo: Repo, path: string, ref: string): Promise<string | undefined> {
+    try {
+      const data = await this.content(repo, path, ref);
+      return data === undefined ? undefined : Buffer.from(data, 'base64').toString('utf8');
+    } catch (error) {
+      if (error instanceof RequestFailed && error.status === 404) return;
+      throw error;
+    }
+  }
+
+  /** A pull request's own diff: its files at one head, each with the lines that take a comment. */
+  async pullDiff(repo: Repo, number: number): Promise<PullDiff> {
+    const base = `repos/${repo.owner}/${repo.name}`;
+    const read = async (endpoint: string) => (await this.request(repo, endpoint, [], () => true, undefined, false)).body;
+    /** Files from `start` on. Large patches can exceed what one answer may hold, so such a page is read in smaller ones. */
+    const page = async (start: number, size: number): Promise<any[]> => {
+      try {
+        const rows = await read(`${base}/pulls/${number}/files?per_page=${size}&page=${start / size + 1}`);
+        if (!Array.isArray(rows)) throw Error('GitHub files unavailable');
+        return rows;
+      } catch (error) {
+        if (!(error instanceof Truncated) || size === 1) throw error;
+        const rows: any[] = [];
+        for (let at = start; at < start + size; at += size / 10) {
+          const part = await page(at, size / 10);
+          rows.push(...part);
+          if (part.length < size / 10) break;
+        }
+        return rows;
+      }
+    };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const pull = await read(`${base}/pulls/${number}`);
+      const head = pull?.head?.sha, tip = pull?.base?.sha;
+      if (typeof head !== 'string' || typeof tip !== 'string' || !Number.isSafeInteger(pull.changed_files)) throw Error('GitHub pull request unavailable');
+      const rows: any[] = [];
+      for (let start = 0; start < Math.min(pull.changed_files, LISTED); start += 100) {
+        const part = await page(start, 100);
+        rows.push(...part);
+        if (part.length < 100) break;
+      }
+      if (rows.some(row => typeof row?.filename !== 'string' || typeof row.contents_url !== 'string')) throw Error('GitHub files unavailable');
+      // A push in between: the files belong to another head than the one just read.
+      if (rows.some(row => new URL(row.contents_url).searchParams.get('ref') !== head)) continue;
+      const mergeBase = (await read(`${base}/compare/${tip}...${head}?per_page=1&page=2`))?.merge_base_commit?.sha;
+      if (typeof mergeBase !== 'string') throw Error('GitHub merge base unavailable');
+      return { title: String(pull.title ?? ''), url: String(pull.html_url ?? ''), open: pull.state === 'open', branch: String(pull.head.ref ?? ''),
+        base: String(pull.base.ref ?? ''), author: String(pull.user?.login ?? ''), commits: Number(pull.commits) || 0, head, mergeBase,
+        additions: Number(pull.additions) || 0, deletions: Number(pull.deletions) || 0, changed: pull.changed_files,
+        files: rows.map(row => ({ path: row.filename, ...typeof row.previous_filename === 'string' && { from: row.previous_filename },
+          status: String(row.status), sha: String(row.sha), additions: Number(row.additions) || 0, deletions: Number(row.deletions) || 0,
+          ...typeof row.patch === 'string' && { patch: row.patch } })) };
+    }
+    throw Error('GitHub pull request keeps changing');
+  }
+
+  /** The submitted reviews of a pull request, oldest first. */
+  async reviews(repo: Repo, number: number): Promise<{ id: number; url: string; body: string }[]> {
+    const found: { id: number; url: string; body: string }[] = [];
+    let page = '1';
+    do {
+      const { body, next } = await this.request(repo, `repos/${repo.owner}/${repo.name}/pulls/${number}/reviews?per_page=100&page=${page}`,
+        [], () => true, undefined, false);
+      if (!Array.isArray(body)) throw Error('Invalid reviews');
+      for (const row of body) if (Number.isSafeInteger(row?.id)) found.push({ id: row.id, url: String(row.html_url ?? ''), body: String(row.body ?? '') });
+      if (next && Number(next) <= Number(page)) throw Error('Invalid pagination');
+      page = next ?? '';
+    } while (page);
+    return found;
+  }
+
+  /** Posts one Comment review. It goes to `gh` on stdin: a command line is limited, and other programs can read it. */
+  async postReview(repo: Repo, number: number, review: { head: string; body: string; comments: ReviewComment[] }) {
+    const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/pulls/${number}/reviews`, ['-X', 'POST', '--input', '-'],
+      () => true, undefined, false, JSON.stringify({ commit_id: review.head, event: 'COMMENT', body: review.body, comments: review.comments }));
+    if (!Number.isSafeInteger(body?.id)) throw Error('GitHub did not confirm the review');
+    return { id: body.id as number, url: String(body.html_url ?? '') };
   }
 
   mockup(repo: Repo, number: number) {
@@ -388,4 +507,14 @@ export class GitHub {
   }
 }
 
-export const liveGitHub = (root: string) => new GitHub(repo => commandRunner(`${root}/${repo.folder}`));
+/** Runs a command that reads `input`. */
+export const fed = (input: string) => (file: string, args: string[], options: object) => new Promise((done, failed) => {
+  const child = execFile(file, args, { ...options, encoding: 'utf8' }, (error, stdout, stderr) =>
+    error ? failed(Object.assign(error, { stdout, stderr })) : done({ stdout, stderr }));
+  // A command that ends before it read everything closes the pipe, which would end the dashboard.
+  child.stdin!.on('error', () => {});
+  child.stdin!.end(input);
+});
+
+export const liveGitHub = (root: string) => new GitHub((repo, input) =>
+  commandRunner(`${root}/${repo.folder}`, input === undefined ? undefined : fed(input)));

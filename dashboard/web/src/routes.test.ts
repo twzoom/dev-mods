@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { paneFrom, parseRoute, pickFrom, repoFolder, repoPath, solarFrom } from './routes';
+import { paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, reviewPath, sendFrom, solarFrom } from './routes';
 
 it('parses routes', () => {
   expect(['/', '/index.html', '/inbox', '/repos', '/repos/', '/agents', '/pulls', '/issues', '/usage', '/tools', '/nope'].map(parseRoute))
@@ -9,6 +9,14 @@ it('parses routes', () => {
   expect(repoFolder(repoPath('my app.v2'))).toBe('my app.v2');
   expect(parseRoute('/repos/atlas/more')).toBe('notFound');
   expect(parseRoute('/repos/%')).toBe('notFound');
+});
+
+it('reads the address of a pull request', () => {
+  const address = reviewPath('my app.v2', 8);
+  expect([parseRoute(address), repoFolder(address), pullNumber(address), pullNumber(`${address}/`)]).toEqual(['review', 'my app.v2', 8, 8]);
+  for (const other of ['/repos/a/pulls', '/repos/a/pulls/0', '/repos/a/pulls/x', '/repos/a/pulls/8/files', '/repos/%/pulls/8', '/repos/pulls/8/9']) expect(parseRoute(other)).toBe('notFound');
+  expect(pullNumber('/repos/a')).toBeUndefined();
+  expect([sendFrom(new URL(`http://x${reviewPath('a', 8, true)}`).search), sendFrom('')]).toEqual([true, false]);
 });
 
 it('reads the pane from the query', () => {

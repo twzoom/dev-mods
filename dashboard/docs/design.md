@@ -41,6 +41,18 @@ The accent is below 4.5:1 on the dark surfaces, so it is only a fill, border or 
 | Codex | #6fd1b0 |
 | Antigravity | #7fb2ff |
 
+| Diff | Color |
+| --- | --- |
+| Keyword | #c9a7ff |
+| String | #9ed8b4 |
+| Number | #f0c38a |
+| Name | #9cc7ff |
+| Comment | #9a9ba3 |
+| Added line, its numbers | #14283a, #193349 |
+| Deleted line, its numbers | #381d1c, #472422 |
+
+Code is set 12px on 20px in Cascadia Mono, or the system's own code font.
+
 ## Shell
 
 Sidebar: product name, a "Search or run…" button with a Ctrl K hint, then Home (the number of rows that need the owner, in the
@@ -104,6 +116,7 @@ The next step is the first button, filled only when the row needs the owner:
 | Waiting for permission, Asking a question | In the row's form (see Answering an agent), otherwise Open terminal |
 | Waiting to resume, Stalled, Cache running out | Continue, or Open terminal when the agent takes no message |
 | Mockups to review | Review mockups |
+| Review sent | Resume, which points the agent at the review (see Review) |
 | Ready to merge | Merge (asks first) |
 | CI failing | Open run, or Open PR without a run link |
 | Conflict | Fix conflict for linked issues, otherwise compare on GitHub or inspect locally |
@@ -116,6 +129,33 @@ and a way to review the branches. They leave Needs you until the branch changes 
 
 Stop (asks first), Open transcript folder, Dismiss and the terminals of further agents are in the row's ⋯ menu, which names
 the agent when there is more than one. A row that needs the owner but has no button of its own offers Open repo.
+
+Every pull request has a Review button after Merge, or "Continue review · 2" with a draft, which the details also name. "Dismiss
+review" in the ⋯ menu drops a sent review that the agent need not be told of.
+
+## Review
+
+From the approved mockups for [#118](https://github.com/twzoom/dev-mods/issues/118). `/repos/<folder>/pulls/<number>` shows a pull
+request's diff. Above the title are the repo, a link, and the number; the totals add the branches, the short commit, the files and
+the changed lines. The header's buttons are Open on GitHub, Discard draft… (asks first) and a primary Send review with the number of
+comments, disabled without any.
+
+On the left, in view while the page scrolls, is the list of files: a ✓ on viewed ones, which are also muted, the name over its
+folder, and the changed lines or, in the accent, the number of comments. A click scrolls to the file; the one being read is selected.
+
+Each file is a panel: a fold button, its path ("old → new" when renamed), its number of comments, the changed lines and a Viewed
+checkbox. Ticking it folds the file; a file that changes later opens again. Hunks have both line numbers and the sign. A line that
+takes a comment is outlined under the mouse and has a "+" button in the accent, also on focus. A file of more than 1,000 lines
+starts as "Show 3,024 lines". One without lines says why, and links to GitHub.
+
+A click on a line opens a comment box below it. Ctrl Enter or Add comment adds the comment to the draft, which stays below its line on
+the page color with an accent edge, and Edit and Remove. What is typed stays when it is refused. After a push a bar in asking pink says
+"This PR has 1 new commit since you started your draft. 2 comments kept their line, 1 lost it." A comment that lost its line stands
+at the top of its file with an asking edge, the old line, and that it goes into the summary.
+
+Send review opens a wide dialog: the host and the account, every comment with its file and line, and an optional summary. Afterwards the
+repo's screen opens with "Review with 3 comments sent to PR #8". The row then says "Your review with 3 comments waits for the
+agent", or "waits until Claude's turn ends" without a button. A draft whose pull request closed is listed below the pull requests.
 
 ## Answering an agent
 
@@ -163,7 +203,7 @@ no box and says that the files stay. Fix conflict, a batch and an automatic CI f
 
 ## Dictating
 
-A text box of several lines (a reply, the commit message, the comment on mockups) has a small Dictate button with a microphone below it,
+A text box of several lines (a reply, the commit message, the comment on mockups, a review's comments and summary) has a small Dictate button with a microphone below it,
 when the machine has whisper-cli and a model and the browser can record. Otherwise the button is left out and Tools says what is missing.
 
 | Phase | Shown below the box |
@@ -282,7 +322,7 @@ request, what it waits for and what comes next, beside a Stop button, which stop
 
 From the approved mockups for [#111](https://github.com/twzoom/dev-mods/issues/111). Its items are the Needs you rows of
 Home, each on the row of its issue or pull request when it has one. An item's most pressing kind names the row's status: agents,
-mockups and batches in asking pink, a merge:manual PR ready to merge in the passing color, and failing CI, conflicts, a
+mockups, sent reviews and batches in asking pink, a merge:manual PR ready to merge in the passing color, and failing CI, conflicts, a
 stopped Merge ready run and a failed update in the failing color. A kind without a label shows its name, muted.
 
 | Inbox kind | When shown | Clears when | Owner needed |
@@ -291,6 +331,7 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 | agent-resume | Confirmed idle agent with open unfinished work and available terminal | New turn, review, PR open or completion | Yes |
 | agent-stalled | A stalled agent (see Agents), one item per stall. It never names the work | New turn, or the session ends for good | Yes |
 | mockups | Current mockup comment awaiting owner reply | Owner replies, next turn or phase clears | Yes |
+| review-sent | A review sent from here that the PR's agent was not told of | Resume, Dismiss review, or the PR closes | Yes, once the agent's turn is over |
 | pr-ready | Manual merge PR ready to merge | No longer ready or PR closes | Yes |
 | ci-failing | Latest relevant main run failed, or an issue PR's head failed | Passing or newer run, or a new head | Yes, unless an automatic fix is under way |
 | update-failed | Latest attempted tool update failed | Successful update | Yes |

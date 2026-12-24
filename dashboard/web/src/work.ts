@@ -19,7 +19,7 @@ export type WorkItem = {
 };
 
 /** The most pressing first: it names the row's status and its main action. */
-const urgency: InboxKind[] = ['agent-waiting', 'mockups', 'pr-ready', 'agent-resume', 'agent-stalled', 'ci-failing', 'conflict', 'merge-stopped', 'batch', 'update-failed', 'agent-cache', 'batch-limit'];
+const urgency: InboxKind[] = ['agent-waiting', 'mockups', 'review-sent', 'pr-ready', 'agent-resume', 'agent-stalled', 'ci-failing', 'conflict', 'merge-stopped', 'batch', 'update-failed', 'agent-cache', 'batch-limit'];
 const rank = (kind: InboxKind) => (urgency.indexOf(kind) + 1) || urgency.length + 1;
 
 const time = (text?: string) => Date.parse(text ?? '') || 0;

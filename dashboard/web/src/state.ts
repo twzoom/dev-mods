@@ -1,10 +1,11 @@
-import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, Dropped, DropManifest, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
+import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, Dropped, DropManifest, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, ReviewChange, ReviewSend, ReviewState, ReviewView, Session, SessionAction, SessionHost, StartAction, StartResult,
   ToolsState, UsageState, VoiceState, WorkIssue } from '../../types';
 import { VOICE } from '../../voice';
 import type { Planets } from '../../planets';
 export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, VoiceState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue, InboxKind, MergePr as Pr } from '../../types';
 export type { AgentAsk, AgentWork, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups } from '../../types';
+export type { ReviewChange, ReviewDraft, ReviewFile, ReviewMark, ReviewNote, ReviewSend, ReviewSide, ReviewState, ReviewView } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
@@ -82,6 +83,9 @@ export class GoneError extends Error {
   constructor(message: string, share?: string) { super(message); this.share = share; }
 }
 
+/** What the page showed is no longer how it is, so nothing was done. */
+export class OutdatedError extends Error {}
+
 /** Posts an action; a refusal carries the server's own message, unless `accept` takes its answer. */
 async function post<T>(token: string, path: string, body: object, fallback: string,
   accept: (data: Partial<T>) => boolean = () => false): Promise<T> {
@@ -96,7 +100,7 @@ async function post<T>(token: string, path: string, body: object, fallback: stri
 async function answerOf<T>(response: Response, fallback: string, accept: (data: Partial<T>) => boolean = () => false): Promise<T> {
   const data = await response.json().catch(() => undefined);
   if (data?.gone) throw new GoneError(data.message ?? fallback, data.share);
-  if (!data || (!response.ok && !accept(data))) throw new Error(data?.message ?? fallback);
+  if (!data || (!response.ok && !accept(data))) throw new (data?.outdated ? OutdatedError : Error)(data?.message ?? fallback);
   return data as T;
 }
 
@@ -173,6 +177,19 @@ export const mockupImage = (token: string, folder: string, number: number, comme
 export type MockupResult = WriteResult & { outdated?: boolean };
 export const reviewMockups = (token: string, folder: string, number: number, review: MockupReview) =>
   post<MockupResult>(token, '/api/mockup-review', { folder, number, ...review }, 'Could not send the decision', data => data.outdated === true);
+
+export const openReview = (token: string, folder: string, number: number) =>
+  post<ReviewView>(token, '/api/review', { folder, number }, 'Could not read the diff');
+
+/** Changes the draft, and answers with it as it is then. */
+export const changeReview = (token: string, folder: string, number: number, change: ReviewChange) =>
+  post<ReviewState>(token, '/api/review-draft', { folder, number, change }, 'Could not change the draft');
+
+export const sendReview = (token: string, folder: string, number: number, review: ReviewSend) =>
+  post<WriteResult>(token, '/api/review-send', { folder, number, ...review }, 'Could not send the review');
+
+export const resumeReview = (token: string, folder: string, number: number, host: SessionHost) =>
+  post<{ message: string }>(token, '/api/review-resume', { folder, number, host }, 'Could not resume the agent').then(data => data.message);
 
 export const changes = (token: string, folder: string) =>
   post<Changes>(token, '/api/changes', { folder }, 'Could not read the changes');

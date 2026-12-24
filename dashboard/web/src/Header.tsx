@@ -7,8 +7,8 @@ export type Status = { updated?: number; now: number; error: string; budgets?: B
 const LOW = 0.2;
 
 /** Every screen's header: title, when it last refreshed, the last error and a GitHub limit that is running out. */
-export function Header({ title, totals, note, status, children }: {
-  title: string; totals?: string; note?: string; status: Status; children?: ReactNode;
+export function Header({ crumb, title, totals, note, status, children }: {
+  crumb?: ReactNode; title: string; totals?: ReactNode; note?: string; status: Status; children?: ReactNode;
 }) {
   const age = status.updated === undefined ? undefined
     : `updated ${Math.max(0, Math.floor((status.now - status.updated) / 1000))} s ago`;
@@ -17,8 +17,9 @@ export function Header({ title, totals, note, status, children }: {
     .map(([name, quota]) => `${host} · ${name}: ${quota.remaining.toLocaleString()} / ${quota.limit.toLocaleString()} calls left`));
   return <header className="header">
     <div>
+      {crumb && <span className="crumb">{crumb}</span>}
       <h1>{title}</h1>
-      <p>{[totals, age ?? 'not updated yet'].filter(Boolean).join(' · ')}</p>
+      <p>{totals}{totals && ' · '}{age ?? 'not updated yet'}</p>
       {low.map(line => <p key={line} className="budget running">{line}</p>)}
       {Object.entries(status.pauses ?? {}).filter(([, until]) => until > status.now).map(([host, until]) =>
         <p key={host} className="budget running" role="status">{host} · GitHub limit reached, resumes at {new Date(until).toLocaleTimeString()}</p>)}

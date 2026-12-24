@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { nextFor, type Next } from '../../review';
 import { ago, mergeFirst, tierText } from '../../../plugins/gh-status/hooks/gh';
 import { AgentWork } from './AgentWork';
 import { Answer } from './Answer';
@@ -9,23 +10,23 @@ import { hostNames } from './host';
 import { StartUsage } from './Limits';
 import { Menu } from './Menu';
 import { MergeButton } from './Merge';
-import { repoPath } from './routes';
+import { repoPath, reviewPath } from './routes';
 import { sessionColor, stateName, waitText } from './sessions';
 import { FixButtons, InspectConflict } from './Start';
-import type { InboxItem, InboxKind, Pr, Session, SessionAction } from './state';
+import type { InboxItem, InboxKind, Pr, ReviewMark, Session, SessionAction } from './state';
 import type { Work } from './useWork';
 import { answerable, hasAgent, holdsForAgent, shownSessions, type WorkItem } from './work';
 
 const askStatus: Record<string, [string, string]> = {
   'batch-limit': ['Batch waiting', 'muted'],
-  'agent-resume': ['Waiting to resume', 'asking'], 'agent-stalled': ['Stalled', 'asking'], mockups: ['Mockups to review', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
+  'agent-resume': ['Waiting to resume', 'asking'], 'agent-stalled': ['Stalled', 'asking'], mockups: ['Mockups to review', 'asking'], 'review-sent': ['Review sent', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
   'ci-failing': ['CI failing', 'failing'], conflict: ['Conflict', 'failing'], 'update-failed': ['Update failed', 'failing'],
   'merge-stopped': ['Merge stopped', 'failing'], batch: ['Batch needs you', 'asking'], 'agent-cache': ['Cache running out', 'asking'],
 };
 /** What a message to the agent settles. */
 const waits: InboxKind[] = ['agent-waiting', 'agent-resume', 'agent-stalled', 'agent-cache'];
 /** Items whose status already says all that their title does. */
-const plain: InboxKind[] = ['agent-waiting', 'agent-resume', 'agent-stalled', 'mockups', 'pr-ready'];
+const plain: InboxKind[] = ['agent-waiting', 'agent-resume', 'agent-stalled', 'mockups', 'review-sent', 'pr-ready'];
 const prStatus = { ready: ['Ready to merge', 'passing'], waiting: ['Not ready yet', 'running'], blocked: ['Blocked', 'failing'] } as const;
 const mergeText = { ready: ['passing', '✓ ready to merge'], waiting: ['running', '● waiting'], blocked: ['failing', '✗ blocked'] } as const;
 
@@ -55,6 +56,28 @@ function PrLine({ pr }: { pr: Pr }) {
   return <span><a href={pr.url} target="_blank" rel="noreferrer">PR #{pr.number}</a>{' '}
     <span className={color}>{text}{pr.merge.reasons.length > 0 && `: ${pr.merge.reasons.join(', ')}`}</span>
     {!!pr.failures?.length && <span className="failing"> · failing: {pr.failures.join(', ')}</span>}</span>;
+}
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+/** What a row says of a draft. Nothing for a pull request that has none. */
+export function markText({ comments, locked, problem }: ReviewMark): string | undefined {
+  return problem ?? (locked ? 'Review sent; GitHub has not confirmed it yet' : comments ? `Review draft with ${plural(comments, 'comment')}` : undefined);
+}
+
+/** Opens the diff of a pull request. `several` names it, for a row with more than one. */
+export function reviewLink(folder: string, pr: number, mark: ReviewMark | undefined, hash: string, onGo: (path: string) => void, several = false) {
+  const address = reviewPath(folder, pr) + hash;
+  return <a key={`review-${pr}`} className="button small" href={address} onClick={event => follow(event, address, onGo)}>
+    {mark?.comments ? `Continue review${several ? ` of #${pr}` : ''} · ${mark.comments}` : `Review${several ? ` #${pr}` : ''}`}</a>;
+}
+
+/** A review that its agent was not told of yet, and what has to happen first. */
+function WaitingReview({ waiting, next }: { waiting: NonNullable<ReviewMark['waiting']>; next: Next }) {
+  const [one, many] = [waiting.reviews.length === 1, waiting.reviews.length];
+  return <span className="secondary">Your {!one && `${many} `}<a href={waiting.url} target="_blank" rel="noreferrer">{one ? 'review' : 'reviews'}</a> with {plural(waiting.comments, 'comment')} {one ? 'waits' : 'wait'}
+    {next.kind === 'wait' ? ` until ${hostNames[next.session.host]}'s turn ends`
+      : next.kind === 'away' ? `. Tell ${hostNames[next.session.host]} in its terminal` : ' for the agent'}</span>;
 }
 
 /** The checkbox of a row while issues are picked for a batch. */
@@ -93,6 +116,16 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
       onClick={() => work.review(repo.folder, number, mockups)}>Review mockups</button>);
   }
   const act = (session: Session, action: SessionAction) => () => work.act(session, action);
+  const marks = repo?.reviews?.filter(mark => prs.some(pr => pr.number === mark.pr)) ?? [];
+  const waiting = pick || !issue ? [] : marks.flatMap(({ pr, waiting }) => waiting ? [{ pr, waiting }] : []);
+  // The agent learns of the review instead of an ordinary Resume.
+  const next = waiting.length && repo && issue ? nextFor(item.sessions, repo.folder, issue.number) : undefined;
+  if (next?.kind === 'reply' || next?.kind === 'start') {
+    const name = hostNames['session' in next ? next.session.host : next.host && work.hosts.includes(next.host) ? next.host : work.host];
+    for (const { pr } of waiting) buttons.push(<button key={`resume-${pr}`} type="button" className={main() ? 'primary small' : 'small'} disabled={work.busy}
+      title={`${next.kind === 'reply' ? `Points ${name} at your review in the same session` : `Resumes #${issue!.number} with a background ${name} agent and points it at your review`}. This uses tokens.`}
+      onClick={() => work.resumeReview(repo!.folder, pr)}>{waiting.length > 1 ? `Resume for #${pr}` : 'Resume'}</button>);
+  }
   const reachable = sessions.find(session => session.actions?.includes('terminal'));
   // The terminal is the way to an agent that the row can't answer.
   const asking = reachable !== undefined && !answers.some(opened)
@@ -103,10 +136,11 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
   for (const pr of prs) {
     buttons.push(<MergeButton key={`merge-${pr.number}`} pr={pr} busy={work.busy} primary={pr.merge.state === 'ready' && main()}
       text={prs.length > 1 ? `Merge #${pr.number}` : 'Merge'} onMerge={() => work.ask({ folder: item.place, number: pr.number })} />);
+    if (repo) buttons.push(reviewLink(repo.folder, pr.number, marks.find(mark => mark.pr === pr.number), hash, onGo, prs.length > 1));
   }
   if (ask) buttons.push(...askButtons(ask));
   if (terminal && !asking) buttons.push(terminal);
-  const startable = issue && repo && !pick && !hasAgent(item);
+  const startable = issue && repo && !pick && !hasAgent(item) && !next;
   if (startable) {
     const [action, text, what] = issue.inWork || prs.length ? ['resume', 'Resume', 'Resume'] as const : ['work', 'Start', 'Start work on'] as const;
     buttons.push(<button key="start" type="button" className={main() ? 'primary small' : 'small'} disabled={work.busy || files.copying}
@@ -161,11 +195,13 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
           {waitText(session, now) && <span className="secondary"> · {waitText(session, now)}</span>}
           {session.limited && <span className="muted" title="Codex reports only start and stop, so it never shows as waiting"> · start and stop only</span>}</span>)}
         {prs.map(pr => <PrLine key={pr.number} pr={pr} />)}
+        {next && waiting.map(({ pr, waiting }) => <WaitingReview key={pr} waiting={waiting} next={next} />)}
+        {marks.map(mark => markText(mark) && <span key={mark.pr} className={mark.problem ? 'failing' : 'secondary'}>{markText(mark)}</span>)}
         {reasons.map(entry => <span key={entry.id} className="secondary">{entry.title}</span>)}
         {ask?.action.type === 'conflict' && !ask.action.issues.length &&
           <span className="secondary">Git found a conflict in a trial merge. No open issue is linked to these branches.</span>}
         {issue && <span className="tag" title="Model tier">{tierText(issue)}</span>}
-        {startable && <StartUsage usage={work.usage} host={work.host} now={now} />}
+        {(startable || next?.kind === 'start') && <StartUsage usage={work.usage} host={work.host} now={now} />}
         {mergeFirst(tags).map(tag => <span key={tag} className="tag">{tag}</span>)}
         {prs.some(pr => pr.branch === repo?.branch) && <span className="tag">checked out</span>}
         {issue?.milestone && <span className="muted">⚑ {issue.milestone}</span>}
@@ -176,7 +212,9 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
     </div>
     <span className="age muted">{item.at > 0 && `${ago(new Date(item.at).toISOString(), now)} ago`}</span>
     <div className="row-actions">{buttons}
-      {extra.length > 0 && <Menu label={`More actions for ${[item.place, number && `#${number}`].filter(Boolean).join(' ')}`}>
+      {(extra.length > 0 || waiting.length > 0) && <Menu label={`More actions for ${[item.place, number && `#${number}`].filter(Boolean).join(' ')}`}>
+        {waiting.map(({ pr, waiting }) => <button key={`dismiss-${pr}`} type="button" disabled={work.busy} title="The agent is not told of it. The review stays on GitHub"
+          onClick={() => work.dismissReview(repo!.folder, pr, waiting.reviews)}>Dismiss review{waiting.reviews.length > 1 && 's'}{prs.length > 1 && ` of #${pr}`}</button>)}
         {extra.map(({ session, action }) => <button key={`${session.host}:${session.id}:${action}`} type="button" disabled={work.busy}
           title={hints(session, action)} onClick={act(session, action)}>{labels[action]}
           {several && <span className="muted"> {hostNames[session.host]} · {stateName(session)}</span>}</button>)}

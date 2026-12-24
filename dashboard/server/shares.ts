@@ -5,6 +5,7 @@ import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm, writeFile, ty
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { dropProblem, MAX_BYTES } from '../shares.ts';
+import { moveFile } from './atomic.ts';
 import { Refused } from './git.ts';
 import type { Dropped, DropManifest, SharedItem } from '../types.ts';
 
@@ -18,9 +19,6 @@ const HEAD = 4 * 1024 * 1024;
 const BOUND = MAX_BYTES + HEAD + 16 * 1024 * 1024;
 /** Above this many items a message names only their folder. */
 const NAMED = 20;
-/** A virus scanner can hold a file that was just written. */
-const HELD = ['EPERM', 'EACCES', 'EBUSY'];
-const WAITS = [50, 100, 200, 400, 800];
 
 /** The upload is no drop at all. */
 export class Malformed extends Error {}
@@ -224,13 +222,7 @@ export class Shares implements ShareRequests {
   }
 
   private async moved(from: string, to: string) {
-    for (const wait of [...WAITS, 0]) {
-      try { return await this.move(from, to); }
-      catch (error) {
-        if (!wait || !HELD.includes(code(error) ?? '')) throw error;
-        await new Promise(done => { setTimeout(done, wait); });
-      }
-    }
+    await moveFile(from, to, this.move);
   }
 
   private async numbers(folder: string) {

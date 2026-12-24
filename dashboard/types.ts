@@ -85,6 +85,7 @@ export type RepoSnapshot = Repo & {
   activity?: ActivityLine[]; mergeStopped?: ActivityLine; keeping?: Keeping; mergeRun?: MergeRun; ciFixes?: CiFix[];
   /** The last batch, until the next one replaces it; `batchError` says why its file can't be used. */
   batch?: BatchView; batchError?: string;
+  reviews?: ReviewMark[];
 };
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';
@@ -181,6 +182,43 @@ export type MockupImage = { type: string; data: string };
 export type MockupReview = { comment: number; approve: boolean; text: string; host: SessionHost; id: string; at: number;
   /** The owner knows that going on ends what the agent still runs. */
   ends?: true };
+export type ReviewSide = 'LEFT' | 'RIGHT';
+/** A changed file of a pull request. Without `patch` GitHub shows no lines of it. */
+export type ReviewFile = { path: string; from?: string; status: string; additions: number; deletions: number; patch?: string };
+/** A draft comment as it stands on the newest commit. `lost`: its line changed there, or its file left the pull request. */
+export type ReviewNote = {
+  id: string; rev: number; body: string; path: string; side: ReviewSide; line: number; text: string;
+  /** The short commit it was written on, when that is not the newest. */
+  commit?: string; lost?: 'line' | 'file';
+};
+export type ReviewDraft = {
+  id: string; summary: string; comments: ReviewNote[];
+  /** It was sent, and GitHub has not said whether it took it. */
+  locked?: boolean;
+  /** The pull request moved on since the draft began: by how many commits, when that is known. */
+  newer?: { commits?: number };
+};
+/** What the owner has done so far on a pull request, for the diff at `head`. `problem`: its file can't be used. */
+export type ReviewState = { head: string; rev: number; viewed: string[]; draft?: ReviewDraft; problem?: string };
+export type ReviewView = ReviewState & {
+  title: string; url: string; open: boolean; branch: string; base: string; commit: string; additions: number; deletions: number;
+  /** How many files changed; `files` can be fewer. */
+  changed: number; files: ReviewFile[];
+};
+export type ReviewChange =
+  | { type: 'add'; head: string; path: string; side: ReviewSide; line: number; body: string }
+  | { type: 'edit'; id: string; rev: number; body: string }
+  | { type: 'remove'; id: string; rev: number }
+  | { type: 'viewed'; head: string; path: string; on: boolean }
+  /** `rev` is the whole draft's. */
+  | { type: 'discard'; rev: number }
+  | { type: 'dismiss'; reviews: number[] };
+export type ReviewSend = { head: string; rev: number; summary: string };
+/** A pull request with a draft, or with sent reviews its agent was not told of yet, as every scan carries it. No comment is in it. */
+export type ReviewMark = {
+  pr: number; rev: number; comments: number; locked?: boolean; problem?: string;
+  waiting?: { reviews: number[]; comments: number; url: string; since: number };
+};
 export type SessionAction = 'terminal' | 'stop' | 'transcript' | 'dismiss';
 export type StartAction = 'work' | 'resume';
 /** `maybe` marks a start that failed to answer and may still happen. */
@@ -230,7 +268,7 @@ export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string
 export type UsageState = {
   limits: ToolLimits[]; startLimits?: StartLimits; reading?: SessionHost[]; tokens: RepoTokens[]; tokensAt?: number;
 };
-export type InboxKind = 'agent-waiting' | 'agent-resume' | 'agent-stalled' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'batch-limit' | 'agent-cache';
+export type InboxKind = 'agent-waiting' | 'agent-resume' | 'agent-stalled' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'batch-limit' | 'agent-cache' | 'review-sent';
 export type InboxAction =
   | { type: 'agents' }
   | { type: 'tools' }

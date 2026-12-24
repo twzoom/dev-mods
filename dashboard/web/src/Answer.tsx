@@ -14,6 +14,8 @@ export function useDraft<T>(key: string, empty: T) {
   const [value, setValue] = useState(() => drafts.has(key) ? drafts.get(key) as T : empty);
   return [value, (next: T) => { drafts.set(key, next); setValue(next); }, () => { drafts.delete(key); setValue(empty); }] as const;
 }
+/** Whether something typed under this key was not sent yet. */
+export const hasDraft = (key: string) => typeof drafts.get(key) === 'string' && String(drafts.get(key)).trim() !== '';
 const keyOf = ({ host, id }: Session) => `${host}:${id}`;
 
 /** The answer to one question so far: the picked labels, and the own words that count while `other` is on. */

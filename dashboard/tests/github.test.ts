@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GitHub } from '../server/github.ts';
+import { fed, GitHub, RequestFailed } from '../server/github.ts';
 
 const repo = { folder: 'repo', host: 'github.com', owner: 'example', name: 'repo' };
 test('conditional results retain data and update independent host budgets', async () => {
@@ -289,4 +289,67 @@ test('issue links and outcomes', async () => {
   assert.equal(await github.outcome(repo, 1, 'main'), 'open');
   graph = { data: { repository: { issue: null } } };
   await assert.rejects(github.outcome(repo, 1, 'main'), /unavailable/);
+});
+
+const ok = (body: unknown) => ({ stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(body)}`, stderr: '', exitCode: 0 });
+const row = (index: number, head: string) => ({ filename: `f${index}.py`, status: 'modified', sha: `blob${index}`, additions: 1, deletions: 0,
+  patch: '@@ -1 +1,2 @@\n a\n+b', contents_url: `https://api.github.com/repos/example/repo/contents/f${index}.py?ref=${head}` });
+
+test('a diff too large for one answer is read in smaller pages', async () => {
+  const calls: string[] = [];
+  let heads = ['one', 'two'];
+  const github = new GitHub(() => async args => {
+    const path = args[5];
+    calls.push(path);
+    const head = heads[0];
+    if (path.includes('/compare/')) return ok({ merge_base_commit: { sha: 'fork-point' } });
+    if (path.endsWith('/pulls/3')) {
+      return ok({ title: 'Title', html_url: 'https://github.com/example/repo/pull/3', state: 'open', head: { sha: head, ref: 'topic' },
+        base: { sha: 'base', ref: 'main' }, user: { login: 'rosa' }, commits: 2, additions: 112, deletions: 0, changed_files: 112 });
+    }
+    // A push between the two reads.
+    if (heads.length > 1) heads = heads.slice(1);
+    const [, size, page] = /per_page=(\d+)&page=(\d+)/.exec(path)!.map(Number);
+    const files = Array.from({ length: 112 }, (_, index) => row(index, heads[0])).slice((page - 1) * size, page * size);
+    // File 25 is so large that only a page of its own can hold it.
+    const large = files.some(file => file.filename === 'f25.py') && size > 1;
+    return { ...ok(files), ...large && { stdout: 'HTTP/2 200 OK\r\n\r\n[{', isStdoutTruncated: true, exitCode: 1 } };
+  });
+  const diff = await github.pullDiff(repo, 3);
+  assert.equal(diff.head, 'two');
+  assert.equal(diff.mergeBase, 'fork-point');
+  assert.deepEqual(diff.files.map(file => file.path), Array.from({ length: 112 }, (_, index) => `f${index}.py`));
+  assert.deepEqual(diff.files[0], { path: 'f0.py', status: 'modified', sha: 'blob0', additions: 1, deletions: 0, patch: '@@ -1 +1,2 @@\n a\n+b' });
+  assert.ok(calls.includes('repos/example/repo/pulls/3/files?per_page=1&page=26'));
+  assert.ok(calls.includes('repos/example/repo/pulls/3/files?per_page=100&page=2'));
+  assert.ok(calls.includes('repos/example/repo/compare/base...two?per_page=1&page=2'));
+});
+
+test('a file named like a list is read as a file, and a missing one is no failure', async () => {
+  const github = new GitHub(() => async args => args[5].includes('/gone.py')
+    ? { stdout: 'HTTP/2 404 Not Found\r\n\r\n{"message":"Not Found"}', stderr: '', exitCode: 1 }
+    : args[5].includes('/git/blobs/') ? ok({ content: Buffer.from('large').toString('base64') })
+      : args[5].includes('/big') ? ok({ sha: 'x', content: '' }) : ok({ sha: 'x', content: Buffer.from('é\n').toString('base64') }));
+  assert.equal(await github.text(repo, 'a b/issues', 'tip'), 'é\n');
+  assert.equal(await github.text(repo, 'comments', 'tip'), 'é\n');
+  assert.equal(await github.text(repo, 'big', 'tip'), 'large');
+  assert.equal(await github.text(repo, 'gone.py', 'tip'), undefined);
+});
+
+test('a refusal keeps GitHub\'s words out of its message', async () => {
+  const github = new GitHub(() => async () => ({ stdout: 'HTTP/2 422 Unprocessable\r\n\r\n{"message":"Bad","errors":["User can only have one pending review",{"message":"secret words"}]}',
+    stderr: '', exitCode: 1 }));
+  await assert.rejects(github.reviews(repo, 3), (error: RequestFailed) => {
+    assert.ok(error instanceof RequestFailed);
+    assert.deepEqual([error.message, error.status, error.reason], ['GitHub request failed', 422, 'Bad User can only have one pending review secret words']);
+    return true;
+  });
+});
+
+test('a command gets its input on stdin, also one that does not read it', async () => {
+  const text = 'é"`$\n'.repeat(100_000);
+  const echo = 'let n = 0; process.stdin.on("data", d => { n += d.length }).on("end", () => console.log(n))';
+  assert.deepEqual(await fed(text)(process.execPath, ['-e', echo], {}), { stdout: `${Buffer.byteLength(text)}\n`, stderr: '' });
+  await assert.rejects(fed(text)(process.execPath, ['-e', 'console.log("out"); process.exit(1)'], {}) as Promise<unknown>,
+    (error: { stdout: string }) => error.stdout === 'out\n');
 });

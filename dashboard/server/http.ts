@@ -4,11 +4,12 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
 import type { AgentRequests } from './starts.ts';
-import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, Session, SessionAction,
+import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, ReviewChange, Session, SessionAction,
   SessionHost, StartAction, ToolsState, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { inboxItems } from './inbox.ts';
 import { Outdated } from './mockups.ts';
+import type { Reviews } from './reviews.ts';
 import type { Queued } from './mergeReady.ts';
 import { readyPrs } from '../queue.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
@@ -45,6 +46,8 @@ export type Actions = {
   reviewMockups: (repo: RepoSnapshot, number: number, request: MockupReview) => Promise<WriteResult>;
 };
 
+export type ReviewRequests = Pick<Reviews, 'open' | 'change' | 'send' | 'resume'>;
+
 const hosts: SessionHost[] = ['claude', 'codex'];
 const startActions: StartAction[] = ['work', 'resume'];
 const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript', 'dismiss'];
@@ -58,6 +61,20 @@ const whole = (value: unknown): value is number => Number.isSafeInteger(value) &
 const isShare = (value: unknown): value is string => typeof value === 'string' && SHARE.test(value);
 
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
+
+const isPath = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= 4096 && !value.includes('\0');
+const isCommit = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{1,64}$/.test(value);
+
+/** One change of a review's draft; anything else is undefined. */
+function changeOf(value: unknown): ReviewChange | undefined {
+  const { type, id, rev, body, head, path, side, line, on, reviews } = (value ?? {}) as Record<string, unknown>;
+  if (type === 'add' && isCommit(head) && isPath(path) && (side === 'LEFT' || side === 'RIGHT') && whole(line) && words(body)) return { type, head, path, side, line, body };
+  if (type === 'edit' && typeof id === 'string' && whole(rev) && words(body)) return { type, id, rev, body };
+  if (type === 'remove' && typeof id === 'string' && whole(rev)) return { type, id, rev };
+  if (type === 'viewed' && isCommit(head) && isPath(path) && typeof on === 'boolean') return { type, head, path, on };
+  if (type === 'discard' && whole(rev)) return { type, rev };
+  if (type === 'dismiss' && Array.isArray(reviews) && reviews.length > 0 && reviews.length <= 100 && reviews.every(whole)) return { type, reviews };
+}
 
 /** A small JSON object from the page; anything else is undefined. */
 async function readJson(request: IncomingMessage, limit = 1024): Promise<Record<string, unknown> | undefined> {
@@ -93,6 +110,7 @@ export async function serve(options: {
   update?: (tool?: string) => Promise<{ status: number; message: string }>;
   agents?: AgentRequests;
   shares?: ShareRequests;
+  reviews?: ReviewRequests;
   voice?: VoiceRequests;
 }) {
   const token = randomBytes(32).toString('hex');
@@ -397,6 +415,52 @@ export async function serve(options: {
       actions.reviewMockups(repo, number, { comment, approve, text: text as string, host, id, at, ends }));
     void scan();
   }
+  /** A request on one pull request's review. What the owner wrote and GitHub answered stay out of the console. */
+  async function reviewed(response: ServerResponse, folder: unknown, run: (repo: RepoSnapshot, reviews: ReviewRequests) => Promise<object>) {
+    const repo = state.repos.find(item => item.folder === folder);
+    if (!repo || !options.reviews) { response.writeHead(404).end(); return; }
+    try { answer(response, 200, await run(repo, options.reviews)); }
+    catch (error) {
+      if (error instanceof Refused) {
+        answer(response, 409, { message: error.message, ...error instanceof Outdated && { outdated: true } }); return;
+      }
+      console.error('Dashboard review: a request failed');
+      answer(response, 502, { message: 'GitHub could not be read. Try again in a moment.' });
+    }
+  }
+  async function review(request: IncomingMessage, response: ServerResponse) {
+    const { folder, number } = await readJson(request) ?? {};
+    if (typeof folder !== 'string' || !whole(number)) { response.writeHead(400).end(); return; }
+    await reviewed(response, folder, (repo, reviews) => reviews.open(repo, number));
+  }
+  async function reviewDraft(request: IncomingMessage, response: ServerResponse) {
+    const { folder, number, change } = await readJson(request, 64 * 1024) ?? {};
+    const asked = changeOf(change);
+    if (typeof folder !== 'string' || !whole(number) || !asked) { response.writeHead(400).end(); return; }
+    await reviewed(response, folder, (repo, reviews) => reviews.change(repo, number, asked));
+    void scan();
+  }
+  async function reviewSend(request: IncomingMessage, response: ServerResponse) {
+    // Every character of a summary can take six in JSON.
+    const { folder, number, head, rev, summary } = await readJson(request, 512 * 1024) ?? {};
+    if (typeof folder !== 'string' || !whole(number) || !isCommit(head) || !whole(rev) || typeof summary !== 'string' || summary.includes('\0')) {
+      response.writeHead(400).end(); return;
+    }
+    await reviewed(response, folder, (repo, reviews) => reviews.send(repo, number, { head, rev, summary }));
+    void scan();
+  }
+  async function reviewResume(request: IncomingMessage, response: ServerResponse) {
+    const { folder, number, ...body } = await readJson(request) ?? {};
+    const host = hosts.find(item => item === body.host);
+    if (typeof folder !== 'string' || !whole(number) || !host) { response.writeHead(400).end(); return; }
+    await reviewed(response, folder, async (repo, reviews) => {
+      const { status, body } = await reviews.resume(repo, number, host);
+      // The agent's own answer, such as a start that may still happen.
+      if (status !== 200) throw new Refused(body.message);
+      return body;
+    });
+    void scan();
+  }
   /** Runs an agent request; a bug in one must not end the server. */
   async function guarded(run: typeof start, request: IncomingMessage, response: ServerResponse) {
     try { await run(request, response); }
@@ -464,6 +528,10 @@ export async function serve(options: {
       if (request.method === 'POST' && pathname === '/api/transcribe') { await transcribe(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/mockups') { await mockups(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/mockup-image') { await mockupImage(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/review') { await review(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/review-draft') { await reviewDraft(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/review-send') { await reviewSend(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/review-resume') { await reviewResume(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/mockup-review') { await mockupReview(request, response); return; }
       response.writeHead(404).end(); return;
     }
@@ -479,7 +547,7 @@ export async function serve(options: {
     if (!file.startsWith(root + sep)) { response.writeHead(403).end(); return; }
     // Screen addresses such as /repos have no extension; the page routes them itself.
     // A repository folder may hold a dot, so its address counts too.
-    if (!extname(file) || /^\/repos\/[^/]+\/*$/.test(pathname)) file = join(root, 'index.html');
+    if (!extname(file) || /^\/repos\/[^/]+(\/pulls\/\d+)?\/*$/.test(pathname)) file = join(root, 'index.html');
     try {
       const data = await readFile(file);
       response.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });

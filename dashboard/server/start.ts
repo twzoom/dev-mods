@@ -23,6 +23,8 @@ import { Batches } from './batches.ts';
 import { CiFixer } from './ciFix.ts';
 import { PrStops } from './prStops.ts';
 import { MockupReviews } from './mockups.ts';
+import { ReviewFiles, Reviews } from './reviews.ts';
+import { sampleReviews } from './sampleReview.ts';
 import { Shares } from './shares.ts';
 import { Voice } from './voice.ts';
 import type { SessionHost } from '../types.ts';
@@ -42,7 +44,7 @@ function browser(port: number, token: string) {
 }
 
 type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; prStops?: PrStops; batches?: Batches;
-  mockups?: MockupReviews; shares?: Shares; voice?: Voice;
+  mockups?: MockupReviews; shares?: Shares; reviews?: Reviews; voice?: Voice;
   agents?: AgentRequests & { pending?: () => string[]; inTerminal?: Agents['inTerminal'] }; threads?: Threads };
 
 /** Defer updates during a live turn, including when Codex is waiting for an approval. */
@@ -89,16 +91,18 @@ function liveTools(refresh: Refresh, root: string): Live {
     } });
   const mergeReady = refresh.mergeReady = new MergeReady(refresh.source());
   const keeper = refresh.keeper = new Keeper(refresh.source(), (key, number) => mergeReady.queued(key, number));
+  // Until the tools are read, Claude may be there.
+  const claudeOn = () => { const tool = updates.tool('claude'); return !tool || (tool.on && tool.found !== undefined); };
+  const unavailable = (host: SessionHost) => {
+    const name = { claude: 'Claude', codex: 'Codex' }[host];
+    if (updates.updating(host)) return `${name} is being updated`;
+    return updates.state().rows.find(row => row.id === host)?.state === 'on' ? undefined : `${name} is off or was not found yet. See Tools`;
+  };
+  const reviews = new Reviews({ github: refresh.github, store: new ReviewFiles(directory), agents, look: () => refresh.look(), claudeOn, unavailable });
   const batches = new Batches(directory, {
     input: repo => refresh.batchInput(repo), github: refresh.github, look: () => refresh.look(),
     start: request => agents.start(request), startingOn: (folder, number) => agents.startingOn(folder, number),
-    // Until the tools are read, Claude may be there.
-    claudeOn: () => { const tool = updates.tool('claude'); return !tool || (tool.on && tool.found !== undefined); },
-    unavailable: host => {
-      const name = { claude: 'Claude', codex: 'Codex' }[host];
-      if (updates.updating(host)) return `${name} is being updated`;
-      return updates.state().rows.find(row => row.id === host)?.state === 'on' ? undefined : `${name} is off or was not found yet. See Tools`;
-    },
+    claudeOn, unavailable,
     settings: () => loadSettings(directory, checkout), usage,
   });
   const ciFixer = new CiFixer({ refresh, agents, github: refresh.github,
@@ -106,7 +110,7 @@ function liveTools(refresh: Refresh, root: string): Live {
   const prStops = new PrStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
     log: refresh.source().log, inTerminal: (host, id) => agents.inTerminal(host, id) });
   const voice = new Voice(directory, async () => (await loadSettings(directory, checkout)).voice);
-  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups, shares, voice };
+  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups, shares, reviews, voice };
 }
 
 const ASK_AGAIN = 10_000;
@@ -173,6 +177,8 @@ export async function launch(args: string[], options: Options = {
       if (!live?.mockups) throw new Refused('Agents are off');
       return live.mockups;
     };
+    const sampled = sampleReviews(Date.now());
+    const own = live?.reviews;
     const running = await serve({
       port, fixed: preview, preview, web: join(web, 'dist'), sample,
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
@@ -184,15 +190,17 @@ export async function launch(args: string[], options: Options = {
         await live?.ciFixer?.scan(state.repos, sessions);
         void live?.prStops?.scan(state.repos, sessions);
         // The batches read where the automatic fixes stand.
-        const found = state.repos.map(repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder) }));
+        const found = await Promise.all(state.repos.map(async repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder),
+          reviews: await live?.reviews?.state(repo, sessions) })));
         const readings = await usage?.state(repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) })));
         const scanned = await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() });
         return { ...state, repos: scanned ?? found, sessions, tools: updates?.state(), voice: await live?.voice?.state(),
           usage: readings && { ...readings, startLimits: live?.batches?.limits } };
       } : async () => {
-        const usage = sampleUsage();
-        const repos = samples.map(repo => repo.batch ? { ...repo, batch: sampleBatch(sampleAt, usage) } : repo);
-        return { repos, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(), usage, voice: sampleVoiceState };
+        const [usage, sessions] = [sampleUsage(), sampleSessions()];
+        const repos = await Promise.all(samples.map(async repo => ({ ...repo, reviews: await sampled.state(repo, sessions),
+          ...repo.batch && { batch: sampleBatch(sampleAt, usage) } })));
+        return { repos, budgets: sampleBudgets, pauses: samplePauses, sessions, tools: sampleTools(), usage, voice: sampleVoiceState };
       },
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
@@ -219,6 +227,10 @@ export async function launch(args: string[], options: Options = {
       } : sampleActions,
       agents: sample ? sampleAgents : live?.agents,
       shares: sample ? sampleShares : live?.shares,
+      reviews: sample ? sampled : own && {
+        open: (...request) => own.open(...request), change: (...request) => own.change(...request), resume: (...request) => own.resume(...request),
+        send: (repo, ...request) => refresh!.action(repo, () => own.send(repo, ...request)),
+      },
       voice: sample ? sampleVoice : live?.voice,
       homeView: settings?.homeView,
       planets: settings ? settings.planets : samplePlanets,

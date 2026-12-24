@@ -19,6 +19,15 @@ export const colors = {
   'tool-claude': '#f0905a',
   'tool-codex': '#6fd1b0',
   'tool-antigravity': '#7fb2ff',
+  'code-keyword': '#c9a7ff',
+  'code-string': '#9ed8b4',
+  'code-number': '#f0c38a',
+  'code-name': '#9cc7ff',
+  'code-comment': '#9a9ba3',
+  added: '#14283a',
+  'added-gutter': '#193349',
+  removed: '#381d1c',
+  'removed-gutter': '#472422',
   'solar-page': '#05060d',
   'solar-scene': '#070915',
   'solar-border': '#1c2036',
@@ -44,7 +53,8 @@ export const sizes = {
 };
 
 export const fonts = { 'font-family': "'Inter Variable', Inter, system-ui, sans-serif",
-  'pixel-font': "'Pixelify Sans', monospace" };
+  'pixel-font': "'Pixelify Sans', monospace",
+  'code-font': "'Cascadia Mono', Consolas, ui-monospace, monospace" };
 
 export function applyTokens(root: { style: { setProperty(name: string, value: string): void } }) {
   for (const [name, value] of Object.entries({ ...colors, ...sizes, ...fonts })) {

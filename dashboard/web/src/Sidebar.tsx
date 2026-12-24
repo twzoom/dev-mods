@@ -9,7 +9,7 @@ export function Sidebar({ route, counts, sample, hash, onGo, onSearch }: {
   route: Route; counts: Counts; sample?: boolean; hash: string;
   onGo: (path: string) => void; onSearch: () => void;
 }) {
-  const current = isTab(route) ? 'home' : route === 'repo' ? 'repos' : route;
+  const current = isTab(route) ? 'home' : route === 'repo' || route === 'review' ? 'repos' : route;
   return <aside className="sidebar">
     <div className="product">dev-mods{sample && <small>Sample data</small>}</div>
     <button type="button" className="search" onClick={onSearch}>Search or run… <kbd>Ctrl K</kbd></button>

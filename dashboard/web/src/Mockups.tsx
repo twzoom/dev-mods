@@ -73,8 +73,7 @@ export function MockupDialog({ folder, number, agent, url, actions, onDone, onCa
     // The actions are new objects on every render and always do the same.
   }, [folder, number, round]);
 
-  /** The dialog says it, so a decision from here is the owner's word. */
-  // An agent that takes no message goes on with its work.
+  /** The dialog says it, so a decision from here is the owner's word. An agent that takes no message goes on with its work. */
   const ends = agent.host === 'claude' && agent.replies && hasWork(agent);
 
   async function decide(approve: boolean) {

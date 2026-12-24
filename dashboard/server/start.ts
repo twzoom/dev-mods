@@ -7,7 +7,7 @@ import { cacheSettings, loadSettings, savePlanet, saveSettings } from './setting
 import { cacheStep } from './cache.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleAgents, sampleSetup, sampleShares, sampleTools, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
+  sampleAgents, sampleBatch, sampleSetup, sampleShares, sampleTools, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
@@ -99,7 +99,7 @@ function liveTools(refresh: Refresh, root: string): Live {
       if (updates.updating(host)) return `${name} is being updated`;
       return updates.state().rows.find(row => row.id === host)?.state === 'on' ? undefined : `${name} is off or was not found yet. See Tools`;
     },
-    atOnce: async () => (await loadSettings(directory, checkout)).batch?.atOnce,
+    settings: () => loadSettings(directory, checkout), usage,
   });
   const ciFixer = new CiFixer({ refresh, agents, github: refresh.github,
     sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout) });
@@ -153,7 +153,8 @@ export async function launch(args: string[], options: Options = {
   let live: Live | undefined;
   try {
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
-    const samples = sampleSnapshot(Date.now()).map(repo => ({ ...repo, ...baseline
+    const sampleAt = Date.now();
+    const samples = sampleSnapshot(sampleAt).map(repo => ({ ...repo, ...baseline
       ? { setup: sampleSetup(repo, baseline) } : { setupError: 'py-flow templates not found' } }));
     const samplePauses = { 'github.com': Date.now() + 15 * 60_000 };
     await options.build(web, options.directory);
@@ -184,12 +185,15 @@ export async function launch(args: string[], options: Options = {
         void live?.prStops?.scan(state.repos, sessions);
         // The batches read where the automatic fixes stand.
         const found = state.repos.map(repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder) }));
-        return { ...state, repos: await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() }) ?? found,
-          sessions, tools: updates?.state(), voice: await live?.voice?.state(),
-          usage: await usage?.state(
-            repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) }))) };
-      } : async () => ({ repos: samples, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(),
-        usage: sampleUsage(), voice: sampleVoiceState }),
+        const readings = await usage?.state(repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) })));
+        const scanned = await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() });
+        return { ...state, repos: scanned ?? found, sessions, tools: updates?.state(), voice: await live?.voice?.state(),
+          usage: readings && { ...readings, startLimits: live?.batches?.limits } };
+      } : async () => {
+        const usage = sampleUsage();
+        const repos = samples.map(repo => repo.batch ? { ...repo, batch: sampleBatch(sampleAt, usage) } : repo);
+        return { repos, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(), usage, voice: sampleVoiceState };
+      },
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
         merge: (repo, number, head) => refresh!.merge(repo, number, head),

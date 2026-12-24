@@ -5,6 +5,9 @@ import { dirname, join } from 'node:path';
 import { fixOf, isFixing, isFor, issuePr } from '../ci.ts';
 import { isManual } from '../queue.ts';
 import { affected } from '../batch.ts';
+import { limitWait, startLimits, usageForStart } from '../startLimits.ts';
+import type { Settings } from './settings.ts';
+import type { UsageReader } from './usage.ts';
 import type { Batch, BatchIssue, BatchIssueView, BatchPlan, BatchResolution, BatchView, Repo, RepoSnapshot, Session, SessionHost } from '../types.ts';
 import { lanes, order, textLinks, type Link, type Picked } from './batchOrder.ts';
 import { Refused } from './git.ts';
@@ -37,7 +40,8 @@ export type BatchSource = {
   claudeOn: () => boolean;
   /** Why this CLI can't start an agent now. */
   unavailable: (host: SessionHost) => string | undefined;
-  atOnce: () => Promise<number | undefined>;
+  settings: () => Promise<Pick<Settings, 'batch' | 'limits'>>;
+  usage: Pick<UsageReader, 'current' | 'reading'>;
 };
 
 type Entry = {
@@ -79,6 +83,8 @@ const workingAgent = (session: Session) => session.phase !== 'mockups' && (sessi
 const askingAgent = (session: Session) => session.state === 'waiting' || session.phase === 'mockups';
 
 export class Batches {
+  /** The page uses the thresholds from the same scan as the scheduler. */
+  limits = startLimits();
   private readonly entries = new Map<string, Entry>();
   private closed = false;
   private readonly directory: string;
@@ -191,7 +197,7 @@ export class Batches {
   async preview(repo: Repo, numbers: number[]): Promise<BatchPlan> {
     const { issues, warnings, add } = await this.order(repo, numbers);
     const lane = lanes(issues);
-    const atOnce = await this.source.atOnce().catch(() => undefined);
+    const atOnce = (await this.source.settings().catch(() => undefined))?.batch?.atOnce;
     const active = [...this.entries.values()].reduce((sum, entry) => sum + entry.active, 0);
     return { issues: issues.map(issue => ({ ...issue, lane: lane.get(issue.number)! })), warnings, add,
       ...atOnce !== undefined && { atOnce, free: Math.max(0, atOnce - active) } };
@@ -267,7 +273,9 @@ export class Batches {
 
   /** Follows every batch, starts what is free to go and returns the repositories with their batches. */
   async scan(repos: RepoSnapshot[], look: Look): Promise<RepoSnapshot[]> {
-    const atOnce = await this.source.atOnce().then(limit => ({ limit }), () => undefined);
+    const settings = await this.source.settings().catch(() => undefined);
+    if (settings) this.limits = startLimits(settings.limits);
+    const atOnce = settings && { limit: settings.batch?.atOnce };
     const all = await Promise.all([...Map.groupBy(repos, slug).values()].map(async group => {
       const entry = await this.entry(group[0]);
       const repo = group.find(item => item.folder === entry.batch?.folder) ?? group[0];
@@ -423,6 +431,14 @@ export class Batches {
     return this.source.unavailable(batch.host);
   }
 
+  private usageWait(host: SessionHost) {
+    const { usage } = this.source;
+    const tool = usage.current().find(item => item.id === host);
+    const { hold, reading } = usageForStart(tool, this.limits, this.now(), usage.reading(host));
+    if (hold) return { hold, reason: limitWait(hold) };
+    if (reading) return { reason: `Reading ${names[host]} limits` };
+  }
+
   private launchNext(entry: Entry, repo: RepoSnapshot, atOnce: { limit?: number } | undefined, active: number, read: boolean) {
     const { batch } = entry;
     if (!batch || batch.stopped || batch.finished || entry.error || this.closed) return;
@@ -431,6 +447,11 @@ export class Batches {
       && repo.issues?.some(item => item.number === issue.number)).map(issue => issue.number).sort((a, b) => a - b);
     if (!due.length) return;
     const held = this.held(entry, batch, repo, atOnce, active);
+    const wait = !held && this.usageWait(batch.host);
+    if (wait) {
+      entry.views = entry.views?.map(view => due.includes(view.number) ? { ...view, ...wait } : view);
+      return;
+    }
     // A launch asks for the list again, so an old answer holds nothing back.
     const reason = held ?? (this.listed(batch, read) ? undefined : 'waits for the list of Claude agents');
     if (reason) entry.views = entry.views?.map(view => due.includes(view.number) ? { ...view, reason } : view);
@@ -451,11 +472,11 @@ export class Batches {
     if (this.agents(look.sessions.filter(session => session.repo !== undefined && folder.has(session.repo)), number).length) return;
     const allowed = () => !this.closed && entry.batch?.id === batch.id && !entry.batch.stopped && !entry.batch.finished
       && !entry.batch.issues.find(issue => issue.number === number)?.deferred;
-    if (!allowed()) return;
+    if (!allowed() || this.usageWait(batch.host)) return;
     const waiting = { state: 'waiting' as const, at: undefined };
     try { await this.change(entry, batch.id, number, { state: 'starting', at: this.now(), error: undefined }); }
     catch { await this.change(entry, batch.id, number, waiting).catch(() => {}); return; }
-    if (!allowed()) { await this.change(entry, batch.id, number, waiting); return; }
+    if (!allowed() || this.usageWait(batch.host)) { await this.change(entry, batch.id, number, waiting); return; }
     const issue = repo.issues!.find(item => item.number === number)!;
     const reply = await this.source.start({ repo, issue, action: issue.inWork ? 'resume' : 'work', host: batch.host })
       .catch(error => ({ status: 500, body: { message: (error as Error).message } }));

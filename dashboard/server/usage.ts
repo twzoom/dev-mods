@@ -96,6 +96,14 @@ export class UsageReader {
   /** Resolves once no read is running a CLI. */
   async idle() { await Promise.all(this.pending.values()); }
 
+  /** A daily update can delay even the first read. An empty or failed answer still ends that wait. */
+  reading(host: SessionHost) {
+    if (this.pending.has(host)) return true;
+    if (this.readings.has(host)) return false;
+    const tool = this.options.updates.tool(host);
+    return Boolean(tool?.on && tool.found && this.options.adapters.some(adapter => adapter.id === host && adapter.limits));
+  }
+
   /** Each tool's windows as last read. A tool the update job has not looked at yet is left out. */
   current(): ToolLimits[] {
     const now = this.now();
@@ -159,7 +167,7 @@ export class UsageReader {
   async state(repos: Folder[] = []): Promise<UsageState> {
     await this.refresh();
     void this.count(repos).catch(error => console.error('Dashboard tokens:', (error as Error).message));
-    return { limits: this.current(), tokens: this.tokens, tokensAt: this.tokensAt };
+    return { limits: this.current(), reading: HOSTS.filter(host => this.reading(host)), tokens: this.tokens, tokensAt: this.tokensAt };
   }
 
   async close() {

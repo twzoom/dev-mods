@@ -10,7 +10,7 @@ import { endsText, stopText } from './sessions';
 import { useMerge, type Merge } from './Merge';
 import { conflictContext, useStart, workWarning, type Fix, type Launch } from './Start';
 import { issueKey } from './work';
-import type { AgentAsk, AskAnswer, Repo, Session, SessionAction, SessionHost, StartAction, WorkIssue } from './state';
+import type { AgentAsk, AskAnswer, Repo, Session, SessionAction, SessionHost, StartAction, UsageState, WorkIssue } from './state';
 
 export type Act = (session: Session, action: SessionAction) => Promise<string>;
 /** What the owner tells an agent. Each answers with what was done. */
@@ -23,7 +23,7 @@ export type WorkActions = { start: Launch; merge: Merge; act: Act; talk: TalkAct
   resolveBatch: (folder: string, request: BatchResolution) => Promise<string> };
 
 /** Everything a row can do: start, resume, merge, fix a conflict, and reach or answer an agent. Reports through one note and failure. */
-export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkActions, sessions: Session[] = []) {
+export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkActions, sessions: Session[] = [], usage?: UsageState) {
   const [note, setNote] = useState('');
   const [failure, setFailure] = useState('');
   const [preferred, setPreferred] = useState(savedHost);
@@ -100,7 +100,7 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
     agent={sessions.find(({ host: tool, id }) => tool === reviewing.session.host && id === reviewing.session.id) ?? reviewing.session}
     onCancel={() => setReviewing(undefined)} onDone={message => { setReviewing(undefined); setFailure(''); setNote(message); }} />);
   return {
-    host, hosts, setHost: (id: SessionHost) => { setPreferred(id); saveHost(id); },
+    host, hosts, usage, setHost: (id: SessionHost) => { setPreferred(id); saveHost(id); },
     start, fix, ask: merger.ask, resolveBatch,
     act: (session: Session, action: SessionAction) => { if (action === 'stop') setStopping(session); else void run(() => actions.act(session, action)); },
     /** `files` names the box of each question that has one. */

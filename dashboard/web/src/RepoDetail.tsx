@@ -8,7 +8,7 @@ import { Header, type Status } from './Header';
 import { ciSymbols } from './Repos';
 import { SetupPane } from './Setup';
 import { FixButtons, InspectConflict, type ConflictAction } from './Start';
-import type { InboxItem, Repo, Session, SessionHost, WorkIssue } from './state';
+import type { InboxItem, Repo, Session, SessionHost, UsageState, WorkIssue } from './state';
 import { Toast } from './Toast';
 import { AgentSwitch, useWork, type Act, type WorkActions } from './useWork';
 import { hasAgent, workItems, type WorkItem } from './work';
@@ -35,12 +35,12 @@ function Section({ title, count, recent, onSort, empty, control, children }: {
 }
 
 /** One repository: its work by kind, then the state of its checkout and branches. */
-export function RepoDetail({ repo, status, actions, act = noAct, pane = false, onPane = () => {}, picking = false, onPick = () => {}, sessions = [], inbox = [], hosts = ['claude'], hash = '', onGo = () => {} }: {
+export function RepoDetail({ repo, status, actions, act = noAct, pane = false, onPane = () => {}, picking = false, onPick = () => {}, sessions = [], inbox = [], usage, hosts = ['claude'], hash = '', onGo = () => {} }: {
   repo: Repo; status: Status; actions: RepoActions; act?: Act; pane?: boolean; onPane?: (open: boolean) => void;
-  picking?: boolean; onPick?: (picking: boolean) => void;
+  picking?: boolean; onPick?: (picking: boolean) => void; usage?: UsageState;
   sessions?: Session[]; inbox?: InboxItem[]; hosts?: SessionHost[]; hash?: string; onGo?: (path: string) => void;
 }) {
-  const work = useWork([repo], hosts, { ...actions, act }, sessions);
+  const work = useWork([repo], hosts, { ...actions, act }, sessions, usage);
   const { setNote, setFailure } = work;
   const [recent, setRecent] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
@@ -50,7 +50,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
   const [searchFailure, setSearchFailure] = useState('');
   const [cleaning, setCleaning] = useState(false);
   const ready = useMergeReady(repo, actions, setNote, setFailure);
-  const batch = useBatch({ repo, sessions, host: work.host, actions, picking, onPick, onNote: setNote, onFailure: setFailure });
+  const batch = useBatch({ repo, sessions, host: work.host, usage, now: status.now, actions, picking, onPick, onNote: setNote, onFailure: setFailure });
   const sort = (section: string) => () => setRecent(current => ({ ...current, [section]: !current[section] }));
 
   const counts = [repo.ahead && `↑${repo.ahead}`, repo.behind && `↓${repo.behind}`, repo.dirty && `~${repo.dirty}`];
@@ -107,7 +107,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
       </button>
     </Header>
     <div className={pane ? 'split' : undefined}><div>
-    <BatchSection repo={repo} sessions={sessions} now={status.now} busy={batch.busy || work.busy} hash={hash} onGo={onGo} onStop={() => work.resolveBatch(repo)}
+    <BatchSection repo={repo} sessions={sessions} usage={usage} now={status.now} busy={batch.busy || work.busy} hash={hash} onGo={onGo} onStop={() => work.resolveBatch(repo)}
       onStart={issue => work.start(repo, issue, issue.inWork ? 'resume' : 'work', repo.batch!.host)} />
     <ChangesSection repo={repo} actions={actions} onNote={setNote} onFailure={setFailure} />
     {repo.fetchedAt === undefined ? <p className="empty">Waiting for GitHub…</p> : <>

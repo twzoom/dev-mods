@@ -74,7 +74,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       const repo = state?.repos.find(item => item.folder === folder);
       // Keyed, so one repo's search and messages never show on another.
       if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} act={act} pane={pane === 'setup'}
-        sessions={state!.sessions} inbox={state!.inbox} hosts={hosts} hash={hash} onGo={onGo}
+        sessions={state!.sessions} inbox={state!.inbox} usage={state!.usage} hosts={hosts} hash={hash} onGo={onGo}
         picking={picking} onPick={open => onGo(repoPath(repo.folder) + (open ? '?pick=batch' : '') + hash)}
         onPane={open => onGo(repoPath(repo.folder) + (open ? '?pane=setup' : '') + hash)} />;
       return <>

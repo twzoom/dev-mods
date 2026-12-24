@@ -14,6 +14,20 @@ const repo: Repo = { folder: 'garden', host: 'github.com', owner: 'example', nam
 const render = (more: Partial<Repo> = {}) => renderToStaticMarkup(<RepoDetail repo={{ ...repo, ...more }} actions={{} as RepoActions}
   status={{ now: 121000, error: '' }} />).replaceAll('<!-- -->', '');
 
+it('shows the chosen tool’s usage and warns at the machine threshold on repo rows', () => {
+  const issue = { number: 12, title: 'Seeds', url: '', labels: [], assignees: [], milestone: '', createdAt: '', status: '', inWork: false, notes: [] };
+  const page = (host: 'claude' | 'codex', remaining?: number) => renderToStaticMarkup(<RepoDetail repo={{ ...repo, issues: [issue] }}
+    actions={{} as RepoActions} status={{ now: 121000, error: '' }} hosts={[host]} usage={{
+      tokens: [], startLimits: { weeklyStartBelow: 70, fiveHourStartBelow: 80 },
+      limits: [{ id: 'codex', name: 'Codex', state: 'ok', windows: remaining === undefined ? [] :
+        [{ id: 'w', label: 'Weekly', minutes: 10080, remaining, readAt: 0 }] }],
+    }} />);
+  expect(page('codex', 31)).toContain('Codex Weekly 69% used');
+  expect(page('codex', 29)).toContain('Codex Weekly 71% used (above 70%)');
+  expect(page('claude', 29)).not.toContain('above 70%');
+  expect(page('codex')).not.toContain('% used');
+});
+
 /** Runs the step while rendering, so no DOM is needed, and returns what the hook then shows. */
 function use(step: (ready: ReturnType<typeof useMergeReady>) => void, actions: Partial<ReadyActions> = {}) {
   let done = false;

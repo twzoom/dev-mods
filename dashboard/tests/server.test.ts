@@ -71,6 +71,17 @@ test('settings validate the batch cap', async t => {
   assert.equal((await loadSettings(path, path)).batch?.atOnce, 2);
 });
 
+test('settings validate machine start thresholds and keep future keys', async t => {
+  const path = await fixture(t);
+  const save = (limits: unknown) => saveSettings(path, { ...defaults(path), limits } as never, path);
+  for (const bad of [null, [], 0, { fiveHourStartBelow: -1 }, { weeklyStartBelow: 101 }, { fiveHourStartBelow: '80' },
+    { weeklyStartBelow: null }, { weeklyStartBelow: NaN }]) await assert.rejects(save(bad), /limits/);
+  for (const limits of [{}, { fiveHourStartBelow: 87.5, future: true }, { fiveHourStartBelow: 0, weeklyStartBelow: 100 }]) {
+    await save(limits);
+    assert.deepEqual((await loadSettings(path, path)).limits, limits);
+  }
+});
+
 test('discovery reads sibling origins, filtering ignored and unrelated repositories', async t => {
   const root = await fixture(t);
   const settings = { ...defaults(join(root, 'dev-mods')), ignore: ['ignored'], enterpriseHosts: ['GIT.EXAMPLE.ORG'] };
@@ -224,6 +235,9 @@ test('launcher reuses before building and previews leave live state alone', asyn
   assert.deepEqual([...new Set(state.sessions?.map(session => session.group))],
     ['needs-input', 'review', 'working', 'completed']);
   assert.deepEqual(state.usage?.limits.map(tool => tool.state), ['ok', 'ok', 'missing']);
+  const held = state.repos.find(repo => repo.batch)?.batch?.issues.find(issue => issue.hold);
+  assert.ok(held?.hold);
+  assert.equal(held.hold.resetsAt, state.usage?.limits.find(tool => tool.id === 'claude')?.windows[0].resetsAt);
   assert.equal(await readFile(join(directory, 'dashboard.lock'), 'utf8'), before);
   const picked = await fetch(`http://127.0.0.1:${preview.port}/api/planet`, {
     method: 'POST', body: '{"folder":"atlas","style":"sun"}',
@@ -412,7 +426,7 @@ test('inbox follows each scan', async t => {
   const headers = { 'X-Dashboard-Token': app.token };
   const url = `http://127.0.0.1:${app.port}`;
   const first = await (await fetch(url + '/api/state', { headers })).json() as State;
-  assert.deepEqual(first.inbox.map(item => item.kind), ['conflict', 'ci-failing', 'batch', 'pr-ready', 'batch', 'ci-failing']);
+  assert.deepEqual(first.inbox.map(item => item.kind), ['conflict', 'ci-failing', 'batch-limit', 'batch', 'pr-ready', 'batch', 'ci-failing']);
   repos = [];
   const events = (await fetch(url + '/api/events', { headers })).body!.getReader();
   await until(events, state => state.inbox.length === 0);

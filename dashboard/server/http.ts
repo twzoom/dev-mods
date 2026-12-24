@@ -5,7 +5,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
 import type { AgentRequests } from './starts.ts';
 import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, Session, SessionAction,
-  SessionHost, StartAction, ToolsState, UsageState, WorkIssue, WriteResult } from '../types.ts';
+  SessionHost, StartAction, ToolsState, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { inboxItems } from './inbox.ts';
 import { Outdated } from './mockups.ts';
@@ -14,9 +14,11 @@ import { readyPrs } from '../queue.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
 import { Gone, Malformed, SHARE, type ShareRequests } from './shares.ts';
+import { NoRecording, TooLong, Untold, type VoiceRequests } from './voice.ts';
+import { VOICE } from '../voice.ts';
 import { isStyle, pickPlanet, type Planets } from '../planets.ts';
 
-type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; tools?: ToolsState; usage?: UsageState };
+type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState };
 export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView; planets: Planets };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -91,6 +93,7 @@ export async function serve(options: {
   update?: (tool?: string) => Promise<{ status: number; message: string }>;
   agents?: AgentRequests;
   shares?: ShareRequests;
+  voice?: VoiceRequests;
 }) {
   const token = randomBytes(32).toString('hex');
   const readSnapshot = async (): Promise<Snapshot & { inbox: InboxItem[] }> => {
@@ -356,6 +359,24 @@ export async function serve(options: {
     if (!isShare(id) || !whole(item)) { response.writeHead(400).end(); return; }
     await dropped(response, async shares => { await shares.remove(id, item); return {}; });
   }
+  /** Writes a recording down. What was said goes to the page only. */
+  async function transcribe(request: IncomingMessage, response: ServerResponse) {
+    if (request.headers['content-type'] !== VOICE) { response.writeHead(400).end(); return; }
+    if (!options.voice) { response.writeHead(404).end(); return; }
+    const gone = new AbortController();
+    response.on('close', () => { if (!response.writableFinished) gone.abort(); });
+    try { answer(response, 200, await options.voice.transcribe(request, gone.signal)); }
+    catch (error) {
+      // The owner cancelled it, or the page is gone.
+      if (response.destroyed) return;
+      const { message } = error as Error;
+      if (error instanceof TooLong) { answer(response, 413, { message }); return; }
+      if (error instanceof NoRecording) { answer(response, 400, { message }); return; }
+      if (error instanceof Refused) { answer(response, 409, { message }); return; }
+      console.error('Dashboard voice:', message);
+      answer(response, 502, { message: error instanceof Untold ? message : 'The recording could not be written down' });
+    }
+  }
   async function mockups(request: IncomingMessage, response: ServerResponse) {
     const { folder, number } = await readJson(request) ?? {};
     if (typeof folder !== 'string' || !whole(number)) { response.writeHead(400).end(); return; }
@@ -439,6 +460,7 @@ export async function serve(options: {
       if (request.method === 'POST' && pathname === '/api/reply') { await guarded(reply, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/share') { await share(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/share-remove') { await shareRemove(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/transcribe') { await transcribe(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/mockups') { await mockups(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/mockup-image') { await mockupImage(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/mockup-review') { await mockupReview(request, response); return; }

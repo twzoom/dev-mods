@@ -61,8 +61,12 @@ the List and Solar system switch, "Notifications: on/off" and a primary Start ba
 browser's permission the first time; the choice stays in that browser.
 
 The tabs are All, Needs you (count in the accent), Agents (issues with a session that is not over), Pull requests and Not
-started. Each has its own address and filters the same rows. Beside them are a filter on title and number, a repo picker and, when
-both CLIs are on, the "Start with" Claude and Codex switch, which is kept in that browser.
+started. Each has its own address and filters the same rows. Beside them are a filter on title and number and a repo picker.
+
+The line below the tabs helps to pick a CLI. It has the "Start with" Claude and Codex switch when both are on, which is kept in that
+browser, and for each enabled CLI, also a single one, its name in its tool color and every limit: "5-hour 64% left · resets in 2h 10m ·
+Sat 4:40 PM". A reading older than 15 minutes adds "read 1h ago". A CLI without numbers says why, and a failed read shows its error in
+the failing color and no number. The line opens Usage.
 
 A row is one piece of work: an issue with its agents, pull requests and what it asks of the owner. A pull request or session
 without an issue, a conflict, failing CI on main and a failed update are rows of their own. Every row is in one section:
@@ -120,12 +124,12 @@ same session. Open terminal stays beside it as a second choice.
 
 | Panel | Content | Buttons |
 |---|---|---|
-| Question | Each question with its options as radio buttons or checkboxes, and own words | Send, once every question has an answer |
+| Question | Each question with its options as radio buttons or checkboxes, own words and a drop box | Send, once every question has an answer or files |
 | Permission | The tool, why, and the whole call in a box that scrolls | Allow once, Deny with an optional reason |
-| Last message | What the agent said last, scrolled to its end, and a reply box | Continue, which sends "Proceed.", and Reply |
+| Last message | What the agent said last, scrolled to its end, a reply box and a drop box | Continue, which sends "Proceed.", and Reply |
 
 A question or permission is always open. The last message is open when the row waits for that agent, and otherwise folded under
-"Last message of Claude", also for an agent whose idle process ended; if its cache has expired, that stands beside Continue. Typed text turns Continue off, so that it is not lost. It is
+"Last message of Claude", also for an agent whose idle process ended; if its cache has expired, that stands beside Continue. Typed text and dropped files turn Continue off, so that they are not lost. It is
 also not offered while mockups wait, as that decision belongs on the issue. What is typed or picked stays until it is sent, also
 when the row moves. A new permission ignores clicks for a moment, as one may be meant for the prompt before it.
 
@@ -138,6 +142,24 @@ terminal, or by a Codex this dashboard does not follow) have only Open terminal.
 Review mockups opens a dialog with the images of the latest Mockups comment, a comment box, Request changes (needs words) and
 Approve. When newer mockups were posted meanwhile, nothing is sent and the dialog shows them. The dashboard posts the decision
 on the issue and closes the dialog even if the agent cannot take a message. It tells the owner whether the agent was notified.
+
+## Sharing files
+
+A drop box is a strip with a dashed border: "Drop files or folders", Choose files and Choose folder. The border takes the accent while
+files are over it. Below stand the files, one per line with name, size and Remove, a folder with its file count, then what was left out
+(muted) and what went wrong (failing color). "Copying…" shows while files are on their way, and what would send them is off until then.
+
+| Where | When | The files go with |
+|---|---|---|
+| Below the row | It offers Start or Resume | The start |
+| Below the row | Its agent is in a turn or waits for its own work, and can be answered here | The next reply or answer; the box says that they are held, or, while the agent waits for its own work, that they go with the next reply |
+| Reply box | The agent's turn ended | Reply, also without words |
+| Under a question | It takes own words | The answer, beside a pick or own words, or as the answer |
+
+A row has one set of files, whichever of its boxes shows it; the first question with own words has it too, and further questions have
+their own. It stays until it is sent, also when the row moves or the send fails. A reload empties it, as it does typed text. A drop
+anywhere on a row with a box counts for that box, and a drop beside every box does nothing. A question that takes only its options has
+no box and says that the files stay. Fix conflict, a batch and an automatic CI fix never take files.
 
 ## Agents
 

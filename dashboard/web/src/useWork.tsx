@@ -3,19 +3,21 @@ import { affected } from '../../batch';
 import { hasWork } from '../../waits';
 import type { BatchResolution } from '../../types';
 import { Confirm } from './Confirm';
+import { boxes, boxOf } from './files';
 import { MockupDialog, type MockupActions } from './Mockups';
 import { hostNames, saveHost, savedHost } from './host';
 import { endsText, stopText } from './sessions';
 import { useMerge, type Merge } from './Merge';
 import { conflictContext, useStart, workWarning, type Fix, type Launch } from './Start';
+import { issueKey } from './work';
 import type { AgentAsk, AskAnswer, Repo, Session, SessionAction, SessionHost, StartAction, WorkIssue } from './state';
 
 export type Act = (session: Session, action: SessionAction) => Promise<string>;
 /** What the owner tells an agent. Each answers with what was done. */
 export type TalkActions = MockupActions & {
   answer: (session: Session, ask: AgentAsk, answer: AskAnswer) => Promise<string>;
-  /** `ends`: the owner knows that this ends what the agent still runs. */
-  reply: (session: Session, text: string, ends?: true) => Promise<string>;
+  /** `ends`: the owner knows that this ends what the agent still runs. `share`: files that go along. */
+  reply: (session: Session, text: string, ends?: true, share?: string) => Promise<string>;
 };
 export type WorkActions = { start: Launch; merge: Merge; act: Act; talk: TalkActions;
   resolveBatch: (folder: string, request: BatchResolution) => Promise<string> };
@@ -31,7 +33,9 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
   const [ending, setEnding] = useState<{ session: Session; decide: (confirmed: boolean) => void }>();
   const [reviewing, setReviewing] = useState<{ folder: string; number: number; session: Session }>();
   const host = hosts.includes(preferred) ? preferred : hosts[0] ?? 'claude';
-  const launch = useStart(actions.start, setNote, setFailure);
+  // What the row of the issue holds goes with a start. A conflict's fix names its files itself.
+  const launch = useStart(request => request.context !== undefined ? actions.start(request)
+    : boxes.send([boxOf(issueKey(request.folder, request.number), sessions.filter(({ repo, issue }) => repo === request.folder && issue === request.number))], ([share]) => actions.start(share ? { ...request, share } : request)), setNote, setFailure);
   const merger = useMerge(repos, actions.merge, setNote, setFailure);
 
   function start(repo: Repo, issue: WorkIssue, action: StartAction, agent = host) {
@@ -68,12 +72,16 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
     finally { setActing(false); }
   }
 
-  /** Claude's next turn begins with a new process, so what the old one still runs ends. Codex goes on beside it. */
-  function reply(session: Session, text: string): Promise<boolean> {
-    if (session.host !== 'claude' || !hasWork(session)) return run(() => actions.talk.reply(session, text));
+  /**
+   * Claude's next turn begins with a new process, so what the old one still runs ends. Codex goes on beside it.
+   * `files` names the box whose files go along.
+   */
+  function reply(session: Session, text: string, files?: string): Promise<boolean> {
+    const send = (ends?: true) => run(() => boxes.send(files ? [files] : [], ([share]) => actions.talk.reply(session, text, ends, share)));
+    if (session.host !== 'claude' || !hasWork(session)) return send();
     return new Promise(done => setEnding({ session, decide: confirmed => {
       setEnding(undefined);
-      done(confirmed ? run(() => actions.talk.reply(session, text, true)) : false);
+      done(confirmed ? send(true) : false);
     } }));
   }
 
@@ -95,7 +103,12 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
     host, hosts, setHost: (id: SessionHost) => { setPreferred(id); saveHost(id); },
     start, fix, ask: merger.ask, resolveBatch,
     act: (session: Session, action: SessionAction) => { if (action === 'stop') setStopping(session); else void run(() => actions.act(session, action)); },
-    answer: (session: Session, ask: AgentAsk, answer: AskAnswer) => run(() => actions.talk.answer(session, ask, answer)),
+    /** `files` names the box of each question that has one. */
+    answer: (session: Session, ask: AgentAsk, answer: AskAnswer, files: Record<string, string> = {}) =>
+      run(() => boxes.send(Object.values(files), found => {
+        const shares = Object.fromEntries(Object.keys(files).flatMap((id, index) => found[index] ? [[id, found[index]]] : []));
+        return actions.talk.answer(session, ask, 'answers' in answer && Object.keys(shares).length ? { ...answer, shares } : answer);
+      })),
     reply,
     review: (folder: string, number: number, session: Session) => setReviewing({ folder, number, session }),
     merging: merger.merging || launch.busy, busy: merger.merging || launch.busy || acting,

@@ -26,15 +26,19 @@ To confirm Stop batch or Defer, send `folder`, the batch `id`, the previewed `af
 previous planet. Sample mode keeps the choice in memory.
 
 `/api/start` takes `folder`, `number`, `action` (`work`, `resume`), `host` (`claude`, `codex`) and optionally
-`context` (one line, at most 300 characters, added to the prompt). It starts one agent without a window,
+`context` (one line, at most 300 characters, added to the prompt) or `share` (the ID of dropped files), never both. It starts one agent without a window,
 with the balanced tier when the issue has no clear model label.
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
 `dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
-`/api/answer` takes `host`, `id`, the `ask` it answers and either `answers` (per question ID the picked labels and own words) or
+`/api/answer` takes `host`, `id`, the `ask` it answers and either `answers` (per question ID the picked labels and own words, with an optional `shares`: per question ID the ID of dropped files) or
 `allow` with an optional `reason` for a denial. `/api/reply` takes `host`, `id`, `text`, `at`, the session's time as the page
-shows it, and `ends: true` when the owner knows that this ends work the agent still runs; without it that is a 409. `/api/mockups` (`folder`, `number`), `/api/mockup-image` (also `comment`, `index`) and `/api/mockup-review` (also `comment`,
+shows it, and `ends: true` when the owner knows that this ends work the agent still runs; without it that is a 409. An optional `share` allows an empty `text`. `/api/mockups` (`folder`, `number`), `/api/mockup-image` (also `comment`, `index`) and `/api/mockup-review` (also `comment`,
 `approve`, `text`, `host`, `id`, `at`, `ends`) show and decide on an issue's latest mockups. Anything that moved on since is a 409,
 with `outdated: true` for newer mockups.
+
+`/api/share` stores one drop. Its body (`application/x-dev-mods-share`) is a line of JSON (`DropManifest` in `types.ts`), then the bytes
+of all files in that order. It answers the share's ID and its items. `/api/share-remove` takes `share` and `item`. A refusal is a 409,
+with `gone: true` and the `share` when its copies are no longer there.
 
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
@@ -60,7 +64,7 @@ carry the token in a header. Bind to loopback, validate Host and send no CORS he
 Verify the lock's process start time and challenge response before reopening a running instance.
 
 Put each kind of persistent data in its own subfolder, such as `activity/`, `events/pr-flow/`,
-`events/sessions/`, `asks/`, `ci/`, `batches/`, `reviews/` and `builds/`. Only `settings.json`, `dashboard.lock`,
+`events/sessions/`, `asks/`, `ci/`, `batches/`, `reviews/`, `shares/` and `builds/`. Only `settings.json`, `dashboard.lock`,
 `limits.json` and `updates.jsonl` sit at the top of the folder. Every JSON line includes `"v": 1`.
 Use UTF-8 and node:path for filesystem operations.
 
@@ -166,6 +170,7 @@ What agents ask and say goes to the page only: never to `events/`, the activity 
   that one only the subagent's transcript tells, once the call has its result. `asks/` is as private as the token, and no protection against
   programs that run as the owner.
 - Codex: `server/threads.ts` keeps the app-server's approval and question requests open until the owner answers here or in a terminal.
+  Codex 0.180 can also ask through `request_user_input_async`, which sends no such request, so that question does not show on the page.
   A command that asks for wider access than the sandbox stays in the terminal. The server may leave that field out for this client,
   so look again before turning on Codex's `exec_permission_approvals`, which is off by default in 0.180.
 - A reply to Claude is `claude stop <short>` and then `claude --bg --resume <id> -- <text>`, which keeps the session, its name and its
@@ -175,6 +180,27 @@ What agents ask and say goes to the page only: never to `events/`, the activity 
 - `server/messages.ts` reads the last message from the end of the transcript, only for sessions that take a reply.
 - `server/mockups.ts` shows PNG images of the issue's own repository at a full commit ID, read through the API. It posts the decision with a
   hidden marker, so that a second try after a failed reply posts nothing twice.
+
+## Shared files
+
+`server/shares.ts` keeps copies of what the owner drops, in `shares/<id>/files/<n>/<name>`, as a browser gives a page no paths. The page
+only ever sends an ID. The limits and the names both sides refuse are in `shares.ts`.
+
+- A drop is stored completely or not at all. An ID in use (an upload, a removal, a send, the sweep) refuses the second one.
+- `Agents` wraps a start, reply or answer in `Shares.use`. It writes `sent` to `share.json` before the send. A 4xx takes that back;
+  a 5xx does not, as the CLI may have got the message. A start names one folder and no file, a reply or answer lists the items.
+- The sweep, at start and every hour, removes a share 14 days after `sent`, or a day after its last upload when it was never sent. An
+  unreadable `share.json` counts as sent. Every use of an ID goes through `folder()`, which refuses anything but plain folders: never
+  build a path to delete from a request or a record, and never follow a link.
+- The folder is closed to other accounts. On Windows, Codex runs commands as accounts in the group `CodexSandboxUsers`, which therefore
+  may read it; Node's `mode` does nothing there. Never loosen a sandbox or approval setting for shared files, or add `--add-dir`.
+- Claude reads the copies without asking in the `auto` permission mode. In others the prompt shows on the row. With the owner's own
+  `permissions.blockReadsOutsideWorkingDirectories` it can't read them.
+- File names and contents go to no log, event, activity line or Inbox item. File system errors hold paths, so only their code is shown.
+- Windows paths over 260 characters are stored, but some programs can't open them.
+- `web/src/files.ts` holds the page's lists, one per row (`issueKey`), outside React.
+
+## Plugin hooks in Codex threads
 
 App-server threads run trusted plugin hooks, on Windows too (confirmed with Codex 0.179 for agent-events'
 SessionStart and Stop and py-flow's PreToolUse). Codex skips
@@ -261,7 +287,7 @@ plugins, read its limits). Adding a CLI is one adapter there, its `ToolId` in `t
 
 `server/usage.ts` asks each enabled CLI's adapter for its limits, as windows of percent left (`server/limits.ts`
 turns each CLI's report into them): Claude's from `~/.dev-mods/limits.json`, which `setup/statusline.py` writes, on
-every scan, the others every 5 minutes. It reads nothing while an update runs. `current()` is the in-process view.
+every scan, the others every 5 minutes. It reads nothing while an update runs. `current()` is the in-process view. Home (`web/src/Limits.tsx`) and Usage show it.
 Every 15 minutes it also counts each repo's tokens per issue over the last 7 days, running this checkout's
 `plugins/py-flow/scripts/usage.py --json` in the repo, once per host.
 

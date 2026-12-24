@@ -2,6 +2,8 @@ import type { ReactNode } from 'react';
 import { ago, mergeFirst, tierText } from '../../../plugins/gh-status/hooks/gh';
 import { AgentWork } from './AgentWork';
 import { Answer } from './Answer';
+import { DropBox, dropsInto } from './DropBox';
+import { useFiles, useRowBox } from './files';
 import { follow } from './follow';
 import { hostNames } from './host';
 import { Menu } from './Menu';
@@ -11,7 +13,7 @@ import { sessionColor, stateName, waitText } from './sessions';
 import { FixButtons, InspectConflict } from './Start';
 import type { InboxItem, InboxKind, Pr, Session, SessionAction } from './state';
 import type { Work } from './useWork';
-import { answerable, hasAgent, shownSessions, type WorkItem } from './work';
+import { answerable, hasAgent, holdsForAgent, shownSessions, type WorkItem } from './work';
 
 const askStatus: Record<string, [string, string]> = {
   'agent-resume': ['Waiting to resume', 'asking'], 'agent-stalled': ['Stalled', 'asking'], mockups: ['Mockups to review', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
@@ -63,6 +65,8 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
   const { repo, issue, prs, asks, number } = item;
   const [status, color] = statusOf(item);
   const sessions = shownSessions(item);
+  const row = useRowBox(item.key, item.sessions);
+  const files = useFiles(row);
   const needs = item.stage === 'needs';
   // The status column already says where the first agent stands.
   const told = needs && asks[0] && ['agent-waiting', 'agent-resume', 'agent-stalled', 'mockups'].includes(asks[0].kind);
@@ -100,12 +104,20 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
   }
   if (ask) buttons.push(...askButtons(ask));
   if (terminal && !asking) buttons.push(terminal);
-  if (issue && repo && !pick && !hasAgent(item)) {
+  const startable = issue && repo && !pick && !hasAgent(item);
+  if (startable) {
     const [action, text, what] = issue.inWork || prs.length ? ['resume', 'Resume', 'Resume'] as const : ['work', 'Start', 'Start work on'] as const;
-    buttons.push(<button key="start" type="button" className={main() ? 'primary small' : 'small'} disabled={work.busy}
+    buttons.push(<button key="start" type="button" className={main() ? 'primary small' : 'small'} disabled={work.busy || files.copying}
       onClick={() => work.start(repo, issue, action)}
-      title={`${what} #${issue.number} with a background ${hostNames[work.host]} agent. This uses tokens.`}>{text}</button>);
+      title={files.copying ? 'Your files are still being copied' : `${what} #${issue.number} with a background ${hostNames[work.host]} agent. This uses tokens.${files.items.length ? ' Your files go along.' : ''}`}>{text}</button>);
   }
+  // An open form brings a box of its own, and a question that takes only its options has none.
+  const formed = answers.some(session => opened(session) && (session.asks?.length ? session.asks[0].kind === 'question' : session.replies));
+  const box = formed || pick ? undefined : startable ? `For the agent on #${issue.number}`
+    : holdsForAgent(item) ? `For the agent${number === undefined ? '' : ` on #${number}`}` : undefined;
+
+  // An agent that waits for its own work takes a reply already.
+  const held = answers.some(session => session.replies) ? 'Goes along with your next reply.' : 'Held until the agent asks something or ends its turn.';
 
   const job = repo?.batch?.issues.find(entry => entry.number === number);
   if (repo && job?.ask && !pick && (issue || asks.some(entry => entry.kind === 'batch'))) {
@@ -133,7 +145,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
     .map(action => ({ session, action })));
   const several = new Set(extra.map(({ session }) => session)).size > 1;
 
-  return <li className={needs ? 'work needs' : 'work'}>
+  return <li className={needs ? 'work needs' : 'work'} {...box && dropsInto(row)}>
     <span className={`status ${color}`}>{status}</span>
     <div className="what">
       <div className="title">{pick && issue && <input type="checkbox" checked={pick.checked} onChange={pick.onToggle} aria-label={`Pick #${issue.number}`} />}
@@ -167,6 +179,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
           {several && <span className="muted"> {hostNames[session.host]} · {stateName(session)}</span>}</button>)}
       </Menu>}
     </div>
-    {answers.map(session => <Answer key={`${session.host}:${session.id}`} session={session} open={opened(session)} several={sessions.length > 1} work={work} />)}
+    {box && <div className="answer"><DropBox id={row} label={box} note={startable ? undefined : held} /></div>}
+    {answers.map(session => <Answer key={`${session.host}:${session.id}`} session={session} open={opened(session)} several={sessions.length > 1} row={row} work={work} />)}
   </li>;
 }

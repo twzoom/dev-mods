@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BatchRepos } from './Batch';
 import { buildCommands, shortcutFor } from './commands';
+import { guardDrops, seedSample } from './files';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
 import { Home, type Notifications } from './Home';
@@ -63,7 +64,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       // The other tabs are lists, whatever view Home opens with.
       return <Home repos={state?.repos} items={items} tab={route} inbox={state?.inbox} hosts={hosts} actions={{ ...actions, act }}
         notifications={notifications} view={route !== 'home' ? 'list' : solar ? 'solar' : view ?? state?.homeView ?? 'list'}
-        sessions={state?.sessions} usage={state?.usage} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView} onBatch={onBatch} />;
+        sessions={state?.sessions} usage={state?.usage} tools={state?.tools} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView} onBatch={onBatch} />;
     }
     if (route === 'repo') {
       const repo = state?.repos.find(item => item.folder === folder);
@@ -130,6 +131,10 @@ export function App() {
     addEventListener('popstate', back);
     return () => { clearInterval(timer); removeEventListener('popstate', back); };
   }, []);
+
+  useEffect(() => guardDrops(window), []);
+  const sample = state?.sample;
+  useEffect(() => { if (sample) seedSample(); }, [sample]);
 
   useEffect(() => {
     if (!actionError) return;
@@ -244,7 +249,7 @@ export function App() {
         cleanupRun: (name, ids) => cleanupRun(location.hash.slice(1), name, ids),
         talk: {
           answer: (session, ask, answer) => answerAgent(location.hash.slice(1), session, ask, answer),
-          reply: (session, text, ends) => replyTo(location.hash.slice(1), session, text, ends),
+          reply: (session, text, ends, share) => replyTo(location.hash.slice(1), session, text, ends, share),
           mockups: (name, number) => mockups(location.hash.slice(1), name, number),
           mockupImage: (name, number, comment, index) => mockupImage(location.hash.slice(1), name, number, comment, index),
           reviewMockups: (name, number, review) => reviewMockups(location.hash.slice(1), name, number, review),

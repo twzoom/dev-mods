@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Asks, describe } from '../server/asks.ts';
+import { Asks, check, describe } from '../server/asks.ts';
 import type { AgentAsk } from '../types.ts';
 
 const id = '0123456789abcdef';
@@ -51,6 +51,33 @@ test('a question is shown and answered once', async t => {
   assert.match(second as string, /already answered/);
   assert.deepEqual(await readdir(folder), []);
   assert.deepEqual(await asks.read(), new Map());
+});
+
+test('files go with an answer', async t => {
+  const { asks, offer, hook } = await setup(t);
+  const [color, size] = [question.question, sizes.question];
+  const share = 'a'.repeat(16);
+  const blocks = new Map([[color, 'Files: one'], [size, 'Files: two']]);
+  const give = async (answers: Record<string, string[]>) => {
+    await offer('AskUserQuestion', { questions: [question, sizes] });
+    await asks.read();
+    const [data] = await Promise.all([hook(), asks.answer('one', id, { answers, shares: { [color]: share, [size]: share } }, blocks)]);
+    // The hook's next offer has another ID in real life.
+    await asks.read();
+    return [data.answers[color], data.answers[size]];
+  };
+  assert.deepEqual(await give({ [color]: ['Red'], [size]: ['S', 'mine'] }), ['Red\n\nFiles: one', 'S, mine\n\nFiles: two']);
+  assert.deepEqual(await give({ [color]: ['my own'], [size]: [] }), ['my own\n\nFiles: one', 'Files: two']);
+
+  const ask: AgentAsk = { id, at: 1, kind: 'question', questions: [
+    { id: 'a', question: 'A?', multi: false, other: true, options: [{ label: 'x' }, { label: 'y' }] },
+    { id: 'b', question: 'B?', multi: false, other: false, options: [{ label: 'x' }] }] };
+  check(ask, { answers: { a: [], b: ['x'] }, shares: { a: share } });
+  for (const [answers, shares] of [[{ a: ['x', 'y'], b: ['x'] }, { a: share }], [{ a: ['x'], b: ['x'] }, { b: share }],
+    [{ a: ['x'], b: [] }, { b: share }], [{ a: ['x'], b: ['x'] }, { c: share }], [{ a: [], b: ['x'] }, {}], [{ b: ['x'] }, { a: share }],
+  ] as [Record<string, string[]>, Record<string, string>][]) {
+    assert.throws(() => check(ask, { answers, shares }), /Answer every question/, JSON.stringify([answers, shares]));
+  }
 });
 
 test('a permission prompt shows the whole call', async t => {

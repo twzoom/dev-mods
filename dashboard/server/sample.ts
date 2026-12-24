@@ -1,6 +1,8 @@
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
-import type { AgentWork, BatchIssueView, BatchView, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../types.ts';
+import { randomBytes } from 'node:crypto';
+import { listed, readDrop, type ShareRequests } from './shares.ts';
+import type { AgentWork, BatchIssueView, BatchView, Dropped, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import { lanes, order, type Link } from './batchOrder.ts';
 import type { Actions } from './http.ts';
@@ -212,6 +214,21 @@ export const sampleAgents: AgentRequests = {
   act: async () => ({ status: 200, body: { message: 'Sample data: nothing opened or stopped' } }),
   answer: async () => ({ status: 200, body: { message: 'Sample data: nothing answered' } }),
   reply: async () => ({ status: 200, body: { message: 'Sample data: nothing sent' } }),
+};
+
+let sampleItem = 1;
+/** Reads and checks a drop as the real one does, and keeps nothing. */
+export const sampleShares: ShareRequests = {
+  add: async body => {
+    let done: Dropped | undefined;
+    await readDrop(body, async ({ share, items }) => {
+      done = { share: share ?? randomBytes(8).toString('hex'), items: listed(items, sampleItem) };
+      sampleItem += items.length;
+      return async () => ({ write: async () => {}, close: async () => {} });
+    });
+    return done!;
+  },
+  remove: async () => {},
 };
 
 export function sampleSessions(now = Date.now()): Session[] {

@@ -10,7 +10,7 @@ import { repoPath } from './routes';
 import type { InboxItem, Repo, Session, SessionGroup, ToolLimits, UsageState } from './state';
 import { conflicted, lastActivity, mainCi } from './summary';
 import { colors } from './tokens';
-import { resets, unread } from './Usage';
+import { resetText, unread } from './Usage';
 
 const ciWords = { passing: 'PASS', running: 'RUN', failing: 'FAIL' } as const;
 /** Radii in percent of the scene, and the angle of each orbit's first planet. */
@@ -157,8 +157,7 @@ function Bars({ tool, now }: { tool: ToolLimits; now: number }) {
           aria-valuemax={100} aria-valuenow={item.remaining}>
           {Array.from({ length: cells }, (_, i) => <i key={i} className={i < full ? 'full' : undefined} />)}
         </div>
-        {!(item.resetSinceReading && item.minutes !== undefined && item.minutes <= 300)
-          && <p className="muted">{resets(item, now)}</p>}
+        {resetText(item, now) && <p className="muted">{resetText(item, now)}</p>}
       </div>;
     })}
     {tool.state !== 'ok' && <p className="muted">{tool.state === 'error' ? tool.message : unread[tool.state]}</p>}

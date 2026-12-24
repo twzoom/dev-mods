@@ -23,13 +23,17 @@ const urgency: InboxKind[] = ['agent-waiting', 'mockups', 'pr-ready', 'agent-res
 const rank = (kind: InboxKind) => (urgency.indexOf(kind) + 1) || urgency.length + 1;
 
 const time = (text?: string) => Date.parse(text ?? '') || 0;
-const issueKey = (folder: string, number: number) => `${folder}#${number}`;
+/** The row of an issue, and the box of the files for its agent. */
+export const issueKey = (folder: string, number: number) => `${folder}#${number}`;
 
 /** A title for an issue that is not in the open list, from the branch its agent works on. */
 function branchTitle(branch?: string) {
   const words = /^issue\/\d+-(.+)$/.exec(branch ?? '')?.[1].replaceAll('-', ' ');
   return words && words[0].toUpperCase() + words.slice(1);
 }
+
+/** The row of a session that belongs to no issue. */
+export const sessionKey = ({ host, id }: Pick<Session, 'host' | 'id'>) => `session:${host}:${id}`;
 
 function stageOf({ issue, prs, sessions, asks, repo }: WorkItem): Stage {
   if (asks.some(ask => !ask.fixing) || sessions.some(session => session.group === 'needs-input')) return 'needs';
@@ -65,7 +69,7 @@ export function workItems({ repos, sessions = [], inbox = [] }: { repos: Repo[];
   for (const session of sessions) {
     const title = branchTitle(session.branch) ?? branchTitle(session.closedPr?.branch) ?? session.name ?? 'Agent session';
     const item = session.repo && session.issue ? forIssue(session.repo, session.issue, title)
-      : add(`session:${session.host}:${session.id}`, { repo: byFolder.get(session.repo ?? ''),
+      : add(sessionKey(session), { repo: byFolder.get(session.repo ?? ''),
         place: session.repo ?? session.folder ?? 'Unknown folder', title });
     item.sessions.push(session);
     bySession.set(session, item);
@@ -121,6 +125,14 @@ export function answerable({ sessions }: WorkItem) {
   const resting = sessions.filter(session => session.replies && alive.every(other => other === session)).sort((a, b) => b.at - a.at);
   return sessions.filter(session => session.asks?.length || session === resting[0]);
 }
+
+/**
+ * Whether an agent in a turn could be answered here later, so that files can wait for it. One in a terminal, or that the
+ * dashboard can't reach, never takes a message from the page.
+ */
+export const holdsForAgent = (item: WorkItem) => item.sessions.some(({ host, state, limited, terminal, phase, actions }) =>
+  (state === 'started' || state === 'working' || state === 'waiting') && !limited && !terminal
+  && phase !== 'pr-closed' && phase !== 'done' && (host === 'codex' || actions?.includes('stop')));
 
 /** Whether a session still holds the issue, so that no second agent starts on it. */
 export const hasAgent = (item: WorkItem) => item.sessions.some(session => !session.limited && session.state !== 'ended');

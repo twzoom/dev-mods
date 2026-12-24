@@ -18,6 +18,10 @@ export function resets({ minutes = 0, resetsAt, resetSinceReading }: LimitWindow
   return `resets in ${countdown(resetsAt - now, minutes >= 1440)} · ${when(resetsAt)}`;
 }
 
+/** When a limit is full again. A 5-hour window that was reset needs no line about when it was. */
+export const resetText = (item: LimitWindow, now: number) =>
+  item.resetSinceReading && item.minutes !== undefined && item.minutes <= 300 ? undefined : resets(item, now);
+
 export const unread: Record<Exclude<ToolLimits['state'], 'ok' | 'error'>, string> = {
   missing: 'Not installed', off: 'Turned off in settings', none: 'No limits reported',
 };
@@ -28,9 +32,7 @@ function Limit({ tool, item, now }: { tool: ToolLimits; item: LimitWindow; now: 
     <span className="left"><strong>{item.remaining}%</strong> left</span>
     <div className="bar" role="meter" aria-label={`${tool.name} ${item.label}`} aria-valuemin={0} aria-valuemax={100}
       aria-valuenow={item.remaining}><i className={tool.id} style={{ width: `${item.remaining}%` }} /></div>
-    {/* A reset 5-hour window needs no line about when it did. */}
-    {!(item.resetSinceReading && item.minutes !== undefined && item.minutes <= 300)
-      && <span className="details muted">{resets(item, now)}</span>}
+    {resetText(item, now) && <span className="details muted">{resetText(item, now)}</span>}
   </li>;
 }
 

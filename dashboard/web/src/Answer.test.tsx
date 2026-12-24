@@ -2,9 +2,11 @@ import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { answersOf, toggle, type, type Draft } from './Answer';
 import { Dashboard } from './App';
+import { boxes } from './files';
 import { MockupView } from './Mockups';
 import type { AgentAsk, AskQuestion, InboxItem, Mockups, Session, State, WorkIssue } from './state';
-import { useWork, type TalkActions, type Work } from './useWork';
+import { useWork, type TalkActions, type Work, type WorkActions } from './useWork';
+import { workItems } from './work';
 
 const color: AskQuestion = { id: 'Which color?', header: 'Color', question: 'Which color?', multi: false, other: true,
   options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue' }] };
@@ -131,11 +133,23 @@ it('going on asks first when it would end running work', async () => {
   expect(await ask(busy, false)).toBe(false);
   expect(reply).not.toHaveBeenCalled();
   expect(await ask(busy, true)).toBe(true);
-  expect(reply).toHaveBeenLastCalledWith(busy, 'Go', true);
+  expect(reply).toHaveBeenLastCalledWith(busy, 'Go', true, undefined);
+  // Files leave their box only with the owner's word.
+  const share = 'a'.repeat(16);
+  boxes.set('atlas#2', { share, items: [{ id: 1, name: 'a', folder: false, files: 1, size: 1 }] });
+  const withFiles = async (confirmed: boolean) => {
+    let sent!: Promise<boolean>;
+    play({ reply }, [], page => { sent = page.reply(busy, '', 'atlas#2'); }).dialog!.props.onAnswer(confirmed);
+    return [await sent, boxes.get('atlas#2').items.length];
+  };
+  expect(await withFiles(false)).toEqual([false, 1]);
+  expect(reply).toHaveBeenCalledTimes(1);
+  expect(await withFiles(true)).toEqual([true, 0]);
+  expect(reply).toHaveBeenLastCalledWith(busy, '', true, share);
   // Codex goes on beside its work, and an idle agent has none.
   for (const agent of [{ ...busy, host: 'codex' as const }, session(idle)]) {
     expect(await ask(agent)).toBe(true);
-    expect(reply).toHaveBeenLastCalledWith(agent, 'Go');
+    expect(reply).toHaveBeenLastCalledWith(agent, 'Go', undefined, undefined);
   }
   expect(view({ found, warning: 'Claude still runs reviewer.' })).toContain('<p class="note asking">Claude still runs reviewer.</p>');
 });
@@ -145,4 +159,120 @@ it('the mockup dialog decides for the agent as it stands now', () => {
   const props = (sessions: Session[]) => play({}, sessions, work => work.review('atlas', 2, agent)).dialog!.props;
   expect(props([{ ...agent, at: 9 }])).toMatchObject({ folder: 'atlas', number: 2, url: 'https://example.test/m', agent: { id: 'a', at: 9 } });
   expect(props([])).toMatchObject({ agent: { id: 'a', at: 5 } });
+});
+
+const dropBoxes = (page: string) => [...page.matchAll(/<section class="drop" aria-label="Files: ([^"]*)"/g)].map(([, label]) => label);
+const working = { state: 'working', group: 'working' } as const;
+
+it('the drop box is on starts, replies, held rows and questions with own words', () => {
+  const asks = (...questions: AskQuestion[]): Partial<Session> => ({ asks: [{ id: 'q', at: 5, kind: 'question', questions }] });
+  const labels = (more: Partial<Session>) => dropBoxes(page({ sessions: [session(more)] }));
+  expect(dropBoxes(page({}))).toEqual(['For the agent on #2']);
+  expect(labels({ ...idle, group: 'needs-input' })).toEqual(['Reply to Claude']);
+  expect(labels(asks(color, layers))).toEqual(['Which color?', 'Which layers?']);
+  expect(labels(asks({ ...color, other: false }, layers))).toEqual(['Which layers?']);
+  expect(labels(asks({ ...color, other: false }))).toEqual([]);
+  // In a turn, also while it waits for a permission.
+  expect(labels(working)).toEqual(['For the agent on #2']);
+  expect(labels({ asks: [permission] })).toEqual(['For the agent on #2']);
+  expect(labels({ ...working, host: 'codex', actions: ['terminal'] })).toEqual(['For the agent on #2']);
+  // The page can't reach these.
+  expect(labels({ ...working, actions: ['transcript'] })).toEqual([]);
+  expect(labels({ ...working, host: 'codex', terminal: true })).toEqual([]);
+  expect(labels({ ...working, phase: 'pr-closed' })).toEqual([]);
+});
+
+it('files alone are an answer', () => {
+  const red = toggle(color, empty, 'Red');
+  const files = new Set([color.id]);
+  expect(answersOf([color], {}, files)).toEqual({ [color.id]: [] });
+  expect(answersOf([color, layers], {}, files)).toBeUndefined();
+  expect(answersOf([color], { [color.id]: red }, files)).toEqual({ [color.id]: ['Red'] });
+  // "Something else" without words keeps the other picks.
+  expect(answersOf([layers], { [layers.id]: toggle(layers, toggle(layers, empty, 'Red')) }, new Set([layers.id]))).toEqual({ [layers.id]: ['Red'] });
+  const question = () => page({ sessions: [session({ asks: [{ id: 'q', at: 5, kind: 'question', questions: [color] }] })] });
+  const reply = () => page({ sessions: [session(idle)] });
+  const send = '<button type="submit" class="primary small">Send</button>';
+  expect(question()).not.toContain(send);
+  expect(reply()).toMatch(/disabled="" title="Goes on in the same session/);
+  try {
+    boxes.set('atlas#2', { share: 'a'.repeat(16), items: [{ id: 1, name: 'plans', folder: true, files: 12, size: 2_500_000 }] });
+    expect(question()).toContain(send);
+    for (const text of ['plans/</span> <span class="muted">12 files · 2.5 MB', 'aria-label="Remove plans"']) expect(question()).toContain(text);
+    expect(reply()).toMatch(/class="primary small" title="Goes on in the same session/);
+    expect(reply()).toMatch(/class="small" disabled="" title="Send your reply and files, or remove them first">Continue/);
+    expect(page({ sessions: [session(working)] })).toContain('Held until the agent asks something or ends its turn.');
+    // An agent that waits for its own work takes a reply already.
+    const waiting = page({ sessions: [session({ ...working, phase: undefined, replies: true, message: 'Two searches run.', waits: { state: 'running' } })] });
+    expect(waiting).toContain('Goes along with your next reply.');
+    expect(waiting).not.toContain('Held until');
+    expect(page({ sessions: [session({ asks: [{ id: 'q', at: 5, kind: 'question', questions: [{ ...color, other: false }] }] })] })).toContain('What you dropped stays here for your next reply');
+    boxes.set('atlas#2', { copying: true });
+    expect(question()).not.toContain(send);
+    expect(page({})).toMatch(/disabled="" title="Your files are still being copied"/);
+  } finally { boxes.set('atlas#2', { share: undefined, items: [], copying: false }); }
+});
+
+it('files stay with a session that gets its issue', () => {
+  const before = session({ ...working, issue: undefined });
+  const [own] = workItems({ repos: [repo], sessions: [before] }).filter(item => item.sessions.length);
+  expect(own.key).toBe('session:claude:a');
+  try {
+    boxes.set(own.key, { share: 'a'.repeat(16), items: [{ id: 1, name: 'held.txt', folder: false, files: 1, size: 5 }] });
+    expect(page({ sessions: [before] })).toContain('held.txt');
+    expect(page({ sessions: [session(working)] })).toContain('held.txt');
+    expect(page({ sessions: [session(idle)] })).toMatch(/held\.txt.*class="primary small" title="Goes on in the same session/s);
+  } finally { boxes.set(own.key, { share: undefined, items: [] }); }
+});
+
+it('starts, answers and replies take the files of their boxes, and Fix conflict takes none', async () => {
+  const [one, two] = ['1'.repeat(16), '2'.repeat(16)];
+  const item = { id: 1, name: 'a', folder: false, files: 1, size: 1 };
+  const start = vi.fn(async () => ({ message: 'Started' }));
+  const answer = vi.fn(async () => 'Answered');
+  const reply = vi.fn(async () => 'Sent');
+  let work: Work | undefined;
+  function Harness() {
+    work = useWork([repo], ['claude'], { start, talk: { answer, reply } } as unknown as WorkActions, [session({ state: 'ended' })]);
+    return work.dialog;
+  }
+  renderToStaticMarkup(<Harness />);
+  const fill = (key: string, share: string) => boxes.set(key, { share, items: [item] });
+  const sent = (key: string) => vi.waitFor(() => expect(boxes.get(key).items).toEqual([]));
+  const plain = { folder: 'atlas', number: 2, action: 'resume', host: 'claude' };
+
+  fill('atlas#2', one);
+  work!.start(repo, issue, 'resume');
+  await sent('atlas#2');
+  expect(start).toHaveBeenLastCalledWith({ ...plain, share: one });
+  fill('session:claude:a', two);
+  work!.start(repo, issue, 'resume');
+  await sent('session:claude:a');
+  expect(start).toHaveBeenLastCalledWith({ ...plain, share: two });
+
+  fill('atlas#2', one);
+  const asked = start.mock.calls.length;
+  function Fixing() {
+    const fixing = useWork([repo], ['claude'], { start, talk: { answer, reply } } as unknown as WorkActions);
+    if (asked === start.mock.calls.length && !fixing.dialog) fixing.fix({ type: 'conflict', folder: 'atlas', issues: [2], conflict: { branches: ['a', 'b'], files: ['x'] } } as unknown as Parameters<Work['fix']>[0], 2);
+    work = fixing;
+    return fixing.dialog;
+  }
+  renderToStaticMarkup(<Fixing />);
+  work!.dialog!.props.onAnswer(true);
+  await vi.waitFor(() => expect(start.mock.calls.length).toBe(asked + 1));
+  expect(start).toHaveBeenLastCalledWith({ ...plain, context: expect.stringContaining('Resolve the merge conflict') });
+  expect(boxes.get('atlas#2').share).toBe(one);
+
+  const ask: AgentAsk = { id: 'q', at: 5, kind: 'question', questions: [color, layers] };
+  const answers = { [color.id]: ['Red'], [layers.id]: [] };
+  boxes.set('atlas#2', { share: undefined, items: [] });
+  fill('ask:q:layers', two);
+  expect(await work!.answer(session({}), ask, { answers }, { [color.id]: 'atlas#2', [layers.id]: 'ask:q:layers' })).toBe(true);
+  expect(answer).toHaveBeenLastCalledWith(session({}), ask, { answers, shares: { [layers.id]: two } });
+  fill('atlas#2', one);
+  expect(await work!.reply(session({}), '', 'atlas#2')).toBe(true);
+  expect(reply).toHaveBeenLastCalledWith(session({}), '', undefined, one);
+  await work!.reply(session({}), 'Proceed.');
+  expect(reply).toHaveBeenLastCalledWith(session({}), 'Proceed.', undefined, undefined);
 });

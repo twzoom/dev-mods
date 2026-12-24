@@ -3,10 +3,11 @@ import type { Planets } from '../../planets';
 import type { CraftKind } from './art';
 import { views } from './commands';
 import { follow } from './follow';
+import { Limits } from './Limits';
 import { Header, type Status } from './Header';
 import { tabs, type TabId } from './routes';
 import { Solar } from './Solar';
-import type { HomeView, InboxItem, Repo, Session, SessionHost, UsageState } from './state';
+import type { HomeView, InboxItem, Repo, Session, SessionHost, ToolsState, UsageState } from './state';
 import { Toast } from './Toast';
 import { AgentSwitch, useWork, type WorkActions } from './useWork';
 import { inStage, matches, stages, tabCounts, tabRows, type WorkItem } from './work';
@@ -25,8 +26,8 @@ const nothing: Record<TabId, string> = {
 };
 
 /** Every issue, agent and pull request on one board, or the solar system. */
-export function Home({ repos, items, tab = 'home', inbox = [], sessions = [], usage, planets = {}, solar, onPlanet = () => {}, view, status, hash, hosts, actions, notifications, onGo, onView, onBatch = () => {} }: {
-  repos?: Repo[]; items: WorkItem[]; tab?: TabId; inbox?: InboxItem[]; sessions?: Session[]; usage?: UsageState; planets?: Planets;
+export function Home({ repos, items, tab = 'home', inbox = [], sessions = [], usage, tools, planets = {}, solar, onPlanet = () => {}, view, status, hash, hosts, actions, notifications, onGo, onView, onBatch = () => {} }: {
+  repos?: Repo[]; items: WorkItem[]; tab?: TabId; inbox?: InboxItem[]; sessions?: Session[]; usage?: UsageState; tools?: ToolsState; planets?: Planets;
   solar?: { agents?: CraftKind; planet?: string }; onPlanet?: (folder: string, style: string) => void; view: HomeView; status: Status; hash: string;
   hosts: SessionHost[]; actions: WorkActions; notifications: Notifications;
   onGo: (path: string) => void; onView: (view: HomeView) => void; onBatch?: () => void;
@@ -59,9 +60,9 @@ export function Home({ repos, items, tab = 'home', inbox = [], sessions = [], us
             <option value="">All repos</option>
             {repos.map(repo => <option key={repo.folder}>{repo.folder}</option>)}
           </select>}
-          <AgentSwitch work={work} />
         </div>
       </div>
+      <div className="launching"><AgentSwitch work={work} /><Limits usage={usage} tools={tools} now={status.now} hash={hash} onGo={onGo} /></div>
       <Board repos={repos} items={items} tab={tab} text={text} folder={folder} now={status.now} hash={hash} work={work} onGo={onGo} />
     </>)}
     <Toast note={work.note} failure={work.failure} />

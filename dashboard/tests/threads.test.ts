@@ -291,6 +291,23 @@ test('the page answers what Codex asks, once and as it was shown', async t => {
   assert.deepEqual(asks(), []);
 });
 
+test('files go with an answer to Codex', async t => {
+  const { threads, ask, responses, clean } = await setup();
+  t.after(clean);
+  const threadId = await threads.start(agent);
+  const share = 'a'.repeat(16);
+  const blocks = new Map([['q', 'Files: one']]);
+  const questions = (isOther: boolean) => [{ id: 'q', header: '', question: 'Which?', isOther, isSecret: false, options: [{ label: 'Red' }] }];
+  const base = { threadId, turnId: 'turn-thread-1', itemId: 'item' };
+  for (const [index, given] of [['Red'], ['my own'], []].entries()) {
+    ask(index + 1, 'item/tool/requestUserInput', { ...base, questions: questions(true) });
+    await threads.answer(threadId, `${index + 1}-0`, { answers: { q: given }, shares: { q: share } }, blocks);
+    assert.deepEqual(responses.at(-1), [index + 1, { answers: { q: { answers: [...given, 'Files: one'] } } }]);
+  }
+  ask(4, 'item/tool/requestUserInput', { ...base, questions: questions(false) });
+  await assert.rejects(threads.answer(threadId, '4-0', { answers: { q: ['Red'] }, shares: { q: share } }, blocks), /Answer every question/);
+});
+
 test('what the page can\'t show in full or allow once stays in the terminal', async t => {
   const { threads, ask, emit, exit, clean } = await setup();
   t.after(clean);

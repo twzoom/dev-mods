@@ -15,7 +15,7 @@ export function usageForStart(tool: ToolLimits | undefined, limits: StartLimits,
     if (used > threshold && (!hold || (resetsAt ?? Infinity) > (hold.resetsAt ?? Infinity))) {
       hold = { label, used, threshold, resetsAt, readAt };
     }
-    return { label, used };
+    return { label, used, threshold };
   });
   return { windows, hold };
 }

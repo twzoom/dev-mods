@@ -11,9 +11,9 @@ test('producers build each kind and drop gone causes', () => {
   const repos = sampleSnapshot(now);
   const items = inboxItems({ repos, sessions: sampleSessions(now) });
   assert.deepEqual(items.map(item => item.kind),
-    ['conflict', 'agent-waiting', 'agent-cache', 'ci-failing', 'agent-resume', 'batch', 'mockups', 'agent-stalled', 'agent-cache', 'pr-ready', 'batch', 'ci-failing']);
+    ['conflict', 'agent-waiting', 'agent-cache', 'ci-failing', 'batch-limit', 'agent-resume', 'batch', 'mockups', 'agent-stalled', 'agent-cache', 'pr-ready', 'batch', 'ci-failing']);
   assert.deepEqual(items.map(item => item.since), [...items.map(item => item.since)].sort((a, b) => b - a));
-  const [, , , , , , , , , pr, , ci] = items;
+  const [, , , , , , , , , , pr, , ci] = items;
   assert.deepEqual(pr.action, { type: 'merge', folder: 'garden', number: 8, head: 'sample-8' });
   assert.equal(pr.title, 'Add the watering schedule');
   assert.deepEqual([ci.id, ci.repo, ci.title], ['ci-failing:atlas:1', 'atlas', 'Tests failed on main']);
@@ -127,7 +127,8 @@ test('a stopped Merge ready run asks once, until its pull request moves on or a 
 test('a stuck batch issue names what waits for it', () => {
   const [, garden] = sampleSnapshot(now);
   const { batch } = garden;
-  const items = (more: object = {}) => inboxItems({ repos: [{ ...garden, prs: [], runs: [], batch, ...more }] });
+  const items = (more: object = {}) => inboxItems({ repos: [{ ...garden, prs: [], runs: [], batch, ...more }] })
+    .filter(item => item.kind === 'batch');
   assert.deepEqual(items().map(({ id, title, number, since, action }) => ({ id, title, number, since, action })), [
     { id: 'batch:sample#4:stopped:-', title: 'Its agent stopped without a pull request · #18 waits for it', number: 4,
       since: now - 9 * 60000, action: { type: 'repo', folder: 'garden' } },

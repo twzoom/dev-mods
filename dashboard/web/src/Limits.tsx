@@ -1,10 +1,25 @@
 import { follow } from './follow';
+import { startLimits, usageForStart } from '../../startLimits';
 import { hostNames } from './host';
-import type { LimitWindow, ToolLimits, ToolsState, UsageState } from './state';
+import type { LimitWindow, SessionHost, ToolLimits, ToolsState, UsageState } from './state';
 import { resetText, unread } from './Usage';
 
 /** Claude's limits are only saved while a terminal session draws its status line, so a reading can be old. */
 const OLD = 15 * 60_000;
+
+export function startReading(usage: UsageState | undefined, host: SessionHost, now: number) {
+  const tool = usage?.limits.find(item => item.id === host);
+  return usageForStart(tool, usage?.startLimits ?? startLimits(), now);
+}
+
+/** This advice never adds a confirmation or disables an individual start. */
+export function StartUsage({ usage, host, now }: { usage?: UsageState; host: SessionHost; now: number }) {
+  const { windows, hold } = startReading(usage, host, now);
+  if (!windows.length) return null;
+  const summary = windows.map(({ label, used, threshold }) =>
+    `${label} ${used}% used${used > threshold ? ` (above ${threshold}%)` : ''}`).join(' · ');
+  return <span className={hold ? 'asking' : 'muted'}>{hostNames[host]} {summary}</span>;
+}
 
 export function ageText(ms: number) {
   const minutes = Math.floor(ms / 60_000);

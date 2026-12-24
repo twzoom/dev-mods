@@ -201,6 +201,9 @@ While an agent is working, needs you, idle or has a PR open, its row shows the a
 with the balanced tier. Start asks first if branch checks are incomplete or the issue names files another branch
 changes, listing the known paths and branches.
 
+Rows with Start or Resume show the chosen tool’s percent used. Above a machine threshold the text turns asking pink
+and names the threshold. The start still takes one click. A batch card’s individual Start uses the batch tool.
+
 ## Batch
 
 From the approved mockups for [#109](https://github.com/twzoom/dev-mods/issues/109). Start batch on Home or in the command
@@ -211,6 +214,10 @@ Before anything starts, a dialog shows the order: one column per step (Starts fi
 that it starts now, is already in work or which issues it waits for and why. Its main button names how many
 agents start. An asking-pink line names open issues outside the batch that picked ones depend on; the batch does not wait
 for them, and Add #N picks them too. A batch that can't run says why.
+
+For a tool over its usage threshold, the preview and the running batch show “Waiting for limit reset at <time>”
+on otherwise free issues. Each card names the window, percent used and threshold. An unknown reset time says so.
+The preview still offers Start batch. Waiting issues start automatically as the limits clear.
 
 Defer… lists the stopped job and every job waiting on it. Stop batch… lists all remaining jobs. Both ask before
 changing the batch, keep issues open and leave running agents alone. Deferred work stays visible in batch history.
@@ -224,7 +231,7 @@ columns. A card that has not started has a dashed border.
 | ● agent works, PR waits for checks or an automatic CI fix, being started | running | Open agent, or its PR |
 | Agent asks, mockups, agent stopped without a PR, PR ready or blocked, closed without a merge | asking | Open agent, its PR, or Start… |
 | ✗ did not start | failing | Start… |
-| waits for #N, a free place, GitHub | muted, dashed | none |
+| waits for #N, a free place, GitHub or a usage reset | muted, dashed | none |
 
 A stopped or finished batch is one line that opens to show its columns, until the next batch replaces it. Below 720px the
 columns stack.
@@ -274,6 +281,7 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 | update-failed | Latest attempted tool update failed | Successful update | Yes |
 | merge-stopped | A Merge ready run stopped early | Its PR closes or gets a new commit, or a new run starts | Yes |
 | batch | A batch issue needs the owner, unless another kind asks already and no other issue waits for it; or the batch file can't be read | The issue moves on, or the batch stops | Yes |
+| batch-limit | One notice per batch names the waiting issues, tool, window, usage, threshold and reset time | The wait ends or the batch stops | No |
 | agent-cache | A waiting agent's prompt cache is about to expire or has expired | The agent takes a turn or stops | No, a warning |
 | conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
 
@@ -302,6 +310,9 @@ whether its plugins match main, and an Update button, disabled while running and
 installed. A failed update is an Inbox item with Open Tools.
 
 ## Usage
+
+Batch starts compare percent used against 80% for five hours and 90% for a week by default. Each percentage can
+be set per machine. A window at its threshold still allows starts. A reset counts as zero used.
 
 From the approved mockups for [#104](https://github.com/twzoom/dev-mods/issues/104). The header counts the tools and
 names the limit that runs out first. One section per tool, its name in its tool color, holds one card per limit side

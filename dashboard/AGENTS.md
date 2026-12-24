@@ -57,7 +57,8 @@ hostnames), `homeView` (`list`, the default, or `solar`), and objects `agents`, 
 `planets`, with the optional `ci` (`autoFix`, default true, and `attempts`, 0 to 10, default 2) and `batch` (`atOnce`, how
 many batch issues may be in work at once, 1 to 100, no limit without it) and `cache` (`claudeMinutes`, default 60; `warnMinutes`,
 default 10; `codexMinutes`, no default, so Codex gets no cache warning). Unknown keys are preserved.
-Future keys are `limits`, `remote` and `voice`.
+Optional `limits.fiveHourStartBelow` and `limits.weeklyStartBelow` are percentages used from 0 to 100.
+They default to 80 and 90 respectively. Set either to 100 to disable that check. Future keys are `remote` and `voice`.
 Never store long-lived credentials. GitHub access goes through gh auth per host.
 The per-start token belongs only in the owner-only lock and opened URL fragment. API requests
 carry the token in a header. Bind to loopback, validate Host and send no CORS headers.
@@ -268,6 +269,11 @@ the owner's own start is taken over. A failing pull request counts as running wh
 
 Defer records a `deferred` timestamp on a stopped or failed job and its waiting descendants. They stay in batch history
 and count toward completion without counting as merged. Other jobs and independent agent or PR requests continue.
+
+`startLimits.ts` compares Usage windows with the machine thresholds. Before reserving a place and immediately before
+launch, check the batch tool only. Wait for pending readings and for all windows above their thresholds to clear.
+An expired reading counts as reset. A tool with no numbers can start. The next scan rechecks the wait, including
+after a restart. Only the live view and Inbox carry the reason. Individual starts show usage and warn without blocking.
 
 ## Changes on main and Clean up
 

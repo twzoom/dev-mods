@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from 'react';
+import { limitDetail, limitWait } from '../../startLimits';
+import { startReading, StartUsage } from './Limits';
 import { ago, liveAgent } from './sessions';
 import { follow } from './follow';
 import { hostNames } from './host';
 import { Modal } from './Modal';
-import type { BatchIssue, BatchIssueView, BatchPlan, BatchRefusal, Repo, Session, SessionHost, WorkIssue } from './state';
+import type { BatchIssue, BatchIssueView, BatchPlan, BatchRefusal, Repo, Session, SessionHost, UsageState, WorkIssue } from './state';
 
 export type BatchActions = {
   batchPlan: (folder: string, numbers: number[], host: SessionHost) => Promise<BatchPlan | BatchRefusal>;
@@ -51,7 +53,8 @@ const hasPr = (repo: Repo, issue: WorkIssue) => repo.prs?.some(pr => pr.closes.i
   || (!pr.fork && pr.branch.startsWith(`issue/${issue.number}-`))) ?? false;
 
 /** What a batch would do, before anything starts. */
-export function PlanView({ plan, repo, sessions, host, busy, onStart, onAdd, onClose }: {
+export function PlanView({ plan, repo, sessions, host, usage, now = Date.now(), busy, onStart, onAdd, onClose }: {
+  usage?: UsageState; now?: number;
   plan: BatchPlan; repo: Repo; sessions: Session[]; host: SessionHost; busy: boolean; onStart: () => void;
   onAdd: (numbers: number[]) => void; onClose: () => void;
 }) {
@@ -60,7 +63,8 @@ export function PlanView({ plan, repo, sessions, host, busy, onStart, onAdd, onC
   const begun = new Set(plan.issues.map(({ number }) => number).filter(number => liveAgent(sessions, repo.folder, number)
     || (open.has(number) && hasPr(repo, open.get(number)!))));
   const free = plan.issues.filter(issue => issue.lane === 0 && !begun.has(issue.number)).map(issue => issue.number).sort((a, b) => a - b);
-  const starts = free.slice(0, plan.free);
+  const { hold } = startReading(usage, host, now);
+  const starts = hold ? [] : free.slice(0, plan.free);
   return <>
     <p className="note">An issue starts once the pull requests it waits for have merged. {hostNames[host]} agents run in the background and use tokens.
       {plan.atOnce !== undefined && ` At most ${plan.atOnce} at once, as set in settings.json.`}</p>
@@ -68,7 +72,8 @@ export function PlanView({ plan, repo, sessions, host, busy, onStart, onAdd, onC
     <Lanes issues={plan.issues} card={issue => {
       const props = begun.has(issue.number) ? { color: 'muted', status: 'already in work' }
         : issue.lane > 0 ? { color: 'muted', status: `waits for ${list(issue.after.map(item => item.number))}`, detail: why(issue.after) }
-          : starts.includes(issue.number) ? { color: 'running', status: 'starts now' } : { color: 'muted', status: 'waits for a free place' };
+          : hold ? { color: 'muted', status: limitWait(hold), detail: limitDetail(hold) }
+            : starts.includes(issue.number) ? { color: 'running', status: 'starts now' } : { color: 'muted', status: 'waits for a free place' };
       return <Card key={issue.number} issue={issue} {...props} />;
     }} />
     <div className="actions end">
@@ -81,7 +86,8 @@ export function PlanView({ plan, repo, sessions, host, busy, onStart, onAdd, onC
 }
 
 /** Picking issues, the dialogs of a batch and its buttons. */
-export function useBatch({ repo, sessions, host, actions, picking, onPick, onNote, onFailure }: {
+export function useBatch({ repo, sessions, host, usage, now, actions, picking, onPick, onNote, onFailure }: {
+  usage?: UsageState; now?: number;
   repo: Repo; sessions: Session[]; host: SessionHost; actions: BatchActions; picking: boolean; onPick: (picking: boolean) => void;
   onNote: (note: string) => void; onFailure: (failure: string) => void;
 }) {
@@ -138,7 +144,7 @@ export function useBatch({ repo, sessions, host, actions, picking, onPick, onNot
   }
   const dialog = answer && ('issues' in answer
     ? <Modal className="plan" label={`Start a batch of ${plural(answer.issues.length, 'issue')} in ${repo.folder}?`} onCancel={close}>
-      <PlanView plan={answer} repo={repo} sessions={sessions} host={host} busy={busy} onClose={close} onAdd={add}
+      <PlanView plan={answer} repo={repo} sessions={sessions} host={host} usage={usage} now={now} busy={busy} onClose={close} onAdd={add}
         onStart={() => void start(answer.issues.map(issue => issue.number))} />
     </Modal>
     : <Modal narrow label="This batch can't start" onCancel={close}>
@@ -151,7 +157,8 @@ export function useBatch({ repo, sessions, host, actions, picking, onPick, onNot
 const colors = { waiting: 'muted', running: 'running', asks: 'asking', done: 'passing' } as const;
 
 /** The last batch of a repo: its lanes while it runs, else one line that opens to show them. */
-export function BatchSection({ repo, sessions, now, busy, hash, onGo, onStop, onStart }: {
+export function BatchSection({ repo, sessions, usage, now, busy, hash, onGo, onStop, onStart }: {
+  usage?: UsageState;
   repo: Repo; sessions: Session[]; now: number; busy: boolean; hash: string; onGo: (path: string) => void;
   onStop: () => void; onStart: (issue: WorkIssue) => void;
 }) {
@@ -162,6 +169,8 @@ export function BatchSection({ repo, sessions, now, busy, hash, onGo, onStop, on
 
   function card(issue: BatchIssueView) {
     if (issue.deferred) return <Card key={issue.number} issue={issue} color="muted" status="Deferred for this batch" />;
+    if (issue.hold) return <Card key={issue.number} issue={issue} color="muted" status={limitWait(issue.hold)}
+      detail={`${hostNames[batch!.host]} ${limitDetail(issue.hold)}`} />;
     const { number, state, status, pr, after } = issue;
     const [text, ...more] = issue.reason.split('. ');
     const left = after.filter(item => batch!.issues.find(other => other.number === item.number)?.state !== 'merged');
@@ -170,8 +179,10 @@ export function BatchSection({ repo, sessions, now, busy, hash, onGo, onStop, on
     const prLink = pr !== undefined && <a href={`https://${repo.host}/${repo.owner}/${repo.name}/pull/${pr}`} target="_blank" rel="noreferrer">PR #{pr}</a>;
     const mark = state === 'failed' ? '✗ ' : status === 'done' ? '✓ ' : status === 'running' ? '● ' : '';
     const action = agent ? <a className="button small" href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>Open agent</a>
-      : open && (issue.ask?.kind === 'failed' || issue.ask?.kind === 'stopped') ? <button type="button" className="small" disabled={busy}
-        onClick={() => onStart(open)} title={`Start a background ${hostNames[batch!.host]} agent on #${number}. This uses tokens.`}>Start…</button>
+      : open && (issue.ask?.kind === 'failed' || issue.ask?.kind === 'stopped') ? <>
+        <StartUsage host={batch!.host} usage={usage} now={now} />
+        <button type="button" className="small" disabled={busy}
+          onClick={() => onStart(open)} title={`Start a background ${hostNames[batch!.host]} agent on #${number}. This uses tokens.`}>Start…</button></>
         : status !== 'done' && prLink;
     return <Card key={number} issue={issue} color={state === 'failed' ? 'failing' : colors[status]} action={action}
       status={<>{mark}{text}{status === 'done' && prLink && <> · {prLink}</>}</>}

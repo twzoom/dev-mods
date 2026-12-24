@@ -83,6 +83,26 @@ const batch = { id: 'x', folder: 'garden', host: 'claude' as const, at: 1, issue
   card(5, { status: 'asks', reason: 'PR #32 is blocked: conflicts', pr: 32, ask: { kind: 'pr', since: 0 } }),
   card(2, { lane: 1, state: 'waiting', status: 'waiting', reason: 'waits for #3', after: [{ number: 9, why: 'link' }, { number: 3, why: 'files', files: ['a.py'] }] })] };
 
+it('shows a local reset in the preview and running lane without promising immediate starts', () => {
+  const resetsAt = Date.UTC(2030, 2, 1, 14, 5);
+  const hold = { label: 'Weekly', used: 87, threshold: 85, resetsAt, readAt: 0 };
+  const usage = { tokens: [], startLimits: { fiveHourStartBelow: 80, weeklyStartBelow: 85 }, limits: [
+    { id: 'codex' as const, name: 'Codex', state: 'ok' as const, windows: [
+      { id: 'w', label: 'Weekly', minutes: 10080, remaining: 13, resetsAt, readAt: 0 }] }] };
+  const preview = text(<PlanView plan={plan} repo={repo} sessions={[session]} host="codex" busy={false} usage={usage} now={1}
+    onStart={() => {}} onAdd={() => {}} onClose={() => {}} />);
+  const running = section({ batch: { ...batch, host: 'codex', issues: [card(1, { ...waiting, status: 'waiting', hold })] } });
+  const when = new Date(resetsAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  for (const page of [preview, running]) {
+    expect(page).toContain(`Waiting for limit reset at ${when}`);
+    expect(page).toContain('Weekly 87% used, above 85%');
+    expect(page).not.toContain('starts now');
+  }
+  expect(preview).toContain('>Start batch</button>');
+  expect(preview).toContain('already in work');
+  expect(preview).toContain('waits for #1, #3, and #4');
+});
+
 it('shows a running batch in lanes with each issue\'s state and action', () => {
   const page = section({ batch }, [session]);
   for (const part of ['Batch · 1 of 5 merged · started 39 min ago', '>Stop batch</button>', '✓ merged · <a href="https://github.com/o/r/pull/31"',

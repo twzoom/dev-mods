@@ -13,10 +13,10 @@ import { serve, type State } from '../server/http.ts';
 import { Refused } from '../server/git.ts';
 import { Outdated } from '../server/mockups.ts';
 import { Shares } from '../server/shares.ts';
-import { acquire } from '../server/lock.ts';
+import { acquire, identify } from '../server/lock.ts';
 import { build } from '../server/build.ts';
 import { request } from 'node:http';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { setTimeout } from 'node:timers/promises';
 import { interrupter, launch } from '../server/start.ts';
 
@@ -261,6 +261,65 @@ test('launcher reuses before building and previews leave live state alone', asyn
   assert.equal(opened.length, 2);
   await preview.close();
   await first.close();
+});
+
+test('--tailscale turns remote mode on, also in a dashboard that runs, and stopping takes the route down', async t => {
+  const checkout = await fixture(t);
+  const directory = join(checkout, 'data');
+  const log: string[] = [];
+  let end = () => {};
+  const options = { checkout, directory, build: async () => {}, browser: () => { log.push('browser'); }, say: (line: string) => { log.push(line); },
+    tunnel: () => ({ name: async () => 'desk.tail1234.ts.net',
+      open: async () => { log.push('route'); return { ended: new Promise<void>(done => { end = done; }) }; },
+      close: async () => { end(); } }) };
+  const on = 'Phone access is on at https://desk.tail1234.ts.net/. Pair a phone under Tools.';
+  for (const args of [['--sample', '--tailscale'], ['--sample', '--port', '4999', '--tailscale']]) await assert.rejects(launch(args, options), /--tailscale does not go with/);
+  const app = await launch([], options);
+  assert.ok(app);
+  t.after(() => app.close().catch(() => {}));
+  await setTimeout(50);
+  assert.deepEqual(log.splice(0), ['browser']);
+  assert.equal(await launch(['--tailscale'], options), undefined);
+  assert.deepEqual(log.splice(0), ['route', on, on, 'browser'], 'both the running dashboard and this one say it');
+  await app.close();
+
+  const settings = await loadSettings(directory, checkout);
+  await saveSettings(directory, { ...settings, remote: 'tailscale' }, checkout);
+  const again = await launch([], options);
+  assert.ok(again);
+  t.after(() => again.close().catch(() => {}));
+  for (let tries = 0; !log.includes(on) && tries < 100; tries++) await setTimeout(10);
+  assert.ok(log.includes('route') && log.includes(on));
+  await again.close();
+  log.length = 0;
+
+  const sample = await launch(['--sample'], options);
+  assert.ok(sample);
+  t.after(() => sample.close().catch(() => {}));
+  await launch(['--tailscale'], options);
+  assert.deepEqual(log, ['browser', 'The running dashboard shows sample data, so phone access stays off. Stop it first.', 'browser']);
+  await sample.close();
+});
+
+test('a start ends the route of a crashed dashboard, with remote mode off too', async t => {
+  const checkout = await fixture(t);
+  const directory = join(checkout, 'data');
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, detached: process.platform !== 'win32' });
+  t.after(async () => { child.kill(); });
+  const record = join(directory, 'remote', 'route.json');
+  await mkdir(join(directory, 'remote'), { recursive: true });
+  await writeFile(record, JSON.stringify({ v: 1, port: 1, pid: child.pid, started: await identify(child.pid!) }));
+  const options = { checkout, directory, build: async () => {}, browser: () => {} };
+  const preview = await launch(['--sample', '--port', '4297'], options);
+  await preview!.close();
+  assert.equal(child.exitCode ?? child.signalCode, null, 'a preview leaves it');
+  const app = await launch([], options);
+  assert.ok(app);
+  t.after(() => app.close().catch(() => {}));
+  for (let tries = 0; child.exitCode === null && child.signalCode === null && tries < 100; tries++) await setTimeout(20);
+  assert.notEqual(child.exitCode ?? child.signalCode, null);
+  await assert.rejects(stat(record), { code: 'ENOENT' });
+  await app.close();
 });
 
 test('build cache detects changes, deletions, missing output and failures', async t => {

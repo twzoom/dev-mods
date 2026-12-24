@@ -7,7 +7,7 @@ import { cacheSettings, loadSettings, savePlanet, saveSettings } from './setting
 import { cacheStep } from './cache.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleAgents, sampleBatch, sampleSetup, sampleShares, sampleTools, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
+  sampleAgents, sampleBatch, sampleRemote, sampleSetup, sampleShares, sampleTools, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
@@ -27,6 +27,9 @@ import { ReviewFiles, Reviews } from './reviews.ts';
 import { sampleReviews } from './sampleReview.ts';
 import { Shares } from './shares.ts';
 import { Voice } from './voice.ts';
+import { Devices } from './devices.ts';
+import { Remote, type Tunnel } from './remote.ts';
+import { endLeftover, Tailscale } from './tailscale.ts';
 import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
 import { tokenReader, UsageReader } from './usage.ts';
@@ -113,6 +116,19 @@ function liveTools(refresh: Refresh, root: string): Live {
   return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups, shares, reviews, voice };
 }
 
+/** Turns remote mode on in the dashboard that already runs, so that its agents go on. Answers what came of it. */
+async function turnOn(port: number, token: string): Promise<string> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/api/remote`, {
+      method: 'POST', body: '{"on":true}', headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(60_000), redirect: 'error',
+    });
+    // One from before remote mode does not know the address.
+    if (response.status === 404) return 'The running dashboard can\'t turn phone access on. Stop it and start it again with --tailscale.';
+    return (await response.json() as { message: string }).message;
+  } catch { return 'The running dashboard did not say whether phone access is on. See Tools.'; }
+}
+
 const ASK_AGAIN = 10_000;
 
 /** Ctrl+C stops at once, unless that ends Codex agents: then it names them and a second press stops. */
@@ -130,24 +146,30 @@ export function interrupter(running: () => string[], stop: () => unknown, say: (
 type Options = {
   checkout: string; directory: string; browser: (port: number, token: string) => void; build: typeof build;
   tools?: (refresh: Refresh, root: string) => Live;
+  /** What publishes the dashboard for paired phones. Only the command line runs Tailscale. */
+  tunnel?: (directory: string) => Tunnel; say?: (line: string) => void;
 };
 
 export async function launch(args: string[], options: Options = {
-  checkout, directory, browser, build, tools: liveTools,
+  checkout, directory, browser, build, tools: liveTools, tunnel: folder => new Tailscale({ directory: folder, system: liveSystem() }),
 }) {
+  const say = options.say ?? console.log;
   const web = join(options.checkout, 'dashboard', 'web');
   const sample = args.includes('--sample');
   const portIndex = args.indexOf('--port');
   const preview = portIndex >= 0;
+  const tailscale = args.includes('--tailscale');
+  if (tailscale && (sample || preview)) throw new Error('--tailscale does not go with --sample or --port');
   const port = preview ? Number(args[portIndex + 1]) : 4180;
   if (!Number.isInteger(port) || port < 1 || port > 65535 || (preview && !sample)) {
     throw new Error('Use --sample --port PORT for an isolated preview');
   }
-  if (args.some((arg, index) => arg !== '--sample' && arg !== '--port' && !(preview && index === portIndex + 1))) {
+  if (args.some((arg, index) => !['--sample', '--port', '--tailscale'].includes(arg) && !(preview && index === portIndex + 1))) {
     throw new Error('Unknown dashboard argument');
   }
   const lock = preview ? undefined : await acquire(options.directory);
   if (lock?.existing) {
+    if (tailscale) say(await turnOn(lock.existing.port!, lock.existing.token!));
     options.browser(lock.existing.port!, lock.existing.token!);
     return;
   }
@@ -155,7 +177,10 @@ export async function launch(args: string[], options: Options = {
   let updates: Updates | undefined;
   let usage: UsageReader | undefined;
   let live: Live | undefined;
+  let remote: Remote | undefined;
   try {
+    // Also with remote mode off, as the route of a crashed dashboard would still be there.
+    if (!preview) await endLeftover(options.directory);
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
     const sampleAt = Date.now();
     const samples = sampleSnapshot(sampleAt).map(repo => ({ ...repo, ...baseline
@@ -172,6 +197,11 @@ export async function launch(args: string[], options: Options = {
       await refresh.start(options.directory);
       live = options.tools?.(refresh, settings.root);
       ({ updates, usage } = live ?? {});
+      if (options.tunnel) {
+        const devices = new Devices(options.directory);
+        await devices.load();
+        remote = new Remote({ devices, tunnel: options.tunnel(options.directory), say });
+      }
     }
     const mockups = () => {
       if (!live?.mockups) throw new Refused('Agents are off');
@@ -232,6 +262,7 @@ export async function launch(args: string[], options: Options = {
         send: (repo, ...request) => refresh!.action(repo, () => own.send(repo, ...request)),
       },
       voice: sample ? sampleVoice : live?.voice,
+      remote: sample ? sampleRemote() : remote,
       homeView: settings?.homeView,
       planets: settings ? settings.planets : samplePlanets,
       setPlanet: settings && ((folder, style) => savePlanet(options.directory, options.checkout, folder, style)),
@@ -247,11 +278,14 @@ export async function launch(args: string[], options: Options = {
       await running.close();
       throw error;
     }
+    if (tailscale || settings?.remote === 'tailscale') remote?.start();
     updates?.start().catch(error => console.error('Dashboard updates:', (error as Error).message));
     let stopping = false;
     const stop = async () => {
       if (stopping) return;
       stopping = true;
+      // First, so that no phone reaches a dashboard that is stopping.
+      await remote?.close();
       live?.voice?.close();
       await Promise.all([live?.mergeReady?.close(), live?.keeper?.close(), live?.batches?.close()]);
       // No new limit read may open the app-server again once the agents are stopped.

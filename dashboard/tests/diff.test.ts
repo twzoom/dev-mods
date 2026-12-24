@@ -26,7 +26,7 @@ test('a line is followed only where there is no doubt', () => {
   assert.deepEqual(map('a}', 'x}y}'), {});
   assert.deepEqual(map('a}b', 'a}}b'), { 1: 1, 3: 4 });
   assert.deepEqual(map('a}}b', 'a}b'), { 1: 1, 4: 3 });
-  assert.deepEqual(map('ab', 'ba'), {});
+  assert.deepEqual(map('xy', 'yx'), {});
   assert.deepEqual(map('', 'ab'), {});
 });
 

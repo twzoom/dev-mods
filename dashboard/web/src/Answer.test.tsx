@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { answersOf, toggle, type, type Draft } from './Answer';
 import { Dashboard } from './App';
+import { boxes } from './files';
 import { MockupView } from './Mockups';
 import type { AgentAsk, AskQuestion, InboxItem, Mockups, Session, State, WorkIssue } from './state';
 import { useWork, type TalkActions, type Work } from './useWork';
@@ -120,4 +121,52 @@ it('the mockup dialog decides for the agent as it stands now', () => {
   const props = (sessions: Session[]) => play({}, sessions, work => work.review('atlas', 2, agent)).dialog!.props;
   expect(props([{ ...agent, at: 9 }])).toMatchObject({ folder: 'atlas', number: 2, url: 'https://example.test/m', agent: { id: 'a', at: 9 } });
   expect(props([])).toMatchObject({ agent: { id: 'a', at: 5 } });
+});
+
+const dropBoxes = (page: string) => [...page.matchAll(/<section class="drop" aria-label="Files: ([^"]*)"/g)].map(([, label]) => label);
+const working = { state: 'working', group: 'working' } as const;
+
+it('the drop box is on starts, replies, held rows and questions with own words', () => {
+  const asks = (...questions: AskQuestion[]): Partial<Session> => ({ asks: [{ id: 'q', at: 5, kind: 'question', questions }] });
+  const labels = (more: Partial<Session>) => dropBoxes(page({ sessions: [session(more)] }));
+  expect(dropBoxes(page({}))).toEqual(['For the agent on #2']);
+  expect(labels({ ...idle, group: 'needs-input' })).toEqual(['Reply to Claude']);
+  expect(labels(asks(color, layers))).toEqual(['Which color?', 'Which layers?']);
+  expect(labels(asks({ ...color, other: false }, layers))).toEqual(['Which layers?']);
+  expect(labels(asks({ ...color, other: false }))).toEqual([]);
+  // In a turn, also while it waits for a permission.
+  expect(labels(working)).toEqual(['For the agent on #2']);
+  expect(labels({ asks: [permission] })).toEqual(['For the agent on #2']);
+  expect(labels({ ...working, host: 'codex', actions: ['terminal'] })).toEqual(['For the agent on #2']);
+  // The page can't reach these.
+  expect(labels({ ...working, actions: ['transcript'] })).toEqual([]);
+  expect(labels({ ...working, host: 'codex', terminal: true })).toEqual([]);
+  expect(labels({ ...working, phase: 'pr-closed' })).toEqual([]);
+});
+
+it('files alone are an answer', () => {
+  const red = toggle(color, empty, 'Red');
+  const files = new Set([color.id]);
+  expect(answersOf([color], {}, files)).toEqual({ [color.id]: [] });
+  expect(answersOf([color, layers], {}, files)).toBeUndefined();
+  expect(answersOf([color], { [color.id]: red }, files)).toEqual({ [color.id]: ['Red'] });
+  // "Something else" without words keeps the other picks.
+  expect(answersOf([layers], { [layers.id]: toggle(layers, toggle(layers, empty, 'Red')) }, new Set([layers.id]))).toEqual({ [layers.id]: ['Red'] });
+  const question = () => page({ sessions: [session({ asks: [{ id: 'q', at: 5, kind: 'question', questions: [color] }] })] });
+  const reply = () => page({ sessions: [session(idle)] });
+  const send = '<button type="submit" class="primary small">Send</button>';
+  expect(question()).not.toContain(send);
+  expect(reply()).toMatch(/disabled="" title="Goes on in the same session/);
+  try {
+    boxes.set('atlas#2', { share: 'a'.repeat(16), items: [{ id: 1, name: 'plans', folder: true, files: 12, size: 2_500_000 }] });
+    expect(question()).toContain(send);
+    for (const text of ['plans/</span> <span class="muted">12 files · 2.5 MB', 'aria-label="Remove plans"']) expect(question()).toContain(text);
+    expect(reply()).toMatch(/class="primary small" title="Goes on in the same session/);
+    expect(reply()).toMatch(/class="small" disabled="" title="Send your reply and files, or remove them first">Continue/);
+    expect(page({ sessions: [session(working)] })).toContain('Held until the agent asks something or ends its turn.');
+    expect(page({ sessions: [session({ asks: [{ id: 'q', at: 5, kind: 'question', questions: [{ ...color, other: false }] }] })] })).toContain('The file you dropped stays here for your next reply');
+    boxes.set('atlas#2', { copying: true });
+    expect(question()).not.toContain(send);
+    expect(page({})).toMatch(/disabled="" title="Your files are still being copied"/);
+  } finally { boxes.set('atlas#2', { share: undefined, items: [], copying: false }); }
 });

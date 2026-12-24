@@ -1,4 +1,4 @@
-import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
+import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, Dropped, DropManifest, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, Session, SessionAction, SessionHost, StartAction, StartResult,
   ToolsState, UsageState, WorkIssue } from '../../types';
 import type { Planets } from '../../planets';
 export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
@@ -75,6 +75,9 @@ export async function setPlanet(token: string, folder: string, style: string) {
   if (!response.ok) throw new Error('Could not save the planet');
 }
 
+/** The dropped files that a request names are no longer there. */
+export class GoneError extends Error {}
+
 /** Posts an action; a refusal carries the server's own message, unless `accept` takes its answer. */
 async function post<T>(token: string, path: string, body: object, fallback: string,
   accept: (data: Partial<T>) => boolean = () => false): Promise<T> {
@@ -83,10 +86,22 @@ async function post<T>(token: string, path: string, body: object, fallback: stri
     headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  return answerOf(response, fallback, accept);
+}
+
+async function answerOf<T>(response: Response, fallback: string, accept: (data: Partial<T>) => boolean = () => false): Promise<T> {
   const data = await response.json().catch(() => undefined);
-  if (!data || (!response.ok && !accept(data))) throw new Error(data?.message ?? fallback);
+  if (!data || (!response.ok && !accept(data))) throw new (data?.gone ? GoneError : Error)(data?.message ?? fallback);
   return data as T;
 }
+
+/** Copies dropped files to the dashboard: one line that lists them, then their bytes in the same order. */
+export const shareFiles = async (token: string, manifest: DropManifest, files: File[]) =>
+  answerOf<Dropped>(await fetch('/api/share', { method: 'POST', body: new Blob([`${JSON.stringify(manifest)}\n`, ...files]),
+    headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/x-dev-mods-share' } }), 'Could not copy the files');
+
+export const unshare = (token: string, share: string, item: number) =>
+  post<object>(token, '/api/share-remove', { share, item }, 'Could not remove the copy');
 
 export const merge = (token: string, folder: string, number: number, head: string) =>
   post<MergeResult>(token, '/api/merge', { folder, number, head }, `Could not merge #${number}`);
@@ -121,7 +136,7 @@ export const update = (token: string, tool?: string) =>
   post<{ message: string }>(token, '/api/update', { tool }, 'Could not start the update')
     .then(data => data.message);
 
-export type StartRequest = { folder: string; number: number; action: StartAction; host: SessionHost; context?: string };
+export type StartRequest = { folder: string; number: number; action: StartAction; host: SessionHost; context?: string; share?: string };
 
 export const startAgent = (token: string, request: StartRequest) =>
   post<StartResult>(token, '/api/start', request, `Could not start #${request.number}`);
@@ -133,8 +148,8 @@ export const actOn = (token: string, session: Session, action: SessionAction) =>
 export const answerAgent = (token: string, { host, id }: Session, ask: AgentAsk, answer: AskAnswer) =>
   post<{ message: string }>(token, '/api/answer', { host, id, ask: ask.id, ...answer }, 'Could not send the answer').then(data => data.message);
 
-export const replyTo = (token: string, { host, id, at }: Session, text: string) =>
-  post<{ message: string }>(token, '/api/reply', { host, id, at, text }, 'Could not send the message').then(data => data.message);
+export const replyTo = (token: string, { host, id, at }: Session, text: string, share?: string) =>
+  post<{ message: string }>(token, '/api/reply', { host, id, at, text, share }, 'Could not send the message').then(data => data.message);
 
 export const mockups = (token: string, folder: string, number: number) =>
   post<Mockups>(token, '/api/mockups', { folder, number }, 'Could not read the mockups');

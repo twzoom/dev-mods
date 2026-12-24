@@ -134,6 +134,12 @@ a.button.primary.small { background: var(--accent); border-color: var(--accent);
 .rows input[type='checkbox'] { margin: 0; accent-color: var(--accent); }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; }
+.launching { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 16px; font-size: var(--font-secondary); }
+.launching:empty { display: none; }
+.limits-line { display: flex; flex: 1 1 320px; flex-direction: column; gap: 2px; min-width: 0; color: var(--text); text-decoration: none; }
+.limits-line:hover strong { text-decoration: underline; }
+.limits-tool { display: flex; flex-wrap: wrap; gap: 0 14px; overflow-wrap: anywhere; }
+.limits-tool > .tool { min-width: 48px; }
 .tabs { display: flex; flex-wrap: wrap; gap: var(--grid); }
 .tabs a { display: flex; align-items: center; gap: 6px; min-height: var(--row-min); padding: 0 var(--row-padding); border-radius: 6px; color: var(--text-secondary); text-decoration: none; }
 .tabs a:hover, .tabs a[aria-current] { background: var(--selected); color: var(--text); }
@@ -186,6 +192,12 @@ a.button.primary.small { background: var(--accent); border-color: var(--accent);
 .talk input[type='text'], .talk textarea { flex: 1 1 200px; min-width: 0; min-height: 28px; padding: 0 var(--row-padding); font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--border-strong); border-radius: 6px; }
 .talk textarea { flex: none; padding: 6px var(--row-padding); resize: vertical; }
 .talk input::placeholder, .talk textarea::placeholder, .wide textarea::placeholder { color: var(--text-muted); }
+.drop { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 0; padding: 5px 8px; font-size: var(--font-secondary); border: 1px dashed var(--border-strong); border-radius: 6px; }
+.drop.over { border-color: var(--accent); background: var(--selected); }
+.drop ul { display: flex; flex-direction: column; gap: var(--grid); margin: 0; padding: 0; list-style: none; }
+.rows .drop li { display: flex; flex-flow: row wrap; align-items: center; justify-content: flex-start; gap: 0 8px; min-height: 24px; padding: 0; border: 0; }
+.drop .file { min-width: 0; overflow-wrap: anywhere; }
+.drop p { margin: 0; overflow-wrap: anywhere; }
 .mockup { margin: 0 0 16px; }
 .mockup figcaption { margin-bottom: 6px; font-size: var(--font-secondary); color: var(--text-muted); overflow-wrap: anywhere; }
 .mockup img { display: block; max-width: 100%; border: 1px solid var(--border); border-radius: 6px; }

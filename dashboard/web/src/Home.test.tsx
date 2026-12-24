@@ -19,7 +19,7 @@ const state: State = { sample: true, repos: [repo], updated: 1000, error: '', ho
 const render = (more: Partial<State>, route: Route = 'home') => renderToStaticMarkup(
   <Dashboard state={{ ...state, ...more }} route={route} error="" now={120000} hash="#secret" />).replaceAll('<!-- -->', '');
 /** The buttons and button-like links of a page's rows, in order. */
-const actions = (page: string) => [...page.matchAll(/<div class="row-actions">.*?<\/div>(?=<\/li>)/g)]
+const actions = (page: string) => [...page.replace(/<section class="drop".*?<\/section>/gs, '').matchAll(/<div class="row-actions">.*?<\/div>(?=<\/li>)/g)]
   .map(([row]) => [...row.matchAll(/<(?:button|a)\b([^>]*)>([^<]*)/g)].map(([, attributes, text]) =>
     [text, attributes.includes('primary') && 'main', attributes.includes('disabled') && 'disabled'].filter(Boolean).join(' ')));
 
@@ -171,4 +171,32 @@ it('an Inbox kind without a label still shows', () => {
     action: { type: 'link', url: 'https://example.test/log' } };
   const page = render({ inbox: [later] }, 'inbox');
   for (const text of ['later-kind', 'Something new', 'notes', 'https://example.test/log']) expect(page).toContain(text);
+});
+
+it('Home shows what is left of each limit', () => {
+  const now = 120_000;
+  const minute = 60_000;
+  const window = (more: object = {}) => ({ id: 'five', label: '5-hour', minutes: 300, remaining: 64, resetsAt: now + 130 * minute, readAt: now, ...more });
+  const row = (id: 'claude' | 'codex' | 'antigravity', name: string, on = true) => ({ id, name, state: on ? 'on' as const : 'off' as const, plugins: { state: 'match' as const } });
+  const rows = [row('claude', 'Claude Code'), row('codex', 'Codex CLI')];
+  const line = (page: string) => /<a class="limits-line".*?<\/a>/s.exec(page)?.[0] ?? '';
+  const both = { tools: { rows }, usage: { tokens: [], limits: [
+    { id: 'claude' as const, name: 'Claude Code', state: 'ok' as const, windows: [window(), window({ id: 'week', label: 'Weekly', minutes: 10080, remaining: 12, readAt: now - 65 * minute })] },
+    { id: 'codex' as const, name: 'Codex CLI', state: 'ok' as const, windows: [window({ remaining: 100, resetsAt: 1, resetSinceReading: true })] }] } };
+  for (const route of ['home', 'inbox', 'agents', 'pulls', 'issues'] as const) {
+    const shown = line(render(both, route));
+    for (const text of ['href="/usage#secret"', '>Claude</span>', '5-hour <strong>64%</strong> left', 'resets in 2h 10m', 'Weekly <strong>12%</strong> left', 'read 1h ago',
+      '>Codex</span>', '5-hour <strong>100%</strong> left</span>']) expect(shown).toContain(text);
+    expect(shown.match(/read \d/g)).toHaveLength(1);
+  }
+  const one = render({ tools: { rows: [rows[0], row('codex', 'Codex CLI', false)] }, usage: { tokens: [], limits: [both.usage.limits[0], { ...both.usage.limits[1], state: 'off', windows: [] }] } });
+  expect(one).not.toContain('Start with');
+  expect(line(one)).toContain('64%');
+  expect(line(one)).not.toContain('Codex');
+  const troubled = line(render({ tools: { rows: [...rows, row('antigravity', 'Antigravity')] }, usage: { tokens: [], limits: [
+    { id: 'claude', name: 'Claude Code', state: 'none', windows: [] }, { id: 'codex', name: 'Codex CLI', state: 'error', message: 'No answer', windows: [window()] }] } }));
+  for (const text of ['No limits reported', 'Could not read the limits: No answer', '>Antigravity</span><span class="muted">Reading the limits…']) expect(troubled).toContain(text);
+  expect(troubled).not.toContain('%');
+  expect(line(render({ tools: { rows } }))).toContain('Reading the limits…');
+  expect(line(render({}))).toBe('');
 });

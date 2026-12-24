@@ -2,17 +2,19 @@ import { useState } from 'react';
 import { affected } from '../../batch';
 import type { BatchResolution } from '../../types';
 import { Confirm } from './Confirm';
+import { boxes } from './files';
 import { MockupDialog, type MockupActions } from './Mockups';
 import { hostNames, saveHost, savedHost } from './host';
 import { useMerge, type Merge } from './Merge';
 import { conflictContext, useStart, workWarning, type Fix, type Launch } from './Start';
+import { issueKey } from './work';
 import type { AgentAsk, AskAnswer, Repo, Session, SessionAction, SessionHost, StartAction, WorkIssue } from './state';
 
 export type Act = (session: Session, action: SessionAction) => Promise<string>;
 /** What the owner tells an agent. Each answers with what was done. */
 export type TalkActions = MockupActions & {
   answer: (session: Session, ask: AgentAsk, answer: AskAnswer) => Promise<string>;
-  reply: (session: Session, text: string) => Promise<string>;
+  reply: (session: Session, text: string, share?: string) => Promise<string>;
 };
 export type WorkActions = { start: Launch; merge: Merge; act: Act; talk: TalkActions;
   resolveBatch: (folder: string, request: BatchResolution) => Promise<string> };
@@ -27,7 +29,9 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
   const [resolution, setResolution] = useState<{ folder: string; request: BatchResolution; question: string }>();
   const [reviewing, setReviewing] = useState<{ folder: string; number: number; session: Session }>();
   const host = hosts.includes(preferred) ? preferred : hosts[0] ?? 'claude';
-  const launch = useStart(actions.start, setNote, setFailure);
+  // What the row of the issue holds goes with a start. A conflict's fix names its files itself.
+  const launch = useStart(request => request.context !== undefined ? actions.start(request)
+    : boxes.send([issueKey(request.folder, request.number)], ([share]) => actions.start(share ? { ...request, share } : request)), setNote, setFailure);
   const merger = useMerge(repos, actions.merge, setNote, setFailure);
 
   function start(repo: Repo, issue: WorkIssue, action: StartAction, agent = host) {
@@ -81,8 +85,15 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
     host, hosts, setHost: (id: SessionHost) => { setPreferred(id); saveHost(id); },
     start, fix, ask: merger.ask, resolveBatch,
     act: (session: Session, action: SessionAction) => { if (action === 'stop') setStopping(session); else void run(() => actions.act(session, action)); },
-    answer: (session: Session, ask: AgentAsk, answer: AskAnswer) => run(() => actions.talk.answer(session, ask, answer)),
-    reply: (session: Session, text: string) => run(() => actions.talk.reply(session, text)),
+    /** `files` names the box of each question that has one. */
+    answer: (session: Session, ask: AgentAsk, answer: AskAnswer, files: Record<string, string> = {}) =>
+      run(() => boxes.send(Object.values(files), found => {
+        const shares = Object.fromEntries(Object.keys(files).flatMap((id, index) => found[index] ? [[id, found[index]]] : []));
+        return actions.talk.answer(session, ask, 'answers' in answer && Object.keys(shares).length ? { ...answer, shares } : answer);
+      })),
+    /** `files` names the box whose files go along. */
+    reply: (session: Session, text: string, files?: string) =>
+      run(() => boxes.send(files ? [files] : [], ([share]) => actions.talk.reply(session, text, share))),
     review: (folder: string, number: number, session: Session) => setReviewing({ folder, number, session }),
     merging: merger.merging || launch.busy, busy: merger.merging || launch.busy || acting,
     note, setNote, failure, setFailure, dialog,

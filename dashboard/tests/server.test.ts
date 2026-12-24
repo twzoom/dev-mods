@@ -577,7 +577,7 @@ test('answers, replies and mockup decisions are checked, passed on and shown at 
   assert.equal((await post('/api/mockup-review', review)).status, 200);
   assert.deepEqual(asked, [
     ['claude', 'one', 'q', { answers: { Which: ['Red', 'Blue'] } }], ['claude', 'one', 'q', { allow: false, reason: 'Not now' }],
-    ['claude', 'one', 5, 'Go\non'], [9, { comment: 1, approve: true, text: '', host: 'claude', id: 'one', at: 5 }],
+    ['claude', 'one', 5, 'Go\non', undefined], [9, { comment: 1, approve: true, text: '', host: 'claude', id: 'one', at: 5 }],
   ]);
   while (scans === before) await setTimeout(5);
   assert.deepEqual(await post('/api/mockup-review', { ...review, comment: 2 }),

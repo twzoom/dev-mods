@@ -19,6 +19,8 @@ EVENTS = {
     "SessionEnd": "ended",
 }
 HOSTS = ("claude", "codex")
+SOURCES = ("startup", "resume", "clear", "compact")
+MOST_TASKS = 50
 
 
 def directory() -> Path:
@@ -31,6 +33,32 @@ def text(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def matching(pattern: str, value: object) -> str | None:
+    """Keep a string that fits the pattern as a whole."""
+    found = text(value)
+    return found if found and re.fullmatch(pattern, found, re.ASCII) else None
+
+
+def running(payload: dict[str, object]) -> dict[str, object]:
+    """Return what still runs after a turn, as IDs and kinds without any text.
+
+    A field the host left out stays out: that means "not told", not "nothing".
+    """
+    found: dict[str, object] = {}
+    tasks = payload.get("background_tasks")
+    if isinstance(tasks, list):
+        found["tasks"] = [
+            {"id": task_id, "type": matching(r"[\w -]{1,40}", task.get("type"))}
+            for task in tasks
+            if isinstance(task, dict)
+            and (task_id := matching(r"[\w-]{1,128}", task.get("id")))
+        ][:MOST_TASKS]
+    crons = payload.get("session_crons")
+    if isinstance(crons, list):
+        found["crons"] = len(crons)
+    return found
+
+
 def record(host: str, payload: object) -> None:
     """Append the event in `payload` to its session's file."""
     if host not in HOSTS or not isinstance(payload, dict):
@@ -38,8 +66,8 @@ def record(host: str, payload: object) -> None:
     event = EVENTS.get(str(payload.get("hook_event_name")))
     if event == "waiting" and payload.get("notification_type") == "idle_prompt":
         return
-    session = text(payload.get("session_id"))
-    if not event or not session or not re.fullmatch(r"[\w-]{1,128}", session, re.ASCII):
+    session = matching(r"[\w-]{1,128}", payload.get("session_id"))
+    if not event or not session:
         return
     line = {
         "v": 1,
@@ -51,6 +79,10 @@ def record(host: str, payload: object) -> None:
     }
     if event == "waiting":
         line["notification"] = text(payload.get("notification_type"))
+    if event == "finished":
+        line |= running(payload)
+    if event == "started" and payload.get("source") in SOURCES:
+        line["source"] = payload["source"]
     folder = directory()
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / f"{host}-{session}.jsonl").open("ab") as stream:

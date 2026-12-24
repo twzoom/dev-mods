@@ -71,6 +71,76 @@ def test_prompt_text_is_never_written(tmp_path: Path) -> None:
     assert "secret" not in text
 
 
+TASKS = [
+    {
+        "id": "b1",
+        "type": "shell",
+        "status": "running",
+        "description": "secret build",
+        "command": "make secret",
+    },
+    {
+        "id": "a1",
+        "type": "subagent",
+        "status": "running",
+        "description": "secret review",
+        "agent_type": "secret:reviewer",
+    },
+]
+CRONS = [{"id": "c1", "schedule": "* * * * *", "recurring": True, "prompt": "secret"}]
+
+
+def test_finished_lists_running_tasks(tmp_path: Path) -> None:
+    hook(tmp_path, payload("Stop", background_tasks=TASKS, session_crons=CRONS))
+    hook(tmp_path, payload("Stop", background_tasks=[], session_crons=[]))
+
+    busy, quiet = lines(tmp_path, "claude-abc-123.jsonl")
+    assert busy["tasks"] == [
+        {"id": "b1", "type": "shell"},
+        {"id": "a1", "type": "subagent"},
+    ]
+    assert busy["crons"] == 1
+    assert (quiet["tasks"], quiet["crons"]) == ([], 0)
+
+
+def test_task_text_is_never_written(tmp_path: Path) -> None:
+    hook(tmp_path, payload("Stop", background_tasks=TASKS, session_crons=CRONS))
+
+    text = (sessions(tmp_path) / "claude-abc-123.jsonl").read_text(encoding="utf-8")
+    assert "secret" not in text
+
+
+@pytest.mark.parametrize("tasks", [None, "x", {"id": "b1"}])
+def test_missing_tasks_are_left_out(tmp_path: Path, tasks: object) -> None:
+    hook(tmp_path, payload("Stop", background_tasks=tasks))
+    hook(tmp_path, payload("UserPromptSubmit", background_tasks=TASKS))
+
+    for line in lines(tmp_path, "claude-abc-123.jsonl"):
+        assert set(line) == KEYS
+
+
+def test_odd_tasks_do_not_lose_the_line(tmp_path: Path) -> None:
+    odd = [1, {"id": "../x", "type": "shell"}, {"id": "b1", "type": "a\nb"}]
+    many = [{"id": f"b{number}", "type": "shell"} for number in range(60)]
+    hook(tmp_path, payload("Stop", background_tasks=odd))
+    hook(tmp_path, payload("Stop", background_tasks=many))
+
+    first, second = lines(tmp_path, "claude-abc-123.jsonl")
+    assert first["tasks"] == [{"id": "b1", "type": None}]
+    tasks = second["tasks"]
+    assert isinstance(tasks, list)
+    assert len(tasks) == 50
+
+
+def test_started_keeps_how_it_started(tmp_path: Path) -> None:
+    hook(tmp_path, payload("SessionStart", source="compact"))
+    hook(tmp_path, payload("SessionStart", source="other"))
+
+    first, second = lines(tmp_path, "claude-abc-123.jsonl")
+    assert first["source"] == "compact"
+    assert "source" not in second
+
+
 @pytest.mark.parametrize("kind", ["permission_prompt", "elicitation_dialog"])
 def test_waiting_keeps_notification_type(tmp_path: Path, kind: str) -> None:
     hook(tmp_path, payload("Notification", notification_type=kind))

@@ -250,7 +250,8 @@ test('a share that is gone is said so', async t => {
   await assert.rejects(shares.add(upload({ a: '1' }, share)), Gone);
   let ran = false;
   const answered = await shares.use([share], async () => { ran = true; return ok(); });
-  assert.deepEqual([answered.status, (answered.body as { gone?: boolean }).gone, ran], [409, true, false]);
+  const { gone, share: which } = answered.body as { gone?: boolean; share?: string };
+  assert.deepEqual([answered.status, gone, which, ran], [409, true, share, false]);
 });
 
 test('an agent is told where the copies are', async t => {

@@ -26,7 +26,8 @@ const WAITS = [50, 100, 200, 400, 800];
 export class Malformed extends Error {}
 /** The copies are no longer there, so the page has to forget them. */
 export class Gone extends Refused {
-  constructor() { super('The dropped files are gone from the dashboard. Drop them again.'); }
+  readonly share: string;
+  constructor(share: string) { super('The dropped files are gone from the dashboard. Drop them again.'); this.share = share; }
 }
 
 type Sink = { write: (chunk: Buffer) => Promise<unknown>; close: () => Promise<void> };
@@ -202,7 +203,7 @@ export class Shares implements ShareRequests {
   private async folder(id: string): Promise<string> {
     if (!SHARE.test(id)) throw new Malformed('That is no share');
     const folder = join(this.root, id);
-    for (const path of [this.root, folder, join(folder, 'files')]) if (!await this.real(path)) throw new Gone();
+    for (const path of [this.root, folder, join(folder, 'files')]) if (!await this.real(path)) throw new Gone(id);
     return folder;
   }
 
@@ -290,7 +291,12 @@ export class Shares implements ShareRequests {
         const before = await this.record(folder);
         await this.save(folder, { at: this.now(), ...typeof before === 'object' && before.sent !== undefined && { sent: before.sent } });
       } catch (error) {
-        for (const path of moved) await rm(path, { recursive: true, force: true }).catch(() => {});
+        // What stays in `files` would be named to the agent. Whatever held the move can hold this for a moment too.
+        for (const [index, path] of moved.entries()) {
+          await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+            .catch(() => this.moved(path, join(part, `back-${index}`)))
+            .catch(() => { throw new Refused('Could not copy all of the files, and some that were copied are in use. Remove everything from the list and drop it again.'); });
+        }
         throw error;
       }
       done = { share: id, items: listed(items, first) };
@@ -323,7 +329,7 @@ export class Shares implements ShareRequests {
         items.push({ path, folder: entry.isDirectory(), files: entry.isDirectory() ? below.filter(file => file.isFile()).length : 1 });
       }
     }
-    if (!items.length) throw new Gone();
+    if (!items.length) throw new Gone(id);
     return { folder, items };
   }
 
@@ -354,7 +360,7 @@ export class Shares implements ShareRequests {
         return answered;
       });
     } catch (error) {
-      if (error instanceof Refused) return { status: 409, body: { message: error.message, ...error instanceof Gone && { gone: true } } };
+      if (error instanceof Refused) return { status: 409, body: { message: error.message, ...error instanceof Gone && { gone: true, share: error.share } } };
       if (error instanceof Malformed) return { status: 400, body: { message: error.message } };
       throw error;
     }

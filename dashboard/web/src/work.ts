@@ -32,6 +32,9 @@ function branchTitle(branch?: string) {
   return words && words[0].toUpperCase() + words.slice(1);
 }
 
+/** The row of a session that belongs to no issue. */
+export const sessionKey = ({ host, id }: Pick<Session, 'host' | 'id'>) => `session:${host}:${id}`;
+
 function stageOf({ issue, prs, sessions, asks, repo }: WorkItem): Stage {
   if (asks.some(ask => !ask.fixing) || sessions.some(session => session.group === 'needs-input')) return 'needs';
   if (asks.length || sessions.some(session => session.group === 'working')) return 'working';
@@ -66,7 +69,7 @@ export function workItems({ repos, sessions = [], inbox = [] }: { repos: Repo[];
   for (const session of sessions) {
     const title = branchTitle(session.branch) ?? branchTitle(session.closedPr?.branch) ?? session.name ?? 'Agent session';
     const item = session.repo && session.issue ? forIssue(session.repo, session.issue, title)
-      : add(`session:${session.host}:${session.id}`, { repo: byFolder.get(session.repo ?? ''),
+      : add(sessionKey(session), { repo: byFolder.get(session.repo ?? ''),
         place: session.repo ?? session.folder ?? 'Unknown folder', title });
     item.sessions.push(session);
     bySession.set(session, item);

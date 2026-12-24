@@ -38,7 +38,7 @@ with `outdated: true` for newer mockups.
 
 `/api/share` stores one drop. Its body (`application/x-dev-mods-share`) is a line of JSON (`DropManifest` in `types.ts`), then the bytes
 of all files in that order. It answers the share's ID and its items. `/api/share-remove` takes `share` and `item`. A refusal is a 409,
-with `gone: true` when the copies are no longer there.
+with `gone: true` and the `share` when its copies are no longer there.
 
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 

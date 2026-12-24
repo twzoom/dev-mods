@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { ago, mergeFirst, tierText } from '../../../plugins/gh-status/hooks/gh';
 import { Answer } from './Answer';
 import { DropBox, dropsInto } from './DropBox';
-import { useFiles } from './files';
+import { useFiles, useRowBox } from './files';
 import { follow } from './follow';
 import { hostNames } from './host';
 import { Menu } from './Menu';
@@ -64,7 +64,8 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
   const { repo, issue, prs, asks, number } = item;
   const [status, color] = statusOf(item);
   const sessions = shownSessions(item);
-  const files = useFiles(item.key);
+  const row = useRowBox(item.key, item.sessions);
+  const files = useFiles(row);
   const needs = item.stage === 'needs';
   // The status column already says where the first agent stands.
   const told = needs && asks[0] && ['agent-waiting', 'agent-resume', 'mockups'].includes(asks[0].kind);
@@ -141,7 +142,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
     .map(action => ({ session, action })));
   const several = new Set(extra.map(({ session }) => session)).size > 1;
 
-  return <li className={needs ? 'work needs' : 'work'} {...box && dropsInto(item.key)}>
+  return <li className={needs ? 'work needs' : 'work'} {...box && dropsInto(row)}>
     <span className={`status ${color}`}>{status}</span>
     <div className="what">
       <div className="title">{pick && issue && <input type="checkbox" checked={pick.checked} onChange={pick.onToggle} aria-label={`Pick #${issue.number}`} />}
@@ -172,7 +173,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
           {several && <span className="muted"> {hostNames[session.host]} · {stateName(session)}</span>}</button>)}
       </Menu>}
     </div>
-    {box && <div className="answer"><DropBox id={item.key} label={box} note={startable ? undefined : 'Held until the agent asks something or ends its turn.'} /></div>}
-    {answers.map(session => <Answer key={`${session.host}:${session.id}`} session={session} open={opened(session)} several={sessions.length > 1} row={item.key} work={work} />)}
+    {box && <div className="answer"><DropBox id={row} label={box} note={startable ? undefined : 'Held until the agent asks something or ends its turn.'} /></div>}
+    {answers.map(session => <Answer key={`${session.host}:${session.id}`} session={session} open={opened(session)} several={sessions.length > 1} row={row} work={work} />)}
   </li>;
 }

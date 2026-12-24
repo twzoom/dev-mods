@@ -75,8 +75,11 @@ export async function setPlanet(token: string, folder: string, style: string) {
   if (!response.ok) throw new Error('Could not save the planet');
 }
 
-/** The dropped files that a request names are no longer there. */
-export class GoneError extends Error {}
+/** The dropped files that a request names are no longer there. `share` says which ones. */
+export class GoneError extends Error {
+  readonly share?: string;
+  constructor(message: string, share?: string) { super(message); this.share = share; }
+}
 
 /** Posts an action; a refusal carries the server's own message, unless `accept` takes its answer. */
 async function post<T>(token: string, path: string, body: object, fallback: string,
@@ -91,7 +94,8 @@ async function post<T>(token: string, path: string, body: object, fallback: stri
 
 async function answerOf<T>(response: Response, fallback: string, accept: (data: Partial<T>) => boolean = () => false): Promise<T> {
   const data = await response.json().catch(() => undefined);
-  if (!data || (!response.ok && !accept(data))) throw new (data?.gone ? GoneError : Error)(data?.message ?? fallback);
+  if (data?.gone) throw new GoneError(data.message ?? fallback, data.share);
+  if (!data || (!response.ok && !accept(data))) throw new Error(data?.message ?? fallback);
   return data as T;
 }
 

@@ -383,7 +383,7 @@ test('a reply names the shared files', async t => {
   const many = await setup(t, { sessions: [{ ...resting, host: 'codex' }], shares: sharing(21).shares });
   await many.agents.reply('codex', 'one', 50, '', share);
   assert.match(many.log.find(line => line.startsWith('reply'))!, /:\n- folder "[^"]*files" \(21 items\)$/);
-  const gone = await setup(t, { shares: { use: async () => ({ status: 409, body: { message: new Gone().message, gone: true } }) } });
+  const gone = await setup(t, { shares: { use: async () => ({ status: 409, body: { message: new Gone(share).message, gone: true } }) } });
   assert.equal(((await gone.agents.reply('claude', 'one', 50, 'Look', share)).body as { gone?: boolean }).gone, true);
 });
 

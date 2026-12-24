@@ -340,7 +340,7 @@ export async function serve(options: {
       // The page is gone, and its upload with it.
       if (response.destroyed) return;
       if (error instanceof Malformed) { answer(response, 400, { message: error.message }); return; }
-      if (error instanceof Refused) { answer(response, 409, { message: error.message, ...error instanceof Gone && { gone: true } }); return; }
+      if (error instanceof Refused) { answer(response, 409, { message: error.message, ...error instanceof Gone && { gone: true, share: error.share } }); return; }
       console.error('Dashboard shares: a request failed');
       answer(response, 500, { message: 'The files could not be copied' });
     }

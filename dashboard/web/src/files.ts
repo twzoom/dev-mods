@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import { dropProblem, LEFT_OUT, MAX_FILES, nameProblem, sizeProblem } from '../../shares';
 import type { Dropped, DropManifest, SharedItem } from '../../types';
-import { GoneError, shareFiles, unshare } from './state';
+import { GoneError, shareFiles, unshare, type Session } from './state';
+import { sessionKey } from './work';
 
 type Entry = { path: string[]; file: File };
 type Item = { name: string; folder: boolean; files: Entry[] };
@@ -11,13 +12,13 @@ export type Gathered = { items: Item[]; leftOut: string; problem: string };
 /** Collects the files of one drop, by the same rules whichever way they came. */
 class Gathering {
   private readonly items = new Map<string, Item>();
-  private readonly problems: string[] = [];
+  private readonly problems = new Set<string>();
   private readonly folders = new Set<string>();
   private names = 0;
   private count = 0;
   private bytes = 0;
 
-  problem(text: string) { this.problems.push(text); }
+  problem(text: string) { this.problems.add(text); }
 
   /** Whether the item can be shared at all. */
   open(name: string, folder: boolean, key = name): Item | undefined {
@@ -31,8 +32,8 @@ class Gathering {
   }
 
   /** Whether an entry inside a folder is copied. */
-  takes(name: string, folder: boolean) {
-    if (folder && LEFT_OUT.includes(name.toLowerCase())) { this.folders.add(name); return false; }
+  takes(name: string) {
+    if (LEFT_OUT.includes(name.toLowerCase())) { this.folders.add(name); return false; }
     if (nameProblem(name)) { this.names++; return false; }
     return true;
   }
@@ -43,13 +44,11 @@ class Gathering {
     item.files.push({ path, file });
   }
 
-  get full() { return this.count > MAX_FILES; }
-
   done(): Gathered {
     const items = [...this.items.values()];
     for (const item of items) if (!item.files.length) this.problem(`“${item.name}” has no files to share`);
     const left = [...this.folders, ...this.names ? [`${this.names} with a name that not every system allows`] : []];
-    return { items: items.filter(item => item.files.length), problem: this.problems.join('. '), leftOut: left.length ? `Left out: ${left.join(', ')}` : '' };
+    return { items: items.filter(item => item.files.length), problem: [...this.problems].join('. '), leftOut: left.length ? `Left out: ${left.join(', ')}` : '' };
   }
 }
 
@@ -77,7 +76,7 @@ export function collect(items: Iterable<Pick<DataTransferItem, 'kind' | 'webkitG
     const found = new Gathering();
     async function walk(item: Item, folder: FileSystemDirectoryEntry, path: string[]) {
       for (const child of await childrenOf(folder)) {
-        if (!found.takes(child.name, child.isDirectory)) continue;
+        if (!found.takes(child.name)) continue;
         if (isFolder(child)) await walk(item, child, [...path, child.name]);
         else found.add(item, [...path, child.name], await fileOf(child as FileSystemFileEntry));
       }
@@ -100,7 +99,7 @@ export async function fromInput(files: Iterable<File>): Promise<Gathered> {
   for (const [index, file] of [...files].entries()) {
     const [top, ...path] = file.webkitRelativePath ? file.webkitRelativePath.split('/') : [file.name];
     const item = found.open(top, path.length > 0, path.length ? top : String(index));
-    if (item && path.every((name, at) => found.takes(name, at < path.length - 1))) found.add(item, path, file);
+    if (item && path.every(name => found.takes(name))) found.add(item, path, file);
   }
   return found.done();
 }
@@ -176,9 +175,10 @@ export class FileBoxes {
 
   /** The item leaves the list once its copy is gone, so nothing that is still there looks removed. */
   remove(key: string, item: number): Promise<void> {
+    const { share } = this.get(key);
     return this.queue([key], async () => {
-      const { share } = this.get(key);
-      if (!share) return;
+      // Item numbers start again in each share, and a send can have emptied the box meanwhile.
+      if (!share || this.get(key).share !== share) return;
       try {
         await this.api.remove(share, item);
         const items = this.get(key).items.filter(({ id }) => id !== item);
@@ -187,19 +187,23 @@ export class FileBoxes {
     });
   }
 
-  /** Runs a send with the shares of these boxes and empties them once it worked. A drop meanwhile waits for it. */
-  send<T>(keys: string[], run: (shares: (string | undefined)[]) => Promise<T>): Promise<T> {
+  /**
+   * Runs a send with the shares of these boxes and empties them once it worked. A drop meanwhile waits for it. While files are
+   * on their way nothing is sent, as it would go without them if they fail.
+   */
+  async send<T>(keys: string[], run: (shares: (string | undefined)[]) => Promise<T>): Promise<T> {
+    if (keys.some(key => this.get(key).copying)) throw new Error('Your files are still being copied. Try again in a moment.');
     return this.queue(keys, async () => {
       const shares = keys.map(key => this.get(key).share);
-      const empty = (problem: string) => keys.forEach((key, index) => {
-        if (shares[index]) this.set(key, { share: undefined, items: [], leftOut: '', problem });
+      const empty = (problem: string, only?: string) => keys.forEach((key, index) => {
+        if (shares[index] && (!only || shares[index] === only)) this.set(key, { share: undefined, items: [], leftOut: '', problem });
       });
       try {
         const done = await run(shares);
         empty('');
         return done;
       } catch (error) {
-        if (error instanceof GoneError) empty(error.message);
+        if (error instanceof GoneError) empty(error.message, error.share);
         throw error;
       }
     });
@@ -228,6 +232,19 @@ export const boxes = new FileBoxes({
   },
   remove: (share, item) => unshare(token(), share, item),
 });
+
+/**
+ * The box of a row. A session without an issue has a row of its own until it gets one, and what was dropped there stays in the
+ * box of that row, so it shows on the issue's row until it is sent.
+ */
+export function boxOf(key: string, sessions: Pick<Session, 'host' | 'id'>[]) {
+  return [key, ...sessions.map(sessionKey)].find(id => { const { items, copying } = boxes.get(id); return copying || items.length > 0; }) ?? key;
+}
+
+export function useRowBox(key: string, sessions: Pick<Session, 'host' | 'id'>[]) {
+  const read = () => boxOf(key, sessions);
+  return useSyncExternalStore(boxes.subscribe, read, read);
+}
 
 export function useFiles(key: string): Box {
   const read = () => boxes.get(key);

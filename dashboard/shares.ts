@@ -3,7 +3,7 @@ import type { DropManifest } from './types.ts';
 
 export const MAX_BYTES = 200 * 1024 * 1024;
 export const MAX_FILES = 2000;
-/** Folders that are never copied from inside a dropped one. */
+/** Never copied from inside a dropped folder, whatever they are: the `.git` file of a worktree leads to the original repository. */
 export const LEFT_OUT = ['.git', 'node_modules'];
 
 const DEVICE = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9\u00b9\u00b2\u00b3])(?:\s*\..*)?$/i;

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { affected } from '../../batch';
 import type { BatchResolution } from '../../types';
 import { Confirm } from './Confirm';
-import { boxes } from './files';
+import { boxes, boxOf } from './files';
 import { MockupDialog, type MockupActions } from './Mockups';
 import { hostNames, saveHost, savedHost } from './host';
 import { useMerge, type Merge } from './Merge';
@@ -31,7 +31,7 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
   const host = hosts.includes(preferred) ? preferred : hosts[0] ?? 'claude';
   // What the row of the issue holds goes with a start. A conflict's fix names its files itself.
   const launch = useStart(request => request.context !== undefined ? actions.start(request)
-    : boxes.send([issueKey(request.folder, request.number)], ([share]) => actions.start(share ? { ...request, share } : request)), setNote, setFailure);
+    : boxes.send([boxOf(issueKey(request.folder, request.number), sessions.filter(({ repo, issue }) => repo === request.folder && issue === request.number))], ([share]) => actions.start(share ? { ...request, share } : request)), setNote, setFailure);
   const merger = useMerge(repos, actions.merge, setNote, setFailure);
 
   function start(repo: Repo, issue: WorkIssue, action: StartAction, agent = host) {

@@ -31,12 +31,19 @@ it('a dropped folder keeps its structure', async () => {
   expect(paths['plans/'].slice(0, 2)).toEqual(['b.md', 'deep/c.md']);
   expect(paths['plans/']).toHaveLength(252);
   expect(found.leftOut).toBe('Left out: .git, node_modules, 1 with a name that not every system allows');
+  // In a worktree it is a file that leads to the original repository.
+  const worktree = await collect(items({ tree: { '.git': 'gitdir: x', a: 'x', sub: { '.git': 'gitdir: y', b: 'x' } } }));
+  expect([listed(worktree), worktree.leftOut]).toEqual([{ 'tree/': ['a', 'sub/b'] }, 'Left out: .git']);
 });
 
 it('the folder picker gives the same drop', async () => {
   const found = await fromInput([file('b.md', 'x', 'plans/b.md'), file('c.md', 'x', 'plans/deep/c.md'), file('HEAD', 'x', 'plans/.git/HEAD')]);
   expect([listed(found), found.leftOut]).toEqual([{ 'plans/': ['b.md', 'deep/c.md'] }, 'Left out: .git']);
   expect(listed(await fromInput([file('a.txt'), file('b.txt')]))).toEqual({ 'a.txt': [''], 'b.txt': [''] });
+  const worktree = await fromInput([file('.git', 'gitdir: x', 'tree/.git'), file('a', 'x', 'tree/a')]);
+  expect([listed(worktree), worktree.leftOut]).toEqual([{ 'tree/': ['a'] }, 'Left out: .git']);
+  const refused = await fromInput([file('a', 'x', 'What?/a'), file('b', 'x', 'What?/b')]);
+  expect(refused.problem.match(/What\?/g)).toHaveLength(1);
 });
 
 it('a drop over a limit is refused with the reason', async () => {
@@ -54,11 +61,15 @@ it('a drop over a limit is refused with the reason', async () => {
 
 function setup() {
   let next = 0;
+  const counts = new Map<string, number>();
   const log: string[] = [];
   const upload = vi.fn(async ({ share, items: dropped }: DropManifest) => {
     log.push(`upload ${share ?? 'new'} ${dropped.map(item => item.name)}`);
     const id = share ?? `share${++next}`;
-    return { share: id, items: dropped.map((item, index) => ({ id: next * 100 + log.length * 10 + index, name: item.name, folder: item.folder, files: item.files.length, size: 1 })) };
+    // As on the server, the numbers start again in each share.
+    const first = (counts.get(id) ?? 0) + 1;
+    counts.set(id, first + dropped.length - 1);
+    return { share: id, items: dropped.map((item, index) => ({ id: first + index, name: item.name, folder: item.folder, files: item.files.length, size: 1 })) };
   });
   const remove = vi.fn(async (share: string, item: number) => { log.push(`remove ${share} ${item}`); });
   const files = new FileBoxes({ upload, remove } satisfies FileApi);
@@ -85,10 +96,20 @@ it('files stay until they are sent', async () => {
   const released = new Promise<void>(done => { release = done; });
   const sent = files.send(['row', 'other'], async shares => { await released; return shares; });
   const late = drop('d');
+  const removed = files.remove('row', 1);
   release();
   expect(await sent).toEqual(['share1', undefined]);
-  await late;
+  await Promise.all([late, removed]);
+  // Remove was for the file that was sent, not for the new one with the same number.
   expect([names(), files.get('row').share, log.at(-1)]).toEqual([['d'], 'share2', 'upload new d']);
+
+  // Nothing goes while files are on their way, as they could fail.
+  upload.mockRejectedValueOnce(new Error('disk full'));
+  const failing = drop('e');
+  const run = vi.fn(async () => {});
+  await expect(files.send(['row'], run)).rejects.toThrow('still being copied');
+  await failing;
+  expect(run).not.toHaveBeenCalled();
 });
 
 it('a share that is gone does not block its row', async () => {
@@ -105,6 +126,12 @@ it('a share that is gone does not block its row', async () => {
 
   await expect(files.send(['row'], async () => { throw new GoneError('Those are gone'); })).rejects.toThrow('gone');
   expect(files.get('row')).toMatchObject({ share: undefined, items: [], problem: 'Those are gone' });
+  await Promise.all([drop('one'), drop('two', 'other')]);
+  const { share } = files.get('other');
+  await expect(files.send(['row', 'other'], async () => { throw new GoneError('Those are gone', share); })).rejects.toThrow('gone');
+  expect([names(), names('other')]).toEqual([['one'], []]);
+  await files.send(['row'], async () => {});
+
   await drop('c');
   upload.mockRejectedValueOnce(new GoneError('gone'));
   await drop('d');

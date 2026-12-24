@@ -65,7 +65,7 @@ function Question({ question, name, draft, files, onChange }: {
 /** The box of each question that takes own words. The first one has the files that the row already held. */
 export function questionBoxes(ask: Extract<AgentAsk, { kind: 'question' }>, row: string): Record<string, string> {
   return Object.fromEntries(ask.questions.filter(question => question.other)
-    .map(({ id }, index) => [id, index ? `${row}:${ask.id}:${id}` : row]));
+    .map(({ id }, index) => [id, index ? `ask:${ask.id}:${id}` : row]));
 }
 
 function Questions({ session, ask, row, work }: { session: Session; ask: Extract<AgentAsk, { kind: 'question' }>; row: string; work: Work }) {
@@ -84,7 +84,7 @@ function Questions({ session, ask, row, work }: { session: Session; ask: Extract
   }}>
     {ask.questions.map(question => <Question key={question.id} question={question} name={`${ask.id}:${question.id}`} files={files[question.id]}
       draft={given[question.id] ?? nothing} onChange={draft => setGiven({ ...given, [question.id]: draft })} />)}
-    {!keys.length && held > 0 && <p className="muted">{held === 1 ? 'The file you dropped stays' : 'The files you dropped stay'} here for your next reply. This question takes only its options.</p>}
+    {!keys.length && held > 0 && <p className="muted">What you dropped stays here for your next reply. This question takes only its options.</p>}
     <div className="actions"><button type="submit" className="primary small" disabled={work.busy || copying || !answers}>Send</button>
       {!answers && ask.questions.length > 1 && <span className="muted">Answer every question to send.</span>}</div>
   </form>;

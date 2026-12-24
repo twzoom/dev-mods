@@ -28,7 +28,7 @@ export class PrStops {
     if (session.phase !== 'pr-closed' || !session.closedPr || session.issue === undefined) return false;
     // A turn in progress may be the agent's own merge and cleanup: it is stopped once the turn ends.
     if (session.state === 'started' || session.state === 'working') return false;
-    // It asks the owner something while its subagents or commands go on.
+    // It asks the owner something while its turn, subagents or commands go on.
     if (hasWork(session)) return false;
     if (session.limited || session.terminal || this.options.inTerminal(session.host, session.id)) return false;
     if (!session.actions?.includes('stop')) return false;

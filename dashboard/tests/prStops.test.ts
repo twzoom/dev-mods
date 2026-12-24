@@ -55,11 +55,12 @@ test('waits while the agent has subagents or commands running, also when it asks
   const item = { id: 'a1', kind: 'subagent' as const, description: 'secret words', startedAt: 1, state: 'running' as 'running' | 'finished' };
   const asking = row({ state: 'waiting', work: [item] });
   const busy = row({ id: 'two', state: 'waiting', waits: { state: 'waking', since: 1 } });
-  const { stops, stopped, lines } = setup([asking, busy]);
-  await stops.scan([repo], [asking, busy]);
+  const inTurn = row({ id: 'three', host: 'codex', state: 'waiting', works: true });
+  const { stops, stopped, lines } = setup([asking, busy, inTurn]);
+  await stops.scan([repo], [asking, busy, inTurn]);
   assert.deepEqual(stopped, []);
   item.state = 'finished';
-  await stops.scan([repo], [asking, busy]);
+  await stops.scan([repo], [asking, busy, inTurn]);
   assert.deepEqual(stopped, ['claude:one']);
   assert.doesNotMatch(JSON.stringify(lines), /secret/);
 });

@@ -106,6 +106,6 @@ export function waitOf(input: WaitInput): { work: AgentWork[]; waits?: Waits } {
   return { work, waits: waits() };
 }
 
-/** Whether something the agent launched still runs or is just handing over, so that nothing may cut it off. */
-export const hasWork = (session: Pick<Session, 'work' | 'waits'>) => session.waits?.state === 'running' || session.waits?.state === 'waking'
+/** Whether its turn goes on while it asks, or something it launched still runs or is just handing over, so that nothing may cut it off. */
+export const hasWork = (session: Pick<Session, 'work' | 'waits' | 'works'>) => session.works === true || session.waits?.state === 'running' || session.waits?.state === 'waking'
   || (session.work?.some(item => item.state === 'running') ?? false);

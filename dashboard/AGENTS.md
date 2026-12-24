@@ -171,8 +171,10 @@ What agents ask and say goes to the page only: never to `events/`, the activity 
   programs that run as the owner.
 - Codex: `server/threads.ts` keeps the app-server's approval and question requests open until the owner answers here or in a terminal.
   Codex 0.180 also sends `request_user_input_async` questions as completed `agentMessage` items while the turn keeps working.
-  The page answers with `turn/steer` for that turn and tags the reply with the question's ID. A terminal's `userMessage`
-  has no question ID, so it clears the turn's open async questions. Rejoining replays the running turn's messages.
+  The page answers with `turn/steer` for that turn. The text names each question, as several messages can be open, and the reply is tagged
+  with the message's ID. A terminal's `userMessage` has no such tag, so it clears the turn's open async questions; the reason for a denial has its own
+  tag. Rejoining replays the running turn's messages, and `claims` keeps what the page answered closed. Only a refusal by Codex opens it again.
+  Such a session has `works`, which `hasWork` reads: it needs the owner, but nothing may cut off its turn.
   A command that asks for wider access than the sandbox stays in the terminal. The server may leave that field out for this client,
   so look again before turning on Codex's `exec_permission_approvals`, which is off by default in 0.180.
 - A reply to Claude is `claude stop <short>` and then `claude --bg --resume <id> -- <text>`, which keeps the session, its name and its

@@ -8,6 +8,7 @@ import { Threads } from '../server/threads.ts';
 import { CodexError, type AppServer } from '../server/codex.ts';
 import { merge } from '../server/sessions.ts';
 import { inboxItems } from '../server/inbox.ts';
+import { hasWork } from '../waits.ts';
 
 const agent = { cwd: '/orchard', model: 'configured', effort: 'high', prompt: 'Work #7', name: 'orchard-7' };
 
@@ -276,7 +277,7 @@ test('the page answers what Codex asks, once and as it was shown', async t => {
     text: 'rm -r build\\u{202e}\ncwd: /orchard' }]);
   await threads.answer(threadId, '2-0', { allow: false, reason: 'Keep it' });
   assert.deepEqual(responses.at(-1), [2, { decision: 'decline' }]);
-  assert.deepEqual(sent.at(-1), ['turn/steer', { threadId, expectedTurnId: 'turn-thread-1',
+  assert.deepEqual(sent.at(-1), ['turn/steer', { threadId, expectedTurnId: 'turn-thread-1', clientUserMessageId: 'dashboard-denial-2-0',
     input: [{ type: 'text', text: 'Keep it', text_elements: [] }] }]);
 
   const changes = (diff: string) => [{ path: '/orchard/a.txt', kind: { type: 'update', move_path: null }, diff }];
@@ -312,6 +313,7 @@ test('an async message puts a working turn in Needs you and steers it once with 
   emit('thread/status/changed', { threadId, status: { type: 'active', activeFlags: [] } });
   const [session] = sessions();
   assert.deepEqual([session.state, session.group, session.notification], ['waiting', 'needs-input', 'elicitation_dialog']);
+  assert.ok(hasWork(session), 'nothing may cut off the turn');
   assert.deepEqual(session.asks, [{ id: 'async-msg', at: 5000, kind: 'question', questions: [
     { id: '1', question: 'Which color?', multi: false, other: true, options: [{ label: 'Red' }, { label: 'Blue' }] },
     { id: '2', question: 'What name?', multi: false, other: true, options: [] }] }]);
@@ -322,7 +324,7 @@ test('an async message puts a working turn in Needs you and steers it once with 
     new Map([['2', 'Files: one']]));
   await Promise.all([send(), assert.rejects(send(), /already answered/)]);
   assert.deepEqual(sent.filter(([method]) => method === 'turn/steer'), [['turn/steer', { threadId, expectedTurnId: params.turnId,
-    clientUserMessageId: 'async-msg', input: [{ type: 'text', text: '1. Blue\n\n2. Rosa\nFiles: one', text_elements: [] }] }]]);
+    clientUserMessageId: 'async-msg', input: [{ type: 'text', text: 'Which color?\nBlue\n\nWhat name?\nRosa\nFiles: one', text_elements: [] }] }]]);
   assert.deepEqual(responses, []);
   assert.equal(sessions()[0].state, 'working');
   assert.deepEqual(inbox(), []);
@@ -344,6 +346,7 @@ test('a terminal can answer while the page connects, leaving a blocking question
   ready.resolve();
   await assert.rejects(sending, /already answered/);
   assert.deepEqual(threads.list()[0].asks?.map(item => item.id), ['1-0']);
+  assert.ok(!hasWork(merge([], undefined, [], 5000, threads.list())[0]), 'a blocking question pauses the turn');
   assert.ok(!sent.some(([method]) => method === 'turn/steer'));
 });
 
@@ -352,12 +355,64 @@ test('explaining a denial leaves the async question open for a files-only answer
   t.after(clean);
   const threadId = await threads.start(agent);
   const base = { threadId, turnId: 'turn-thread-1' };
-  emit('item/completed', { ...base, item: { ...asyncMessage, questions: [{ title: 'Example?' }] } });
   ask(4, 'item/commandExecution/requestApproval', { ...base, command: 'test' });
   await threads.answer(threadId, '1-0', { allow: false, reason: 'Later' });
+  // It can come before Codex records the reason.
+  emit('item/completed', { ...base, item: { ...asyncMessage, questions: [{ title: 'Example?' }] } });
   emit('item/completed', { ...base, item: { type: 'userMessage', clientId: sent.at(-1)![1].clientUserMessageId } });
   await threads.answer(threadId, 'async-msg', { answers: { 1: [] }, shares: { 1: 'share' } }, new Map([['1', 'Files: one']]));
-  assert.equal(sent.at(-1)![1].input[0].text, 'Files: one');
+  assert.equal(sent.at(-1)![1].input[0].text, 'Example?\nFiles: one');
+});
+
+const colors = { answers: { 1: ['Blue'], 2: ['Rosa'] } };
+
+test('an answer names its question when another one is open', async t => {
+  const { threads, emit, sent, clean } = await setup();
+  t.after(clean);
+  const threadId = await threads.start(agent);
+  for (const [id, title] of [['drop', 'Delete the old table?'], ['rename', 'Rename the column?']]) {
+    emit('item/completed', { threadId, turnId: 'turn-thread-1', completedAtMs: 7000, item: { ...asyncMessage, id, questions: [{ title }] } });
+  }
+  await threads.answer(threadId, 'async-rename', { answers: { 1: ['Yes'] } });
+  assert.equal(sent.at(-1)![1].input[0].text, 'Rename the column?\nYes');
+  assert.deepEqual(threads.list()[0].asks?.map(({ id, at }) => [id, at]), [['async-drop', 7000]]);
+});
+
+test('an answer that Codex refuses can be given again, unless a terminal answered meanwhile', async t => {
+  const { threads, emit, server, clean } = await setup();
+  t.after(clean);
+  const threadId = await threads.start(agent);
+  const base = { threadId, turnId: 'turn-thread-1' };
+  emit('item/completed', { ...base, item: asyncMessage });
+  const request = server.request;
+  let meanwhile = () => {};
+  server.request = async (method, params) => {
+    if (method !== 'turn/steer') return request(method, params);
+    assert.equal(threads.list()[0].asks, undefined);
+    meanwhile();
+    throw new CodexError('not steerable');
+  };
+  await assert.rejects(threads.answer(threadId, 'async-msg', colors), /did not take the answer/);
+  assert.equal(threads.list()[0].asks?.length, 1);
+  meanwhile = () => emit('item/completed', { ...base, item: { type: 'userMessage', id: 'reply' } });
+  await assert.rejects(threads.answer(threadId, 'async-msg', colors), /already answered/);
+  assert.equal(threads.list()[0].asks, undefined);
+});
+
+test('an answer without a reply from Codex stays closed, also after a reconnection', async t => {
+  const { threads, emit, exit, clean } = await setup({ loaded: ['one'], items: [asyncMessage, { ...asyncMessage, id: 'two' }], fail: 'turn/steer' });
+  t.after(clean);
+  await threads.recover([{ host: 'codex', id: 'one', name: agent.name, event: 'working', at: 4000 }]);
+  await assert.rejects(threads.answer('one', 'async-msg', colors), /Could not confirm/);
+  const asks = () => threads.list()[0]?.asks?.map(item => item.id);
+  assert.deepEqual(asks(), ['async-two']);
+  exit();
+  assert.deepEqual(threads.list(), []);
+  while (!threads.list().length) await setTimeout(5);
+  assert.deepEqual(asks(), ['async-two']);
+  await assert.rejects(threads.answer('one', 'async-msg', colors), /already answered/);
+  emit('turn/completed', { threadId: 'one', turn: { id: 'continuing', status: 'completed' } });
+  assert.equal(asks(), undefined);
 });
 
 test('an async question ends with its turn, even if a late message arrives', async t => {

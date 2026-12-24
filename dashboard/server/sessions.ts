@@ -387,7 +387,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     rows.push(session);
   };
   for (const thread of threads) {
-    add({ host: 'codex', id: thread.id, state: thread.state, last: thread.last ?? thread.state, at: thread.at, name: thread.name },
+    add({ host: 'codex', id: thread.id, state: thread.state, last: thread.last ?? thread.state, at: thread.at, name: thread.name, ...thread.works && { works: true } },
       thread.cwd, { ...thread, hooked: true, confirmedIdle: thread.state === 'finished', open: Threads.rests(thread),
         wait: { turnAt: thread.turnAt ?? thread.at, endedAt: thread.state === 'finished' ? thread.at : undefined,
           interrupted: thread.last !== undefined, launches: thread.work, complete: true } });

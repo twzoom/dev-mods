@@ -2,7 +2,9 @@ import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
 import { randomBytes } from 'node:crypto';
 import { listed, readDrop, type ShareRequests } from './shares.ts';
-import type { AgentWork, BatchIssueView, BatchView, Dropped, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../types.ts';
+import { readRecording, type VoiceRequests } from './voice.ts';
+import { HEADER, RATE } from '../voice.ts';
+import type { AgentWork, BatchIssueView, BatchView, Dropped, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, VoiceState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import { lanes, order, type Link } from './batchOrder.ts';
 import type { Actions } from './http.ts';
@@ -214,6 +216,15 @@ export const sampleAgents: AgentRequests = {
   act: async () => ({ status: 200, body: { message: 'Sample data: nothing opened or stopped' } }),
   answer: async () => ({ status: 200, body: { message: 'Sample data: nothing answered' } }),
   reply: async () => ({ status: 200, body: { message: 'Sample data: nothing sent' } }),
+};
+
+/** Dictation as if it were set up, so that a preview shows its button. The recording is only checked. */
+export const sampleVoiceState: VoiceState = { ready: true, platform: process.platform, whisper: 'found', model: 'found', name: 'ggml-base.en.bin' };
+export const sampleVoice: VoiceRequests = {
+  transcribe: async body => {
+    const seconds = ((await readRecording(body)).length - HEADER) / 2 / RATE;
+    return { text: `Sample data: ${seconds.toFixed(1)} s of sound, not written down.` };
+  },
 };
 
 let sampleItem = 1;

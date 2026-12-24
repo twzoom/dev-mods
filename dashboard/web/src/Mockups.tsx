@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useDraft } from './Answer';
+import { TextBox } from './Dictate';
+import { useDictating } from './dictation';
 import { Modal } from './Modal';
 import { endsText } from './sessions';
 import { hasWork } from '../../waits';
+import { over, WORDS } from '../../words';
 import type { MockupReview, Mockups, MockupImage, MockupResult, Session } from './state';
 
 export type MockupActions = {
@@ -16,6 +19,8 @@ export function MockupView({ label, found, images = {}, problem, warning, text, 
   label: string; found?: Mockups; images?: Record<number, Shown>; problem?: string; warning?: string; text: string; busy: boolean; url?: string;
   onText: (text: string) => void; onDecide: (approve: boolean) => void; onCancel: () => void;
 }) {
+  const spoken = `mockups:${label}`;
+  const waiting = useDictating(spoken) || busy || over(text) > 0;
   const typed = text.trim() !== '';
   const link = found?.url ?? url;
   const loading = found?.images.some(({ index }) => !images[index]);
@@ -29,14 +34,14 @@ export function MockupView({ label, found, images = {}, problem, warning, text, 
     {!found && !problem && <p className="note muted">Reading the mockups…</p>}
     {!!found?.missing && <p className="note asking">{found.missing === 1 ? 'One image' : `${found.missing} images`} can only be shown on GitHub.</p>}
     {link && <p className="note"><a href={link} target="_blank" rel="noreferrer">Open on GitHub</a></p>}
-    {found && <textarea rows={3} value={text} maxLength={8000} aria-label="Comment on the mockups" placeholder="What to change, or a note with your approval"
-      onChange={event => onText(event.target.value)} />}
+    {found && <TextBox id={spoken} rows={3} value={text} maxLength={WORDS} label="Comment on the mockups" placeholder="What to change, or a note with your approval"
+      onText={onText} />}
     {found && warning && <p className="note asking">{warning}</p>}
     <div className="actions end">
       <button type="button" autoFocus onClick={onCancel}>Cancel</button>
       {found && <>
-        <button type="button" disabled={busy || !typed} title={typed ? undefined : 'Say what to change first'} onClick={() => onDecide(false)}>Request changes</button>
-        <button type="button" className="primary" disabled={busy || loading} onClick={() => onDecide(true)}>Approve</button></>}
+        <button type="button" disabled={waiting || !typed} title={typed ? undefined : 'Say what to change first'} onClick={() => onDecide(false)}>Request changes</button>
+        <button type="button" className="primary" disabled={waiting || loading} onClick={() => onDecide(true)}>Approve</button></>}
     </div>
   </Modal>;
 }

@@ -161,6 +161,21 @@ their own. It stays until it is sent, also when the row moves or the send fails.
 anywhere on a row with a box counts for that box, and a drop beside every box does nothing. A question that takes only its options has
 no box and says that the files stay. Fix conflict, a batch and an automatic CI fix never take files.
 
+## Dictating
+
+A text box of several lines (a reply, the commit message, the comment on mockups) has a small Dictate button with a microphone below it,
+when the machine has whisper-cli and a model and the browser can record. Otherwise the button is left out and Tools says what is missing.
+
+| Phase | Shown below the box |
+|---|---|
+| Waiting for the browser's permission | Cancel dictation, "Waiting for the microphone…" |
+| Recording | Stop, Cancel dictation, "Recording 0:12 of 5:00" in the running color. It stops by itself at 5 minutes |
+| Being written down | Cancel dictation, "Writing it down…" |
+| Failed | Why, in the failing color, and Try again and Discard recording while the recording is still there |
+
+The words go in at the cursor, or at the end of a box nobody was in, and wait there for the owner to send them. Esc cancels the
+dictation and nothing else. Meanwhile the box's own send buttons and the other Dictate buttons are off.
+
 ## Agents
 
 Sessions show on their issue's row (see Rows). The group below is the session's own, which decides the row's section and color. A Codex session this dashboard did not start adds "start and stop only", as
@@ -300,6 +315,9 @@ sections, first Agent CLIs: one row per CLI with its name in its tool color, ver
 result (✓ in the passing color, ✗ in the failing color, a skip or wait muted, Updating… in the running color),
 whether its plugins match main, and an Update button, disabled while running and for a CLI that is off or not
 installed. A failed update is an Inbox item with Open Tools.
+
+Dictation is the second section: whisper-cli and the model file, each ✓ Found, muted when it is not set up, or ✗ when the settings name
+a file that is not there. Below stand the steps for what is missing, for the system the dashboard runs on.
 
 ## Usage
 

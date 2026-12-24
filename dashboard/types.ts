@@ -251,6 +251,14 @@ export type ChangedFile = {
 };
 /** The main checkout's changes. `more` counts the files left out of `files`. */
 export type Changes = { head: string; ahead: number; behind: number; files: ChangedFile[]; more: number };
+/** Whether the page can dictate. `missing`: the settings name a file that is not there. `unset`: they name none, and PATH has no whisper-cli. */
+export type VoiceState = {
+  ready: boolean; platform: string; whisper: 'found' | 'missing' | 'unset'; model: 'found' | 'missing' | 'unset';
+  /** The model's file name. */
+  name?: string;
+  /** Why the settings could not be read. */
+  error?: string;
+};
 export type WriteResult = { ok: boolean; message: string };
 /** A branch with a merged pull request, or a stopped background session. */
 export type CleanupItem = {

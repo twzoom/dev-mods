@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
-import type { State, ToolsState } from './state';
+import type { State, ToolsState, VoiceState } from './state';
 
 const run = { v: 1 as const, at: 1000, trigger: 'daily' as const };
 const failure = { ...run, tool: 'codex' as const, ok: false, error: 'offline' };
@@ -37,4 +37,27 @@ it('shows a running update, a skip, a turned-off CLI and the first read', () => 
   expect(skipped).toContain('Skipped: a session is working. Retries in 48 min.');
   expect(skipped).toContain('Turned off in settings');
   expect(render({ rows: [] })).toContain('Reading the installed CLIs…');
+});
+
+it('says what dictation still needs, for the machine the dashboard runs on', () => {
+  const voice = (next: VoiceState, mic = true) => renderToStaticMarkup(<Dashboard state={{ ...state, voice: next }} route="tools" error="" now={1000} mic={mic} />);
+  const none: VoiceState = { ready: false, platform: 'win32', whisper: 'unset', model: 'unset' };
+  const windows = voice(none);
+  for (const text of ['<h2>Dictation</h2>', 'Not on PATH and not in the settings', 'Not set', 'whisper-bin-x64.zip', 'voice.whisper',
+    'voice.model', 'ggml-base.en.bin']) expect(windows).toContain(text);
+  expect(windows).not.toContain('brew');
+  expect(voice({ ...none, platform: 'darwin' })).toContain('brew install whisper.cpp');
+  const model = voice({ ...none, whisper: 'found', model: 'missing', name: 'small.bin' });
+  for (const text of ['✓ Found', 'small.bin', '✗ The file in the settings is not there']) expect(model).toContain(text);
+  expect(model).not.toContain('whisper-bin-x64.zip');
+  const ready = voice({ ...none, ready: true, whisper: 'found', model: 'found', name: 'small.bin' });
+  expect(ready).toContain('Text boxes have a Dictate button');
+  expect(ready).not.toContain('settings.json');
+  expect(voice({ ...none, ready: true, whisper: 'found', model: 'found' }, false)).toContain('this browser offers no microphone here');
+  // The setting wins over PATH, so an install alone would not help.
+  const wrong = voice({ ...none, platform: 'darwin', whisper: 'missing' });
+  expect(wrong).toContain('Correct <code>voice.whisper</code>');
+  expect(wrong).not.toContain('brew');
+  expect(voice({ ...none, error: 'Invalid settings.json key: voice' })).toContain('Invalid settings.json key: voice');
+  expect(render(tools)).not.toContain('Dictation');
 });

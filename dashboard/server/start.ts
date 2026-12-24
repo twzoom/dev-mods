@@ -7,7 +7,7 @@ import { cacheSettings, loadSettings, savePlanet, saveSettings } from './setting
 import { cacheStep } from './cache.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleAgents, sampleBatch, sampleSetup, sampleShares, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
+  sampleAgents, sampleBatch, sampleSetup, sampleShares, sampleTools, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
@@ -24,6 +24,7 @@ import { CiFixer } from './ciFix.ts';
 import { PrStops } from './prStops.ts';
 import { MockupReviews } from './mockups.ts';
 import { Shares } from './shares.ts';
+import { Voice } from './voice.ts';
 import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
 import { tokenReader, UsageReader } from './usage.ts';
@@ -41,7 +42,7 @@ function browser(port: number, token: string) {
 }
 
 type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; prStops?: PrStops; batches?: Batches;
-  mockups?: MockupReviews; shares?: Shares;
+  mockups?: MockupReviews; shares?: Shares; voice?: Voice;
   agents?: AgentRequests & { pending?: () => string[]; inTerminal?: Agents['inTerminal'] }; threads?: Threads };
 
 /** Defer updates during a live turn, including when Codex is waiting for an approval. */
@@ -104,7 +105,8 @@ function liveTools(refresh: Refresh, root: string): Live {
     sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout) });
   const prStops = new PrStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
     log: refresh.source().log, inTerminal: (host, id) => agents.inTerminal(host, id) });
-  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups, shares };
+  const voice = new Voice(directory, async () => (await loadSettings(directory, checkout)).voice);
+  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups, shares, voice };
 }
 
 const ASK_AGAIN = 10_000;
@@ -185,12 +187,12 @@ export async function launch(args: string[], options: Options = {
         const found = state.repos.map(repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder) }));
         const readings = await usage?.state(repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) })));
         const scanned = await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() });
-        return { ...state, repos: scanned ?? found, sessions, tools: updates?.state(),
+        return { ...state, repos: scanned ?? found, sessions, tools: updates?.state(), voice: await live?.voice?.state(),
           usage: readings && { ...readings, startLimits: live?.batches?.limits } };
       } : async () => {
         const usage = sampleUsage();
         const repos = samples.map(repo => repo.batch ? { ...repo, batch: sampleBatch(sampleAt, usage) } : repo);
-        return { repos, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(), usage };
+        return { repos, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(), usage, voice: sampleVoiceState };
       },
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
@@ -217,6 +219,7 @@ export async function launch(args: string[], options: Options = {
       } : sampleActions,
       agents: sample ? sampleAgents : live?.agents,
       shares: sample ? sampleShares : live?.shares,
+      voice: sample ? sampleVoice : live?.voice,
       homeView: settings?.homeView,
       planets: settings ? settings.planets : samplePlanets,
       setPlanet: settings && ((folder, style) => savePlanet(options.directory, options.checkout, folder, style)),
@@ -237,6 +240,7 @@ export async function launch(args: string[], options: Options = {
     const stop = async () => {
       if (stopping) return;
       stopping = true;
+      live?.voice?.close();
       await Promise.all([live?.mergeReady?.close(), live?.keeper?.close(), live?.batches?.close()]);
       // No new limit read may open the app-server again once the agents are stopped.
       await usage?.close();

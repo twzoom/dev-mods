@@ -40,6 +40,8 @@ with `outdated: true` for newer mockups.
 of all files in that order. It answers the share's ID and its items. `/api/share-remove` takes `share` and `item`. A refusal is a 409,
 with `gone: true` and the `share` when its copies are no longer there.
 
+`/api/transcribe` takes a recording (`audio/wav`, 16 kHz mono 16-bit, at most 12 MB) and answers its `text`. A second one at a time is a 409.
+
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
 `state.inbox` lists what needs the owner. `server/inbox.ts` derives it from each scan with one producer per kind;
@@ -58,14 +60,16 @@ hostnames), `homeView` (`list`, the default, or `solar`), and objects `agents`, 
 many batch issues may be in work at once, 1 to 100, no limit without it) and `cache` (`claudeMinutes`, default 60; `warnMinutes`,
 default 10; `codexMinutes`, no default, so Codex gets no cache warning). Unknown keys are preserved.
 Optional `limits.fiveHourStartBelow` and `limits.weeklyStartBelow` are percentages used from 0 to 100.
-They default to 80 and 90 respectively. Set either to 100 to disable that check. Future keys are `remote` and `voice`.
+They default to 80 and 90 respectively. Set either to 100 to disable that check.
+The optional `voice` settings are `model` for the whisper.cpp model file and `whisper` for the `whisper-cli` to use instead of the one on `PATH`.
+Both are absolute paths, read again on every scan and transcription. The `remote` key is reserved for future use.
 Never store long-lived credentials. GitHub access goes through gh auth per host.
 The per-start token belongs only in the owner-only lock and opened URL fragment. API requests
 carry the token in a header. Bind to loopback, validate Host and send no CORS headers.
 Verify the lock's process start time and challenge response before reopening a running instance.
 
 Put each kind of persistent data in its own subfolder, such as `activity/`, `events/pr-flow/`,
-`events/sessions/`, `asks/`, `ci/`, `batches/`, `reviews/`, `shares/` and `builds/`. Only `settings.json`, `dashboard.lock`,
+`events/sessions/`, `asks/`, `ci/`, `batches/`, `reviews/`, `shares/`, `voice/` and `builds/`. Only `settings.json`, `dashboard.lock`,
 `limits.json` and `updates.jsonl` sit at the top of the folder. Every JSON line includes `"v": 1`.
 Use UTF-8 and node:path for filesystem operations.
 
@@ -204,6 +208,20 @@ only ever sends an ID. The limits and the names both sides refuse are in `shares
 - File names and contents go to no log, event, activity line or Inbox item. File system errors hold paths, so only their code is shown.
 - Windows paths over 260 characters are stored, but some programs can't open them.
 - `web/src/files.ts` holds the page's lists, one per row (`issueKey`), outside React.
+
+## Dictation
+
+`web/src/dictation.ts` records with MediaRecorder, has the browser decode it at 16 kHz and sends a WAV. `server/voice.ts` runs `whisper-cli` on
+it. `voice.ts` holds the limits of both. Text boxes of several lines are `TextBox` (`web/src/Dictate.tsx`), which has the button.
+
+- Speech goes to `whisper-cli` on this machine only, and what was said to the page only: never to a log, event or activity line. The words are
+  not sent on and no model cleans them up.
+- The recording is a file in `voice/` while `whisper-cli` reads it. The folder is emptied at start, for what a crash left. Only the
+  page's own WAV layout is accepted, so that no other format reaches the parsers of `whisper-cli`.
+- The page closing the request stops `whisper-cli`. The page has one dictation at a time, outside React, and it ends with its box.
+- What sends a box is off while `useDictating` says that words are on their way.
+- The dashboard installs neither `whisper-cli` nor a model. Tools says how, for the machine that the dashboard runs on.
+- Browsers offer the microphone on HTTPS and localhost only.
 
 ## Plugin hooks in Codex threads
 

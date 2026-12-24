@@ -20,6 +20,8 @@ export type Settings = {
   limits?: Partial<StartLimits> & Record<string, unknown>;
   ci?: { autoFix?: boolean; attempts?: number; [key: string]: unknown };
   cache?: { claudeMinutes?: number; codexMinutes?: number; warnMinutes?: number; [key: string]: unknown };
+  /** Absolute paths. Without `whisper` it is `whisper-cli` on PATH. */
+  voice?: { whisper?: string; model?: string; [key: string]: unknown };
   [key: string]: unknown;
 };
 
@@ -82,6 +84,14 @@ export function validate(value: unknown, checkout: string): Settings {
       if (minutes !== undefined && !(Number.isInteger(minutes) && (minutes as number) >= least && (minutes as number) <= 1440)) {
         invalid(`cache.${key}`);
       }
+    }
+  }
+  const { voice } = settings as { voice?: unknown };
+  if (voice !== undefined) {
+    if (!object(voice)) invalid('voice');
+    for (const key of ['whisper', 'model'] as const) {
+      const path = voice[key];
+      if (path !== undefined && !(typeof path === 'string' && isAbsolute(path))) invalid(`voice.${key}`);
     }
   }
   if (!homeViews.includes(settings.homeView as HomeView)) invalid('homeView');

@@ -31,9 +31,9 @@ with the balanced tier when the issue has no clear model label.
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
 `dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
 `/api/answer` takes `host`, `id`, the `ask` it answers and either `answers` (per question ID the picked labels and own words) or
-`allow` with an optional `reason` for a denial. `/api/reply` takes `host`, `id`, `text` and `at`, the session's time as the page
-shows it. `/api/mockups` (`folder`, `number`), `/api/mockup-image` (also `comment`, `index`) and `/api/mockup-review` (also `comment`,
-`approve`, `text`, `host`, `id`, `at`) show and decide on an issue's latest mockups. Anything that moved on since is a 409,
+`allow` with an optional `reason` for a denial. `/api/reply` takes `host`, `id`, `text`, `at`, the session's time as the page
+shows it, and `ends: true` when the owner knows that this ends work the agent still runs; without it that is a 409. `/api/mockups` (`folder`, `number`), `/api/mockup-image` (also `comment`, `index`) and `/api/mockup-review` (also `comment`,
+`approve`, `text`, `host`, `id`, `at`, `ends`) show and decide on an issue's latest mockups. Anything that moved on since is a 409,
 with `outdated: true` for newer mockups.
 
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
@@ -98,6 +98,40 @@ checkout's `.claude/settings.local.json`. It is kept in memory and read again wh
 those settings change.
 Sample repos go through the same analyzer from in-memory files. A preview's `/?open=<path>` opens a screen
 address, which a screenshot step names as `path`.
+
+## What an agent waits on
+
+`waits.ts` alone decides whether an agent waits on work it launched, stalled, is idle or can't be told. `merge()` gives an agent whose
+turn is over but whose work runs the state `working`, so everything that asks for a working session follows. Only what also
+looks at agents that wait for the owner needs `hasWork`.
+
+| Source | Authoritative for |
+|---|---|
+| Hook lines | When a turn began or ended. `finished` also has `tasks`, what was in flight then, and `crons` |
+| Claude's transcript (`server/launches.ts`) | Description, start, end and result of each launch |
+| `<session>/subagents/agent-<id>.jsonl` and `.meta.json` | Last activity, kind, and an end without a notice |
+| `claude agents`, only when read after the last hook line | Whether the process exists and anything is in flight |
+| Codex app-server (`server/threads.ts`) | All of it, for threads the dashboard follows |
+
+- `claude agents` stays `busy` after a turn until the last subagent and command ended (Claude Code 2.1.357). A read that says
+  `idle` ends those, but says nothing about monitors and other kinds. A `busy` agent is never idle or stalled.
+- A `finished` line without `tasks` (an older hook) leaves it to the transcript. A transcript that can't be read means "can't tell".
+- Claude's service restarts a session whose process was lost, with a `started` line of source `resume` and without a turn. The
+  work it ran is then recorded as stopped, so that agent stalls. Only a `working` line begins a turn.
+- A `finished` line can also name workflows, monitors and other kinds. Only their notice or the end of the process ends them.
+- A plan or code review lasts after the turn as long as a subagent started since its note, one named after a review if there is any.
+- After the turn a subagent can ask the owner. `overAt` keeps the end of the turn meanwhile. The agent shows as `busy` with the prompt
+  open as well, so only a prompt whose file was seen in `asks/` is known to be answered once that is gone. For any other the next hook line tells.
+  An MCP elicitation, for one, has no file.
+- A message can run a finished subagent again under the same ID. Its end then names the tool call that sent the message.
+- `GRACE` (60 s) is how long an ended wait may take to start a turn: 99 of 100 did within 3 minutes, 95 within 7 seconds.
+  `QUIET` (15 min) only marks a subagent, as a command it waits for can take 10 minutes.
+- Doubt counts as running for anything automatic. A dev server left in the background so holds branch updates, CI fixes and the stop
+  after a merge until it ends.
+- Codex reports the end of commands and subagents on the parent thread, also after its turn (0.180). In a turn its commands are not
+  listed, as nothing tells which ones the turn waits for. A subagent's own thread tells that it is over, the parent thread how. After a
+  reconnection `thread/read` tells which still work; one without an answer counts as running and is asked again, unless Codex answers with an error three times.
+- Descriptions and commands go to the page only, as what agents ask does (see Answering agents).
 
 ## Starting agents
 

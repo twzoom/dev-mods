@@ -1,26 +1,27 @@
 import type { ReactNode } from 'react';
 import { ago, mergeFirst, tierText } from '../../../plugins/gh-status/hooks/gh';
+import { AgentWork } from './AgentWork';
 import { Answer } from './Answer';
 import { follow } from './follow';
 import { hostNames } from './host';
 import { Menu } from './Menu';
 import { MergeButton } from './Merge';
 import { repoPath } from './routes';
-import { sessionColor, stateName } from './sessions';
+import { sessionColor, stateName, waitText } from './sessions';
 import { FixButtons, InspectConflict } from './Start';
 import type { InboxItem, InboxKind, Pr, Session, SessionAction } from './state';
 import type { Work } from './useWork';
 import { answerable, hasAgent, shownSessions, type WorkItem } from './work';
 
 const askStatus: Record<string, [string, string]> = {
-  'agent-resume': ['Waiting to resume', 'asking'], mockups: ['Mockups to review', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
+  'agent-resume': ['Waiting to resume', 'asking'], 'agent-stalled': ['Stalled', 'asking'], mockups: ['Mockups to review', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
   'ci-failing': ['CI failing', 'failing'], conflict: ['Conflict', 'failing'], 'update-failed': ['Update failed', 'failing'],
   'merge-stopped': ['Merge stopped', 'failing'], batch: ['Batch needs you', 'asking'], 'agent-cache': ['Cache running out', 'asking'],
 };
 /** What a message to the agent settles. */
-const waits: InboxKind[] = ['agent-waiting', 'agent-resume', 'agent-cache'];
+const waits: InboxKind[] = ['agent-waiting', 'agent-resume', 'agent-stalled', 'agent-cache'];
 /** Items whose status already says all that their title does. */
-const plain: InboxKind[] = ['agent-waiting', 'agent-resume', 'mockups', 'pr-ready'];
+const plain: InboxKind[] = ['agent-waiting', 'agent-resume', 'agent-stalled', 'mockups', 'pr-ready'];
 const prStatus = { ready: ['Ready to merge', 'passing'], waiting: ['Not ready yet', 'running'], blocked: ['Blocked', 'failing'] } as const;
 const mergeText = { ready: ['passing', '✓ ready to merge'], waiting: ['running', '● waiting'], blocked: ['failing', '✗ blocked'] } as const;
 
@@ -64,7 +65,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
   const sessions = shownSessions(item);
   const needs = item.stage === 'needs';
   // The status column already says where the first agent stands.
-  const told = needs && asks[0] && ['agent-waiting', 'agent-resume', 'mockups'].includes(asks[0].kind);
+  const told = needs && asks[0] && ['agent-waiting', 'agent-resume', 'agent-stalled', 'mockups'].includes(asks[0].kind);
   const link = (address: string, text: string, className?: string) =>
     <a className={className} href={address + hash} onClick={event => follow(event, address + hash, onGo)}>{text}</a>;
 
@@ -143,6 +144,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
         {sessions.map((session, index) => <span key={`${session.host}:${session.id}`} title={session.worktree && `worktree ${session.worktree}`}>
           <span className={`tool ${session.host}`}>{hostNames[session.host]}</span>
           {(index > 0 || !told && stateName(session) !== status) && <>{' '}<span className={sessionColor(session)}>{stateName(session)}</span></>}
+          {waitText(session, now) && <span className="secondary"> · {waitText(session, now)}</span>}
           {session.limited && <span className="muted" title="Codex reports only start and stop, so it never shows as waiting"> · start and stop only</span>}</span>)}
         {prs.map(pr => <PrLine key={pr.number} pr={pr} />)}
         {reasons.map(entry => <span key={entry.id} className="secondary">{entry.title}</span>)}
@@ -154,6 +156,8 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
         {issue?.milestone && <span className="muted">⚑ {issue.milestone}</span>}
         {issue?.notes.filter(text => !prs.some(pr => text === `PR #${pr.number}`)).map(text => <span key={text} className="muted">{text}</span>)}
       </div>
+      {sessions.map(session => <AgentWork key={`${session.host}:${session.id}`} session={session} now={now}
+        label={`Launched by ${hostNames[session.host]}`} />)}
     </div>
     <span className="age muted">{item.at > 0 && `${ago(new Date(item.at).toISOString(), now)} ago`}</span>
     <div className="row-actions">{buttons}

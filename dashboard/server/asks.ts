@@ -81,6 +81,8 @@ export class Asks {
   /** Per file name, what it asks; `undefined` when only the terminal can show it. */
   private open = new Map<string, Open | undefined>();
   private stale = new Map<string, number>();
+  /** When each session last had a prompt open, also one that only the terminal can show. */
+  readonly seen = new Map<string, number>();
   /** Answered here or elsewhere. Their hook can still be there for a while. */
   private closed = new Set<string>();
 
@@ -88,10 +90,14 @@ export class Asks {
     this.folder = join(directory, 'asks'); this.now = now; this.patience = patience;
   }
 
-  /** What each session waits for, oldest first. A prompt that is once `over` never comes back. */
+  /**
+   * What each session waits for, oldest first. A prompt that is once `over` never comes back.
+   * A session with nothing but prompts that only the terminal can show has an empty list.
+   */
   async read(over: (session: string, ask: AgentAsk) => boolean = () => false): Promise<Map<string, AgentAsk[]>> {
     const open: typeof this.open = new Map();
     const stale: typeof this.stale = new Map();
+    const found = new Map<string, AgentAsk[]>();
     for (const name of await readdir(this.folder).catch(() => [] as string[])) {
       const [, session, id, kind] = FILE.exec(name) ?? [];
       if (!session) continue;
@@ -104,13 +110,16 @@ export class Asks {
         else stale.set(name, since);
         continue;
       }
-      if (kind === 'ask') open.set(id, this.open.has(id) ? this.open.get(id) : await this.parse(path, session, id));
+      if (kind !== 'ask') continue;
+      const item = this.open.has(id) ? this.open.get(id) : await this.parse(path, session, id);
+      open.set(id, item);
+      this.seen.set(session, this.now());
+      if (!item) found.set(session, []);
     }
     this.open = open;
     this.stale = stale;
     for (const id of this.closed) if (!open.has(id)) this.closed.delete(id);
     for (const [id, item] of open) if (item && over(item.session, item.ask)) this.closed.add(id);
-    const found = new Map<string, AgentAsk[]>();
     for (const [id, item] of open) {
       if (!item || this.closed.has(id)) continue;
       found.set(item.session, [...found.get(item.session) ?? [], item.ask].sort((a, b) => a.at - b.at));

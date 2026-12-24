@@ -10,6 +10,7 @@ import { sampleSnapshot } from '../server/sample.ts';
 import { defaults, type Settings } from '../server/settings.ts';
 import type { StartRequest, StartResult } from '../server/starts.ts';
 import type { CiStart, Session } from '../types.ts';
+import { waitingAgent } from './waiting.ts';
 
 const NOW = Date.UTC(2030, 0, 1);
 
@@ -133,6 +134,18 @@ test('waits while the agent works or waits, or a run on the head is pending', as
   assert.equal(state.starts.length, 0);
   state.unfinished = 0;
   garden.fetchedAt = NOW + 2;
+  await settle(ci);
+  assert.equal(state.starts.length, 1);
+});
+
+test('waits for an agent whose subagent still runs after its turn', async t => {
+  const { directory, garden, state, fixer, settle } = await fixture(t);
+  const ci = fixer();
+  const rows = (status: 'busy' | 'idle') => waitingAgent({ repo: garden, path: join(directory, 'garden'), issue: 7, now: NOW }, status).rows;
+  state.sessions = rows('busy');
+  assert.equal((await settle(ci)).stage, 'held');
+  assert.equal(state.starts.length, 0);
+  state.sessions = rows('idle');
   await settle(ci);
   assert.equal(state.starts.length, 1);
 });

@@ -73,8 +73,9 @@ function parse(text: string, key: string): Batch {
 
 const list = (numbers: number[]) => new Intl.ListFormat('en').format(numbers.map(number => `#${number}`));
 const settled = (issues: BatchIssue[]) => issues.every(issue => issue.deferred || issue.state === 'merged' || issue.state === 'closed');
-const workingAgent = (session: Session) => session.state === 'started' || session.state === 'working'
-  || ['plan-review', 'code-review', 'fixing-ci'].includes(session.phase ?? '');
+/** One with mockups to approve waits for the owner, whatever it still runs. */
+const workingAgent = (session: Session) => session.phase !== 'mockups' && (session.state === 'started' || session.state === 'working'
+  || ['plan-review', 'code-review', 'fixing-ci'].includes(session.phase ?? ''));
 const askingAgent = (session: Session) => session.state === 'waiting' || session.phase === 'mockups';
 
 export class Batches {
@@ -406,7 +407,7 @@ export class Batches {
       void this.change(entry, batch.id, issue.number, { state: 'failed', at: this.now(), error }).catch(() => {});
       return asks('failed', error, this.now());
     }
-    return asks('stopped', 'its agent stopped without a pull request', last, agents.some(session => session.resume));
+    return asks('stopped', 'its agent stopped without a pull request', last, agents.some(session => session.resume || session.phase === 'stalled'));
   }
 
   /** Whether the Claude agents are known. Any of them may already work on an issue, also on one of a Codex batch. */

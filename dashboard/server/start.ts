@@ -78,10 +78,10 @@ function liveTools(refresh: Refresh, root: string): Live {
     session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged(),
     available: host => refresh.github.assertAvailable(host),
     answerClaude: (id, ask, answer) => refresh.answerClaude(id, ask, answer), look: () => refresh.look() });
-  const mockups = new MockupReviews({ github: refresh.github, reply: (host, id, at, text) => agents.reply(host, id, at, text),
-    canReply: (repo, number, { host, id, at }) => {
+  const mockups = new MockupReviews({ github: refresh.github, reply: (host, id, at, text, ends) => agents.reply(host, id, at, text, ends),
+    canReply: (repo, number, { host, id, at, ends }) => {
       const session = refresh.knownSession(host, id);
-      return session?.repo === repo.folder && session.issue === number && session.phase === 'mockups' && !agents.held(session, at);
+      return session?.repo === repo.folder && session.issue === number && session.phase === 'mockups' && !agents.held(session, at, ends);
     } });
   const mergeReady = refresh.mergeReady = new MergeReady(refresh.source());
   const keeper = refresh.keeper = new Keeper(refresh.source(), (key, number) => mergeReady.queued(key, number));

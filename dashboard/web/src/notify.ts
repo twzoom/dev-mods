@@ -1,7 +1,7 @@
 import type { InboxItem } from './state';
 
 /** The kinds worth interrupting for. */
-const notifyKinds = ['agent-waiting', 'mockups', 'ci-failing'];
+const notifyKinds = ['agent-waiting', 'agent-stalled', 'mockups', 'ci-failing'];
 
 /** The items to notify: new since the previous state. The first state announces nothing. */
 export function announce(previous: ReadonlySet<string> | undefined, items: InboxItem[]): InboxItem[] {
@@ -10,7 +10,7 @@ export function announce(previous: ReadonlySet<string> | undefined, items: Inbox
 
 export function notificationText(item: InboxItem) {
   const where = [item.repo ?? item.place ?? 'An agent', item.number && `#${item.number}`].filter(Boolean).join(' ');
-  return { title: `${where} ${item.kind === 'ci-failing' ? 'is failing' : 'is asking'}`, body: item.title };
+  return { title: `${where} ${item.kind === 'ci-failing' ? 'is failing' : item.kind === 'agent-stalled' ? 'has stalled' : 'is asking'}`, body: item.title };
 }
 
 const key = 'dashboard.notifications';

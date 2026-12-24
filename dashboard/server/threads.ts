@@ -2,11 +2,11 @@
 import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CodexThread } from '../../plugins/gh-status/hooks/gh.ts';
-import type { AppServer } from './codex.ts';
+import { CodexError, type AppServer } from './codex.ts';
 import type { HookSession } from './sessions.ts';
 import { check, GONE, permission, visible } from './asks.ts';
 import { Refused } from './git.ts';
-import type { AgentAsk, AskAnswer, SessionState } from '../types.ts';
+import type { AgentAsk, AskAnswer, Launch, SessionState } from '../types.ts';
 
 export type LiveThread = {
   id: string; name: string; cwd: string; transcript?: string; state: SessionState; at: number;
@@ -19,6 +19,8 @@ export type LiveThread = {
   last?: string;
   /** What it waits for, as far as the page can show and answer it. */
   asks?: AgentAsk[];
+  /** What it launched. */
+  work?: Launch[];
 };
 type Line = { id: string; cwd?: string; transcript?: string; name?: string; turnAt?: number };
 
@@ -57,6 +59,57 @@ function shown(id: string, { method, params, at }: Pending, changes?: Change[]):
 
 const waitingForOwner = (flags?: string[]) => flags?.some(flag => ['waitingOnApproval', 'waitingOnUserInput'].includes(flag));
 
+/** How often Codex may answer with an error about a subagent before it counts as gone. */
+const REFUSALS = 3;
+const NAMES = 200;
+const brief = (value: string) => { const text = value.replace(/\s+/g, ' ').trim(); return text.length > NAMES ? `${text.slice(0, NAMES)}…` : text; };
+const AGENT_STATES: Record<string, Launch['result']> = { completed: 'finished', errored: 'failed', interrupted: 'stopped', shutdown: 'stopped', notFound: 'stopped' };
+
+/**
+ * Takes one item of a thread into what it launched. Codex reports the end of a command or subagent on the thread that
+ * launched it, also after its turn (seen with 0.180).
+ * `replay`: the item is history, and no change of a subagent's own thread told that it went on after an end.
+ */
+function launched(work: Launch[], item: any, now: number, done: boolean, replay = false) {
+  const at = Number.isSafeInteger(item.startedAtMs) ? item.startedAtMs : now;
+  const end = Number.isSafeInteger(item.completedAtMs) ? item.completedAtMs : now;
+  const over = (launch: Launch | undefined, result: Launch['result']) => {
+    if (!launch) return;
+    if (launch.endedAt === undefined) { launch.endedAt = end; launch.result = result; }
+    // Its thread told that it is over before anything told how.
+    else if (launch.result === 'unknown') launch.result = result;
+  };
+  const again = (launch: Launch) => { if (replay) Object.assign(launch, { endedAt: undefined, result: undefined }); };
+  const agent = (id: string, more: Partial<Launch> = {}) => {
+    let launch = work.find(entry => entry.id === id);
+    if (!launch) work.push(launch = { id, toolUseId: item.id, kind: 'subagent', startedAt: at, ...more });
+    return launch;
+  };
+  if (item.type === 'commandExecution' && ['agent', 'unifiedExecStartup'].includes(item.source)) {
+    let launch = work.find(entry => entry.toolUseId === item.id);
+    if (!launch) {
+      // Codex has no words of the agent for a command, only the command. Its parsed form leaves out the shell around it.
+      const parsed = item.commandActions?.map((action: any) => action?.command).filter((text: unknown) => typeof text === 'string').join(' && ');
+      work.push(launch = { id: item.id, toolUseId: item.id, kind: 'command', description: brief(parsed || String(item.command ?? '')) || undefined, startedAt: at });
+    }
+    if (item.status !== 'inProgress') over(launch, item.status === 'completed' && !item.exitCode ? 'finished' : item.status === 'declined' ? 'stopped' : 'failed');
+  } else if (item.type === 'subAgentActivity' && typeof item.agentThreadId === 'string') {
+    const launch = agent(item.agentThreadId, { type: String(item.agentPath ?? '').split('/').at(-1) || undefined });
+    if (item.kind === 'completed') over(launch, 'finished');
+    else if (item.kind === 'interrupted') over(launch, 'stopped');
+    else again(launch);
+  } else if (item.type === 'collabAgentToolCall' && done) {
+    for (const [id, state] of Object.entries<any>(item.agentsStates ?? {})) {
+      const result = AGENT_STATES[state?.status];
+      if (result) over(agent(id), result);
+      else if (['running', 'pendingInit'].includes(state?.status)) again(agent(id));
+      else agent(id);
+    }
+  }
+}
+
+const runs = (thread: LiveThread) => thread.work?.some(item => item.endedAt === undefined) ?? false;
+
 export class Threads {
   private readonly live = new Map<string, LiveThread>();
   private readonly waiting = new Map<string, () => void>();
@@ -82,7 +135,9 @@ export class Threads {
   list(): LiveThread[] {
     return [...this.live.values()].map(thread => {
       const asks = this.asks(thread.id);
-      return asks.length ? { ...thread, asks } : thread;
+      // Nothing tells a command that the turn waits for from one it leaves running, until the turn is over.
+      const work = thread.work?.filter(item => item.kind !== 'command' || !thread.turn || item.startedAt < (thread.turnAt ?? thread.at));
+      return { ...thread, ...work && { work: work.map(item => ({ ...item })) }, ...asks.length && { asks } };
     });
   }
 
@@ -135,10 +190,10 @@ export class Threads {
   }
 
   /** The agents a stop would interrupt. */
-  running(): LiveThread[] { return this.list().filter(thread => thread.turn && !thread.terminal); }
+  running(): LiveThread[] { return this.list().filter(thread => (thread.turn || runs(thread)) && !thread.terminal); }
 
   /** Whether an update of Codex would end an agent: one that works, waits or is being started. */
-  busy(): boolean { return this.recovering > 0 || this.starting.size > 0 || this.list().some(thread => thread.turn); }
+  busy(): boolean { return this.recovering > 0 || this.starting.size > 0 || this.list().some(thread => thread.turn || runs(thread)); }
 
   start(thread: CodexThread): Promise<string> {
     const started = this.begin(thread).finally(() => { this.starting.delete(started); });
@@ -154,7 +209,7 @@ export class Threads {
     const server = await this.connect();
     this.open();
     const { thread } = await server.request('thread/start', { cwd, model }) as { thread: { id: string; path?: string } };
-    this.live.set(thread.id, { id: thread.id, name, cwd, transcript: thread.path ?? undefined, state: 'started', at: this.now() });
+    this.live.set(thread.id, { id: thread.id, name, cwd, transcript: thread.path ?? undefined, state: 'started', at: this.now(), work: [] });
     void this.write('started', this.live.get(thread.id)!);
     try {
       // The name is only for people: an agent without one still works.
@@ -243,14 +298,31 @@ export class Threads {
 
   private async rejoin(server: AppServer, session: HookSession) {
     const { thread } = await server.request('thread/resume', { threadId: session.id }) as {
-      thread: { id: string; cwd: string; path?: string; turns: { id: string; status: string }[];
+      thread: { id: string; cwd: string; path?: string; turns: { id: string; status: string; items?: unknown[] }[];
         status: { type: string; activeFlags?: string[] } };
     };
     if (this.closed || thread.id !== session.id || !session.name) return;
     const turn = thread.turns.findLast(item => item.status === 'inProgress')?.id;
-    this.live.set(thread.id, { id: thread.id, name: session.name, cwd: thread.cwd, transcript: thread.path,
+    // Without its items nobody knows what it launched before.
+    const work: Launch[] | undefined = thread.turns.every(item => Array.isArray(item.items)) ? [] : undefined;
+    if (work) for (const { items } of thread.turns) for (const item of items!) launched(work, item, session.at, true, true);
+    this.live.set(thread.id, { work, id: thread.id, name: session.name, cwd: thread.cwd, transcript: thread.path,
       at: session.at, terminal: session.terminal, turn, turnAt: session.turnAt ?? session.at,
       state: turn ? (waitingForOwner(thread.status.activeFlags) ? 'waiting' : 'working') : 'finished' });
+    // The end of a subagent can have come while nobody listened. From here on its events count.
+    await Promise.all((work ?? []).filter(item => item.kind === 'subagent' && item.endedAt === undefined).map(item => this.settle(server, item)));
+  }
+
+  /** Asks whether a subagent still works. Without an answer it counts as running, and is asked again. */
+  private async settle(server: AppServer, item: Launch, refused = 0): Promise<void> {
+    const child = await server.request('thread/read', { threadId: item.id }).catch(error => {
+      refused = error instanceof CodexError ? refused + 1 : 0;
+      return refused < REFUSALS ? undefined : {};
+    }) as { thread?: { status?: { type?: string } } } | undefined;
+    // Its own events can have told meanwhile, and the connection or its agent can be gone.
+    if (item.endedAt !== undefined || this.closed || ![...this.live.values()].some(({ work }) => work?.includes(item))) return;
+    if (!child) setTimeout(() => { void this.settle(server, item, refused); }, this.patience).unref();
+    else if (child.thread?.status?.type !== 'active') Object.assign(item, { endedAt: this.now(), result: 'unknown' });
   }
 
   /** Only stop work that has no terminal. Closing the client releases the other subscriptions. */
@@ -279,14 +351,19 @@ export class Threads {
       for (const item of this.pending.values()) if (item.params.itemId === itemId) item.version++;
     };
     server.on('item/started', params => {
-      const { item } = params as { item: { type: string; id: string; changes: Change[] } };
+      const { item, threadId } = params as { threadId: string; item: { type: string; id: string; changes: Change[] } };
       if (item.type === 'fileChange') changed(item.id, item.changes);
+      this.item(threadId, item, false);
     });
     server.on('item/fileChange/patchUpdated', params => {
       const { itemId, changes } = params as { itemId: string; changes: Change[] };
       changed(itemId, changes);
     });
-    server.on('item/completed', params => { this.changes.delete((params as { item: { id: string } }).item.id); });
+    server.on('item/completed', params => {
+      const { item, threadId } = params as { threadId: string; item: { id: string } };
+      this.changes.delete(item.id);
+      this.item(threadId, item, true);
+    });
     server.on('thread/closed', params => {
       const { threadId } = params as { threadId: string };
       this.waiting.get(threadId)?.();
@@ -308,6 +385,7 @@ export class Threads {
     server.on('thread/status/changed', params => {
       const { threadId, status } = params as { threadId: string; status: { type: string; activeFlags?: string[] } };
       const thread = this.live.get(threadId);
+      this.child(threadId, status.type === 'active');
       if (status.type === 'active' && thread?.turn) {
         this.change(threadId, waitingForOwner(status.activeFlags) ? 'waiting' : 'working', thread.turn);
       }
@@ -323,11 +401,32 @@ export class Threads {
     return server;
   }
 
+  private item(threadId: string, item: unknown, done: boolean) {
+    const thread = this.live.get(threadId);
+    if (!thread?.work) return;
+    launched(thread.work, item, this.now(), done);
+    // A command that ended within its turn is of no more use, and a long turn has many.
+    if (thread.turn) thread.work = thread.work.filter(entry => entry.kind !== 'command' || entry.endedAt === undefined);
+  }
+
+  /** A subagent is a thread of its own. It can go on after its end, when its agent asks for more. How it ended comes on its agent's thread. */
+  private child(id: string, active: boolean) {
+    for (const { work } of this.live.values()) {
+      const launch = work?.find(item => item.kind === 'subagent' && item.id === id);
+      if (!launch || active === (launch.endedAt === undefined)) continue;
+      if (active) Object.assign(launch, { endedAt: undefined, result: undefined });
+      else Object.assign(launch, { endedAt: this.now(), result: 'unknown' });
+    }
+  }
+
   private change(id: string, state: SessionState, turn?: string) {
     const thread = this.live.get(id);
     if (!thread) return;
     const newTurn = turn && turn !== thread.turn;
-    if (newTurn) thread.turnAt = this.now();
+    if (newTurn) {
+      thread.turnAt = this.now();
+      thread.work = thread.work?.filter(item => item.kind !== 'command' || item.endedAt === undefined);
+    }
     if (thread.state !== state) thread.at = this.now();
     thread.state = state;
     thread.turn = turn;

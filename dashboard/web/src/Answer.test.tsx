@@ -115,6 +115,31 @@ it('an answer says whether it arrived', async () => {
   expect(answer).toHaveBeenCalledWith(agent, permission, { allow: true });
 });
 
+it('going on asks first when it would end running work', async () => {
+  const reply = vi.fn<TalkActions['reply']>().mockResolvedValue('Sent');
+  const work = [{ id: 'r', kind: 'subagent', type: 'py-flow:reviewer', state: 'running' }] as const;
+  const busy = session({ ...idle, state: 'working', group: 'working', phase: undefined, work: [...work], waits: { state: 'running', on: work[0] } });
+  const ask = (agent: Session, confirmed?: boolean) => {
+    let sent!: Promise<boolean>;
+    const { dialog } = play({ reply }, [], page => { sent = page.reply(agent, 'Go'); });
+    if (confirmed !== undefined) {
+      expect(dialog!.props.question).toBe('Claude still runs reviewer. Going on now ends that work.');
+      dialog!.props.onAnswer(confirmed);
+    } else expect(dialog).toBeUndefined();
+    return sent;
+  };
+  expect(await ask(busy, false)).toBe(false);
+  expect(reply).not.toHaveBeenCalled();
+  expect(await ask(busy, true)).toBe(true);
+  expect(reply).toHaveBeenLastCalledWith(busy, 'Go', true);
+  // Codex goes on beside its work, and an idle agent has none.
+  for (const agent of [{ ...busy, host: 'codex' as const }, session(idle)]) {
+    expect(await ask(agent)).toBe(true);
+    expect(reply).toHaveBeenLastCalledWith(agent, 'Go');
+  }
+  expect(view({ found, warning: 'Claude still runs reviewer.' })).toContain('<p class="note asking">Claude still runs reviewer.</p>');
+});
+
 it('the mockup dialog decides for the agent as it stands now', () => {
   const agent = session({ mockupsUrl: 'https://example.test/m' });
   const props = (sessions: Session[]) => play({}, sessions, work => work.review('atlas', 2, agent)).dialog!.props;

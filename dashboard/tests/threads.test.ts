@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { Threads } from '../server/threads.ts';
-import type { AppServer } from '../server/codex.ts';
+import { CodexError, type AppServer } from '../server/codex.ts';
 
 const agent = { cwd: '/orchard', model: 'configured', effort: 'high', prompt: 'Work #7', name: 'orchard-7' };
 
 /** An app-server that records requests and lets a test send its notifications. */
-function fake({ stuck = false, fail = '', late = false, release = 'immediate', loaded = [] as string[] } = {}) {
+function fake({ stuck = false, fail = '', late = false, release = 'immediate', loaded = [] as string[], items = undefined as object[] | undefined,
+  children = {} as Record<string, string>, unread = { times: 0, answered: false } } = {}) {
   const sent: [string, any][] = [];
   const listeners = new Map<string, (params: unknown) => void>();
   let exit = () => {};
@@ -28,7 +30,9 @@ function fake({ stuck = false, fail = '', late = false, release = 'immediate', l
       if (method === fail) throw new Error(`${method} failed`);
       if (method === 'thread/loaded/list') return { data: loaded };
       if (method === 'thread/resume') return { thread: { id: params.threadId, cwd: agent.cwd, path: '/sessions/one.jsonl',
-        status: { type: 'active', activeFlags: ['waitingOnApproval'] }, turns: [{ id: 'continuing', status: 'inProgress' }] } };
+        status: { type: 'active', activeFlags: ['waitingOnApproval'] }, turns: [{ id: 'continuing', status: 'inProgress', items }] } };
+      if (method === 'thread/read' && unread.times-- > 0) throw new (unread.answered ? CodexError : Error)('not read');
+      if (method === 'thread/read') return { thread: { status: { type: children[params.threadId] ?? 'notLoaded' } } };
       if (method === 'thread/start') return { thread: { id: `thread-${++threads}`, path: '/rollouts/one.jsonl' } };
       if (method === 'turn/start') return { turn: { id: `turn-${params.threadId}` } };
       if (method === 'turn/interrupt' && late) {
@@ -323,4 +327,88 @@ test('a reply starts the next turn of a resting thread only', async t => {
   emit('turn/completed', { threadId: id, turn: { id: 'turn-thread-1', status: 'completed' } });
   await threads.handOver(threads.list()[0]);
   await assert.rejects(threads.reply(id, 'Proceed.'), /went on/);
+});
+
+const command = (id: string, more: object = {}) => ({ type: 'commandExecution', id, source: 'unifiedExecStartup', status: 'inProgress',
+  command: `pwsh.exe -Command 'make  ${id}'`, commandActions: [{ type: 'unknown', command: `make  ${id}` }], exitCode: null, startedAtMs: 5000, ...more });
+const activity = (kind: string, more: object = {}) => ({ type: 'subAgentActivity', id: `${kind}-1`, kind, agentThreadId: 'child', agentPath: '/root/timer', startedAtMs: 4900, ...more });
+
+test('commands and subagents that outlive the turn are followed to their end', async () => {
+  const { threads, emit, lines, clean } = await setup();
+  const id = await threads.start(agent);
+  const item = (method: string, item: object, threadId = id) => emit(`item/${method}`, { threadId, turnId: 'turn-thread-1', item });
+  const work = () => threads.list()[0].work!.map(({ id, kind, type, description, result }) => [id, kind, type, description, result]);
+  assert.deepEqual(work(), []);
+  item('started', command('one'));
+  item('started', command('two'));
+  item('started', command('shell', { source: 'userShell' }));
+  item('started', activity('started'));
+  // A new subagent is idle for a moment before its first turn.
+  for (const type of ['idle', 'active']) emit('thread/status/changed', { threadId: 'child', status: { type, activeFlags: [] } });
+  item('completed', command('one', { status: 'completed', exitCode: 0 }));
+  item('started', command('inner'), 'child');
+  // In a turn nobody knows which command the turn waits for.
+  assert.deepEqual(work(), [['child', 'subagent', 'timer', undefined, undefined]]);
+  emit('turn/completed', { threadId: id, turn: { id: 'turn-thread-1', status: 'completed' } });
+  assert.deepEqual(work(), [['two', 'command', undefined, 'make two', undefined], ['child', 'subagent', 'timer', undefined, undefined]]);
+  assert.deepEqual([threads.busy(), threads.running().length], [true, 1]);
+  item('completed', command('two', { status: 'failed', exitCode: 1, completedAtMs: 6000 }));
+  item('completed', activity('completed', { completedAtMs: 7000 }));
+  assert.deepEqual(threads.list()[0].work!.map(item => [item.result, item.endedAt]), [['failed', 6000], ['finished', 7000]]);
+  assert.deepEqual([threads.busy(), threads.running().length], [false, 0]);
+  // What it ran stays out of the event lines.
+  await threads.stop(id);
+  assert.doesNotMatch(JSON.stringify(await lines(id)), /make|timer/);
+  await clean();
+});
+
+test('a rejoined thread keeps what it still runs', async () => {
+  const items = [command('one', { status: 'completed', exitCode: 0, completedAtMs: 5100 }), command('two'), activity('started'),
+    activity('started', { agentThreadId: 'lost', agentPath: '/root/lost' }),
+    { type: 'collabAgentToolCall', id: 'c', tool: 'wait', agentsStates: { third: { status: 'errored' } } }];
+  const rejoin = async (options: Parameters<typeof setup>[0]) => {
+    const codex = await setup({ loaded: ['one'], ...options });
+    await codex.threads.recover([{ host: 'codex', id: 'one', event: 'working', at: 4000, turnAt: 5500, cwd: '/orchard', name: 'orchard-7' }]);
+    const work = codex.threads.list()[0].work;
+    await codex.clean();
+    return work?.map(item => [item.id, item.result]);
+  };
+  assert.deepEqual(await rejoin({ items, children: { child: 'active' } }),
+    [['one', 'finished'], ['two', undefined], ['child', undefined], ['lost', 'unknown'], ['third', 'failed']]);
+  // Asked again after its end, in both forms that tell it.
+  const more = [activity('started'), activity('completed'), activity('interacted')];
+  const state = (status: string) => ({ type: 'collabAgentToolCall', id: `c-${status}`, tool: 'wait', agentsStates: { child: { status } } });
+  for (const items of [more, [state('completed'), state('running')]]) {
+    assert.deepEqual(await rejoin({ items, children: { child: 'active' } }), [['child', undefined]]);
+    assert.deepEqual(await rejoin({ items }), [['child', 'unknown']]);
+  }
+  // An app-server that leaves the items out does not tell what runs.
+  assert.equal(await rejoin({}), undefined);
+});
+
+test('a subagent runs until Codex says otherwise, and how it ended can come later', async () => {
+  const { threads, emit, clean } = await setup({ loaded: ['one'], items: [activity('started')], unread: { times: 5, answered: false } });
+  await threads.recover([{ host: 'codex', id: 'one', event: 'working', at: 4000, turnAt: 5500, cwd: '/orchard', name: 'orchard-7' }]);
+  const result = () => { const [item] = threads.list()[0].work!; return [item.endedAt, item.result]; };
+  assert.deepEqual(result(), [undefined, undefined]);
+  for (let tries = 0; result()[1] === undefined && tries < 200; tries++) await setTimeout(10);
+  assert.deepEqual(result(), [5000, 'unknown']);
+  const item = (state: string) => emit('item/completed', { threadId: 'one', item: { type: 'collabAgentToolCall', id: 'c', tool: 'wait', agentsStates: { child: { status: state } } } });
+  item('errored');
+  item('completed');
+  assert.deepEqual(result(), [5000, 'failed']);
+  for (const type of ['active', 'systemError']) emit('thread/status/changed', { threadId: 'child', status: { type } });
+  assert.deepEqual(result(), [5000, 'unknown']);
+  await clean();
+});
+
+test('a subagent that Codex knows nothing of is over after a few answers', async () => {
+  const unread = { times: 1000, answered: true };
+  const { threads, sent, clean } = await setup({ loaded: ['one'], items: [activity('started')], unread });
+  await threads.recover([{ host: 'codex', id: 'one', event: 'working', at: 4000, turnAt: 5500, cwd: '/orchard', name: 'orchard-7' }]);
+  const item = () => threads.list()[0].work![0];
+  assert.equal(item().result, undefined);
+  for (let tries = 0; item().result === undefined && tries < 200; tries++) await setTimeout(10);
+  assert.deepEqual([item().result, sent.filter(([method]) => method === 'thread/read').length], ['unknown', 3]);
+  await clean();
 });

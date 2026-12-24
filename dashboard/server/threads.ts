@@ -6,7 +6,7 @@ import { CodexError, type AppServer } from './codex.ts';
 import type { HookSession } from './sessions.ts';
 import { check, GONE, permission, visible, type Blocks } from './asks.ts';
 import { Refused } from './git.ts';
-import type { AgentAsk, AskAnswer, Launch, SessionState } from '../types.ts';
+import type { AgentAsk, AskAnswer, AskQuestion, Launch, SessionState } from '../types.ts';
 
 export type LiveThread = {
   id: string; name: string; cwd: string; transcript?: string; state: SessionState; at: number;
@@ -55,6 +55,36 @@ function shown(id: string, { method, params, at }: Pending, changes?: Change[]):
     return { id, at, kind: 'question', questions: params.questions.map(({ id, header, question, isOther, options }) =>
       ({ id, header, question, multi: false, options: options ?? [], other: isOther || !options?.length })) };
   }
+}
+
+/** Replay the same async questions and replies on rejoining a running turn. */
+function message(thread: LiveThread, item: any, now: number) {
+  if (item.type === 'userMessage') {
+    const client = typeof item.clientId === 'string' ? item.clientId : '';
+    if (client.startsWith('dashboard-denial-')) return;
+    // Our steer names its question. A terminal sends plain words, with no question ID.
+    if (client.startsWith('async-')) answered(thread, client);
+    else delete thread.asks;
+    return;
+  }
+  if (item.type !== 'agentMessage' || item.delivery !== 'async' || typeof item.id !== 'string'
+    || !Array.isArray(item.questions) || !item.questions.length) return;
+  const id = `async-${item.id}`;
+  if (thread.asks?.some(ask => ask.id === id)) return;
+  const questions: AskQuestion[] = [];
+  for (const question of item.questions) {
+    const { title, options } = question ?? {};
+    if (typeof title !== 'string' || !title.trim() || (options != null &&
+      (!Array.isArray(options) || !options.every(label => typeof label === 'string' && label.trim())))) return;
+    questions.push({ id: String(questions.length + 1), question: title, multi: false, other: true,
+      options: (options ?? []).map((label: string) => ({ label })) });
+  }
+  (thread.asks ??= []).push({ id, at: item.completedAtMs ?? now, kind: 'question', questions });
+}
+
+function answered(thread: LiveThread, id: string) {
+  thread.asks = thread.asks?.filter(ask => ask.id !== id);
+  if (!thread.asks?.length) delete thread.asks;
 }
 
 const waitingForOwner = (flags?: string[]) => flags?.some(flag => ['waitingOnApproval', 'waitingOnUserInput'].includes(flag));
@@ -134,7 +164,8 @@ export class Threads {
 
   list(): LiveThread[] {
     return [...this.live.values()].map(thread => {
-      const asks = this.asks(thread.id);
+      // Resolve blocking requests first. The turn can keep working while an async question is open.
+      const asks = [...this.asks(thread.id), ...thread.asks ?? []];
       // Nothing tells a command that the turn waits for from one it leaves running, until the turn is over.
       const work = thread.work?.filter(item => item.kind !== 'command' || !thread.turn || item.startedAt < (thread.turnAt ?? thread.at));
       return { ...thread, ...work && { work: work.map(item => ({ ...item })) }, ...asks.length && { asks } };
@@ -148,11 +179,30 @@ export class Threads {
 
   /** Answers what the agent waits for. */
   async answer(id: string, ask: string, answer: AskAnswer, blocks: Blocks = new Map()): Promise<void> {
+    const thread = this.live.get(id);
+    if (!thread) throw new Refused(GONE);
+    const question = thread.asks?.find(item => item.id === ask);
+    if (question?.kind === 'question' && 'answers' in answer) {
+      check(question, answer);
+      const server = await this.server();
+      if (this.live.get(id) !== thread || !thread.turn || !thread.asks?.includes(question)) throw new Refused(GONE);
+      // Claim it before sending. Even if the connection times out, the turn may already have the answer.
+      answered(thread, ask);
+      const text = question.questions.map(({ id }) => {
+        const words = [...answer.answers[id], blocks.get(id)].filter(Boolean).join('\n');
+        return question.questions.length === 1 ? words : `${id}. ${words}`;
+      }).join('\n\n');
+      await server.request('turn/steer', { threadId: id, expectedTurnId: thread.turn, clientUserMessageId: ask,
+        input: [{ type: 'text', text, text_elements: [] }] }).catch(error => {
+        if (error instanceof CodexError) throw new Refused(GONE);
+        throw new Error('Could not confirm that Codex received the answer. Check the terminal.');
+      });
+      return;
+    }
     const found = this.asks(id).find(item => item.id === ask);
     const key = ask.slice(0, ask.lastIndexOf('-'));
     const pending = this.pending.get(key);
-    const thread = this.live.get(id);
-    if (!found || !pending || !thread) throw new Refused(GONE);
+    if (!found || !pending) throw new Refused(GONE);
     check(found, answer);
     const server = await this.server();
     // The connection may have ended meanwhile, and its requests with it.
@@ -163,8 +213,9 @@ export class Threads {
       : { decision: answer.allow ? 'accept' : 'decline' });
     this.pending.delete(key);
     if (!('allow' in answer) || answer.allow || !answer.reason) return;
-    // A refusal carries no words of its own.
+    // A refusal carries no words of its own. Its reason does not answer an async question.
     await server.request('turn/steer', { threadId: id, expectedTurnId: pending.params.turnId,
+      ...thread.asks?.length && { clientUserMessageId: `dashboard-denial-${ask}` },
       input: [{ type: 'text', text: answer.reason, text_elements: [] }] })
       .catch(() => { throw new Error('Denied, but the reason did not reach Codex'); });
   }
@@ -303,13 +354,16 @@ export class Threads {
         status: { type: string; activeFlags?: string[] } };
     };
     if (this.closed || thread.id !== session.id || !session.name) return;
-    const turn = thread.turns.findLast(item => item.status === 'inProgress')?.id;
+    const active = thread.turns.findLast(item => item.status === 'inProgress');
+    const turn = active?.id;
     // Without its items nobody knows what it launched before.
     const work: Launch[] | undefined = thread.turns.every(item => Array.isArray(item.items)) ? [] : undefined;
     if (work) for (const { items } of thread.turns) for (const item of items!) launched(work, item, session.at, true, true);
-    this.live.set(thread.id, { work, id: thread.id, name: session.name, cwd: thread.cwd, transcript: thread.path,
+    const live: LiveThread = { work, id: thread.id, name: session.name, cwd: thread.cwd, transcript: thread.path,
       at: session.at, terminal: session.terminal, turn, turnAt: session.turnAt ?? session.at,
-      state: turn ? (waitingForOwner(thread.status.activeFlags) ? 'waiting' : 'working') : 'finished' });
+      state: turn ? (waitingForOwner(thread.status.activeFlags) ? 'waiting' : 'working') : 'finished' };
+    for (const item of active?.items ?? []) message(live, item, session.at);
+    this.live.set(thread.id, live);
     // The end of a subagent can have come while nobody listened. From here on its events count.
     await Promise.all((work ?? []).filter(item => item.kind === 'subagent' && item.endedAt === undefined).map(item => this.settle(server, item)));
   }
@@ -361,7 +415,9 @@ export class Threads {
       changed(itemId, changes);
     });
     server.on('item/completed', params => {
-      const { item, threadId } = params as { threadId: string; item: { id: string } };
+      const { item, threadId, turnId } = params as { threadId: string; turnId: string; item: { id: string } };
+      const thread = this.live.get(threadId);
+      if (thread?.turn && thread.turn === turnId) message(thread, item, this.now());
       this.changes.delete(item.id);
       this.item(threadId, item, true);
     });
@@ -424,6 +480,7 @@ export class Threads {
     const thread = this.live.get(id);
     if (!thread) return;
     const newTurn = turn && turn !== thread.turn;
+    if (turn !== thread.turn) delete thread.asks;
     if (newTurn) {
       thread.turnAt = this.now();
       thread.work = thread.work?.filter(item => item.kind !== 'command' || item.endedAt === undefined);

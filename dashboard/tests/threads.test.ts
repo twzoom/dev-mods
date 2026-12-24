@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { Threads } from '../server/threads.ts';
 import { CodexError, type AppServer } from '../server/codex.ts';
+import { merge } from '../server/sessions.ts';
+import { inboxItems } from '../server/inbox.ts';
 
 const agent = { cwd: '/orchard', model: 'configured', effort: 'high', prompt: 'Work #7', name: 'orchard-7' };
 
@@ -289,6 +291,99 @@ test('the page answers what Codex asks, once and as it was shown', async t => {
   ask(4, 'item/commandExecution/requestApproval', { ...base, command: 'ls' });
   emit('serverRequest/resolved', { threadId, requestId: 4 });
   assert.deepEqual(asks(), []);
+});
+
+const asyncMessage = { type: 'agentMessage', id: 'msg', delivery: 'async', questions: [
+  { title: 'Which color?', options: ['Red', 'Blue'] }, { title: 'What name?', options: null }] };
+
+test('an async message puts a working turn in Needs you and steers it once with words and files', async t => {
+  const { threads, emit, sent, responses, lines, clean } = await setup();
+  t.after(clean);
+  const threadId = await threads.start(agent);
+  const params = { threadId, turnId: 'turn-thread-1', item: asyncMessage };
+  const sessions = () => merge([], undefined, [], 5000, threads.list());
+  const inbox = () => inboxItems({ repos: [], sessions: sessions() });
+  emit('item/started', params);
+  for (const item of [{ ...asyncMessage, delivery: null }, { ...asyncMessage, questions: null }, { ...asyncMessage, questions: [] }]) {
+    emit('item/completed', { ...params, item });
+  }
+  assert.equal(threads.list()[0].asks, undefined);
+  emit('item/completed', params);
+  emit('thread/status/changed', { threadId, status: { type: 'active', activeFlags: [] } });
+  const [session] = sessions();
+  assert.deepEqual([session.state, session.group, session.notification], ['waiting', 'needs-input', 'elicitation_dialog']);
+  assert.deepEqual(session.asks, [{ id: 'async-msg', at: 5000, kind: 'question', questions: [
+    { id: '1', question: 'Which color?', multi: false, other: true, options: [{ label: 'Red' }, { label: 'Blue' }] },
+    { id: '2', question: 'What name?', multi: false, other: true, options: [] }] }]);
+  assert.deepEqual(inbox().map(item => item.kind), ['agent-waiting']);
+  assert.doesNotMatch(JSON.stringify(inbox()), /color|Red/);
+  await assert.rejects(threads.answer(threadId, 'async-msg', { answers: { 1: ['Red'] } }), /Answer every question/);
+  const send = () => threads.answer(threadId, 'async-msg', { answers: { 1: ['Blue'], 2: ['Rosa'] }, shares: { 2: 'share' } },
+    new Map([['2', 'Files: one']]));
+  await Promise.all([send(), assert.rejects(send(), /already answered/)]);
+  assert.deepEqual(sent.filter(([method]) => method === 'turn/steer'), [['turn/steer', { threadId, expectedTurnId: params.turnId,
+    clientUserMessageId: 'async-msg', input: [{ type: 'text', text: '1. Blue\n\n2. Rosa\nFiles: one', text_elements: [] }] }]]);
+  assert.deepEqual(responses, []);
+  assert.equal(sessions()[0].state, 'working');
+  assert.deepEqual(inbox(), []);
+  await threads.stop(threadId);
+  assert.doesNotMatch(JSON.stringify(await lines(threadId)), /color|Red|Rosa|Files/);
+});
+
+test('a terminal can answer while the page connects, leaving a blocking question alone', async t => {
+  const { threads, emit, ask, sent, connecting, clean } = await setup();
+  t.after(clean);
+  const threadId = await threads.start(agent);
+  const base = { threadId, turnId: 'turn-thread-1' };
+  emit('item/completed', { ...base, item: asyncMessage });
+  ask(3, 'item/tool/requestUserInput', { ...base, questions: [{ id: 'q', question: 'Which?', options: null }] });
+  const ready = Promise.withResolvers<void>();
+  connecting.wait = ready.promise;
+  const sending = threads.answer(threadId, 'async-msg', { answers: { 1: ['Blue'], 2: ['Rosa'] } });
+  emit('item/completed', { ...base, item: { type: 'userMessage', id: 'reply' } });
+  ready.resolve();
+  await assert.rejects(sending, /already answered/);
+  assert.deepEqual(threads.list()[0].asks?.map(item => item.id), ['1-0']);
+  assert.ok(!sent.some(([method]) => method === 'turn/steer'));
+});
+
+test('explaining a denial leaves the async question open for a files-only answer', async t => {
+  const { threads, emit, ask, sent, clean } = await setup();
+  t.after(clean);
+  const threadId = await threads.start(agent);
+  const base = { threadId, turnId: 'turn-thread-1' };
+  emit('item/completed', { ...base, item: { ...asyncMessage, questions: [{ title: 'Example?' }] } });
+  ask(4, 'item/commandExecution/requestApproval', { ...base, command: 'test' });
+  await threads.answer(threadId, '1-0', { allow: false, reason: 'Later' });
+  emit('item/completed', { ...base, item: { type: 'userMessage', clientId: sent.at(-1)![1].clientUserMessageId } });
+  await threads.answer(threadId, 'async-msg', { answers: { 1: [] }, shares: { 1: 'share' } }, new Map([['1', 'Files: one']]));
+  assert.equal(sent.at(-1)![1].input[0].text, 'Files: one');
+});
+
+test('an async question ends with its turn, even if a late message arrives', async t => {
+  const { threads, emit, clean } = await setup();
+  t.after(clean);
+  const threadId = await threads.start(agent);
+  const params = { threadId, turnId: 'turn-thread-1', item: asyncMessage };
+  emit('item/completed', params);
+  assert.equal(threads.list()[0].asks?.length, 1);
+  emit('turn/completed', { threadId, turn: { id: params.turnId, status: 'completed' } });
+  assert.equal(threads.list()[0].asks, undefined);
+  emit('turn/started', { threadId, turn: { id: 'next' } });
+  emit('item/completed', params);
+  assert.equal(threads.list()[0].asks, undefined);
+  await assert.rejects(threads.answer(threadId, 'async-msg', { answers: { 1: ['Red'], 2: ['Rose'] } }), /already answered/);
+});
+
+test('rejoining replays only unanswered async questions and a tagged reply resolves just its own', async t => {
+  const items = [asyncMessage, { type: 'userMessage', id: 'answer' }, { ...asyncMessage, id: 'two' }, { ...asyncMessage, id: 'three' }];
+  const { threads, emit, clean } = await setup({ loaded: ['one'], items });
+  t.after(clean);
+  await threads.recover([{ host: 'codex', id: 'one', name: agent.name, event: 'working', at: 4000 }]);
+  const asks = () => threads.list()[0].asks?.map(item => item.id);
+  assert.deepEqual(asks(), ['async-two', 'async-three']);
+  emit('item/completed', { threadId: 'one', turnId: 'continuing', item: { type: 'userMessage', clientId: 'async-two' } });
+  assert.deepEqual(asks(), ['async-three']);
 });
 
 test('files go with an answer to Codex', async t => {

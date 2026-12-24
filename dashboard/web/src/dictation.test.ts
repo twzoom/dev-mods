@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { HEADER, MAX_BYTES, MAX_SECONDS, RATE } from '../../voice';
-import { Dictation, encodeWav, insertAt, mix, type Recording, type VoiceApi } from './dictation';
+import { cancelOnEscape, cursorIn, Dictation, encodeWav, holds, insertAt, mix, type Recording, type VoiceApi } from './dictation';
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
@@ -29,6 +29,20 @@ it('inserts words at the cursor with the spaces they need', () => {
   expect(insertAt('Now\n', 4, 'one')).toEqual({ text: 'Now\none', end: 7 });
   expect(insertAt('ab', 1, 'x')).toEqual({ text: 'a x b', end: 4 });
   expect(insertAt('Fix , please', 4, 'it')).toEqual({ text: 'Fix it, please', end: 6 });
+});
+
+it('uses the cursor only of a box somebody was in', () => {
+  expect([cursorIn('text', true, 1), cursorIn('text', false, 0), cursorIn('text', true)]).toEqual([1, 4, 4]);
+});
+
+it('Esc cancels the dictation and reaches nothing else', () => {
+  const press = (key: string, isComposing = false) => {
+    const event = { key, isComposing, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+    const cancel = vi.fn();
+    cancelOnEscape(event, cancel);
+    return [cancel, event.preventDefault, event.stopPropagation].map(call => call.mock.calls.length);
+  };
+  expect([press('Escape'), press('a'), press('Escape', true)]).toEqual([[1, 1, 1], [0, 0, 0], [0, 0, 0]]);
 });
 
 function fake(change: Partial<VoiceApi> = {}) {
@@ -103,6 +117,10 @@ it('keeps the recording for another try', async () => {
   dictation.stop();
   await settle();
   expect(dictation.get()).toEqual({ key: 'a', phase: 'failed', problem: 'Busy', retry: true });
+  // Another box must not throw the recording away.
+  expect(holds(dictation.get())).toBe(true);
+  await dictation.start('b');
+  expect([dictation.get()?.key, vi.mocked(api.record).mock.calls.length]).toEqual(['a', 1]);
   void dictation.retry();
   await settle();
   expect([dictation.take('a'), vi.mocked(api.convert).mock.calls.length, transcribe.mock.calls[0][0] === transcribe.mock.calls[1][0]]).toEqual(['Hi.', 1, true]);

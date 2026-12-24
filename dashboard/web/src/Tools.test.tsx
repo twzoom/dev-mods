@@ -40,7 +40,7 @@ it('shows a running update, a skip, a turned-off CLI and the first read', () => 
 });
 
 it('says what dictation still needs, for the machine the dashboard runs on', () => {
-  const voice = (next: VoiceState) => renderToStaticMarkup(<Dashboard state={{ ...state, voice: next }} route="tools" error="" now={1000} />);
+  const voice = (next: VoiceState, mic = true) => renderToStaticMarkup(<Dashboard state={{ ...state, voice: next }} route="tools" error="" now={1000} mic={mic} />);
   const none: VoiceState = { ready: false, platform: 'win32', whisper: 'unset', model: 'unset' };
   const windows = voice(none);
   for (const text of ['<h2>Dictation</h2>', 'Not on PATH and not in the settings', 'Not set', 'whisper-bin-x64.zip', 'voice.whisper',
@@ -53,6 +53,11 @@ it('says what dictation still needs, for the machine the dashboard runs on', () 
   const ready = voice({ ...none, ready: true, whisper: 'found', model: 'found', name: 'small.bin' });
   expect(ready).toContain('Text boxes have a Dictate button');
   expect(ready).not.toContain('settings.json');
+  expect(voice({ ...none, ready: true, whisper: 'found', model: 'found' }, false)).toContain('this browser offers no microphone here');
+  // The setting wins over PATH, so an install alone would not help.
+  const wrong = voice({ ...none, platform: 'darwin', whisper: 'missing' });
+  expect(wrong).toContain('Correct <code>voice.whisper</code>');
+  expect(wrong).not.toContain('brew');
   expect(voice({ ...none, error: 'Invalid settings.json key: voice' })).toContain('Invalid settings.json key: voice');
   expect(render(tools)).not.toContain('Dictation');
 });

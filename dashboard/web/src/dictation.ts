@@ -39,6 +39,17 @@ export function insertAt(text: string, at: number, words: string) {
   return { text: before + added + after, end: before.length + added.length };
 }
 
+/** Where dictated words go. Browsers put the cursor of a box nobody was in at either end, so it counts only once somebody was. */
+export const cursorIn = (text: string, visited: boolean, cursor = text.length) => visited ? cursor : text.length;
+
+/** Esc ends the dictation and nothing else. */
+export function cancelOnEscape(event: Pick<KeyboardEvent, 'key' | 'isComposing' | 'preventDefault' | 'stopPropagation'>, cancel: () => void) {
+  if (event.key !== 'Escape' || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  cancel();
+}
+
 export type Recording = {
   /** Resolves with the sound once it stopped, whoever stopped it. */
   done: Promise<Blob>; stop: () => void;
@@ -55,6 +66,9 @@ export type Dictated = { key: string } & (
   | { phase: 'recording'; since: number }
   | { phase: 'done'; text: string }
   | { phase: 'failed'; problem: string; retry: boolean });
+
+/** Whether a dictation goes on or its recording is kept for another try, so that no other box can start one. */
+export const holds = (state?: Dictated) => state !== undefined && (state.phase !== 'failed' || state.retry);
 
 /**
  * The page's one dictation. It lives outside the components, so that it goes on while a row moves to another section. The words
@@ -77,11 +91,8 @@ export class Dictation {
     for (const listener of this.listeners) listener();
   }
 
-  /** Whether a dictation still goes on, so that no other box can start one. */
-  get busy() { return this.state !== undefined && this.state.phase !== 'failed'; }
-
   async start(key: string) {
-    if (this.busy) return;
+    if (holds(this.state)) return;
     this.cancel();
     const run = this.run = new AbortController();
     this.set({ key, phase: 'asking' });

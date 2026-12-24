@@ -5,6 +5,7 @@ import { useDictating } from './dictation';
 import { Modal } from './Modal';
 import { endsText } from './sessions';
 import { hasWork } from '../../waits';
+import { over, WORDS } from '../../words';
 import type { MockupReview, Mockups, MockupImage, MockupResult, Session } from './state';
 
 export type MockupActions = {
@@ -19,7 +20,7 @@ export function MockupView({ label, found, images = {}, problem, warning, text, 
   onText: (text: string) => void; onDecide: (approve: boolean) => void; onCancel: () => void;
 }) {
   const spoken = `mockups:${label}`;
-  const waiting = useDictating(spoken) || busy;
+  const waiting = useDictating(spoken) || busy || over(text) > 0;
   const typed = text.trim() !== '';
   const link = found?.url ?? url;
   const loading = found?.images.some(({ index }) => !images[index]);
@@ -33,7 +34,7 @@ export function MockupView({ label, found, images = {}, problem, warning, text, 
     {!found && !problem && <p className="note muted">Reading the mockups…</p>}
     {!!found?.missing && <p className="note asking">{found.missing === 1 ? 'One image' : `${found.missing} images`} can only be shown on GitHub.</p>}
     {link && <p className="note"><a href={link} target="_blank" rel="noreferrer">Open on GitHub</a></p>}
-    {found && <TextBox id={spoken} rows={3} value={text} maxLength={8000} label="Comment on the mockups" placeholder="What to change, or a note with your approval"
+    {found && <TextBox id={spoken} rows={3} value={text} maxLength={WORDS} label="Comment on the mockups" placeholder="What to change, or a note with your approval"
       onText={onText} />}
     {found && warning && <p className="note asking">{warning}</p>}
     <div className="actions end">

@@ -16,6 +16,7 @@ import { homeViews, type HomeView } from './settings.ts';
 import { Gone, Malformed, SHARE, type ShareRequests } from './shares.ts';
 import { NoRecording, TooLong, Untold, type VoiceRequests } from './voice.ts';
 import { VOICE } from '../voice.ts';
+import { WORDS } from '../words.ts';
 import { isStyle, pickPlanet, type Planets } from '../planets.ts';
 
 type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState };
@@ -51,7 +52,6 @@ const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript', 'dism
 const CONTEXT = /^[^\p{Cc}\u2028\u2029]{1,300}$/u;
 
 /** What the owner writes to an agent. */
-const WORDS = 8000;
 const words = (value: unknown, limit = WORDS): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= limit && !value.includes('\0');
 const whole = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 
@@ -373,7 +373,8 @@ export async function serve(options: {
       if (error instanceof TooLong) { answer(response, 413, { message }); return; }
       if (error instanceof NoRecording) { answer(response, 400, { message }); return; }
       if (error instanceof Refused) { answer(response, 409, { message }); return; }
-      console.error('Dashboard voice:', message);
+      // What a program prints when it fails could hold what was said, so only the page gets it.
+      console.error('Dashboard voice: a recording was not written down:', (error as NodeJS.ErrnoException).code ?? 'whisper-cli failed');
       answer(response, 502, { message: error instanceof Untold ? message : 'The recording could not be written down' });
     }
   }

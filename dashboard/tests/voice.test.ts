@@ -163,7 +163,7 @@ test('the route needs the token, a recording and a small one', async t => {
   assert.deepEqual(await post(wav(MAX_BYTES / 2)), [413, 'The recording is too long']);
   await assert.rejects(call());
   assert.deepEqual(await post(wav()), [502, 'whisper-cli failed: secret words']);
-  assert.deepEqual([await left(), said], [[], ['Dashboard voice: whisper-cli failed: secret words']]);
+  assert.deepEqual([await left(), said], [[], ['Dashboard voice: a recording was not written down: whisper-cli failed']]);
   const state = await (await fetch(`http://127.0.0.1:${app.port}/api/state`, { headers: { 'X-Dashboard-Token': app.token } })).json();
   assert.equal(state.voice.ready, true);
 });

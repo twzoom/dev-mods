@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { ago } from '../../../plugins/gh-status/hooks/gh';
+import { VoiceReady } from './Dictate';
 import { Header, type Status } from './Header';
 import type { ToolRow, ToolsState, VoiceState } from './state';
 
@@ -59,7 +60,8 @@ const outside = (url: string, text: string) => <a href={url} target="_blank" rel
 function Install({ voice: { platform, whisper, model } }: { voice: VoiceState }) {
   const windows = platform === 'win32';
   return <ol className="steps">
-    {whisper !== 'found' && (windows ? <li>Open the {outside('https://github.com/ggml-org/whisper.cpp/releases', 'whisper.cpp releases')} and
+    {whisper === 'missing' && <li>Correct <code>voice.whisper</code>{windows ? '' : <>, or remove it to use the <code>whisper-cli</code> on PATH</>}.</li>}
+    {whisper === 'unset' && (windows ? <li>Open the {outside('https://github.com/ggml-org/whisper.cpp/releases', 'whisper.cpp releases')} and
       download <code>whisper-bin-x64.zip</code> of the newest <code>b…</code> build, as the <code>v…</code> releases have no downloads. Unpack
       it to a folder that stays, and set <code>voice.whisper</code> to the <code>whisper-cli.exe</code> in it.</li>
       : platform === 'darwin' ? <li>Run <code>brew install whisper.cpp</code>. It puts <code>whisper-cli</code> on PATH.</li>
@@ -78,6 +80,7 @@ function Install({ voice: { platform, whisper, model } }: { voice: VoiceState })
 
 function Dictation({ voice }: { voice: VoiceState }) {
   const { ready, whisper, model, name, error } = voice;
+  const here = useContext(VoiceReady);
   const line = (state: VoiceState['model'], unset: string) => <span className={state === 'found' ? 'passing' : state === 'missing' ? 'failing' : 'details muted'}>
     {state === 'found' ? '✓ Found' : state === 'missing' ? '✗ The file in the settings is not there' : unset}</span>;
   return <>
@@ -85,7 +88,8 @@ function Dictation({ voice }: { voice: VoiceState }) {
       <li><span className="name">whisper-cli</span><span className="version" /><span className="result">{line(whisper, 'Not on PATH and not in the settings')}</span></li>
       <li><span className="name">Model</span><span className="version">{name}</span><span className="result">{line(model, 'Not set')}</span></li>
     </ul>}
-    <p className="hint">{ready ? 'Text boxes have a Dictate button. Speech is written down on this machine and the recording is deleted right after.'
+    <p className="hint">{ready ? here ? 'Text boxes have a Dictate button. Speech is written down on the machine the dashboard runs on, and the recording is deleted right after.'
+      : 'Set up, but this browser offers no microphone here. Browsers allow it on HTTPS and localhost only.'
       : 'Without these two, text boxes have no Dictate button.'}</p>
     {!ready && !error && <Install voice={voice} />}
   </>;

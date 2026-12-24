@@ -12,7 +12,7 @@ import type { InboxItem, Repo, Session, SessionHost, WorkIssue } from './state';
 import { Toast } from './Toast';
 import { AgentSwitch, useWork, type Act, type WorkActions } from './useWork';
 import { hasAgent, workItems, type WorkItem } from './work';
-import { WorkRow } from './WorkRow';
+import { markText, reviewLink, WorkRow } from './WorkRow';
 
 export type RepoActions = ChangeActions & CleanupActions & ReadyActions & BatchActions & Omit<WorkActions, 'act'> & {
   search: (folder: string, query: string) => Promise<WorkIssue[]>;
@@ -35,10 +35,12 @@ function Section({ title, count, recent, onSort, empty, control, children }: {
 }
 
 /** One repository: its work by kind, then the state of its checkout and branches. */
-export function RepoDetail({ repo, status, actions, act = noAct, pane = false, onPane = () => {}, picking = false, onPick = () => {}, sessions = [], inbox = [], hosts = ['claude'], hash = '', onGo = () => {} }: {
+export function RepoDetail({ repo, status, actions, act = noAct, pane = false, onPane = () => {}, picking = false, onPick = () => {}, sessions = [], inbox = [], hosts = ['claude'], hash = '', onGo = () => {}, said }: {
   repo: Repo; status: Status; actions: RepoActions; act?: Act; pane?: boolean; onPane?: (open: boolean) => void;
   picking?: boolean; onPick?: (picking: boolean) => void;
   sessions?: Session[]; inbox?: InboxItem[]; hosts?: SessionHost[]; hash?: string; onGo?: (path: string) => void;
+  /** What the screen before this one did. */
+  said?: string;
 }) {
   const work = useWork([repo], hosts, { ...actions, act }, sessions);
   const { setNote, setFailure } = work;
@@ -63,6 +65,8 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
   const items = useMemo(() => workItems({ repos: [repo], sessions: sessions.filter(session => session.repo === repo.folder),
     inbox: inbox.filter(ask => ask.repo === repo.folder) }).filter(item => item.issue || item.prs.length || item.sessions.length), [repo, sessions, inbox]);
   const prs = items.filter(item => item.prs.length > 0);
+  /** Their rows are gone, but what the owner wrote is not. */
+  const closed = (repo.reviews ?? []).filter(mark => markText(mark) && !repo.prs?.some(pr => pr.number === mark.pr));
   const waiting = items.filter(item => item.issue && !item.prs.length && !item.issue.inWork && !hasAgent(item));
   const inWork = items.filter(item => !item.prs.length && !waiting.includes(item) && (item.issue || item.stage !== 'done'));
   const listed = found ? workItems({ repos: [{ ...repo, issues: found.issues }], sessions: sessions.filter(session => session.repo === repo.folder) })
@@ -114,6 +118,10 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
       <Section title="Pull requests" count={prs.length} empty="none open" recent={recent.prs} onSort={sort('prs')} control={ready.control}>
         {rows(prs, 'prs')}
       </Section>
+      {closed.length > 0 && <Section title="Drafts for closed pull requests" count={closed.length} empty="">{closed.map(mark => <li key={mark.pr}>
+        <div><a href={`https://${repo.host}/${repo.owner}/${repo.name}/pull/${mark.pr}`} target="_blank" rel="noreferrer">PR #{mark.pr}</a>
+          <span className={mark.problem ? 'failing' : 'secondary'}>{markText(mark)}</span>{reviewLink(repo.folder, mark.pr, mark, hash, onGo)}</div>
+      </li>)}</Section>}
       <Section title="In work" count={inWork.length} empty="nothing in work" recent={recent.work} onSort={sort('work')}>
         {rows(inWork, 'work')}
       </Section>
@@ -170,7 +178,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
     <BranchUpdates repo={repo} />
     <ActivitySection repo={repo} now={status.now} />
     </div>{pane && <SetupPane repo={repo} onClose={() => onPane(false)} />}</div>
-    <Toast note={work.note} failure={work.failure} />
+    <Toast note={work.note || said} failure={work.failure} />
     {work.dialog}
     {ready.dialog}
     {batch.dialog}

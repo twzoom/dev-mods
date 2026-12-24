@@ -9,6 +9,7 @@ import { hostNames, saveHost, savedHost } from './host';
 import { endsText, stopText } from './sessions';
 import { useMerge, type Merge } from './Merge';
 import { conflictContext, useStart, workWarning, type Fix, type Launch } from './Start';
+import type { ReviewActions } from './Review';
 import { issueKey } from './work';
 import type { AgentAsk, AskAnswer, Repo, Session, SessionAction, SessionHost, StartAction, WorkIssue } from './state';
 
@@ -19,7 +20,7 @@ export type TalkActions = MockupActions & {
   /** `ends`: the owner knows that this ends what the agent still runs. `share`: files that go along. */
   reply: (session: Session, text: string, ends?: true, share?: string) => Promise<string>;
 };
-export type WorkActions = { start: Launch; merge: Merge; act: Act; talk: TalkActions;
+export type WorkActions = { start: Launch; merge: Merge; act: Act; talk: TalkActions; reviews: ReviewActions;
   resolveBatch: (folder: string, request: BatchResolution) => Promise<string> };
 
 /** Everything a row can do: start, resume, merge, fix a conflict, and reach or answer an agent. Reports through one note and failure. */
@@ -110,6 +111,10 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
         return actions.talk.answer(session, ask, 'answers' in answer && Object.keys(shares).length ? { ...answer, shares } : answer);
       })),
     reply,
+    /** Points the agent at the reviews of a pull request that wait for it. */
+    resumeReview: (folder: string, pr: number) => void run(() => actions.reviews.resume(folder, pr, host)),
+    dismissReview: (folder: string, pr: number, reviews: number[]) =>
+      void run(() => actions.reviews.change(folder, pr, { type: 'dismiss', reviews }).then(() => `The review on PR #${pr} no longer waits for the agent`)),
     review: (folder: string, number: number, session: Session) => setReviewing({ folder, number, session }),
     merging: merger.merging || launch.busy, busy: merger.merging || launch.busy || acting,
     note, setNote, failure, setFailure, dialog,

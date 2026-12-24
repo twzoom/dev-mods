@@ -32,6 +32,15 @@ it('text tokens meet 4.5:1 contrast', () => {
   expect(contrast(colors['on-accent'], colors.accent)).toBeGreaterThanOrEqual(4.5);
 });
 
+it('code meets 4.5:1 contrast on every background of a diff', () => {
+  const code = Object.entries(colors).filter(([name]) => name.startsWith('code-') || name === 'text');
+  expect(code).toHaveLength(6);
+  for (const surface of [colors.page, colors.panel, colors.added, colors.removed]) {
+    for (const [name, color] of code) expect(contrast(color, surface), `${name} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+  }
+  for (const surface of [colors['added-gutter'], colors['removed-gutter']]) expect(contrast(colors['text-secondary'], surface)).toBeGreaterThanOrEqual(4.5);
+});
+
 it('solar text meets 4.5:1 contrast', () => {
   for (const name of ['solar-pass', 'solar-run', 'solar-fail', 'solar-asking'] as const) {
     for (const surface of [colors['solar-page'], colors['solar-scene']]) {

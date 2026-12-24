@@ -9,13 +9,14 @@ import { announce, blocked, choose as chooseNotifications, notificationText, sav
 import { Palette } from './Palette';
 import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
-import { isTab, paneFrom, parseRoute, pickFrom, repoFolder, repoPath, screens, solarFrom, type Route } from './routes';
+import { Review } from './Review';
+import { isTab, paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, screens, sendFrom, solarFrom, type Route } from './routes';
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
 import { Usage } from './Usage';
 import type { Act } from './useWork';
 import { tabCounts, workItems } from './work';
-import { actOn, answerAgent, batchPlan, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, mockupImage, mockups, push, replyTo, reviewMockups, search, setHomeView, setPlanet, startAgent, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, mockupImage, mockups, openReview, push, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
@@ -38,6 +39,12 @@ const noActions: RepoActions = {
     mockupImage: () => Promise.reject(new Error('Could not load this image')),
     reviewMockups: () => Promise.reject(new Error('Could not send the decision')),
   },
+  reviews: {
+    open: () => Promise.reject(new Error('Could not read the diff')),
+    change: () => Promise.reject(new Error('Could not change the draft')),
+    send: () => Promise.reject(new Error('Could not send the review')),
+    resume: () => Promise.reject(new Error('Could not resume the agent')),
+  },
 };
 const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'));
 
@@ -45,12 +52,16 @@ const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'))
 const startable = (state: State) => (['claude', 'codex'] as SessionHost[]).filter(id =>
   state.tools?.rows.some(tool => tool.id === id && tool.state === 'on'));
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch }: {
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch, pull, sending, said, onSent = () => {} }: {
   state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; act?: Act; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
   note?: string; onUpdate?: (tool?: string) => void;
   solar?: ReturnType<typeof solarFrom>; onPlanet?: (folder: string, style: string) => void;
   picking?: boolean; onBatch?: () => void;
+  /** The pull request whose diff is open. */
+  pull?: number; sending?: boolean; onSent?: (folder: string, message: string) => void;
+  /** What the screen before this one did. */
+  said?: string;
 }) {
   // A failed action never hides a connection or scan error.
   const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
@@ -66,10 +77,12 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
         notifications={notifications} view={route !== 'home' ? 'list' : solar ? 'solar' : view ?? state?.homeView ?? 'list'}
         sessions={state?.sessions} usage={state?.usage} tools={state?.tools} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView} onBatch={onBatch} />;
     }
-    if (route === 'repo') {
+    if (route === 'repo' || route === 'review') {
       const repo = state?.repos.find(item => item.folder === folder);
+      if (repo && route === 'review' && pull) return <Review key={`${repo.folder}#${pull}`} repo={repo} number={pull} status={status} actions={actions.reviews}
+        sending={sending} hash={hash} onGo={onGo} onSent={message => onSent(repo.folder, message)} />;
       // Keyed, so one repo's search and messages never show on another.
-      if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} act={act} pane={pane === 'setup'}
+      if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} act={act} pane={pane === 'setup'} said={said}
         sessions={state!.sessions} inbox={state!.inbox} hosts={hosts} hash={hash} onGo={onGo}
         picking={picking} onPick={open => onGo(repoPath(repo.folder) + (open ? '?pick=batch' : '') + hash)}
         onPane={open => onGo(repoPath(repo.folder) + (open ? '?pane=setup' : '') + hash)} />;
@@ -109,6 +122,9 @@ export function App() {
   const [pane, setPane] = useState(() => paneFrom(location.search));
   const [solar, setSolar] = useState(() => solarFrom(location.search));
   const [picking, setPicking] = useState(() => pickFrom(location.search));
+  const [pull, setPull] = useState(() => pullNumber(location.pathname));
+  const [sending, setSending] = useState(() => sendFrom(location.search));
+  const [said, setSaid] = useState('');
   const [batching, setBatching] = useState(false);
   const [palette, setPalette] = useState(false);
   const [pending, setPending] = useState<HomeView>();
@@ -127,9 +143,8 @@ export function App() {
   }, []);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
-    const back = () => { setRoute(parseRoute(location.pathname)); setFolder(repoFolder(location.pathname)); setPane(paneFrom(location.search)); setPicking(pickFrom(location.search)); setSolar(solarFrom(location.search)); };
-    addEventListener('popstate', back);
-    return () => { clearInterval(timer); removeEventListener('popstate', back); };
+    addEventListener('popstate', read);
+    return () => { clearInterval(timer); removeEventListener('popstate', read); };
   }, []);
 
   useEffect(() => guardDrops(window), []);
@@ -142,13 +157,24 @@ export function App() {
     return () => clearTimeout(timer);
   }, [actionError]);
 
-  function go(address: string) {
-    history.pushState(null, '', address);
+  /** Shows what the address names. */
+  function read() {
     setRoute(parseRoute(location.pathname));
     setFolder(repoFolder(location.pathname));
+    setPull(pullNumber(location.pathname));
+    setSending(sendFrom(location.search));
     setPane(paneFrom(location.search));
     setPicking(pickFrom(location.search));
     setSolar(solarFrom(location.search));
+    setSaid('');
+  }
+
+  function go(address: string) {
+    const from = location.pathname;
+    history.pushState(null, '', address);
+    // A diff is long, and the next screen starts at its top.
+    if (pullNumber(from) !== pullNumber(location.pathname)) scrollTo(0, 0);
+    read();
   }
 
   useEffect(() => {
@@ -254,11 +280,18 @@ export function App() {
           mockupImage: (name, number, comment, index) => mockupImage(location.hash.slice(1), name, number, comment, index),
           reviewMockups: (name, number, review) => reviewMockups(location.hash.slice(1), name, number, review),
         },
+        reviews: {
+          open: (name, number) => openReview(location.hash.slice(1), name, number),
+          change: (name, number, change) => changeReview(location.hash.slice(1), name, number, change),
+          send: (name, number, review) => sendReview(location.hash.slice(1), name, number, review),
+          resume: (name, number, host) => resumeReview(location.hash.slice(1), name, number, host),
+        },
       }}
       act={(session, action) => actOn(location.hash.slice(1), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={showView}
       note={note} onUpdate={startUpdate} solar={solar} picking={picking} onBatch={() => setBatching(true)}
+      pull={pull} sending={sending} said={said} onSent={(name, message) => { go(repoPath(name) + location.hash); setSaid(message); }}
       onPlanet={(name, style) => {
         setActionError('');
         setPlanet(location.hash.slice(1), name, style).catch((failure: Error) => setActionError(failure.message));

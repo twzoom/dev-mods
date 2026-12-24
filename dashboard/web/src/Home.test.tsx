@@ -4,6 +4,7 @@ import { Dashboard } from './App';
 import { ago, stateName, waitText } from './sessions';
 import type { Route } from './routes';
 import type { InboxItem, Pr, Repo, Session, State, WorkIssue } from './state';
+import type { ReviewActions } from './Review';
 import { useWork, type TalkActions, type Work } from './useWork';
 
 const session = (id: string, group: Session['group'], more: Partial<Session> = {}): Session => ({
@@ -37,7 +38,7 @@ it('offers batch controls alongside other requests, previews the scope and confi
     let shown: Work | undefined;
     const resolveBatch = vi.fn(async () => 'done');
     function Harness() {
-      const work = useWork([current], [], { resolveBatch, act: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions });
+      const work = useWork([current], [], { resolveBatch, act: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
       if (!shown) work.resolveBatch(current, defer);
       shown = work;
       return work.dialog;
@@ -63,7 +64,7 @@ it('starts issues, reaches agents, merges and opens mockups from one screen', ()
     inbox: [{ id: 'agent-waiting:claude:a', kind: 'agent-waiting', repo: 'atlas', number: 5, title: 'Claude is waiting', since: 9, action: { type: 'agents' } },
       { id: 'mockups:https://example.test/m', kind: 'mockups', repo: 'atlas', number: 6, title: 'Mockups to approve', since: 8, action: { type: 'link', url: 'https://example.test/m' } }],
   });
-  expect(actions(page)).toEqual([['Open terminal main', 'Stop…'], ['Review mockups main', 'Open terminal'], ['Merge'], ['Resume'], ['Start']]);
+  expect(actions(page)).toEqual([['Open terminal main', 'Stop…'], ['Review mockups main', 'Open terminal'], ['Merge', 'Review'], ['Resume'], ['Start']]);
   const places = ['Needs you · 2', 'Pull requests · 1', 'Paused · 1', 'Not started · 1'].map(title => page.indexOf(`<h2>${title}</h2>`));
   expect(places[0]).toBeGreaterThan(0);
   expect(places).toEqual([...places].sort((a, b) => a - b));
@@ -123,10 +124,10 @@ it('tells two agents on one issue apart', () => {
 it('offers no second agent while one holds the issue, and says why a pull request cannot merge', () => {
   const page = (merge: Pr['merge'], more: Partial<Session>) => render({ repos: [{ ...repo, issues: [issue(3)], prs: [pr(merge)] }],
     sessions: [session('a', 'review', { issue: 3, ...more })] }, 'pulls');
-  expect(actions(page({ state: 'blocked', reasons: ['draft'] }, {}))).toEqual([['Merge disabled']]);
+  expect(actions(page({ state: 'blocked', reasons: ['draft'] }, {}))).toEqual([['Merge disabled', 'Review']]);
   expect(page({ state: 'blocked', reasons: ['draft'] }, {})).toContain('✗ blocked: draft');
-  expect(actions(page({ state: 'ready', reasons: [] }, { state: 'ended', group: 'completed' }))).toEqual([['Merge', 'Resume']]);
-  expect(actions(page({ state: 'ready', reasons: [] }, { limited: true }))).toEqual([['Merge', 'Resume']]);
+  expect(actions(page({ state: 'ready', reasons: [] }, { state: 'ended', group: 'completed' }))).toEqual([['Merge', 'Review', 'Resume']]);
+  expect(actions(page({ state: 'ready', reasons: [] }, { limited: true }))).toEqual([['Merge', 'Review', 'Resume']]);
 });
 
 it('names each phase', () => {
@@ -182,7 +183,7 @@ it('stops an agent only after the owner confirms', () => {
   let clicked = false;
   let running: Session['work'] = [];
   function Harness() {
-    shown = useWork([repo], ['claude'], { act, resolveBatch: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions });
+    shown = useWork([repo], ['claude'], { act, resolveBatch: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
     if (!clicked) { clicked = true; shown.act(session('a', 'working', { issue: 7, work: running }), 'stop'); }
     return shown.dialog ?? null;
   }

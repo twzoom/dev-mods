@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { BatchRepos } from './Batch';
 import { buildCommands, shortcutFor } from './commands';
 import { guardDrops, seedSample } from './files';
+import { VoiceReady } from './Dictate';
+import { canRecord } from './dictation';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
 import { Home, type Notifications } from './Home';
@@ -52,7 +54,7 @@ const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'))
 const startable = (state: State) => (['claude', 'codex'] as SessionHost[]).filter(id =>
   state.tools?.rows.some(tool => tool.id === id && tool.state === 'on'));
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch, pull, sending, said, onSent = () => {} }: {
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch, pull, sending, said, onSent = () => {}, mic = false }: {
   state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; act?: Act; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
   note?: string; onUpdate?: (tool?: string) => void;
@@ -62,6 +64,8 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   pull?: number; sending?: boolean; onSent?: (folder: string, message: string) => void;
   /** What the screen before this one did. */
   said?: string;
+  /** This browser can record. */
+  mic?: boolean;
 }) {
   // A failed action never hides a connection or scan error.
   const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
@@ -83,7 +87,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
         sending={sending} hash={hash} onGo={onGo} onSent={message => onSent(repo.folder, message)} />;
       // Keyed, so one repo's search and messages never show on another.
       if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} act={act} pane={pane === 'setup'} said={said}
-        sessions={state!.sessions} inbox={state!.inbox} hosts={hosts} hash={hash} onGo={onGo}
+        sessions={state!.sessions} inbox={state!.inbox} usage={state!.usage} hosts={hosts} hash={hash} onGo={onGo}
         picking={picking} onPick={open => onGo(repoPath(repo.folder) + (open ? '?pick=batch' : '') + hash)}
         onPane={open => onGo(repoPath(repo.folder) + (open ? '?pane=setup' : '') + hash)} />;
       return <>
@@ -92,7 +96,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
           <a href={'/repos' + hash} onClick={event => follow(event, '/repos' + hash, onGo)}>Show all repos</a></p>}
       </>;
     }
-    if (route === 'tools') return <Tools tools={state?.tools} status={status} note={note} onUpdate={onUpdate} />;
+    if (route === 'tools') return <Tools tools={state?.tools} voice={state?.voice} status={status} note={note} onUpdate={onUpdate} />;
     if (route === 'usage') return <Usage usage={state?.usage} status={status} />;
     return <>
       <Header title={title} status={status} />
@@ -102,14 +106,14 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
           : <p className="empty">Nothing here yet. {title} arrives in a later issue.</p>}
     </>;
   }
-  return <div className="shell">
+  return <VoiceReady.Provider value={mic && state?.voice?.ready === true}><div className="shell">
     <Sidebar route={route} counts={{ home: counts.inbox || undefined, repos: state?.repos.length }} sample={state?.sample} hash={hash}
       onGo={onGo} onSearch={onSearch} />
     <main>
       {content()}
       {!state && <p className="empty">{error ? 'Retrying…' : 'Loading…'}</p>}
     </main>
-  </div>;
+  </div></VoiceReady.Provider>;
 }
 
 export function App() {
@@ -290,7 +294,7 @@ export function App() {
       act={(session, action) => actOn(location.hash.slice(1), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={showView}
-      note={note} onUpdate={startUpdate} solar={solar} picking={picking} onBatch={() => setBatching(true)}
+      note={note} onUpdate={startUpdate} mic={canRecord()} solar={solar} picking={picking} onBatch={() => setBatching(true)}
       pull={pull} sending={sending} said={said} onSent={(name, message) => { go(repoPath(name) + location.hash); setSaid(message); }}
       onPlanet={(name, style) => {
         setActionError('');

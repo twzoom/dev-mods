@@ -6,10 +6,11 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { Batches, type BatchSource } from '../server/batches.ts';
+import { UsageReader, type UsageOptions } from '../server/usage.ts';
 import { Refused } from '../server/git.ts';
 import { inboxItems } from '../server/inbox.ts';
 import type { LinkedIssue, Outcome } from '../server/github.ts';
-import type { Batch, CiStage, RepoSnapshot, Session } from '../types.ts';
+import type { Batch, CiStage, RepoSnapshot, Session, ToolLimits } from '../types.ts';
 
 const repo = { folder: 'checkout', host: 'github.com', owner: 'o', name: 'r' };
 const MINUTE = 60_000;
@@ -66,14 +67,18 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
     },
     startingOn: (folder, number) => world.starting.has(`${folder}#${number}`),
     unavailable: () => world.off, claudeOn: () => world.claude,
-    atOnce: async () => { if (!world.settings) throw Error('Invalid settings.json key: batch'); return world.limit; },
+    settings: async () => { if (!world.settings) throw Error('Invalid settings.json key: batch'); return { batch: { atOnce: world.limit } }; },
+    usage: { current: () => [], reading: () => false },
   };
   let batches = new Batches(directory, source, () => world.now);
   t.after(() => batches.close());
   const scan = async (repos = [snapshot()]) => {
     const seen = await batches.scan(repos, { sessions: world.sessions, read: world.read });
-    const entry = (batches as unknown as { entries: Map<string, { launch?: Promise<void>; work: Promise<void> }> }).entries.get('github.com/o/r');
-    for (let i = 0; i < 3; i++) { await setImmediate(); await entry?.launch; await entry?.work; }
+    const entries = (batches as unknown as { entries: Map<string, { launch?: Promise<void>; work: Promise<void> }> }).entries;
+    for (let i = 0; i < 3; i++) {
+      await setImmediate();
+      for (const entry of entries.values()) { await entry.launch; await entry.work; }
+    }
     return seen[0];
   };
   return { world, file, session, pr, scan, snapshot, source, directory, batches: () => batches,
@@ -459,6 +464,98 @@ test('a start that may still happen is never repeated', async t => {
   assert.equal((await settle())[2], 'started');
   world.sessions.push(session(1));
   assert.equal((await settle())[1], 'started');
+});
+
+const reading = (minutes: number, remaining: number, now: number): ToolLimits => ({
+  id: 'claude', name: 'Claude', state: 'ok', windows: [{ id: 'w', label: minutes === 300 ? '5-hour' : 'Weekly',
+    minutes, remaining, readAt: now, resetsAt: now + MINUTE }],
+});
+
+test('holds each launch until reset, even when usage changes during the session check', async t => {
+  const { world, batches, scan, source, later, stored, restart } = await setup(t, { 1: '', 2: '', 3: 'Depends on #2' });
+  let tool = reading(300, 21, world.now);
+  source.usage.current = () => [tool];
+  await batches().start(repo, [1, 2, 3], 'claude');
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 claude']);
+  const look = source.look;
+  source.look = () => { tool = reading(300, 19, world.now); return look(); };
+  await scan();
+  source.look = look;
+  const held = await scan();
+  assert.deepEqual(held.batch!.issues.map(i => i.status), ['running', 'waiting', 'waiting']);
+  assert.match(held.batch!.issues[1].reason, /^Waiting for limit reset at /);
+  assert.equal(held.batch!.issues[2].reason, 'waits for #2');
+  assert.match(inboxItems({ repos: [held] })[0].title, /Claude 5-hour 81% used, above 80% .*#2$/);
+  assert.equal('hold' in (await stored()).issues[1], false);
+  await restart();
+  later(MINUTE - 1);
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 claude']);
+  later(1);
+  assert.deepEqual(inboxItems({ repos: [await scan()] }), []);
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 claude', 'work 2 claude']);
+});
+
+test('weekly waits leave other tools free and respect manual starts and Stop', async t => {
+  const { world, batches, source, snapshot, session, scan, restart } = await setup(t, { 1: '', 2: '' });
+  const other = { ...repo, folder: 'other', name: 'other' };
+  world.limit = 1;
+  source.usage.current = () => [reading(10080, 9, world.now)];
+  await batches().start(repo, [1, 2], 'claude');
+  await batches().start(other, [2], 'codex');
+  const seen = await scan([snapshot(), { ...snapshot('other'), name: 'other' }]);
+  assert.match(inboxItems({ repos: [seen] })[0].title, /Weekly 91% used, above 90% .*#1 and #2/);
+  await restart();
+  assert.deepEqual(world.launched, ['work 2 codex']);
+  world.sessions = [session(1)];
+  world.limit = undefined;
+  await scan();
+  assert.equal((await scan()).batch!.issues[0].state, 'started');
+  await batches().stop(repo);
+  assert.deepEqual(inboxItems({ repos: [await scan()] }), []);
+});
+
+test('a saved batch waits through an update, its first high reading and the reset', async t => {
+  const { world, source, batches, scan, restart, later } = await setup(t, { 1: '', 2: '' });
+  await batches().start(repo, [1, 2], 'claude');
+  await restart();
+  const updates = { busy: true, tool: () => ({ found: { path: '/claude', version: '1', install: 'native' as const }, on: true }) };
+  const windows = reading(10080, 5, world.now).windows;
+  const usage = new UsageReader({ updates, now: () => world.now, context: {} as UsageOptions['context'],
+    adapters: [{ id: 'claude', name: 'Claude', limits: async () => windows }] as UsageOptions['adapters'] });
+  source.usage = usage;
+  await usage.refresh();
+  assert.equal((await scan()).batch!.issues[0].reason, 'Reading Claude limits');
+  updates.busy = false;
+  await usage.refresh();
+  assert.equal((await scan()).batch!.issues[0].hold?.used, 95);
+  assert.deepEqual(world.launched, []);
+  later(MINUTE);
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 claude']);
+  source.usage.reading = () => true;
+  source.settings = async () => ({ limits: { fiveHourStartBelow: 100, weeklyStartBelow: 100 } });
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 claude', 'work 2 claude']);
+});
+
+test('waits for a pending read, then allows missing numbers and rechecks machine settings', async t => {
+  const { world, source, batches, scan } = await setup(t, { 1: '', 2: '' });
+  source.usage.reading = () => true;
+  await batches().start(repo, [1, 2], 'claude');
+  assert.equal((await scan()).batch!.issues[0].reason, 'Reading Claude limits');
+  assert.deepEqual(world.launched, []);
+  source.usage.reading = () => false;
+  source.usage.current = () => [{ id: 'claude', name: 'Claude', state: 'none', windows: [] }];
+  await scan();
+  source.usage.current = () => [reading(10080, 30, world.now)];
+  source.settings = async () => ({ limits: { weeklyStartBelow: 60 } });
+  assert.equal((await scan()).batch!.issues[1].hold?.threshold, 60);
+  source.settings = async () => ({ limits: { weeklyStartBelow: 100 } });
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 claude', 'work 2 claude']);
 });
 
 test('the cap counts every batch', async t => {

@@ -211,6 +211,31 @@ it('an Inbox kind without a label still shows', () => {
   for (const text of ['later-kind', 'Something new', 'notes', 'https://example.test/log']) expect(page).toContain(text);
 });
 
+it('explains a batch usage wait with a link to the repo and no job controls', () => {
+  const page = render({ inbox: [{ id: 'batch-limit:one', kind: 'batch-limit', repo: 'atlas', since: 1,
+    title: 'Claude 5-hour 81% used, above 80%', action: { type: 'repo', folder: 'atlas' } }] }, 'inbox');
+  for (const part of ['Batch waiting', 'Claude 5-hour 81% used', '/repos/atlas#secret', 'Open repo']) expect(page).toContain(part);
+  expect(page).not.toMatch(/Defer…|Stop batch…/);
+});
+
+it('warns on individual starts without replacing the file overlap check or adding a confirmation', async () => {
+  const usage: State['usage'] = { tokens: [], limits: [{ id: 'claude', name: 'Claude', state: 'ok', windows: [
+    { id: 'five', label: '5-hour', minutes: 300, remaining: 15, readAt: 0 }] }] };
+  const page = render({ usage, repos: [{ ...repo, issues: [issue(1)] }] });
+  expect(page).toContain('Claude 5-hour 85% used (above 80%)');
+  expect(actions(page)).toEqual([['Start']]);
+  const start = vi.fn(async () => ({ message: 'Started' }));
+  function Harness({ overlap }: { overlap: boolean }) {
+    const work = useWork([repo], ['claude'], { start, merge: vi.fn(), resolveBatch: vi.fn(), act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions }, [], usage);
+    if (!work.busy && !work.dialog) work.start(repo, issue(1, overlap ? { overlaps: [{ path: 'map.py', branches: ['one'] }] } : {}), 'work');
+    return work.dialog ?? null;
+  }
+  expect(renderToStaticMarkup(<Harness overlap={false} />)).toBe('');
+  await vi.waitFor(() => expect(start).toHaveBeenCalledExactlyOnceWith({ host: 'claude', folder: 'atlas', number: 1, action: 'work' }));
+  expect(renderToStaticMarkup(<Harness overlap />)).toContain('map.py (one)');
+  expect(start).toHaveBeenCalledTimes(1);
+});
+
 it('Home shows what is left of each limit', () => {
   const now = 120_000;
   const minute = 60_000;

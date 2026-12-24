@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Adapter, Context, Found } from '../server/agents.ts';
 import { agyLimits, claudeLimits, codexLimits, windowLabel } from '../server/limits.ts';
 import { tokenReader, UsageReader } from '../server/usage.ts';
+import { startLimits, usageForStart } from '../startLimits.ts';
 import type { LimitWindow, ToolId } from '../types.ts';
 
 const NOW = Date.parse('2026-12-19T12:00:00Z');
@@ -57,17 +58,37 @@ test('antigravity limits from the real output', async () => {
     ['Weekly', 'Other 5-hour']);
 });
 
+test('checks used percentages for each window and waits for the last reset', () => {
+  const window = (minutes: number, remaining: number, resetsAt = NOW + 1) =>
+    ({ id: String(minutes), label: windowLabel(minutes), minutes, remaining, resetsAt, readAt: NOW });
+  const check = (windows: LimitWindow[], settings = {}) =>
+    usageForStart({ id: 'codex', name: 'Codex', state: 'ok', windows }, startLimits(settings), NOW);
+  for (const [minutes, left, key] of [[300, 20, 'fiveHourStartBelow'], [10080, 10, 'weeklyStartBelow']] as const) {
+    for (const remaining of [left, left + 0.1]) assert.equal(check([window(minutes, remaining)]).hold, undefined);
+    assert.equal(check([window(minutes, left - 0.1)]).hold?.used, 100 - left + 0.1);
+    assert.equal(check([window(minutes, 0)], { [key]: 100 }).hold, undefined);
+    assert.equal(check([window(minutes, 99)], { [key]: 0 }).hold?.used, 1);
+  }
+  const short = window(300, 1), week = window(10080, 2, NOW + 10);
+  assert.equal(check([short, week, short]).hold?.label, 'Weekly');
+  assert.equal(check([short, week], { weeklyStartBelow: 100 }).hold?.label, '5-hour');
+  assert.equal(check([short, { ...week, resetsAt: undefined }]).hold?.label, 'Weekly');
+  assert.equal(check([window(300, 1, NOW), { ...week, resetSinceReading: true }, window(120, 0)]).hold, undefined);
+  assert.equal(check([]).hold, undefined);
+  assert.equal(usageForStart(undefined, startLimits(), NOW).hold, undefined);
+});
+
 test('labels any window length', () => {
   assert.deepEqual([300, 10080, 60, 90, 4320].map(windowLabel), ['5-hour', 'Weekly', '1-hour', '1.5-hour', '3-day']);
 });
 
 function reader() {
-  const state = { now: NOW, busy: false, fail: '', calls: [] as string[] };
+  const state = { now: NOW, busy: false, fail: '', empty: false, calls: [] as string[] };
   const window: LimitWindow = { id: 'w', label: 'Weekly', remaining: 40, resetsAt: NOW + 60_000, readAt: NOW };
   const adapter = (id: ToolId) => ({ id, name: id, limits: async () => {
     state.calls.push(id);
     if (state.fail) throw new Error(state.fail);
-    return [window];
+    return state.empty ? [] : [window];
   } }) as unknown as Adapter;
   const tools: Partial<Record<ToolId, { found?: Found; on: boolean }>> = {
     claude: { found, on: true }, codex: { found, on: true }, antigravity: { on: false },
@@ -79,6 +100,25 @@ function reader() {
   const read = async () => { await usage.refresh(); await usage.idle(); return usage.current(); };
   return { state, tools, usage, read };
 }
+
+test('an update delays the first limit check but an empty or failed answer ends the wait', async () => {
+  for (const answer of ['ok', 'none', 'error']) {
+    const { usage, state, read } = reader();
+    state.busy = true;
+    await read();
+    assert.equal(usage.reading('claude'), true);
+    assert.equal(usage.reading('codex'), true);
+    assert.deepEqual((await usage.state()).reading, ['claude', 'codex']);
+    state.busy = false;
+    state.empty = answer === 'none';
+    state.fail = answer === 'error' ? 'offline' : '';
+    const [claude, codex] = await read();
+    assert.equal(claude.state, answer);
+    assert.equal(codex.state, answer);
+    assert.equal(usage.reading('claude'), false);
+    assert.equal(usage.reading('codex'), false);
+  }
+});
 
 test('waits for updates', async () => {
   const { state, read } = reader();

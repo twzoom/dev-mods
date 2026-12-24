@@ -1,8 +1,11 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { parsePatch, placeOf, type Hunk, type PatchLine } from '../../diff';
 import { useDraft } from './Answer';
+import { TextBox } from './Dictate';
+import { useDictating } from './dictation';
 import { pieces, type Piece } from './highlight';
 import type { ReviewFile, ReviewNote, ReviewSide } from './state';
+import { over, WORDS } from '../../words';
 
 /** An open comment box: on a line as it was when the box opened, or for the draft comment `id`. */
 export type Box = { path: string; side: ReviewSide; line: number; text: string; id?: string };
@@ -16,8 +19,8 @@ export type ReviewActs = {
   open: (box: Box) => void; close: (box: Box) => void;
 };
 
-/** The most characters of one comment, and the lines of a file that show without asking. */
-const [LONGEST, MANY] = [8000, 1000];
+/** The lines of a file that show without asking. */
+const MANY = 1000;
 export const count = (number: number, word: string) => `${number.toLocaleString('en')} ${word}${number === 1 ? '' : 's'}`;
 export const lineName = ({ side, line }: { side: ReviewSide; line: number }) => `${side === 'LEFT' ? 'deleted line' : 'line'} ${line}`;
 
@@ -32,18 +35,27 @@ export function CommentBox({ box, draft, body = '', acts, onSubmit }: {
   const [text, setText, clear] = useDraft(typedKey(draft, box), body);
   const [busy, setBusy] = useState(false);
   const label = box.id ? `Edit the comment on ${lineName(box)}` : `Comment on ${lineName(box)}`;
-  const empty = !text.trim();
+  const spoken = typedKey(draft, box);
+  const dictating = useDictating(spoken);
+  const empty = !text.trim() || over(text) > 0 || dictating;
+  const whole = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const field = whole.current?.querySelector('textarea');
+    field?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
+  }, []);
   async function submit() {
     if (busy || empty || !onSubmit) return;
     setBusy(true);
-    const done = await onSubmit(text);
+    const done = await onSubmit(text.trim());
     setBusy(false);
     if (done) { clear(); acts.close(box); }
   }
-  return <div className="draft">
+  return <div className="draft" ref={whole} onKeyDown={(event: KeyboardEvent) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && (event.target as Element).tagName === 'TEXTAREA') { event.preventDefault(); void submit(); }
+  }}>
     <div className="top"><span>{label}</span></div>
-    <textarea autoFocus onFocus={event => event.target.setSelectionRange(text.length, text.length)} value={text} maxLength={LONGEST} aria-label={label} onChange={event => setText(event.target.value)}
-      onKeyDown={(event: KeyboardEvent) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void submit(); } }} />
+    <TextBox id={spoken} rows={3} value={text} maxLength={WORDS} label={label} placeholder="" onText={setText} />
     <div className="actions"><span className="muted">{onSubmit && `Ctrl Enter ${box.id ? 'saves' : 'adds'} it`}</span>
       <button type="button" className="small" disabled={busy} onClick={() => { clear(); acts.close(box); }}>{onSubmit ? 'Cancel' : 'Close'}</button>
       {onSubmit && <button type="button" className="primary small" disabled={busy || empty} onClick={() => void submit()}>{box.id ? 'Save' : 'Add comment'}</button>}</div>

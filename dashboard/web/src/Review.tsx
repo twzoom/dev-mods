@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { offered, parsePatch } from '../../diff';
 import { hasDraft, useDraft } from './Answer';
 import { Confirm } from './Confirm';
+import { TextBox } from './Dictate';
+import { useDictating } from './dictation';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
 import { Modal } from './Modal';
@@ -10,6 +12,10 @@ import { repoPath } from './routes';
 import { OutdatedError, type Repo, type ReviewChange, type ReviewDraft, type ReviewNote, type ReviewSend, type ReviewState, type ReviewView, type SessionHost } from './state';
 import type { WriteResult } from '../../types';
 import { Toast } from './Toast';
+import { over } from '../../words';
+
+/** GitHub takes a little more, which the comments that lost their line need. */
+const SUMMARY = 60_000;
 
 export type ReviewActions = {
   open: (folder: string, number: number) => Promise<ReviewView>;
@@ -143,6 +149,8 @@ function SendDialog({ repo, number, view, draft, waits, onSend, onCancel }: {
 }) {
   const [summary, setSummary, clear] = useDraft(`${draft}:summary`, view.draft!.summary);
   const [busy, setBusy] = useState(false);
+  const spoken = `${draft}:summary`;
+  const dictating = useDictating(spoken);
   const notes = inOrder(view);
   return <Modal label={`Send this review to PR #${number}?`} onCancel={() => { if (!busy) onCancel(); }}>
     <p className="note secondary">Posts one Comment review on {repo.host}{repo.viewer && ` as ${repo.viewer}`}.{view.open && ' The agent sees it when you resume it.'}</p>
@@ -151,10 +159,9 @@ function SendDialog({ repo, number, view, draft, waits, onSend, onCancel }: {
     <ul className="files picks">{notes.map(note => <li key={note.id}><div className="line"><span className="path">{note.body}
       <small>{note.path} · {lineName(note)}{note.lost && <span className="asking"> · changed since, so it goes into the summary</span>}</small></span></div></li>)}</ul>
     <h3>Summary (optional)</h3>
-    <textarea rows={3} value={summary} maxLength={60_000} disabled={busy} aria-label="Summary (optional)" placeholder="What the agent should know about the whole change"
-      onChange={event => setSummary(event.target.value)} />
+    <TextBox id={spoken} rows={3} value={summary} maxLength={SUMMARY} label="Summary (optional)" placeholder="What the agent should know about the whole change" onText={setSummary} />
     <div className="actions end"><button type="button" disabled={busy} onClick={onCancel}>Cancel</button>
-      <button type="button" className="primary" disabled={busy} onClick={() => { setBusy(true); void onSend(summary).then(sent => { if (sent) clear(); }); }}>{busy ? 'Sending…' : 'Send review'}</button></div>
+      <button type="button" className="primary" disabled={busy || dictating || over(summary, SUMMARY) > 0} onClick={() => { setBusy(true); void onSend(summary).then(sent => { if (sent) clear(); }); }}>{busy ? 'Sending…' : 'Send review'}</button></div>
   </Modal>;
 }
 

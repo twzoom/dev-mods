@@ -54,6 +54,9 @@ main { padding: 24px; min-width: 0; }
 .tools .version { width: 170px; }
 .tools .result { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: var(--grid); overflow-wrap: anywhere; }
 .tools button { width: 96px; min-height: 28px; }
+.hint { margin: 8px var(--row-padding); font-size: var(--font-secondary); color: var(--text-muted); }
+.steps { display: flex; flex-direction: column; gap: 8px; max-width: 860px; margin: 8px 0; padding: 0 var(--row-padding) 0 28px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.steps pre { margin: 6px 0 0; padding: 8px; overflow: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
 .limits { display: flex; flex-wrap: wrap; gap: 12px; list-style: none; margin: 0; padding: 0; }
 .limit { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .limit .label { font-weight: 600; }
@@ -111,7 +114,7 @@ button[aria-pressed='true'] { background: var(--selected); }
 .files .line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .files .path { flex: 1; min-width: 0; }
 .diff { max-height: 200px; margin: 6px 0 2px; padding: 8px; overflow: auto; font-size: var(--font-secondary); background: var(--page); border: 1px solid var(--border); border-radius: 6px; }
-.wide textarea { width: 100%; margin-bottom: 12px; padding: 8px var(--row-padding); font: inherit; color: inherit; background: var(--page); border: 1px solid var(--border-strong); border-radius: 6px; resize: vertical; }
+.wide textarea { width: 100%; padding: 8px var(--row-padding); font: inherit; color: inherit; background: var(--page); border: 1px solid var(--border-strong); border-radius: 6px; resize: vertical; }
 .actions.end { justify-content: flex-end; }
 
 .confirm h2 { margin-bottom: 12px; font-size: var(--font-body); color: var(--text); }
@@ -202,6 +205,11 @@ a.button.primary.small { background: var(--accent); border-color: var(--accent);
 .rows .drop li { display: flex; flex-flow: row wrap; align-items: center; justify-content: flex-start; gap: 0 8px; min-height: 24px; padding: 0; border: 0; }
 .drop .file { min-width: 0; overflow-wrap: anywhere; }
 .drop p { margin: 0; overflow-wrap: anywhere; }
+.text-box, .rows li.work .talk .text-box { display: flex; flex-flow: column nowrap; align-items: stretch; gap: 6px; }
+.text-box p { margin: 0; }
+.wide .text-box { margin-bottom: 12px; }
+.text-box .dictate, .rows li.work .talk .dictate { justify-content: flex-start; gap: 8px; font-size: var(--font-secondary); }
+.dictate svg { vertical-align: -1px; }
 .mockup { margin: 0 0 16px; }
 .mockup figcaption { margin-bottom: 6px; font-size: var(--font-secondary); color: var(--text-muted); overflow-wrap: anywhere; }
 .mockup img { display: block; max-width: 100%; border: 1px solid var(--border); border-radius: 6px; }
@@ -261,9 +269,9 @@ section.file { margin-bottom: 16px; scroll-margin-top: 16px; background: var(--p
 .draft p.note { margin-top: 6px; }
 .draft .top { display: flex; align-items: center; gap: 8px; margin-bottom: var(--grid); font-size: var(--font-secondary); color: var(--text-muted); }
 .draft .top span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.draft textarea { display: block; width: 100%; min-height: 66px; margin-bottom: 8px; padding: 8px var(--row-padding); font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; resize: vertical; }
-.draft .actions { justify-content: flex-end; }
-.draft .actions .muted { flex: 1; font-size: var(--font-secondary); }
+.draft textarea { display: block; width: 100%; min-height: 66px; padding: 8px var(--row-padding); font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; resize: vertical; }
+.draft > .actions { margin-top: 8px; justify-content: flex-end; }
+.draft > .actions .muted { flex: 1; font-size: var(--font-secondary); }
 .draft.moved, .stray .draft { margin-left: 12px; border-left-color: var(--status-asking); }
 .draft.moved pre { margin: 6px 0; padding: 6px 8px; overflow-x: auto; font: 12px/18px var(--code-font); color: var(--text-secondary); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; }
 .stray > p { margin: 0 12px; font-size: var(--font-secondary); }

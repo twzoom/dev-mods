@@ -201,6 +201,21 @@ their own. It stays until it is sent, also when the row moves or the send fails.
 anywhere on a row with a box counts for that box, and a drop beside every box does nothing. A question that takes only its options has
 no box and says that the files stay. Fix conflict, a batch and an automatic CI fix never take files.
 
+## Dictating
+
+A text box of several lines (a reply, the commit message, the comment on mockups, a review's comments and summary) has a small Dictate button with a microphone below it,
+when the machine has whisper-cli and a model and the browser can record. Otherwise the button is left out and Tools says what is missing.
+
+| Phase | Shown below the box |
+|---|---|
+| Waiting for the browser's permission | Cancel dictation, "Waiting for the microphone…" |
+| Recording | Stop, Cancel dictation, "Recording 0:12 of 5:00" in the running color. It stops by itself at 5 minutes |
+| Being written down | Cancel dictation, "Writing it down…" |
+| Failed | Why, in the failing color, and Try again and Discard recording while the recording is still there |
+
+The words go in at the cursor, or at the end of a box nobody was in, and wait there for the owner to send them. Esc cancels the
+dictation and nothing else. Meanwhile the box's own send buttons and the other Dictate buttons are off.
+
 ## Agents
 
 Sessions show on their issue's row (see Rows). The group below is the session's own, which decides the row's section and color. A Codex session this dashboard did not start adds "start and stop only", as
@@ -241,6 +256,9 @@ While an agent is working, needs you, idle or has a PR open, its row shows the a
 with the balanced tier. Start asks first if branch checks are incomplete or the issue names files another branch
 changes, listing the known paths and branches.
 
+Rows with Start or Resume show the chosen tool’s percent used. Above a machine threshold the text turns asking pink
+and names the threshold. The start still takes one click. A batch card’s individual Start uses the batch tool.
+
 ## Batch
 
 From the approved mockups for [#109](https://github.com/twzoom/dev-mods/issues/109). Start batch on Home or in the command
@@ -251,6 +269,10 @@ Before anything starts, a dialog shows the order: one column per step (Starts fi
 that it starts now, is already in work or which issues it waits for and why. Its main button names how many
 agents start. An asking-pink line names open issues outside the batch that picked ones depend on; the batch does not wait
 for them, and Add #N picks them too. A batch that can't run says why.
+
+For a tool over its usage threshold, the preview and the running batch show “Waiting for limit reset at <time>”
+on otherwise free issues. Each card names the window, percent used and threshold. An unknown reset time says so.
+The preview still offers Start batch. Waiting issues start automatically as the limits clear.
 
 Defer… lists the stopped job and every job waiting on it. Stop batch… lists all remaining jobs. Both ask before
 changing the batch, keep issues open and leave running agents alone. Deferred work stays visible in batch history.
@@ -264,7 +286,7 @@ columns. A card that has not started has a dashed border.
 | ● agent works, PR waits for checks or an automatic CI fix, being started | running | Open agent, or its PR |
 | Agent asks, mockups, agent stopped without a PR, PR ready or blocked, closed without a merge | asking | Open agent, its PR, or Start… |
 | ✗ did not start | failing | Start… |
-| waits for #N, a free place, GitHub | muted, dashed | none |
+| waits for #N, a free place, GitHub or a usage reset | muted, dashed | none |
 
 A stopped or finished batch is one line that opens to show its columns, until the next batch replaces it. Below 720px the
 columns stack.
@@ -315,6 +337,7 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 | update-failed | Latest attempted tool update failed | Successful update | Yes |
 | merge-stopped | A Merge ready run stopped early | Its PR closes or gets a new commit, or a new run starts | Yes |
 | batch | A batch issue needs the owner, unless another kind asks already and no other issue waits for it; or the batch file can't be read | The issue moves on, or the batch stops | Yes |
+| batch-limit | One notice per batch names the waiting issues, tool, window, usage, threshold and reset time | The wait ends or the batch stops | No |
 | agent-cache | A waiting agent's prompt cache is about to expire or has expired | The agent takes a turn or stops | No, a warning |
 | conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
 
@@ -342,7 +365,13 @@ result (✓ in the passing color, ✗ in the failing color, a skip or wait muted
 whether its plugins match main, and an Update button, disabled while running and for a CLI that is off or not
 installed. A failed update is an Inbox item with Open Tools.
 
+Dictation is the second section: whisper-cli and the model file, each ✓ Found, muted when it is not set up, or ✗ when the settings name
+a file that is not there. Below stand the steps for what is missing, for the system the dashboard runs on.
+
 ## Usage
+
+Batch starts compare percent used against 80% for five hours and 90% for a week by default. Each percentage can
+be set per machine. A window at its threshold still allows starts. A reset counts as zero used.
 
 From the approved mockups for [#104](https://github.com/twzoom/dev-mods/issues/104). The header counts the tools and
 names the limit that runs out first. One section per tool, its name in its tool color, holds one card per limit side

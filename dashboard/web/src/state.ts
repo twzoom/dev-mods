@@ -1,14 +1,15 @@
 import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, Dropped, DropManifest, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, ReviewChange, ReviewSend, ReviewState, ReviewView, Session, SessionAction, SessionHost, StartAction, StartResult,
-  ToolsState, UsageState, WorkIssue } from '../../types';
+  ToolsState, UsageState, VoiceState, WorkIssue } from '../../types';
+import { VOICE } from '../../voice';
 import type { Planets } from '../../planets';
-export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
+export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, VoiceState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue, InboxKind, MergePr as Pr } from '../../types';
 export type { AgentAsk, AgentWork, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups } from '../../types';
 export type { ReviewChange, ReviewDraft, ReviewFile, ReviewMark, ReviewNote, ReviewSend, ReviewSide, ReviewState, ReviewView } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
-export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState };
+export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState };
 
 export async function streamStates(
   response: Response,
@@ -107,6 +108,13 @@ async function answerOf<T>(response: Response, fallback: string, accept: (data: 
 export const shareFiles = async (token: string, manifest: DropManifest, files: File[]) =>
   answerOf<Dropped>(await fetch('/api/share', { method: 'POST', body: new Blob([`${JSON.stringify(manifest)}\n`, ...files]),
     headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/x-dev-mods-share' } }), 'Could not copy the files');
+
+/** What was said in a recording. */
+export const transcribe = async (token: string, wav: Blob, signal: AbortSignal) =>
+  answerOf<{ text: string }>(await fetch('/api/transcribe', { method: 'POST', body: wav, signal,
+    headers: { 'X-Dashboard-Token': token, 'Content-Type': VOICE } }).catch((error: Error) => {
+    throw error instanceof TypeError ? new Error('The dashboard could not be reached') : error;
+  }), 'Could not write the recording down').then(data => data.text);
 
 export const unshare = (token: string, share: string, item: number) =>
   post<object>(token, '/api/share-remove', { share, item }, 'Could not remove the copy');

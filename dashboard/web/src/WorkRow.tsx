@@ -7,6 +7,7 @@ import { DropBox, dropsInto } from './DropBox';
 import { useFiles, useRowBox } from './files';
 import { follow } from './follow';
 import { hostNames } from './host';
+import { StartUsage } from './Limits';
 import { Menu } from './Menu';
 import { MergeButton } from './Merge';
 import { repoPath, reviewPath } from './routes';
@@ -17,6 +18,7 @@ import type { Work } from './useWork';
 import { answerable, hasAgent, holdsForAgent, shownSessions, type WorkItem } from './work';
 
 const askStatus: Record<string, [string, string]> = {
+  'batch-limit': ['Batch waiting', 'muted'],
   'agent-resume': ['Waiting to resume', 'asking'], 'agent-stalled': ['Stalled', 'asking'], mockups: ['Mockups to review', 'asking'], 'review-sent': ['Review sent', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
   'ci-failing': ['CI failing', 'failing'], conflict: ['Conflict', 'failing'], 'update-failed': ['Update failed', 'failing'],
   'merge-stopped': ['Merge stopped', 'failing'], batch: ['Batch needs you', 'asking'], 'agent-cache': ['Cache running out', 'asking'],
@@ -199,6 +201,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
         {ask?.action.type === 'conflict' && !ask.action.issues.length &&
           <span className="secondary">Git found a conflict in a trial merge. No open issue is linked to these branches.</span>}
         {issue && <span className="tag" title="Model tier">{tierText(issue)}</span>}
+        {(startable || next?.kind === 'start') && <StartUsage usage={work.usage} host={work.host} now={now} />}
         {mergeFirst(tags).map(tag => <span key={tag} className="tag">{tag}</span>)}
         {prs.some(pr => pr.branch === repo?.branch) && <span className="tag">checked out</span>}
         {issue?.milestone && <span className="muted">⚑ {issue.milestone}</span>}

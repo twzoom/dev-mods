@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Confirm } from './Confirm';
+import { TextBox } from './Dictate';
+import { useDictating } from './dictation';
 import { Modal } from './Modal';
 import type { ChangedFile, Changes, CommitRequest, Repo, WriteResult } from './state';
 
@@ -44,10 +46,12 @@ export function useCommit(listed: Changes, onCommit: (request: CommitRequest) =>
   };
 }
 
-function CommitForm({ listed, busy, onCommit, onCancel }: {
-  listed: Changes; busy: boolean; onCommit: (request: CommitRequest) => void; onCancel: () => void;
+function CommitForm({ folder, listed, busy, onCommit, onCancel }: {
+  folder: string; listed: Changes; busy: boolean; onCommit: (request: CommitRequest) => void; onCancel: () => void;
 }) {
   const form = useCommit(listed, onCommit);
+  const spoken = `commit:${folder}`;
+  const dictating = useDictating(spoken);
   const [open, setOpen] = useState<string>();
   return <>
     <ul className="files">{listed.files.map(file => <li key={file.path}>
@@ -62,11 +66,10 @@ function CommitForm({ listed, busy, onCommit, onCancel }: {
       {open === file.path && <Diff file={file} />}
     </li>)}</ul>
     {listed.more > 0 && <p className="note muted">{plural(listed.more, 'more file')} not shown. Commit them in a terminal.</p>}
-    <textarea rows={3} aria-label="Commit message" placeholder="Commit message" value={form.message}
-      onChange={event => form.setMessage(event.target.value)} />
+    <TextBox id={spoken} rows={3} label="Commit message" placeholder="Commit message" value={form.message} onText={form.setMessage} />
     <div className="actions end">
       <button type="button" onClick={onCancel}>Cancel</button>
-      <button type="button" className="primary" disabled={busy || !form.ready} onClick={form.submit}>
+      <button type="button" className="primary" disabled={busy || dictating || !form.ready} onClick={form.submit}>
         Commit {plural(form.count, 'file')}</button>
     </div>
     {form.confirm}
@@ -79,7 +82,7 @@ export function CommitDialog({ folder, listed, problem, busy, onCommit, onCancel
 }) {
   return <Modal label={`Commit on main · ${folder}`} onCancel={onCancel}>
     {problem && <p className="note failing" role="alert">{problem}</p>}
-    {listed ? <CommitForm key={listed.head} listed={listed} busy={busy} onCommit={onCommit} onCancel={onCancel} /> : <>
+    {listed ? <CommitForm key={listed.head} folder={folder} listed={listed} busy={busy} onCommit={onCommit} onCancel={onCancel} /> : <>
       {!problem && <p className="note muted">Reading the changes…</p>}
       <div className="actions end"><button type="button" autoFocus onClick={onCancel}>Cancel</button></div>
     </>}

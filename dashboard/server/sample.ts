@@ -2,9 +2,12 @@ import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
 import { randomBytes } from 'node:crypto';
 import { listed, readDrop, type ShareRequests } from './shares.ts';
-import type { AgentWork, BatchIssueView, BatchView, Dropped, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../types.ts';
+import { readRecording, type VoiceRequests } from './voice.ts';
+import { HEADER, RATE } from '../voice.ts';
+import type { AgentWork, BatchIssueView, BatchView, Dropped, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, VoiceState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import { lanes, order, type Link } from './batchOrder.ts';
+import { limitWait, startLimits, usageForStart } from '../startLimits.ts';
 import type { Actions } from './http.ts';
 import type { AgentRequests } from './starts.ts';
 import type { Repo } from './repos.ts';
@@ -59,11 +62,13 @@ export function sampleSetup(repo: Repo, baseline: Baseline): RepoSetup {
 export const sampleBudgets = { 'github.com': { core: { remaining: 4250, limit: 5000, reset: 0 } } };
 
 /** A batch with an issue in every state. */
-function sampleBatch(now: number): BatchView {
+export function sampleBatch(now: number, usage = sampleUsage(now)): BatchView {
+  const { hold } = usageForStart(usage.limits.find(tool => tool.id === 'claude'), startLimits(), now);
   const ago = (minutes: number) => now - minutes * 60000;
   const issue = (number: number, title: string, lane: number, more: Pick<BatchIssueView, 'state' | 'status' | 'reason'> & Partial<BatchIssueView>):
     BatchIssueView => ({ number, title, lane, after: [], at: ago(90), ...more });
   return { id: 'sample', folder: 'garden', host: 'claude', at: ago(95), issues: [
+    issue(19, 'Mark seeds for next spring', 0, { state: 'waiting', status: 'waiting', hold, reason: hold ? limitWait(hold) : 'starts next' }),
     issue(7, 'Import the seed list', 0, { state: 'started', status: 'running', reason: 'Claude is working', pr: 10 }),
     issue(11, 'Turn the compost', 0, { state: 'merged', status: 'done', reason: 'merged', pr: 12 }),
     issue(15, 'Share a garden by link', 0, { state: 'failed', status: 'asks', at: ago(94),
@@ -145,6 +150,7 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
         issue(garden, 15, 'Share a garden by link', ['merge:auto'], 2900),
         issue(garden, 17, 'Sort the seed list', ['model:balanced', 'merge:auto'], 2800),
         issue(garden, 18, 'Plan the whole season', ['model:balanced', 'merge:auto'], 2700),
+        issue(garden, 19, 'Mark seeds for next spring', ['merge:auto'], 60),
       ],
       batch: sampleBatch(now),
     }),
@@ -214,6 +220,15 @@ export const sampleAgents: AgentRequests = {
   act: async () => ({ status: 200, body: { message: 'Sample data: nothing opened or stopped' } }),
   answer: async () => ({ status: 200, body: { message: 'Sample data: nothing answered' } }),
   reply: async () => ({ status: 200, body: { message: 'Sample data: nothing sent' } }),
+};
+
+/** Dictation as if it were set up, so that a preview shows its button. The recording is only checked. */
+export const sampleVoiceState: VoiceState = { ready: true, platform: process.platform, whisper: 'found', model: 'found', name: 'ggml-base.en.bin' };
+export const sampleVoice: VoiceRequests = {
+  transcribe: async body => {
+    const seconds = ((await readRecording(body)).length - HEADER) / 2 / RATE;
+    return { text: `Sample data: ${seconds.toFixed(1)} s of sound, not written down.` };
+  },
 };
 
 let sampleItem = 1;
@@ -325,12 +340,12 @@ export function sampleUsage(now = Date.now()): UsageState {
   return {
     limits: [
       { id: 'claude', name: 'Claude Code', state: 'ok', windows: [
-        { id: 'five_hour', label: '5-hour', minutes: 300, remaining: 100, resetsAt: minutes(-20), readAt: minutes(-95),
-          resetSinceReading: true },
+        { id: 'five_hour', label: '5-hour', minutes: 300, remaining: 14, resetsAt: minutes(75), readAt: minutes(-3) },
         { id: 'seven_day', label: 'Weekly', minutes: 10080, remaining: 71, resetsAt: minutes(3 * 1440), readAt: minutes(-95) },
       ] },
       { id: 'codex', name: 'Codex CLI', state: 'ok', windows: [
-        { id: 'codex-primary', label: '5-hour', minutes: 300, remaining: 64, resetsAt: minutes(130), readAt: minutes(-3) },
+        { id: 'codex-primary', label: '5-hour', minutes: 300, remaining: 100, resetsAt: minutes(-20), readAt: minutes(-95),
+          resetSinceReading: true },
         { id: 'codex-secondary', label: 'Weekly', minutes: 10080, remaining: 12, resetsAt: minutes(2 * 1440), readAt: minutes(-3) },
       ] },
       { id: 'antigravity', name: 'Antigravity CLI', state: 'missing', windows: [] },

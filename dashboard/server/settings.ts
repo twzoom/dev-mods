@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join } from 'node:path';
 import { pickPlanet, type Planets } from '../planets.ts';
+import type { StartLimits } from '../types.ts';
 
 export const homeViews = ['list', 'solar'] as const;
 export type HomeView = typeof homeViews[number];
@@ -16,8 +17,11 @@ export type Settings = {
   planets: Planets;
   /** `atOnce` is how many batch issues may be in work at once; without it there is no limit. */
   batch?: { atOnce?: number };
+  limits?: Partial<StartLimits> & Record<string, unknown>;
   ci?: { autoFix?: boolean; attempts?: number; [key: string]: unknown };
   cache?: { claudeMinutes?: number; codexMinutes?: number; warnMinutes?: number; [key: string]: unknown };
+  /** Absolute paths. Without `whisper` it is `whisper-cli` on PATH. */
+  voice?: { whisper?: string; model?: string; [key: string]: unknown };
   [key: string]: unknown;
 };
 
@@ -56,6 +60,13 @@ export function validate(value: unknown, checkout: string): Settings {
     const { atOnce } = settings.batch;
     if (atOnce !== undefined && !(Number.isInteger(atOnce) && atOnce >= 1 && atOnce <= 100)) invalid('batch.atOnce');
   }
+  if (settings.limits !== undefined) {
+    if (!object(settings.limits)) invalid('limits');
+    for (const key of ['fiveHourStartBelow', 'weeklyStartBelow'] as const) {
+      const value = settings.limits[key];
+      if (value !== undefined && !(Number.isFinite(value) && value >= 0 && value <= 100)) invalid(`limits.${key}`);
+    }
+  }
   const { ci } = settings as { ci?: unknown };
   if (ci !== undefined) {
     if (!object(ci)) invalid('ci');
@@ -73,6 +84,14 @@ export function validate(value: unknown, checkout: string): Settings {
       if (minutes !== undefined && !(Number.isInteger(minutes) && (minutes as number) >= least && (minutes as number) <= 1440)) {
         invalid(`cache.${key}`);
       }
+    }
+  }
+  const { voice } = settings as { voice?: unknown };
+  if (voice !== undefined) {
+    if (!object(voice)) invalid('voice');
+    for (const key of ['whisper', 'model'] as const) {
+      const path = voice[key];
+      if (path !== undefined && !(typeof path === 'string' && isAbsolute(path))) invalid(`voice.${key}`);
     }
   }
   if (!homeViews.includes(settings.homeView as HomeView)) invalid('homeView');

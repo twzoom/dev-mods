@@ -61,7 +61,7 @@ export type BatchAsk = { kind: 'agent' | 'stopped' | 'pr' | 'failed' | 'closed';
 export type BatchResolution = { id: string; affected: number[] } & ({ stop: true } | { defer: number });
 /** An issue's column: 0 waits for nothing, any other is one after the last it waits for. */
 export type BatchIssueView = BatchIssue & {
-  lane: number; status: 'waiting' | 'running' | 'asks' | 'done'; reason: string; ask?: BatchAsk;
+  lane: number; status: 'waiting' | 'running' | 'asks' | 'done'; reason: string; ask?: BatchAsk; hold?: LimitHold;
 };
 export type BatchView = Omit<Batch, 'v' | 'repo' | 'issues'> & { issues: BatchIssueView[]; error?: string };
 /**
@@ -258,13 +258,17 @@ export type ToolLimits = {
   state: 'ok' | 'missing' | 'off' | 'none' | 'error';
   windows: LimitWindow[]; message?: string;
 };
+export type StartLimits = { fiveHourStartBelow: number; weeklyStartBelow: number };
+export type LimitHold = { label: string; used: number; threshold: number; resetsAt?: number; readAt: number };
 export type Tokens = { input: number; output: number };
 /** `issue` is `?` for sessions that name none. */
 export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };
 export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string };
 /** `tokens` covers the last 7 days, as counted at `tokensAt`. */
-export type UsageState = { limits: ToolLimits[]; tokens: RepoTokens[]; tokensAt?: number };
-export type InboxKind = 'agent-waiting' | 'agent-resume' | 'agent-stalled' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'agent-cache' | 'review-sent';
+export type UsageState = {
+  limits: ToolLimits[]; startLimits?: StartLimits; reading?: SessionHost[]; tokens: RepoTokens[]; tokensAt?: number;
+};
+export type InboxKind = 'agent-waiting' | 'agent-resume' | 'agent-stalled' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'batch-limit' | 'agent-cache' | 'review-sent';
 export type InboxAction =
   | { type: 'agents' }
   | { type: 'tools' }
@@ -289,6 +293,14 @@ export type ChangedFile = {
 };
 /** The main checkout's changes. `more` counts the files left out of `files`. */
 export type Changes = { head: string; ahead: number; behind: number; files: ChangedFile[]; more: number };
+/** Whether the page can dictate. `missing`: the settings name a file that is not there. `unset`: they name none, and PATH has no whisper-cli. */
+export type VoiceState = {
+  ready: boolean; platform: string; whisper: 'found' | 'missing' | 'unset'; model: 'found' | 'missing' | 'unset';
+  /** The model's file name. */
+  name?: string;
+  /** Why the settings could not be read. */
+  error?: string;
+};
 export type WriteResult = { ok: boolean; message: string };
 /** A branch with a merged pull request, or a stopped background session. */
 export type CleanupItem = {

@@ -42,7 +42,16 @@ jobs:
           systems = ["ubuntu-latest"] if docs_only else ["windows-latest", "macos-latest"]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"os={json.dumps(systems)}\n")
-              dashboard = result.returncode != 0 or any(path.startswith("dashboard/") for path in files)
+              # What the Node tests cover, and what they and the dashboard read elsewhere.
+              node = (
+                  "dashboard/",
+                  "plugins/gh-status/",
+                  "plugins/py-flow/scripts/",
+                  "plugins/py-flow/templates/",
+                  "setup/trust-hooks.ts",
+                  ".github/workflows/ci.yml",
+              )
+              dashboard = not docs_only and (not files or any(path.startswith(node) for path in files))
               output.write(f"dashboard={str(dashboard).lower()}\n")
 
   check:
@@ -83,27 +92,44 @@ jobs:
       - name: Tests
         run: uv run pytest -n auto -rs
 
-  dashboard:
-    needs: changes
-    if: needs.changes.outputs.dashboard == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
+      # One job per system: macOS runners are scarce, and a second job would wait for one of its own.
       - uses: actions/setup-node@v6
+        if: needs.changes.outputs.dashboard == 'true'
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: dashboard/web/package-lock.json
-      - run: npm ci
+
+      - name: gh-status tests
+        if: needs.changes.outputs.dashboard == 'true'
+        env:
+          GH_STATUS_TEST_UV: '1'
+        run: node --test plugins/gh-status/status.test.mjs "plugins/gh-status/codex/*.test.mjs" plugins/gh-status/terminal/terminal.test.mjs
+
+      - name: gh-status pane lifetime
+        if: needs.changes.outputs.dashboard == 'true' && runner.os == 'Windows'
+        run: powershell.exe -NoProfile -File plugins/gh-status/terminal/lifetime.test.ps1
+
+      - name: Dashboard packages
+        if: needs.changes.outputs.dashboard == 'true'
+        run: npm ci
         working-directory: dashboard/web
-      - run: npm run typecheck
+
+      - name: Dashboard type check
+        if: needs.changes.outputs.dashboard == 'true'
+        run: npm run typecheck
         working-directory: dashboard/web
-      - run: npm run lint
+
+      - name: Dashboard lint
+        if: needs.changes.outputs.dashboard == 'true'
+        run: npm run lint
         working-directory: dashboard/web
-      - run: npm test
+
+      - name: Dashboard page tests
+        if: needs.changes.outputs.dashboard == 'true'
+        run: npm test
         working-directory: dashboard/web
-      - run: node --test "dashboard/tests/*.test.ts"
+
+      - name: Dashboard server tests
+        if: needs.changes.outputs.dashboard == 'true'
+        run: node --test "dashboard/tests/*.test.ts"

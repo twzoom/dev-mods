@@ -670,3 +670,33 @@ test('hook lines keep what ran and when the process began, also after a restart 
   const resumed = (await list()).recorded;
   assert.deepEqual([resumed.snapshot, resumed.bornAt], [undefined, now - 40_000]);
 });
+
+test('a process that is lost and restarted by its service stalls the agent', async t => {
+  const { directory, sessions, places, root, open } = await setup(t);
+  const cwd = join(root, 'atlas', '.claude', 'worktrees', '12');
+  const transcript = join(directory, 'one.jsonl');
+  const now = Date.now();
+  const iso = (ago: number) => new Date(now - ago).toISOString();
+  const write = (path: string, lines: object[]) => appendFile(path, lines.map(item => JSON.stringify(item) + '\n').join(''));
+  await write(transcript, [
+    { type: 'assistant', timestamp: iso(300_000), message: { content: [{ type: 'tool_use', id: 'c', name: 'Bash', input: { description: 'Build' } }] } },
+    { type: 'user', timestamp: iso(299_000), message: { content: [{ type: 'tool_result', tool_use_id: 'c' }] }, toolUseResult: { backgroundTaskId: 'b1' } }]);
+  const hook = (event: string, ago: number, more = {}) => ({ v: 1, event, session: 'one', cwd, transcript, time: now - ago, ...more });
+  const path = join(sessions, 'claude-one.jsonl');
+  await write(path, [hook('started', 310_000, { source: 'startup' }), hook('working', 305_000),
+    hook('finished', 290_000, { tasks: [{ id: 'b1', type: 'shell' }], crons: 0 }), hook('started', 200_000, { source: 'resume' })]);
+  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', now - 210_000]]), rows: [{ id: 'one', short: 'aaaaaaaa', status: 'idle', cwd }] }) };
+  const list = new Sessions(directory, () => {}, () => now, agents as never);
+  open.push(list);
+  const row = async () => (await list.list(places))[0];
+  const lost = await row();
+  assert.deepEqual([lost.state, lost.phase, lost.group, lost.at], ['finished', 'stalled', 'needs-input', now - 290_000]);
+  assert.deepEqual([lost.waits?.on?.state, lost.waits?.since], ['stopped', now - 200_000]);
+  // What Claude Code really writes once the session is back.
+  await write(transcript, [{ type: 'user', timestamp: iso(199_000), origin: { kind: 'task-notification' }, message: { content:
+    '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>c</tool-use-id>\n<status>stopped</status>\n</task-notification>' } }]);
+  assert.deepEqual([(await row()).phase, (await row()).waits?.since], ['stalled', now - 199_000]);
+  // Lost in the middle of a turn: it is idle, not at work.
+  await write(path, [hook('working', 100_000), hook('started', 90_000, { source: 'resume' })]);
+  assert.deepEqual([(await row()).state, (await row()).phase, (await row()).waits?.state], ['finished', 'idle', 'none']);
+});

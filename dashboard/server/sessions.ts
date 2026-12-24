@@ -28,7 +28,7 @@ export type HookSession = {
   snapshot?: Snapshot;
   /** When its process began, as far as the lines tell. */
   bornAt?: number;
-  /** How the session started, only on that line. A compaction goes on in the same process. */
+  /** How the session started, only after that line. A compaction goes on in the same process. */
   source?: string;
 };
 /** `short` is the ID `claude attach` and `claude stop` take, which only background sessions have. */
@@ -156,6 +156,14 @@ export class SessionsWatch {
     for (const line of data.subarray(0, end).toString('utf8').split('\n')) {
       const next = parseLine(line, host as SessionHost, id);
       if (!next) continue;
+      const before = tail.session;
+      // Claude's service restarts a session whose process was lost, and a finished one can be compacted. Neither begins a
+      // turn: that takes a line of its own. What the old process ran is over.
+      if (before && host === 'claude' && before.event === 'finished' && ['resume', 'compact'].includes(next.source ?? '')) {
+        tail.session = { ...before, bornAt: next.source === 'resume' ? next.at : before.bornAt };
+        if (this.primed && !this.closed) this.changed(tail.session);
+        continue;
+      }
       const born = next.event === 'ended' || next.source !== undefined && next.source !== 'compact';
       tail.session = { ...next, snapshot: next.snapshot ?? (born ? undefined : tail.session?.snapshot),
         bornAt: born ? next.at : tail.session?.bornAt, turnAt: next.turnAt ?? (next.event === 'working' || next.event === 'started' ? next.at : tail.session?.turnAt),
@@ -389,7 +397,10 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       const asking = agent.status === 'waiting' && state !== 'waiting';
       turnAt = Math.max(turnAt, agents!.turns?.get(agent.id) ?? 0);
       const interrupted = agent.status === 'idle' && (state === 'started' || state === 'working');
+      // Restarted in the middle of a turn, which nothing goes on with.
+      const cut = interrupted && hook.source === 'resume' && agents!.readAt > hook.at;
       if (gone(agent) && agents!.readAt >= hook.at) { state = 'ended'; notification = undefined; }
+      else if (cut) { state = 'finished'; last = agent.status; }
       else if (since > hook.at && state !== 'ended' && (resumed || asking || interrupted)) {
         state = stateOf(agent.status); last = agent.status; at = since; notification = undefined;
       }

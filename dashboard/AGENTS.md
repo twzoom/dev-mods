@@ -116,6 +116,8 @@ looks at agents that wait for the owner needs `hasWork`.
 - `claude agents` stays `busy` after a turn until the last subagent and command ended (Claude Code 2.1.357). A read that says
   `idle` ends those, but says nothing about monitors and other kinds. A `busy` agent is never idle or stalled.
 - A `finished` line without `tasks` (an older hook) leaves it to the transcript. A transcript that can't be read means "can't tell".
+- Claude's service restarts a session whose process was lost, with a `started` line of source `resume` and without a turn. The
+  work it ran is then recorded as stopped, so that agent stalls. Only a `working` line begins a turn.
 - A message can run a finished subagent again under the same ID. Its end then names the tool call that sent the message.
 - `GRACE` (60 s) is how long an ended wait may take to start a turn: 99 of 100 did within 3 minutes, 95 within 7 seconds.
   `QUIET` (15 min) only marks a subagent, as a command it waits for can take 10 minutes.

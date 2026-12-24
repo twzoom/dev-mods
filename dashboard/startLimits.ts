@@ -19,3 +19,11 @@ export function usageForStart(tool: ToolLimits | undefined, limits: StartLimits,
   });
   return { windows, hold };
 }
+
+export function limitWait({ resetsAt }: LimitHold) {
+  if (resetsAt === undefined) return 'Waiting for limit reset (time unknown)';
+  const time = new Date(resetsAt).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  return `Waiting for limit reset at ${time}`;
+}
+
+export const limitDetail = ({ label, used, threshold }: LimitHold) => `${label} ${used}% used, above ${threshold}%`;

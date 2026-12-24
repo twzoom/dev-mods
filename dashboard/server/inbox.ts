@@ -1,6 +1,7 @@
 import { failingRun, fixOf, issuePr } from '../ci.ts';
 import { isManual } from '../queue.ts';
 import { affected } from '../batch.ts';
+import { limitDetail, limitWait } from '../startLimits.ts';
 import type { CiFix, InboxItem, InboxKind, MergePr, RepoSnapshot, Session, ToolsState } from '../types.ts';
 
 type Input = { repos: RepoSnapshot[]; sessions?: Session[]; tools?: ToolsState };
@@ -100,6 +101,16 @@ const producers: ((input: Input) => InboxItem[])[] = [
     const issue = pr.checks === 'fail' ? issuePr(repo, pr) : undefined;
     return issue ? [failingPr(repo.folder, pr, issue.number, fixOf(repo, pr))] : [];
   })),
+  // One notice for all free issues waiting on this tool, including across duplicate checkouts.
+  ({ repos }) => [...new Map(repos.flatMap(({ folder, batch }) => {
+    if (!batch || batch.stopped || batch.finished) return [];
+    const waiting = batch.issues.filter(issue => issue.hold);
+    const hold = waiting[0]?.hold;
+    if (!hold) return [];
+    const numbers = new Intl.ListFormat('en').format(waiting.map(issue => `#${issue.number}`));
+    return [{ id: `batch-limit:${batch.id}`, kind: 'batch-limit' as const, repo: folder, since: Math.max(batch.at, hold.readAt),
+      title: `${hostName[batch.host]} ${limitDetail(hold)} · ${limitWait(hold)} for ${numbers}`, action: { type: 'repo' as const, folder } }];
+  }).map(item => [item.id, item] as const)).values()],
   // An issue that another item already asks for is named here only when others in the batch wait for it.
   ({ repos }) => [...new Map(repos.flatMap(({ folder, batch, batchError }) => {
     const item = { kind: 'batch' as const, repo: folder, action: { type: 'repo' as const, folder } };

@@ -26,6 +26,25 @@ test('producers build each kind and drop gone causes', () => {
   assert.deepEqual(inboxItems({ repos, sessions: [] }), []);
 });
 
+test('reports held issues once per batch across checkouts and clears the notice when the wait ends', () => {
+  const [, garden] = sampleSnapshot(now);
+  const batch = garden.batch!;
+  const hold = { label: '5-hour', used: 93, threshold: 80, readAt: now };
+  batch.issues = [1, 2].map(number => ({ number, title: '', lane: 0, state: 'waiting', status: 'waiting', after: [], hold, reason: '' }));
+  const notices = () => inboxItems({ repos: [garden, { ...garden, folder: 'copy' }] }).filter(item => item.kind === 'batch-limit');
+  assert.equal(notices().length, 1);
+  const [notice] = notices();
+  assert.match(notice.title, /Claude 5-hour 93% used, above 80% .*time unknown.*#1 and #2/);
+  assert.equal(notice.action.type, 'repo');
+  hold.used++;
+  assert.equal(notices()[0].id, notice.id);
+  batch.stopped = now;
+  assert.deepEqual(notices(), []);
+  delete batch.stopped;
+  for (const issue of batch.issues) delete issue.hold;
+  assert.deepEqual(notices(), []);
+});
+
 test('the sample shows every way an agent can wait', () => {
   const found = sampleSessions(now).flatMap(({ waits }) => waits ? [`${waits.state} ${waits.on?.kind ?? ''}`.trim()] : []);
   for (const wait of ['running subagent', 'running command', 'stalled subagent', 'none', 'unknown']) assert.ok(found.includes(wait), wait);

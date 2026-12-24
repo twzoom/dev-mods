@@ -96,6 +96,9 @@ export class UsageReader {
   /** Resolves once no read is running a CLI. */
   async idle() { await Promise.all(this.pending.values()); }
 
+  /** An unanswered CLI read is different from a tool that returned no numbers. */
+  reading(host: SessionHost) { return this.pending.has(host); }
+
   /** Each tool's windows as last read. A tool the update job has not looked at yet is left out. */
   current(): ToolLimits[] {
     const now = this.now();

@@ -98,7 +98,7 @@ function liveTools(refresh: Refresh, root: string): Live {
       if (updates.updating(host)) return `${name} is being updated`;
       return updates.state().rows.find(row => row.id === host)?.state === 'on' ? undefined : `${name} is off or was not found yet. See Tools`;
     },
-    atOnce: async () => (await loadSettings(directory, checkout)).batch?.atOnce,
+    settings: () => loadSettings(directory, checkout), usage,
   });
   const ciFixer = new CiFixer({ refresh, agents, github: refresh.github,
     sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout) });
@@ -182,10 +182,10 @@ export async function launch(args: string[], options: Options = {
         void live?.prStops?.scan(state.repos, sessions);
         // The batches read where the automatic fixes stand.
         const found = state.repos.map(repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder) }));
-        return { ...state, repos: await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() }) ?? found,
-          sessions, tools: updates?.state(),
-          usage: await usage?.state(
-            repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) }))) };
+        const readings = await usage?.state(repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) })));
+        const scanned = await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() });
+        return { ...state, repos: scanned ?? found, sessions, tools: updates?.state(),
+          usage: readings && { ...readings, startLimits: live?.batches?.limits } };
       } : async () => ({ repos: samples, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(),
         usage: sampleUsage() }),
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),

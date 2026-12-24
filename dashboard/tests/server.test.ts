@@ -923,3 +923,109 @@ test('sample mode keeps no dropped files', async t => {
   assert.equal((await post('/api/share-remove', JSON.stringify({ share, item: items[0].id }), 'application/json')).status, 200);
   assert.deepEqual([made, await stat(join(directory, 'shares')).catch(() => 'none')], [0, 'none']);
 });
+
+/** Everything the server writes to its console meanwhile. */
+function listen(t: { after: (run: () => void) => void }) {
+  const said: string[] = [];
+  const { error } = console;
+  console.error = (...words: unknown[]) => { said.push(words.map(String).join(' ')); };
+  t.after(() => { console.error = error; });
+  return said;
+}
+
+test('review routes check the request', async t => {
+  const web = await fixture(t);
+  const samples = sampleSnapshot(Date.now());
+  const asked: unknown[] = [];
+  const state = { head: 'a', rev: 1, viewed: [] };
+  const app = await serve({ web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: samples }), reviews: {
+    open: async (_repo, number) => { if (number === 9) throw Error('secret words'); return { ...state, title: '', url: '', open: true, branch: '', base: '', commit: '', additions: 0, deletions: 0, changed: 0, files: [] }; },
+    change: async (_repo, number, change) => { asked.push([number, change]); return state; },
+    send: async (_repo, number, sent) => { if (sent.rev === 0) throw new Outdated('It moved on'); asked.push([number, sent]); return { ok: true, message: 'Sent' }; },
+    resume: async (_repo, number, host) => { asked.push([number, host]); return number === 8 ? { status: 200, body: { message: 'On' } } : { status: 502, body: { message: 'It may still start' } }; },
+  } });
+  t.after(app.close);
+  const said = listen(t);
+  const post = async (path: string, body: object, token = app.token) => {
+    const response = await fetch(`http://127.0.0.1:${app.port}/api/${path}`, { method: 'POST', body: JSON.stringify(body),
+      headers: { 'X-Dashboard-Token': token, 'Content-Type': 'application/json' } });
+    const text = await response.text();
+    return { status: response.status, body: text ? JSON.parse(text) : undefined };
+  };
+  const at = { folder: 'garden', number: 8 };
+  const add = { type: 'add', head: 'abc', path: 'a b.py', side: 'LEFT', line: 3, body: 'Why?' };
+  const send = { ...at, head: 'abc', rev: 1, summary: '' };
+  for (const [path, body] of [['review', at], ['review-draft', { ...at, change: add }], ['review-send', send], ['review-resume', { ...at, host: 'claude' }]] as const) {
+    assert.equal((await post(path, body, '')).status, 403);
+    assert.equal((await post(path, {})).status, 400);
+    assert.equal((await post(path, { ...body, number: '8' })).status, 400);
+    assert.equal((await post(path, { ...body, folder: 'none' })).status, 404);
+  }
+  for (const change of [undefined, { type: 'x' }, { ...add, side: 'UP' }, { ...add, line: 1.5 }, { ...add, body: ' ' }, { ...add, body: 'x'.repeat(8001) }, { ...add, head: '../x' },
+    { ...add, path: '' }, { type: 'edit', id: 'a', body: 'x' }, { type: 'remove', id: 1, rev: 1 }, { type: 'viewed', head: 'abc', path: 'a', on: 1 }, { type: 'discard' },
+    { type: 'dismiss', reviews: [] }, { type: 'dismiss', reviews: ['1'] }]) {
+    assert.equal((await post('review-draft', { ...at, change })).status, 400, JSON.stringify(change)?.slice(0, 80));
+  }
+  for (const body of [{ ...send, head: 'a b' }, { ...send, rev: -1 }, { ...send, summary: 'a\0' }]) assert.equal((await post('review-send', body)).status, 400);
+  assert.equal((await post('review-resume', { ...at, host: 'agy' })).status, 400);
+  assert.deepEqual(asked, []);
+
+  assert.equal((await post('review', at)).status, 200);
+  assert.equal((await post('review-draft', { ...at, change: { ...add, extra: 1 } })).status, 200);
+  assert.deepEqual(await post('review-send', { ...send, summary: 'é'.repeat(65_000) }), { status: 200, body: { ok: true, message: 'Sent' } });
+  assert.deepEqual(await post('review-send', { ...send, rev: 0 }), { status: 409, body: { message: 'It moved on', outdated: true } });
+  assert.deepEqual(await post('review-resume', { ...at, host: 'codex' }), { status: 200, body: { message: 'On' } });
+  assert.deepEqual(await post('review-resume', { ...at, number: 10, host: 'codex' }), { status: 409, body: { message: 'It may still start' } });
+  assert.deepEqual(asked[0], [8, add]);
+  assert.deepEqual(await post('review', { ...at, number: 9 }), { status: 502, body: { message: 'GitHub could not be read. Try again in a moment.' } });
+  assert.deepEqual(said, ['Dashboard review: a request failed']);
+  // The address of the diff view is the page's own, also for a folder with a dot.
+  await writeFile(join(web, 'index.html'), 'page', 'utf8');
+  assert.equal(await (await fetch(`http://127.0.0.1:${app.port}/repos/a.b/pulls/8`)).text(), 'page');
+});
+
+test('review comments stay out of the state and the console', async t => {
+  const web = await fixture(t);
+  const said = listen(t);
+  const words = 'Quite private words';
+  const { sampleReviews } = await import('../server/sampleReview.ts');
+  const { GitHub } = await import('../server/github.ts');
+  const { ReviewFiles, Reviews } = await import('../server/reviews.ts');
+  const patch = '@@ -0,0 +1 @@\n+one';
+  const github = new GitHub(() => async args => {
+    const answer = args.includes('POST') ? `{"id": ${words}` : args[5].includes('/reviews?') ? `[{"id":1,"body":"${words}` : JSON.stringify(args[5].includes('/files?')
+      ? [{ filename: 'a.py', status: 'added', sha: 's', additions: 1, deletions: 0, patch, contents_url: 'https://x.test/?ref=abc' }]
+      : args[5].includes('/compare/') ? { merge_base_commit: { sha: 'b' } } : { head: { sha: 'abc', ref: 'topic' }, base: { sha: 'b', ref: 'main' }, changed_files: 1, state: 'open' });
+    return { stdout: `HTTP/2 200 OK\r\n\r\n${answer}`, stderr: '', exitCode: 0 };
+  });
+  const reviews = new Reviews({ github, store: new ReviewFiles(web), agents: sampleAgents, look: async () => ({ sessions: [], read: true }), claudeOn: () => true, unavailable: () => undefined });
+  const app = await serve({ web, port: 0, sample: true, repos: async () => sampleRepos, reviews,
+    snapshot: async () => ({ repos: await Promise.all(sampleSnapshot(Date.now()).map(async repo => ({ ...repo, reviews: await reviews.state(repo) }))) }) });
+  t.after(app.close);
+  const post = async (path: string, body: object) => (await fetch(`http://127.0.0.1:${app.port}/api/${path}`, { method: 'POST', body: JSON.stringify({ folder: 'garden', number: 8, ...body }),
+    headers: { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' } })).json() as Promise<any>;
+  await post('review', {});
+  const { rev } = await post('review-draft', { change: { type: 'add', head: 'abc', path: 'a.py', side: 'RIGHT', line: 1, body: words } });
+  const sent = await post('review-send', { head: 'abc', rev, summary: words });
+  assert.match(sent.message, /did not say whether it took the review/);
+  let text = '';
+  while (!text.includes('"locked":true')) {
+    text = await (await fetch(`http://127.0.0.1:${app.port}/api/state`, { headers: { 'X-Dashboard-Token': app.token } })).text();
+    await setTimeout(5);
+  }
+  assert.ok(![text, JSON.stringify(sent), ...said].some(item => item.includes('private')), said.join('\n'));
+  assert.ok(sampleReviews(0));
+});
+
+test('sample reviews post nothing', async () => {
+  const { sampleReviews } = await import('../server/sampleReview.ts');
+  const [atlas, garden] = sampleSnapshot(Date.now());
+  const reviews = sampleReviews(Date.now());
+  const { head, rev, draft, files } = await reviews.open(garden, 14);
+  assert.deepEqual([files.length, draft!.comments.map(note => note.lost), draft!.newer], [5, [undefined, undefined, 'line'], { commits: 1 }]);
+  assert.deepEqual(await reviews.send(garden, 14, { head, rev, summary: '' }), { ok: false, message: 'Sample data: nothing posted' });
+  assert.equal((await reviews.open(garden, 14)).draft!.comments.length, 3);
+  assert.equal((await reviews.open(garden, 8)).viewed.length, 2);
+  assert.equal((await reviews.state(atlas))[0].waiting!.comments, 3);
+  await assert.rejects(reviews.open(garden, 10), /Sample data/);
+});

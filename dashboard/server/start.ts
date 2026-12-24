@@ -23,6 +23,8 @@ import { Batches } from './batches.ts';
 import { CiFixer } from './ciFix.ts';
 import { PrStops } from './prStops.ts';
 import { MockupReviews } from './mockups.ts';
+import { ReviewFiles, Reviews } from './reviews.ts';
+import { sampleReviews } from './sampleReview.ts';
 import { Shares } from './shares.ts';
 import type { SessionHost } from '../types.ts';
 import { pluginStep, publishedReader, Updates } from './updates.ts';
@@ -41,7 +43,7 @@ function browser(port: number, token: string) {
 }
 
 type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; prStops?: PrStops; batches?: Batches;
-  mockups?: MockupReviews; shares?: Shares;
+  mockups?: MockupReviews; shares?: Shares; reviews?: Reviews;
   agents?: AgentRequests & { pending?: () => string[]; inTerminal?: Agents['inTerminal'] }; threads?: Threads };
 
 /** Defer updates during a live turn, including when Codex is waiting for an approval. */
@@ -88,23 +90,25 @@ function liveTools(refresh: Refresh, root: string): Live {
     } });
   const mergeReady = refresh.mergeReady = new MergeReady(refresh.source());
   const keeper = refresh.keeper = new Keeper(refresh.source(), (key, number) => mergeReady.queued(key, number));
+  // Until the tools are read, Claude may be there.
+  const claudeOn = () => { const tool = updates.tool('claude'); return !tool || (tool.on && tool.found !== undefined); };
+  const unavailable = (host: SessionHost) => {
+    const name = { claude: 'Claude', codex: 'Codex' }[host];
+    if (updates.updating(host)) return `${name} is being updated`;
+    return updates.state().rows.find(row => row.id === host)?.state === 'on' ? undefined : `${name} is off or was not found yet. See Tools`;
+  };
+  const reviews = new Reviews({ github: refresh.github, store: new ReviewFiles(directory), agents, look: () => refresh.look(), claudeOn, unavailable });
   const batches = new Batches(directory, {
     input: repo => refresh.batchInput(repo), github: refresh.github, look: () => refresh.look(),
     start: request => agents.start(request), startingOn: (folder, number) => agents.startingOn(folder, number),
-    // Until the tools are read, Claude may be there.
-    claudeOn: () => { const tool = updates.tool('claude'); return !tool || (tool.on && tool.found !== undefined); },
-    unavailable: host => {
-      const name = { claude: 'Claude', codex: 'Codex' }[host];
-      if (updates.updating(host)) return `${name} is being updated`;
-      return updates.state().rows.find(row => row.id === host)?.state === 'on' ? undefined : `${name} is off or was not found yet. See Tools`;
-    },
+    claudeOn, unavailable,
     atOnce: async () => (await loadSettings(directory, checkout)).batch?.atOnce,
   });
   const ciFixer = new CiFixer({ refresh, agents, github: refresh.github,
     sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout) });
   const prStops = new PrStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
     log: refresh.source().log, inTerminal: (host, id) => agents.inTerminal(host, id) });
-  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups, shares };
+  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups, shares, reviews };
 }
 
 const ASK_AGAIN = 10_000;
@@ -170,6 +174,8 @@ export async function launch(args: string[], options: Options = {
       if (!live?.mockups) throw new Refused('Agents are off');
       return live.mockups;
     };
+    const sampled = sampleReviews(Date.now());
+    const own = live?.reviews;
     const running = await serve({
       port, fixed: preview, preview, web: join(web, 'dist'), sample,
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
@@ -181,13 +187,17 @@ export async function launch(args: string[], options: Options = {
         await live?.ciFixer?.scan(state.repos, sessions);
         void live?.prStops?.scan(state.repos, sessions);
         // The batches read where the automatic fixes stand.
-        const found = state.repos.map(repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder) }));
+        const found = await Promise.all(state.repos.map(async repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder),
+          reviews: await live?.reviews?.state(repo, sessions) })));
         return { ...state, repos: await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() }) ?? found,
           sessions, tools: updates?.state(),
           usage: await usage?.state(
             repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) }))) };
-      } : async () => ({ repos: samples, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(),
-        usage: sampleUsage() }),
+      } : async () => {
+        const sessions = sampleSessions();
+        return { repos: await Promise.all(samples.map(async repo => ({ ...repo, reviews: await sampled.state(repo, sessions) }))),
+          budgets: sampleBudgets, pauses: samplePauses, sessions, tools: sampleTools(), usage: sampleUsage() };
+      },
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
         merge: (repo, number, head) => refresh!.merge(repo, number, head),
@@ -213,6 +223,10 @@ export async function launch(args: string[], options: Options = {
       } : sampleActions,
       agents: sample ? sampleAgents : live?.agents,
       shares: sample ? sampleShares : live?.shares,
+      reviews: sample ? sampled : own && {
+        open: (...request) => own.open(...request), change: (...request) => own.change(...request), resume: (...request) => own.resume(...request),
+        send: (repo, ...request) => refresh!.action(repo, () => own.send(repo, ...request)),
+      },
       homeView: settings?.homeView,
       planets: settings ? settings.planets : samplePlanets,
       setPlanet: settings && ((folder, style) => savePlanet(options.directory, options.checkout, folder, style)),

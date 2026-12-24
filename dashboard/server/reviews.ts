@@ -6,7 +6,7 @@ import { lineMap, offered, parsePatch } from '../diff.ts';
 import { nextFor, reviewIssue, reviewText } from '../review.ts';
 import type { Repo, RepoSnapshot, ReviewChange, ReviewDraft, ReviewMark, ReviewNote, ReviewSend, ReviewSide, ReviewState, ReviewView,
   Session, SessionHost, WriteResult } from '../types.ts';
-import { replaceFile } from './atomic.ts';
+import { HELD, replaceFile, whenFree } from './atomic.ts';
 import { Refused } from './git.ts';
 import { Paused, RequestFailed, slug, type GitHub, type PullDiff, type PullFile, type ReviewComment } from './github.ts';
 import { Outdated } from './mockups.ts';
@@ -69,7 +69,10 @@ function parse(text: string, repo: string, pr: number): SavedReview | undefined 
 export class ReviewFiles implements ReviewStore {
   private readonly directory: string;
   private readonly now: () => number;
-  constructor(directory: string, now = Date.now) { this.directory = join(directory, 'reviews'); this.now = now; }
+  private readonly read: (file: string) => Promise<string>;
+  constructor(directory: string, now = Date.now, read = (file: string) => readFile(file, 'utf8')) {
+    this.directory = join(directory, 'reviews'); this.now = now; this.read = read;
+  }
 
   private folder(repo: Repo) {
     const parts = slug(repo).split('/');
@@ -90,9 +93,17 @@ export class ReviewFiles implements ReviewStore {
       const pr = Number(/^([1-9]\d{0,8})\.json$/.exec(name)?.[1]);
       if (!pr) continue;
       const file = join(folder, name);
-      const saved = parse(await readFile(file, 'utf8').catch(() => ''), slug(repo), pr);
-      if (saved && !saved.draft && !saved.waiting.length && this.now() - (await stat(file)).mtimeMs > KEPT) await rm(file, { force: true });
-      else found.push({ pr, saved });
+      const text = await whenFree(() => this.read(file)).catch((error: NodeJS.ErrnoException) => {
+        // A good draft that another program holds must not count as a broken one. The next scan lists them again.
+        if (HELD.includes(error.code ?? '')) throw error;
+        return '';
+      });
+      const saved = parse(text, slug(repo), pr);
+      if (saved && !saved.draft && !saved.waiting.length) {
+        const old = await stat(file).then(info => this.now() - info.mtimeMs > KEPT, () => false);
+        if (old && await rm(file, { force: true }).then(() => true, () => false)) continue;
+      }
+      found.push({ pr, saved });
     }
     return found;
   }
@@ -113,6 +124,8 @@ type Loaded = { diff: PullDiff; lines: Map<string, Map<string, string>>; texts: 
 type Entry = {
   repo: Repo; pr: number; saved: SavedReview; broken: boolean; loaded: Loaded[]; used: number; work: Promise<unknown>;
   posting: boolean; checking: boolean; checkAt: number; telling: boolean;
+  /** Changed since the start, so a tab can show something older. */
+  changed: boolean;
 };
 export type ReviewTools = {
   github: Pick<GitHub, 'pullDiff' | 'text' | 'reviews' | 'postReview' | 'assertAvailable'>;
@@ -158,7 +171,7 @@ export class Reviews {
   private readonly entries = new Map<string, Map<number, Entry>>();
   private readonly listing = new Map<string, Promise<void>>();
   /** Reviews whose agent was told, in case the file could not be written then. */
-  private readonly told = new Set<number>();
+  private readonly told = new Set<string>();
   constructor(tools: ReviewTools) { this.tools = tools; this.now = tools.now ?? Date.now; }
 
   /** Reads a repository's files once. From then on this process is their only writer. */
@@ -178,11 +191,19 @@ export class Reviews {
 
   private make(repo: Repo, pr: number, saved?: SavedReview, broken = false): Entry {
     return { repo, pr, saved: saved ?? { v: 1, repo: slug(repo), pr, rev: 0, viewed: {}, waiting: [] }, broken, loaded: [], used: 0,
-      work: Promise.resolve(), posting: false, checking: false, checkAt: 0, telling: false };
+      work: Promise.resolve(), posting: false, checking: false, checkAt: 0, telling: false, changed: false };
+  }
+
+  /** A rate limit says when it ends, wherever it was met. */
+  private async limited<T>(run: () => Promise<T>, more = ''): Promise<T> {
+    try { return await run(); }
+    catch (error) { throw error instanceof Paused ? new Refused(error.message + more) : error; }
   }
 
   private async entry(repo: Repo, pr: number): Promise<Entry> {
-    const all = await this.known(repo);
+    const all = await this.known(repo).catch(({ code }: NodeJS.ErrnoException) => {
+      throw new Refused(`Your drafts could not be read${code ? ` (${code})` : ''}. Try again in a moment.`);
+    });
     let entry = all.get(pr);
     if (!entry) all.set(pr, entry = this.make(repo, pr));
     return entry;
@@ -204,6 +225,7 @@ export class Reviews {
       throw new Refused(`The draft could not be saved${code ? ` (${code})` : ''}. Nothing changed.`);
     }
     entry.saved = saved;
+    entry.changed = true;
   }
 
   private problem(entry: Entry) {
@@ -213,7 +235,6 @@ export class Reviews {
   /** The diff as GitHub has it now. */
   private async load(entry: Entry): Promise<Loaded> {
     const diff = await this.tools.github.pullDiff(entry.repo, entry.pr).catch(error => {
-      if (error instanceof Paused) throw new Refused(error.message);
       if (error instanceof RequestFailed && error.status === 404) throw new Refused(`PR #${entry.pr} was not found on ${entry.repo.host}.`);
       throw error;
     });
@@ -288,16 +309,20 @@ export class Reviews {
   async open(repo: Repo, number: number): Promise<ReviewView> {
     const entry = await this.entry(repo, number);
     if (entry.saved.draft?.sending) await this.settle(entry).catch(() => {});
-    const loaded = await this.load(entry);
+    const [loaded, shown] = await this.limited(async () => {
+      const loaded = await this.load(entry);
+      return [loaded, await this.view(entry, loaded)] as const;
+    });
     const { title, url, open, branch, base, additions, deletions, changed, files } = loaded.diff;
     return { title, url, open, branch, base, additions, deletions, changed, commit: loaded.diff.head.slice(0, 7),
-      files: files.map(({ sha: _, ...file }) => file), ...await this.view(entry, loaded) };
+      files: files.map(({ sha: _, ...file }) => file), ...shown };
   }
 
   /** Changes the draft and answers with it as it is then. */
   async change(repo: Repo, number: number, change: ReviewChange): Promise<ReviewState | Record<string, never>> {
     const entry = await this.entry(repo, number);
-    return this.turn(entry, async () => {
+    return this.turn(entry, () => this.limited(async () => {
+      if (entry.broken && change.type !== 'discard') throw new Refused(this.problem(entry)!);
       if (change.type === 'dismiss') {
         await this.save(entry, { waiting: entry.saved.waiting.filter(item => !change.reviews.includes(item.review)) });
         return {};
@@ -318,7 +343,6 @@ export class Reviews {
         } else await this.save(entry, { draft: undefined });
         return this.view(entry, loaded);
       }
-      if (entry.broken) throw new Refused(this.problem(entry)!);
       if (change.type === 'viewed') {
         const file = this.at(entry, change.head).diff.files.find(item => item.path === change.path);
         if (!file) throw new Outdated('That file is no longer in this pull request.');
@@ -329,7 +353,7 @@ export class Reviews {
       this.unlocked(entry);
       await this.save(entry, { draft: change.type === 'add' ? await this.added(entry, loaded, change) : this.edited(entry, change) });
       return this.view(entry, loaded);
-    });
+    }));
   }
 
   private unlocked({ saved }: Entry) {
@@ -375,7 +399,7 @@ export class Reviews {
     if (entry.posting) throw new Refused('This review is already being sent.');
     entry.posting = true;
     try {
-      const { draft, review } = await this.turn(entry, async () => {
+      const { draft, review } = await this.turn(entry, () => this.limited(async () => {
         this.unlocked(entry);
         if (entry.broken) throw new Refused(this.problem(entry)!);
         const { draft } = entry.saved;
@@ -396,7 +420,7 @@ export class Reviews {
         const sending: Draft = { ...draft, summary, sending: { at: this.now() } };
         await this.save(entry, { draft: sending });
         return { draft: sending, review: { head, body, comments } };
-      });
+      }, '. Nothing was sent.'));
       let id: number | undefined;
       try { ({ id } = await this.tools.github.postReview(repo, number, review)); }
       catch (error) {
@@ -480,14 +504,14 @@ export class Reviews {
       };
       const reply = await tell();
       if (reply.status === 200 || ('maybe' in reply.body && reply.body.maybe)) {
-        for (const { id } of reviews) this.told.add(id);
+        for (const { id } of reviews) this.told.add(`${slug(repo)}:${id}`);
         await this.forget(entry);
       }
       return reply;
     } finally { entry.telling = false; }
   }
 
-  private waiting = (entry: Entry) => entry.saved.waiting.filter(item => !this.told.has(item.review));
+  private waiting = (entry: Entry) => entry.saved.waiting.filter(item => !this.told.has(`${entry.saved.repo}:${item.review}`));
   private address = ({ repo, pr }: Entry, review: number) =>
     `https://${repo.host}/${repo.owner}/${repo.name}/pull/${pr}#pullrequestreview-${review}`;
 
@@ -520,7 +544,7 @@ export class Reviews {
       const waiting = reviewIssue(repo, pr, sessions) === undefined ? [] : this.waiting(entry);
       if (!draft && !waiting.length && !entry.broken) {
         // A tab that shows this diff still has to learn that the draft is over.
-        if (entry.loaded.length) marks.push({ pr, rev: saved.rev, comments: 0 });
+        if (entry.loaded.length || entry.changed) marks.push({ pr, rev: saved.rev, comments: 0 });
         continue;
       }
       marks.push({ pr, rev: saved.rev, comments: draft?.comments.length ?? 0, ...draft?.sending && { locked: true },

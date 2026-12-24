@@ -56,6 +56,7 @@ export type Shown = {
   onGo?: (path: string) => void; onAsk?: (what?: 'send' | 'discard') => void; onReload?: () => void; onDiscard?: () => void; onSend?: (summary: string) => Promise<boolean>;
 };
 const noSend = () => Promise.resolve(false);
+export const summaryKey = (key: string, { id }: ReviewDraft) => `${key}:${id}:summary`;
 export const reviewKey = (folder: string, number: number) => `review:${folder}#${number}`;
 
 export function ReviewScreen({ repo, number, view, problem = '', loading = false, boxes = [], asking, acts, status, hash = '', onGo = () => {}, onAsk = () => {}, onReload = () => {}, onDiscard = () => {}, onSend = noSend }: Shown) {
@@ -147,9 +148,10 @@ export function ReviewScreen({ repo, number, view, problem = '', loading = false
 function SendDialog({ repo, number, view, draft, waits, onSend, onCancel }: {
   repo: Repo; number: number; view: ReviewView; draft: string; waits: boolean; onSend: (summary: string) => Promise<boolean>; onCancel: () => void;
 }) {
-  const [summary, setSummary, clear] = useDraft(`${draft}:summary`, view.draft!.summary);
+  // Of this draft only, so that the next review of the pull request starts without it.
+  const spoken = summaryKey(draft, view.draft!);
+  const [summary, setSummary, clear] = useDraft(spoken, view.draft!.summary);
   const [busy, setBusy] = useState(false);
-  const spoken = `${draft}:summary`;
   const dictating = useDictating(spoken);
   const notes = inOrder(view);
   return <Modal label={`Send this review to PR #${number}?`} onCancel={() => { if (!busy) onCancel(); }}>

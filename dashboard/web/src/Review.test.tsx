@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parsePatch } from '../../diff';
 import { Dashboard } from './App';
-import { inOrder, isBehind, newerText, ReviewScreen, strays, type Shown } from './Review';
+import { inOrder, isBehind, newerText, ReviewScreen, strays, summaryKey, type Shown } from './Review';
 import { gap, type Box, type ReviewActs } from './ReviewFile';
 import type { Pr, Repo, ReviewFile, ReviewMark, ReviewNote, ReviewView, Session, State, WorkIssue } from './state';
 
@@ -78,6 +78,8 @@ it('asks before the review is sent, and lists every comment in the order of the 
   const shown = plain(page({ view: { ...view, draft: { id: 'd', summary: 'Mostly names', comments } }, asking: 'send' }));
   for (const part of ['Send this review to PR #8?', 'Posts one Comment review on github.com as sample. The agent sees it when you resume it.', 'Comments · 3', 'Summary (optional)Mostly names',
     'src/beds.py · line 2 · changed since, so it goes into the summary']) expect(shown).toContain(part);
+  // What was typed for a draft that is over stays out of the next one.
+  expect(summaryKey('review:garden#8', { id: 'd', summary: '', comments })).not.toBe(summaryKey('review:garden#8', { id: 'e', summary: '', comments }));
   expect(inOrder({ ...view, draft: { id: 'd', summary: '', comments } }).map(item => item.id)).toEqual(['a', 'b', 'later']);
 });
 

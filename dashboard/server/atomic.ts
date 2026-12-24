@@ -7,16 +7,19 @@ import { dirname } from 'node:path';
 export const HELD = ['EPERM', 'EACCES', 'EBUSY'];
 export const WAITS = [50, 100, 200, 400, 800];
 
-/** Moves a file, again after a moment while another program holds it. */
-export async function moveFile(from: string, to: string, move: (from: string, to: string) => Promise<void> = rename) {
-  for (const wait of [...WAITS, 0]) {
-    try { return await move(from, to); }
+/** Runs it again after a moment while another program holds the file. */
+export async function whenFree<T>(run: () => Promise<T>): Promise<T> {
+  for (const wait of WAITS) {
+    try { return await run(); }
     catch (error) {
-      if (!wait || !HELD.includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      if (!HELD.includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       await new Promise(done => { setTimeout(done, wait); });
     }
   }
+  return run();
 }
+
+export const moveFile = (from: string, to: string, move: (from: string, to: string) => Promise<void> = rename) => whenFree(() => move(from, to));
 
 /** Only the owner can read the new file. `move` is `rename` for a caller that tries again by itself. */
 export async function replaceFile(file: string, text: string, move = moveFile as (from: string, to: string) => Promise<void>) {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GitHub } from '../server/github.ts';
+import { GitHub, Paused } from '../server/github.ts';
 import { ReviewFiles, Reviews, type ReviewStore } from '../server/reviews.ts';
 import { Outdated } from '../server/mockups.ts';
 import { Refused } from '../server/git.ts';
@@ -121,6 +121,7 @@ test('a draft file that can\'t be read is never replaced', async t => {
     assert.match(view.problem!, /reviews\/git\.example\.test\/rosa\/garden\/8\.json can't be read/);
     assert.equal(view.files.length, 2);
     await assert.rejects(reviews.change(place, 8, add(3, 'x')), /can't be read/);
+    await assert.rejects(reviews.change(place, 8, { type: 'dismiss', reviews: [70] }), /can't be read/);
     await assert.rejects(reviews.send(place, 8, { head: view.head, rev: view.rev, summary: '' }), /can't be read/);
     assert.match((await reviews.state(repo))[0].problem!, /can't be read/);
     assert.equal(await readFile(file, 'utf8'), text);
@@ -133,6 +134,23 @@ test('a draft file that can\'t be read is never replaced', async t => {
   const names = await readdir(join(file, '..'));
   assert.equal(names.filter(name => /^8\.unreadable-\d+\.json$/.test(name)).length, 2);
   assert.equal(names.length, 2);
+});
+
+test('a draft that another program holds is not taken for a broken one', async t => {
+  let holds = 0;
+  const { make, reviews } = await setup(t, { store: directory => new ReviewFiles(directory, undefined, async file => {
+    if (holds-- > 0) throw Object.assign(Error('held'), { code: 'EBUSY' });
+    return readFile(file, 'utf8');
+  }) });
+  await reviews.open(place, 8);
+  await reviews.change(place, 8, add(3, 'Kept'));
+  holds = 1;
+  assert.deepEqual((await make().state(repo)).map(({ comments, problem }) => [comments, problem]), [[1, undefined]]);
+  // Held for longer than the retries: nothing is shown as broken, and the next scan has it.
+  const next = make();
+  holds = 6;
+  await assert.rejects(next.open(place, 8), { message: 'Your drafts could not be read (EBUSY). Try again in a moment.' });
+  assert.equal((await next.state(repo))[0].comments, 1);
 });
 
 test('a failed write changes nothing', async t => {
@@ -354,6 +372,25 @@ test('a rate limit loses nothing', async t => {
   await assert.rejects(reviews.open(place, 8), (error: Error) => error instanceof Refused && /GitHub limit reached, resumes at/.test(error.message));
   await assert.rejects(reviews.send(place, 8, { head, rev, summary: '' }), /GitHub limit reached/);
   assert.equal(notes(await reviews.change(place, 8, add(1, 'Also')) as ReviewState).length, 2);
+});
+
+test('a rate limit that starts after the diff was read still names its end', async t => {
+  const { reviews, world } = await setup(t);
+  await reviews.open(place, 8);
+  const { rev } = await reviews.change(place, 8, add(3, 'Kept')) as ReviewState;
+  world.heads.bbbbbbbbb = { base: 'fork-point', files: [{ path: 'src/a.py', sha: 's2', patch, text: 'one\nTWO\nmore\nthree\n!' }] };
+  world.head = 'bbbbbbbbb';
+  const { tools } = reviews as unknown as { tools: { github: object } };
+  const { github } = tools;
+  const limit = async () => { throw new Paused('GitHub limit reached, resumes at 10:00'); };
+  tools.github = Object.assign(Object.create(github), { text: limit });
+  await assert.rejects(reviews.open(place, 8), (error: Error) => error instanceof Refused && error.message === 'GitHub limit reached, resumes at 10:00');
+  tools.github = Object.assign(Object.create(github), { assertAvailable: () => { throw new Paused('GitHub limit reached, resumes at 10:00'); } });
+  await assert.rejects(reviews.send(place, 8, { head: 'bbbbbbbbb', rev, summary: '' }),
+    (error: Error) => error instanceof Refused && error.message === 'GitHub limit reached, resumes at 10:00. Nothing was sent.');
+  assert.equal(posts(world).length, 0);
+  tools.github = github;
+  assert.deepEqual(notes(await reviews.open(place, 8)), [['src/a.py', 3, 'Kept', undefined]]);
 });
 
 test('only files without a draft are cleaned up, after a month', async t => {

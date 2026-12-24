@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rename, rm } from 'node:fs/promises';
+import { mkdirSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout } from 'node:timers/promises';
@@ -35,6 +36,30 @@ test('watches packed refs, nested refs, worktree heads and replacement directori
   const previous = changes;
   await writeFile(join(heads, 'new'), 'changed');
   await until(() => changes > previous);
+});
+
+test('a folder replaced while the watcher looks is watched by the end of the next call', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dashboard-refs-'));
+  const heads = join(root, '.git', 'refs', 'heads');
+  await mkdir(heads, { recursive: true });
+  const watcher = new RefWatch(root, () => {});
+  t.after(async () => { watcher.close(); await rm(root, { recursive: true, force: true }); });
+  await watcher.reconcile();
+  const inside = watcher as unknown as { look: () => Promise<void>; watchers: Map<string, { identity: string }> };
+  const look = inside.look.bind(watcher);
+  let next: Promise<void> | undefined;
+  inside.look = async () => {
+    await look();
+    if (next) return;
+    // The run has listed the folders by now, and is not over.
+    renameSync(heads, heads + '-old');
+    mkdirSync(heads);
+    next = watcher.reconcile();
+  };
+  await watcher.reconcile();
+  await next;
+  const { dev, ino, birthtimeMs } = statSync(heads);
+  assert.equal(inside.watchers.get(heads)!.identity, `${dev}:${ino}:${birthtimeMs}`);
 });
 
 test('notes are versioned, deduplicated and invalid notes are ignored', async t => {

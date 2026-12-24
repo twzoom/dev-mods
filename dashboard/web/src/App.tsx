@@ -9,16 +9,18 @@ import { Header, type Status } from './Header';
 import { Home, type Notifications } from './Home';
 import { announce, blocked, choose as chooseNotifications, notificationText, savedChoice } from './notify';
 import { Palette } from './Palette';
+import type { PhoneActions } from './PhoneAccess';
 import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
 import { Review } from './Review';
 import { isTab, paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, screens, sendFrom, solarFrom, type Route } from './routes';
+import { isPhone, renew, token } from './session';
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
 import { Usage } from './Usage';
 import type { Act } from './useWork';
 import { tabCounts, workItems } from './work';
-import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, mockupImage, mockups, openReview, push, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, mockupImage, mockups, openReview, pairPhone, push, removePhone, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
@@ -48,13 +50,14 @@ const noActions: RepoActions = {
     resume: () => Promise.reject(new Error('Could not resume the agent')),
   },
 };
+const noPhones: PhoneActions = { pair: () => Promise.reject(new Error('Could not make a code')), remove: () => Promise.reject(new Error('Could not remove the phone')) };
 const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'));
 
 /** The agent CLIs that are on and can be started from here. */
 const startable = (state: State) => (['claude', 'codex'] as SessionHost[]).filter(id =>
   state.tools?.rows.some(tool => tool.id === id && tool.state === 'on'));
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch, pull, sending, said, onSent = () => {}, mic = false }: {
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch, pull, sending, said, onSent = () => {}, mic = false, phone = false, phones = noPhones }: {
   state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; act?: Act; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
   note?: string; onUpdate?: (tool?: string) => void;
@@ -66,6 +69,8 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   said?: string;
   /** This browser can record. */
   mic?: boolean;
+  /** This is a paired phone, not the dashboard's own machine. */
+  phone?: boolean; phones?: PhoneActions;
 }) {
   // A failed action never hides a connection or scan error.
   const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
@@ -96,7 +101,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
           <a href={'/repos' + hash} onClick={event => follow(event, '/repos' + hash, onGo)}>Show all repos</a></p>}
       </>;
     }
-    if (route === 'tools') return <Tools tools={state?.tools} voice={state?.voice} status={status} note={note} onUpdate={onUpdate} />;
+    if (route === 'tools') return <Tools tools={state?.tools} voice={state?.voice} remote={state?.remote} phone={phone} phones={phones} status={status} note={note} onUpdate={onUpdate} />;
     if (route === 'usage') return <Usage usage={state?.usage} status={status} />;
     return <>
       <Header title={title} status={status} />
@@ -139,10 +144,10 @@ export function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void subscribe(location.hash.slice(1), controller.signal, next => {
+    void subscribe(token, controller.signal, next => {
       setState(next);
       setError('');
-    }, setError);
+    }, setError, isPhone() ? { renew, quiet: 60_000 } : {});
     return () => controller.abort();
   }, []);
   useEffect(() => {
@@ -198,7 +203,7 @@ export function App() {
     setActionError('');
     setNote('');
     if (route !== 'tools') go('/tools' + location.hash);
-    update(location.hash.slice(1), tool).then(setNote, (failure: Error) => setActionError(failure.message));
+    update(token(), tool).then(setNote, (failure: Error) => setActionError(failure.message));
   }
 
   useEffect(() => {
@@ -218,7 +223,7 @@ export function App() {
     if (solar) { history.replaceState(null, '', '/' + location.hash); setSolar(undefined); }
     setPending(view);
     setActionError('');
-    setHomeView(location.hash.slice(1), view).then(
+    setHomeView(token(), view).then(
       () => setState(current => current && { ...current, homeView: view }),
       (failure: Error) => setActionError(failure.message),
     ).finally(() => setPending(current => current === view ? undefined : current));
@@ -264,41 +269,42 @@ export function App() {
   return <>
     <Dashboard state={state} error={error} actionError={actionError} route={route} now={now} view={pending} folder={folder} pane={pane}
       actions={{
-        merge: (name, number, head) => merge(location.hash.slice(1), name, number, head),
-        mergeReady: (name, prs) => mergeReady(location.hash.slice(1), name, prs),
-        stopMergeReady: name => stopMergeReady(location.hash.slice(1), name),
-        batchPlan: (name, numbers, host) => batchPlan(location.hash.slice(1), name, numbers, host),
-        startBatch: (name, numbers, host) => startBatch(location.hash.slice(1), name, numbers, host),
-        resolveBatch: (name, request) => resolveBatch(location.hash.slice(1), name, request),
-        search: (name, query) => search(location.hash.slice(1), name, query),
-        start: request => startAgent(location.hash.slice(1), request),
-        changes: name => changes(location.hash.slice(1), name),
-        commit: (name, request) => commit(location.hash.slice(1), name, request),
-        push: (name, head) => push(location.hash.slice(1), name, head),
-        cleanupPlan: name => cleanupPlan(location.hash.slice(1), name),
-        cleanupRun: (name, ids) => cleanupRun(location.hash.slice(1), name, ids),
+        merge: (name, number, head) => merge(token(), name, number, head),
+        mergeReady: (name, prs) => mergeReady(token(), name, prs),
+        stopMergeReady: name => stopMergeReady(token(), name),
+        batchPlan: (name, numbers, host) => batchPlan(token(), name, numbers, host),
+        startBatch: (name, numbers, host) => startBatch(token(), name, numbers, host),
+        resolveBatch: (name, request) => resolveBatch(token(), name, request),
+        search: (name, query) => search(token(), name, query),
+        start: request => startAgent(token(), request),
+        changes: name => changes(token(), name),
+        commit: (name, request) => commit(token(), name, request),
+        push: (name, head) => push(token(), name, head),
+        cleanupPlan: name => cleanupPlan(token(), name),
+        cleanupRun: (name, ids) => cleanupRun(token(), name, ids),
         talk: {
-          answer: (session, ask, answer) => answerAgent(location.hash.slice(1), session, ask, answer),
-          reply: (session, text, ends, share) => replyTo(location.hash.slice(1), session, text, ends, share),
-          mockups: (name, number) => mockups(location.hash.slice(1), name, number),
-          mockupImage: (name, number, comment, index) => mockupImage(location.hash.slice(1), name, number, comment, index),
-          reviewMockups: (name, number, review) => reviewMockups(location.hash.slice(1), name, number, review),
+          answer: (session, ask, answer) => answerAgent(token(), session, ask, answer),
+          reply: (session, text, ends, share) => replyTo(token(), session, text, ends, share),
+          mockups: (name, number) => mockups(token(), name, number),
+          mockupImage: (name, number, comment, index) => mockupImage(token(), name, number, comment, index),
+          reviewMockups: (name, number, review) => reviewMockups(token(), name, number, review),
         },
         reviews: {
-          open: (name, number) => openReview(location.hash.slice(1), name, number),
-          change: (name, number, change) => changeReview(location.hash.slice(1), name, number, change),
-          send: (name, number, review) => sendReview(location.hash.slice(1), name, number, review),
-          resume: (name, number, host) => resumeReview(location.hash.slice(1), name, number, host),
+          open: (name, number) => openReview(token(), name, number),
+          change: (name, number, change) => changeReview(token(), name, number, change),
+          send: (name, number, review) => sendReview(token(), name, number, review),
+          resume: (name, number, host) => resumeReview(token(), name, number, host),
         },
       }}
-      act={(session, action) => actOn(location.hash.slice(1), session, action)}
+      act={(session, action) => actOn(token(), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={showView}
-      note={note} onUpdate={startUpdate} mic={canRecord()} solar={solar} picking={picking} onBatch={() => setBatching(true)}
+      note={note} onUpdate={startUpdate} mic={canRecord()} phone={isPhone()}
+      phones={{ pair: () => pairPhone(token()), remove: id => removePhone(token(), id) }} solar={solar} picking={picking} onBatch={() => setBatching(true)}
       pull={pull} sending={sending} said={said} onSent={(name, message) => { go(repoPath(name) + location.hash); setSaid(message); }}
       onPlanet={(name, style) => {
         setActionError('');
-        setPlanet(location.hash.slice(1), name, style).catch((failure: Error) => setActionError(failure.message));
+        setPlanet(token(), name, style).catch((failure: Error) => setActionError(failure.message));
       }} />
     {batching && state && <BatchRepos repos={state.repos} onClose={() => setBatching(false)} onPick={name => {
       setBatching(false);

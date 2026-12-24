@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react';
 import { dropProblem, LEFT_OUT, MAX_FILES, nameProblem, sizeProblem } from '../../shares';
 import type { Dropped, DropManifest, SharedItem } from '../../types';
 import { GoneError, shareFiles, unshare, type Session } from './state';
+import { token } from './session';
 import { sessionKey } from './work';
 
 type Entry = { path: string[]; file: File };
@@ -220,7 +221,6 @@ async function firstUnreadable(files: File[]) {
   }
 }
 
-const token = () => location.hash.slice(1);
 export const boxes = new FileBoxes({
   upload: async (manifest, files) => {
     try { return await shareFiles(token(), manifest, files); }

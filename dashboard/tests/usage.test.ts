@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Adapter, Context, Found } from '../server/agents.ts';
 import { agyLimits, claudeLimits, codexLimits, windowLabel } from '../server/limits.ts';
 import { tokenReader, UsageReader } from '../server/usage.ts';
+import { startLimits, usageForStart } from '../startLimits.ts';
 import type { LimitWindow, ToolId } from '../types.ts';
 
 const NOW = Date.parse('2026-12-19T12:00:00Z');
@@ -55,6 +56,26 @@ test('antigravity limits from the real output', async () => {
     { name: 'Other', buckets: [{ window: '5h', remaining_fraction: 0.5 }] }];
   assert.deepEqual(agyLimits(JSON.stringify({ command: { data: { groups } } }), NOW).map(item => item.label),
     ['Weekly', 'Other 5-hour']);
+});
+
+test('checks used percentages for each window and waits for the last reset', () => {
+  const window = (minutes: number, remaining: number, resetsAt = NOW + 1) =>
+    ({ id: String(minutes), label: windowLabel(minutes), minutes, remaining, resetsAt, readAt: NOW });
+  const check = (windows: LimitWindow[], settings = {}) =>
+    usageForStart({ id: 'codex', name: 'Codex', state: 'ok', windows }, startLimits(settings), NOW);
+  for (const [minutes, left, key] of [[300, 20, 'fiveHourStartBelow'], [10080, 10, 'weeklyStartBelow']] as const) {
+    for (const remaining of [left, left + 0.1]) assert.equal(check([window(minutes, remaining)]).hold, undefined);
+    assert.equal(check([window(minutes, left - 0.1)]).hold?.used, 100 - left + 0.1);
+    assert.equal(check([window(minutes, 0)], { [key]: 100 }).hold, undefined);
+    assert.equal(check([window(minutes, 99)], { [key]: 0 }).hold?.used, 1);
+  }
+  const short = window(300, 1), week = window(10080, 2, NOW + 10);
+  assert.equal(check([short, week, short]).hold?.label, 'Weekly');
+  assert.equal(check([short, week], { weeklyStartBelow: 100 }).hold?.label, '5-hour');
+  assert.equal(check([short, { ...week, resetsAt: undefined }]).hold?.label, 'Weekly');
+  assert.equal(check([window(300, 1, NOW), { ...week, resetSinceReading: true }, window(120, 0)]).hold, undefined);
+  assert.equal(check([]).hold, undefined);
+  assert.equal(usageForStart(undefined, startLimits(), NOW).hold, undefined);
 });
 
 test('labels any window length', () => {

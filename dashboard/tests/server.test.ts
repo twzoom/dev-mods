@@ -71,6 +71,17 @@ test('settings validate the batch cap', async t => {
   assert.equal((await loadSettings(path, path)).batch?.atOnce, 2);
 });
 
+test('settings validate machine start thresholds and keep future keys', async t => {
+  const path = await fixture(t);
+  const save = (limits: unknown) => saveSettings(path, { ...defaults(path), limits } as never, path);
+  for (const bad of [null, [], 0, { fiveHourStartBelow: -1 }, { weeklyStartBelow: 101 }, { fiveHourStartBelow: '80' },
+    { weeklyStartBelow: null }, { weeklyStartBelow: NaN }]) await assert.rejects(save(bad), /limits/);
+  for (const limits of [{}, { fiveHourStartBelow: 87.5, future: true }, { fiveHourStartBelow: 0, weeklyStartBelow: 100 }]) {
+    await save(limits);
+    assert.deepEqual((await loadSettings(path, path)).limits, limits);
+  }
+});
+
 test('discovery reads sibling origins, filtering ignored and unrelated repositories', async t => {
   const root = await fixture(t);
   const settings = { ...defaults(join(root, 'dev-mods')), ignore: ['ignored'], enterpriseHosts: ['GIT.EXAMPLE.ORG'] };

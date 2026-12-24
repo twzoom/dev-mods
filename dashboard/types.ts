@@ -220,6 +220,8 @@ export type ToolLimits = {
   state: 'ok' | 'missing' | 'off' | 'none' | 'error';
   windows: LimitWindow[]; message?: string;
 };
+export type StartLimits = { fiveHourStartBelow: number; weeklyStartBelow: number };
+export type LimitHold = { label: string; used: number; threshold: number; resetsAt?: number; readAt: number };
 export type Tokens = { input: number; output: number };
 /** `issue` is `?` for sessions that name none. */
 export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };

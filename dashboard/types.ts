@@ -92,6 +92,15 @@ export type SessionGroup = 'needs-input' | 'review' | 'working' | 'completed';
 export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'pr-open' | 'pr-closed' | 'done' | 'idle' | 'unknown';
 /** A pull request that left the open list: when it was merged or closed, and which of the two. */
 export type ClosedPr = { pr: number; branch: string; merged: boolean; at: number };
+/** Something an agent launched, as its transcript or Codex tells it. Without `endedAt` no end was seen. */
+export type Launch = {
+  /** The ID its end names. A subagent the turn waits for has it only from the subagent's own files. */
+  id?: string; toolUseId: string; kind: 'subagent' | 'command' | 'other';
+  type?: string; description?: string; startedAt: number; endedAt?: number;
+  result?: 'finished' | 'failed' | 'stopped' | 'unknown';
+  /** When a subagent last wrote to its transcript. */
+  activeAt?: number;
+};
 export type Session = {
   host: SessionHost; id: string; state: SessionState; group: SessionGroup; last: string; at: number;
   repo?: string; issue?: number; branch?: string; worktree?: string; folder?: string;

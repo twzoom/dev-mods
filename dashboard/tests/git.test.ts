@@ -71,6 +71,19 @@ test('a failing commit hook leaves new files untracked and says why', async t =>
   assert.deepEqual(names(path, ['ls-files', '-o', '-z']), ['new.txt']);
 });
 
+test('a commit that is stopped in its hook says what may be left behind', async t => {
+  const { path } = await repository(t);
+  const before = head(path);
+  const hook = join(path, '.git', 'hooks', 'pre-commit');
+  await writeFile(hook, '#!/bin/sh\nsleep 20\n');
+  await chmod(hook, 0o755);
+  await writeFile(join(path, 'a.txt'), 'changed\n');
+  const result = await commit(path, 'checkout', request(path, ['a.txt']), 2000);
+  assert.equal(result.ok, false);
+  assert.match(result.message, /probably in a hook.*index\.lock/);
+  assert.equal(head(path), before);
+});
+
 test('an untracked symlink is never followed', async t => {
   const { root, path } = await repository(t);
   await writeFile(join(root, 'outside.txt'), 'outside content\n');

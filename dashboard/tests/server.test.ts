@@ -82,6 +82,15 @@ test('settings validate machine start thresholds and keep future keys', async t 
   }
 });
 
+test('settings validate remote mode', async t => {
+  const path = await fixture(t);
+  const save = (remote: unknown) => saveSettings(path, { ...defaults(path), remote } as never, path);
+  assert.equal((await loadSettings(path, path)).remote, undefined);
+  for (const bad of [null, true, 'on', 'funnel', {}]) await assert.rejects(save(bad), /remote/);
+  await save('tailscale');
+  assert.equal((await loadSettings(path, path)).remote, 'tailscale');
+});
+
 test('discovery reads sibling origins, filtering ignored and unrelated repositories', async t => {
   const root = await fixture(t);
   const settings = { ...defaults(join(root, 'dev-mods')), ignore: ['ignored'], enterpriseHosts: ['GIT.EXAMPLE.ORG'] };

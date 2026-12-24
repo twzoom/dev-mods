@@ -312,3 +312,30 @@ export type CleanupItem = {
 };
 export type CleanupPlan = { items: CleanupItem[] };
 export type CleanupResult = { lines: string[] };
+/** A phone that was paired. */
+export type RemoteDevice = {
+  id: string; name: string; added: number;
+  /** Its last request. */
+  used: number;
+  /** It has the page open now. */
+  connected: boolean;
+  /** It was removed and gets nothing, but the file could not be written. */
+  refused?: true;
+};
+/** Reaching the dashboard from a phone. Codes, links with a code and device tokens are never in here. */
+export type RemoteState = {
+  mode: 'off' | 'starting' | 'on' | 'problem';
+  /** The page's address on the tailnet. */
+  address?: string;
+  /** One line that says why it is not on. */
+  problem?: string;
+  /** Where Tailscale asks the owner to allow HTTPS. */
+  consent?: string;
+  devices: RemoteDevice[];
+  /** Why no phone gets in. */
+  devicesError?: string;
+  /** Until when the code that is open now counts. */
+  pairing?: { expires: number };
+};
+/** A new code, for the page that asked for it only. */
+export type Pairing = { link: string; code: string; expires: number };

@@ -144,6 +144,8 @@ export type Session = {
   actions?: SessionAction[];
   /** What it waits for, when the page can show and answer it. */
   asks?: AgentAsk[];
+  /** It asks, but its turn goes on meanwhile. */
+  works?: true;
   /** The subagents of the current or last turn and everything it launched that still runs. */
   work?: AgentWork[];
   /** Only after a turn. */

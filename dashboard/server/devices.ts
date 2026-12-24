@@ -2,7 +2,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { replaceFile } from './atomic.ts';
+import { replaceFile, whenFree } from './atomic.ts';
 
 export type Device = { id: string; name: string; hash: string; added: number; used: number };
 
@@ -50,7 +50,7 @@ export class Devices {
 
   async load() {
     try {
-      this.list = parse(await readFile(this.file, 'utf8'));
+      this.list = parse(await whenFree(() => readFile(this.file, 'utf8')));
       this.error = undefined;
     } catch (error) {
       this.list = [];

@@ -261,7 +261,7 @@ pairing, `server/devices.ts` the phones, `server/tailscale.ts` the route and `se
 - The code is in the link's fragment, so a link preview neither sees nor uses it. Codes, links and tokens go to no log and not into the state.
 - `tailscale serve` runs in the foreground as a child. tailscaled drops that route with the process and refuses it when port 443 is taken, so
   the owner's own configuration stays as it is. Never run `serve off`, `serve reset` or `--bg`. `remote/route.json` names the process. Each start that takes the
-  lock ends one that a crash left, when its start time matches.
+  lock ends one that a crash left, when its start time matches, and only names one that it can't tell apart. Signal the child only while it runs.
 - `devices.json` is `{"v": 1, "devices": [{id, name, hash, added, used}]}`. One that can't be read lets no phone in and is never overwritten.
 - In the page, `token()` of `web/src/session.ts` is the only way to the write token. On a phone, `renew()` gets it before each connection.
 - Tests use `tests/fixtures/tailscale.mjs`, whose shapes come from the source of Tailscale 1.106.7. Tests and samples never run Tailscale.

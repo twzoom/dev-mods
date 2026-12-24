@@ -10,7 +10,12 @@ import { answer, readJson } from './http.ts';
 import { pairPage, pairPolicy } from './pairPage.ts';
 
 /** One line that says why remote mode is not on. */
-export class Problem extends Error {}
+export class Problem extends Error {
+  /** Where the owner can solve it. */
+  readonly consent?: string;
+  constructor(message: string, consent?: string) { super(message); this.consent = consent; }
+}
+export const HTTPS = 'Tailscale needs your permission for HTTPS on this tailnet.';
 
 /** What publishes the listener on the tailnet. */
 export type Tunnel = {
@@ -54,8 +59,8 @@ export const forwarded = ({ headers }: IncomingMessage) => Object.keys(headers).
 
 type Options = {
   devices: Devices; tunnel: Tunnel; say?: (line: string) => void; now?: () => number;
-  /** How long to wait after a route that worked ended, and after one that did not come up. */
-  again?: { soon: number; later: number };
+  /** How long to wait after a route that worked ended, and after one that did not come up. `check`: how often one that works is looked at. */
+  again?: { soon: number; later: number; check?: number };
 };
 
 export class Remote implements RemoteRequests {
@@ -77,7 +82,7 @@ export class Remote implements RemoteRequests {
   private readonly tunnel: Tunnel;
   private readonly say: (line: string) => void;
   private readonly now: () => number;
-  private readonly again: { soon: number; later: number };
+  private readonly again: { soon: number; later: number; check?: number };
 
   constructor({ devices, tunnel, say = console.log, now = Date.now, again = { soon: 2000, later: 60_000 } }: Options) {
     this.devices = devices;
@@ -116,7 +121,7 @@ export class Remote implements RemoteRequests {
       this.start();
       this.waking.abort();
       await settled;
-    }
+    } else if (this.consent) this.waking.abort();
     return this.line();
   }
 
@@ -140,6 +145,8 @@ export class Remote implements RemoteRequests {
   private async run() {
     while (!this.closed) {
       let wait = this.again.later;
+      // From here on, so that one who asks while a try fails does not wait for the whole pause.
+      this.waking = new AbortController();
       // A problem stays on the page during the next try.
       if (this.mode === 'off') this.show('starting');
       let listener: Listener | undefined;
@@ -150,15 +157,18 @@ export class Remote implements RemoteRequests {
         listener = await this.listen!();
         if (this.closed) break;
         const { ended } = await this.tunnel.open(listener.port, name, link =>
-          this.show('problem', 'Tailscale needs your permission for HTTPS on this tailnet.', link));
+          this.show('problem', HTTPS, link));
         const from = this.now();
         if (!this.closed) this.show('on');
-        await ended;
+        const why = await this.watch(ended, name);
         // One that keeps ending is not tried over and over.
         if (this.now() - from >= this.again.later) wait = this.again.soon;
-        if (!this.closed) this.show('problem', 'The Tailscale route ended. Trying again.');
+        if (!this.closed) this.show('problem', why);
       } catch (error) {
-        if (!this.closed) this.show('problem', error instanceof Problem ? error.message : 'Tailscale could not be started.');
+        if (!this.closed) {
+          if (error instanceof Problem) this.show('problem', error.message, error.consent);
+          else this.show('problem', 'Tailscale could not be started.');
+        }
       } finally {
         this.name = undefined;
         this.code = undefined;
@@ -166,8 +176,26 @@ export class Remote implements RemoteRequests {
         await listener?.close();
       }
       if (this.closed) break;
-      this.waking = new AbortController();
       await setTimeout(wait, undefined, { signal: this.waking.signal }).catch(() => {});
+    }
+  }
+
+  /** Waits until the route ends or can't work any more, such as after a sign-out or with a new name, and answers why. */
+  private async watch(ended: Promise<void>, name: string): Promise<string> {
+    let failed = 0;
+    for (;;) {
+      const pause = new AbortController();
+      const over = await Promise.race([ended.then(() => true),
+        setTimeout(this.again.check ?? 60_000, false, { signal: pause.signal }).catch(() => false)]);
+      pause.abort();
+      if (over) return 'The Tailscale route ended. Trying again.';
+      try {
+        if (await this.tunnel.name() !== name) return 'The name of this machine on the tailnet changed. Trying again.';
+        failed = 0;
+      } catch (error) {
+        // Once can be a slow answer.
+        if (++failed > 1) return error instanceof Problem ? error.message : 'Tailscale does not answer. Trying again.';
+      }
     }
   }
 

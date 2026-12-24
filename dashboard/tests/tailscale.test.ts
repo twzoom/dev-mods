@@ -93,6 +93,32 @@ test('the link for HTTPS is shown, and the route follows the permission', async 
   await opening;
 });
 
+test('the link is kept when the CLI prints it and ends', async t => {
+  const { tunnel } = await setup(t, { consent: 'exits' });
+  await assert.rejects(tunnel.open(4999, NAME, () => {}), { message: /permission for HTTPS/, consent: 'https://login.tailscale.com/f/serve?node=n1' });
+});
+
+test('nothing is sent to the number of a child that ended by itself', async t => {
+  const { tunnel, set } = await setup(t, { config: { TCP: { 443: { HTTPS: true } } } });
+  const kill = t.mock.method(process, 'kill');
+  await assert.rejects(tunnel.open(4999, NAME, () => {}), /already uses port 443/);
+  await tunnel.close();
+  await set({ brief: 1500 });
+  await (await tunnel.open(4999, NAME, () => {})).ended;
+  await tunnel.close();
+  assert.deepEqual(kill.mock.calls.filter(call => call.arguments[1] !== 0), []);
+});
+
+test('a child without a readable start time is ended', async t => {
+  const { directory, record } = await setup(t);
+  let pid = 0;
+  const tunnel = new Tailscale({ directory, system: liveSystem(), find: () => ({ command: [process.execPath, script, directory] }),
+    identify: async found => { pid = found; assert.equal(JSON.parse(await readFile(record, 'utf8')).pid, found); return undefined; } });
+  await assert.rejects(tunnel.open(4999, NAME, () => {}), /start time/);
+  assert.ok(await gone(pid));
+  assert.equal(existsSync(record), false);
+});
+
 test('a route that ends by itself says so', async t => {
   const { tunnel, record } = await setup(t, { brief: 3000 });
   const { ended } = await tunnel.open(4999, NAME, () => {});
@@ -130,6 +156,16 @@ test('a route left by a crash is ended, and no other process', async t => {
     await endLeftover(directory);
     assert.equal(existsSync(record), false);
   }
+  // Who can't be told apart is left alone and named, and stays on record.
+  const said: string[] = [];
+  const say = (line: string) => { said.push(line); };
+  await leave({ v: 1, port: 1, pid: left });
+  await endLeftover(directory, say);
+  await leave({ v: 1, port: 1, pid: left, started: 'x' });
+  await endLeftover(directory, say, async () => undefined);
+  assert.equal(said.length, 2);
+  for (const line of said) assert.ok(line.includes(`process ${left}.`));
+  assert.ok(alive(left) && existsSync(record));
   await leave({ v: 1, port: 1, pid: left, started: await identify(left) });
   await endLeftover(directory);
   assert.ok(await gone(left));

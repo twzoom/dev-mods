@@ -68,8 +68,8 @@ function tunnelOf(name: string | (() => Promise<string>) = NAME) {
   return { tunnel, real };
 }
 
-async function setup(t: TestContext, { directory, start = true, tunnel = tunnelOf(), snapshot }: {
-  directory?: string; start?: boolean; tunnel?: ReturnType<typeof tunnelOf>; snapshot?: Parameters<typeof serve>[0]['snapshot'];
+async function setup(t: TestContext, { directory, start = true, tunnel = tunnelOf(), snapshot, check }: {
+  directory?: string; start?: boolean; check?: number; tunnel?: ReturnType<typeof tunnelOf>; snapshot?: Parameters<typeof serve>[0]['snapshot'];
 } = {}) {
   const path = directory ?? await mkdtemp(join(tmpdir(), 'remote-'));
   if (!directory) t.after(() => rm(path, { recursive: true, force: true, maxRetries: 3 }));
@@ -78,7 +78,7 @@ async function setup(t: TestContext, { directory, start = true, tunnel = tunnelO
   const lines: string[] = [];
   const devices = new Devices(path, () => clock.now);
   await devices.load();
-  const remote = new Remote({ devices, tunnel: tunnel.real, say: line => lines.push(line), now: () => clock.now, again: { soon: 10, later: 20 } });
+  const remote = new Remote({ devices, tunnel: tunnel.real, say: line => lines.push(line), now: () => clock.now, again: { soon: 10, later: 20, check } });
   const app = await serve({ web: path, port: 0, sample: false, repos: async () => sampleRepos, scanInterval: 60_000, remote, snapshot });
   let stopped = false;
   const stop = async () => { if (stopped) return; stopped = true; await remote.close(); await app.close(); };
@@ -331,6 +331,35 @@ test('a problem is said once, and remote mode comes back by itself', async t => 
   await soon(() => up.opened === 2 && remote.state().mode === 'on', 'a route that ended is opened again');
   await assert.rejects(send(port, '/pair'), 'the listener before it is closed');
   assert.equal((await local('/api/remote', { method: 'POST', body: { on: false } })).status, 400);
+});
+
+test('one who turns it on while a try fails does not wait for the pause', async t => {
+  const path = await mkdtemp(join(tmpdir(), 'remote-'));
+  t.after(() => rm(path, { recursive: true, force: true, maxRetries: 3 }));
+  const devices = new Devices(path);
+  let closing = () => {};
+  const inClose = new Promise<void>(done => { closing = done; });
+  let tries = 0;
+  const remote = new Remote({ devices, say: () => {}, again: { soon: 60_000, later: 60_000 }, tunnel: {
+    name: async () => { tries++; throw new Problem('Tailscale is turned off.'); }, open: async () => assert.fail('no name'),
+    close: async () => { closing(); await setTimeout(50); } } });
+  remote.attach(async () => assert.fail('no listener'), () => {});
+  remote.start();
+  await inClose;
+  assert.match(await remote.turnOn(), /turned off/);
+  assert.equal(tries, 2);
+  await remote.close();
+});
+
+test('a sign-out and a new name are noticed while the route is up', async t => {
+  let name: string | Error = NAME;
+  const { remote, tunnel } = await setup(t, { check: 10, tunnel: tunnelOf(async () => { if (name instanceof Error) throw name; return name; }) });
+  name = 'new.tail1234.ts.net';
+  await soon(() => remote.state().address === 'https://new.tail1234.ts.net/' && remote.state().mode === 'on', 'the new name');
+  assert.equal((await send(tunnel.port, '/pair', { headers: { Host: name } })).status, 200);
+  name = new Problem('Tailscale is not signed in on this machine. Sign in.');
+  await soon(() => remote.state().problem === (name as Error).message, 'the sign-out');
+  await assert.rejects(send(tunnel.port, '/pair'));
 });
 
 test('closing takes the route and the listener down', async t => {

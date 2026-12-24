@@ -180,7 +180,7 @@ export async function launch(args: string[], options: Options = {
   let remote: Remote | undefined;
   try {
     // Also with remote mode off, as the route of a crashed dashboard would still be there.
-    if (!preview) await endLeftover(options.directory);
+    if (!preview) await endLeftover(options.directory, say);
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
     const sampleAt = Date.now();
     const samples = sampleSnapshot(sampleAt).map(repo => ({ ...repo, ...baseline

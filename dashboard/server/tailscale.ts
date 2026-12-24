@@ -9,7 +9,7 @@ import type { Run } from '../../plugins/gh-status/types/index.d.ts';
 import { findExecutable, updateRunner, type System } from './agents.ts';
 import { replaceFile } from './atomic.ts';
 import { alive, identify } from './lock.ts';
-import { Problem, type Tunnel } from './remote.ts';
+import { HTTPS, Problem, type Tunnel } from './remote.ts';
 
 const PORT = 443;
 type Cli = { command: string[]; env?: Record<string, string> };
@@ -45,8 +45,15 @@ function end(pid: number, signal: NodeJS.Signals = 'SIGTERM') {
   try { process.kill(pid, signal); } catch { /* It is gone. */ }
 }
 
+/** Ends our own child, and never what got its number after it. */
+function endChild(child: ChildProcess, signal: NodeJS.Signals = 'SIGTERM') {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') child.kill(signal);
+  else end(child.pid, signal);
+}
+
 /** Ends the route that a crashed dashboard left behind. A process that only has its number is left alone. */
-export async function endLeftover(directory: string) {
+export async function endLeftover(directory: string, say: (line: string) => void = console.log, look = identify) {
   let record: Partial<RouteRecord> | null;
   try { record = JSON.parse(await readFile(recordFile(directory), 'utf8')); }
   catch (error) {
@@ -54,10 +61,18 @@ export async function endLeftover(directory: string) {
     return;
   }
   const { pid, started } = record ?? {};
-  if (typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 1 && started && await identify(pid) === started) {
-    end(pid);
-    for (let tries = 0; alive(pid) && tries < 30; tries++) await setTimeout(100);
-    if (alive(pid)) end(pid, 'SIGKILL');
+  if (typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 1 && alive(pid)) {
+    const found = started && await look(pid);
+    if (!found && alive(pid)) {
+      // It may be another program by now, so only the owner can tell. The record stays for the next start.
+      say(`An earlier dashboard may have left \`tailscale serve\` running as process ${pid}. If that is what it is, end it.`);
+      return;
+    }
+    if (found && found === started) {
+      end(pid);
+      for (let tries = 0; alive(pid) && tries < 30; tries++) await setTimeout(100);
+      if (alive(pid) && await look(pid) === started) end(pid, 'SIGKILL');
+    }
   }
   await forget(directory);
 }
@@ -65,7 +80,7 @@ export async function endLeftover(directory: string) {
 const firstLine = (text: string) => text.split(/\r?\n/).map(line => line.trim()).find(Boolean)?.slice(0, 200);
 
 type Options = {
-  directory: string; system: System; run?: Run; find?: (system: System) => Cli | undefined;
+  directory: string; system: System; run?: Run; find?: (system: System) => Cli | undefined; identify?: typeof identify;
   /** How long a route may take, and how often it is looked for. */
   patience?: number; every?: number;
 };
@@ -78,14 +93,16 @@ export class Tailscale implements Tunnel {
   private readonly system: System;
   private readonly run: Run;
   private readonly find: (system: System) => Cli | undefined;
+  private readonly identify: typeof identify;
   private readonly patience: number;
   private readonly every: number;
 
-  constructor({ directory, system, run = updateRunner(directory, 10_000), find = findTailscale, patience = 15_000, every = 500 }: Options) {
+  constructor({ directory, system, run = updateRunner(directory, 10_000), find = findTailscale, identify: look = identify, patience = 15_000, every = 500 }: Options) {
     this.directory = directory;
     this.system = system;
     this.run = run;
     this.find = find;
+    this.identify = look;
     this.patience = patience;
     this.every = every;
   }
@@ -133,7 +150,7 @@ export class Tailscale implements Tunnel {
     let [out, errors, over] = ['', '', false];
     child.stdout.setEncoding('utf8').on('data', text => { out = (out + text).slice(-4096); });
     child.stderr.setEncoding('utf8').on('data', text => { errors = (errors + text).slice(0, 4096); });
-    const atExit = () => { if (child.pid) end(child.pid); };
+    const atExit = () => endChild(child);
     process.on('exit', atExit);
     const ended = new Promise<void>(done => {
       child.once('error', error => { errors ||= error.message; done(); });
@@ -143,20 +160,28 @@ export class Tailscale implements Tunnel {
     }).then(async () => {
       over = true;
       process.off('exit', atExit);
+      if (this.child?.process === child) this.child = undefined;
       await forget(this.directory).catch(() => {});
     });
     this.child = { process: child, ended };
     if (child.pid) {
-      const started = await identify(child.pid);
+      await save(this.directory, { v: 1, port, pid: child.pid });
+      const started = over ? undefined : await this.identify(child.pid);
       if (started && !over) await save(this.directory, { v: 1, port, pid: child.pid, started });
       if (over) await forget(this.directory);
+      else if (!started && child.exitCode === null && child.signalCode === null) {
+        // After a crash nothing could tell this process from another one.
+        await this.close();
+        throw new Problem('The start time of `tailscale serve` could not be read.');
+      }
     }
 
     const site = `${name}:${PORT}`;
     const until = Date.now() + this.patience;
     let asked = false;
+    const allow = () => /https:\/\/login\.tailscale\.com\/[^\s"'<>]+/.exec(`${out}\n${errors}`)?.[0];
     while (!over) {
-      const link = /https:\/\/login\.tailscale\.com\/[^\s"'<>]+/.exec(out + errors)?.[0];
+      const link = allow();
       if (link && !asked) { asked = true; consent(link); }
       const all = await this.serving(cli);
       const own = Object.values(all.Foreground ?? {});
@@ -175,17 +200,20 @@ export class Tailscale implements Tunnel {
     if (/already exists for port|already serving/.test(errors)) {
       throw new Problem('Something else on this machine already uses port 443 of Tailscale. `tailscale serve status` shows it.');
     }
-    throw new Problem(`tailscale serve ended: ${firstLine(errors) ?? 'it gave no reason'}`);
+    // In some tailnets it prints the link and does not wait.
+    const link = allow();
+    if (link) throw new Problem(HTTPS, link);
+    throw new Problem(`tailscale serve ended: ${firstLine(errors) ?? firstLine(out) ?? 'it gave no reason'}`);
   }
 
   async close() {
     this.closes++;
     const { child } = this;
     this.child = undefined;
-    if (!child?.process.pid) return;
-    end(child.process.pid);
+    if (!child) return;
+    endChild(child.process);
     if (await Promise.race([child.ended.then(() => true), setTimeout(3000, false, { ref: false })])) return;
-    end(child.process.pid, 'SIGKILL');
+    endChild(child.process, 'SIGKILL');
     await Promise.race([child.ended, setTimeout(1000, undefined, { ref: false })]);
   }
 }

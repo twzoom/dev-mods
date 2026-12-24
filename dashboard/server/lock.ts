@@ -23,10 +23,11 @@ function identity(pid: number): string | undefined {
   return result.status === 0 ? result.stdout.trim() || undefined : undefined;
 }
 
-/** When the process started, which tells it from a later one with the same number. It does not hold up the server. */
+/** When the process started, which tells it from a later one with the same number. It does not hold up the server.
+ * Unlike in the lock, `ps` answers the same whatever the time zone and language are then. */
 export const identify = (pid: number) => new Promise<string | undefined>(done => {
   if (!alive(pid)) { done(undefined); return; }
-  execFile(...started(pid), { encoding: 'utf8', windowsHide: true }, (error, stdout) => done(error ? undefined : stdout.trim() || undefined));
+  execFile(...started(pid), { encoding: 'utf8', windowsHide: true, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }, (error, stdout) => done(error ? undefined : stdout.trim() || undefined));
 });
 
 function current(lock: Lock): boolean {

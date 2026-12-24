@@ -28,6 +28,7 @@ if (args[0] === 'status') {
   const up = () => writeFileSync(join(folder, 'route.json'), JSON.stringify({ pid: process.pid, target: args[2] }));
   if (state.consent) {
     console.log('\nServe is not enabled on your tailnet.\nTo enable, visit:\n\n         https://login.tailscale.com/f/serve?node=n1\n');
+    if (state.consent === 'exits') process.exit(0);
     const look = setInterval(() => { if (existsSync(join(folder, 'allowed'))) { clearInterval(look); up(); } }, 20);
   } else if (!state.silent) up();
   setInterval(() => {}, 1000);

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { Batches, type BatchSource } from '../server/batches.ts';
+import { UsageReader, type UsageOptions } from '../server/usage.ts';
 import { Refused } from '../server/git.ts';
 import { inboxItems } from '../server/inbox.ts';
 import type { LinkedIssue, Outcome } from '../server/github.ts';
@@ -514,6 +515,30 @@ test('weekly waits leave other tools free and respect manual starts and Stop', a
   assert.equal((await scan()).batch!.issues[0].state, 'started');
   await batches().stop(repo);
   assert.deepEqual(inboxItems({ repos: [await scan()] }), []);
+});
+
+test('a saved batch waits through an update, its first high reading and the reset', async t => {
+  const { world, source, batches, scan, restart, later } = await setup(t, { 1: '', 2: '' });
+  await batches().start(repo, [1, 2], 'claude');
+  await restart();
+  const updates = { busy: true, tool: () => ({ found: { path: '/claude', version: '1', install: 'native' as const }, on: true }) };
+  const windows = reading(10080, 5, world.now).windows;
+  const usage = new UsageReader({ updates, now: () => world.now, context: {} as UsageOptions['context'],
+    adapters: [{ id: 'claude', name: 'Claude', limits: async () => windows }] as UsageOptions['adapters'] });
+  source.usage = usage;
+  await usage.refresh();
+  assert.equal((await scan()).batch!.issues[0].reason, 'Reading Claude limits');
+  updates.busy = false;
+  await usage.refresh();
+  assert.equal((await scan()).batch!.issues[0].hold?.used, 95);
+  assert.deepEqual(world.launched, []);
+  later(MINUTE);
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 claude']);
+  source.usage.reading = () => true;
+  source.settings = async () => ({ limits: { fiveHourStartBelow: 100, weeklyStartBelow: 100 } });
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 claude', 'work 2 claude']);
 });
 
 test('waits for a pending read, then allows missing numbers and rechecks machine settings', async t => {

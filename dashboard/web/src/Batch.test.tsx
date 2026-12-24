@@ -83,6 +83,16 @@ const batch = { id: 'x', folder: 'garden', host: 'claude' as const, at: 1, issue
   card(5, { status: 'asks', reason: 'PR #32 is blocked: conflicts', pr: 32, ask: { kind: 'pr', since: 0 } }),
   card(2, { lane: 1, state: 'waiting', status: 'waiting', reason: 'waits for #3', after: [{ number: 9, why: 'link' }, { number: 3, why: 'files', files: ['a.py'] }] })] };
 
+it('counts no immediate starts during a pending read unless both checks are disabled', () => {
+  const preview = (weeklyStartBelow: number) => text(<PlanView plan={plan} repo={repo} sessions={[session]} host="codex" busy={false}
+    usage={{ limits: [], reading: ['codex'], tokens: [], startLimits: { fiveHourStartBelow: 100, weeklyStartBelow } }}
+    onStart={() => {}} onAdd={() => {}} onClose={() => {}} />);
+  expect(preview(90)).toContain('Reading Codex limits');
+  expect(preview(90)).toContain('>Start batch</button>');
+  expect(preview(90)).not.toContain('starts now');
+  expect(preview(100)).toContain('Start 3 agents now');
+});
+
 it('shows a local reset in the preview and running lane without promising immediate starts', () => {
   const resetsAt = Date.UTC(2030, 2, 1, 14, 5);
   const hold = { label: 'Weekly', used: 87, threshold: 85, resetsAt, readAt: 0 };

@@ -60,13 +60,13 @@ export function sampleSetup(repo: Repo, baseline: Baseline): RepoSetup {
 export const sampleBudgets = { 'github.com': { core: { remaining: 4250, limit: 5000, reset: 0 } } };
 
 /** A batch with an issue in every state. */
-function sampleBatch(now: number): BatchView {
-  const { hold } = usageForStart(sampleUsage(now).limits[0], startLimits(), now);
+export function sampleBatch(now: number, usage = sampleUsage(now)): BatchView {
+  const { hold } = usageForStart(usage.limits.find(tool => tool.id === 'claude'), startLimits(), now);
   const ago = (minutes: number) => now - minutes * 60000;
   const issue = (number: number, title: string, lane: number, more: Pick<BatchIssueView, 'state' | 'status' | 'reason'> & Partial<BatchIssueView>):
     BatchIssueView => ({ number, title, lane, after: [], at: ago(90), ...more });
   return { id: 'sample', folder: 'garden', host: 'claude', at: ago(95), issues: [
-    issue(19, 'Mark seeds for next spring', 0, { state: 'waiting', status: 'waiting', hold, reason: limitWait(hold!) }),
+    issue(19, 'Mark seeds for next spring', 0, { state: 'waiting', status: 'waiting', hold, reason: hold ? limitWait(hold) : 'starts next' }),
     issue(7, 'Import the seed list', 0, { state: 'started', status: 'running', reason: 'Claude is working', pr: 10 }),
     issue(11, 'Turn the compost', 0, { state: 'merged', status: 'done', reason: 'merged', pr: 12 }),
     issue(15, 'Share a garden by link', 0, { state: 'failed', status: 'asks', at: ago(94),

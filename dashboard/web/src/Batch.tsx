@@ -63,8 +63,10 @@ export function PlanView({ plan, repo, sessions, host, usage, now = Date.now(), 
   const begun = new Set(plan.issues.map(({ number }) => number).filter(number => liveAgent(sessions, repo.folder, number)
     || (open.has(number) && hasPr(repo, open.get(number)!))));
   const free = plan.issues.filter(issue => issue.lane === 0 && !begun.has(issue.number)).map(issue => issue.number).sort((a, b) => a - b);
-  const { hold } = startReading(usage, host, now);
-  const starts = hold ? [] : free.slice(0, plan.free);
+  const { hold, reading } = startReading(usage, host, now);
+  const wait = hold ? { status: limitWait(hold), detail: limitDetail(hold) }
+    : reading ? { status: `Reading ${hostNames[host]} limits` } : undefined;
+  const starts = wait ? [] : free.slice(0, plan.free);
   return <>
     <p className="note">An issue starts once the pull requests it waits for have merged. {hostNames[host]} agents run in the background and use tokens.
       {plan.atOnce !== undefined && ` At most ${plan.atOnce} at once, as set in settings.json.`}</p>
@@ -72,7 +74,7 @@ export function PlanView({ plan, repo, sessions, host, usage, now = Date.now(), 
     <Lanes issues={plan.issues} card={issue => {
       const props = begun.has(issue.number) ? { color: 'muted', status: 'already in work' }
         : issue.lane > 0 ? { color: 'muted', status: `waits for ${list(issue.after.map(item => item.number))}`, detail: why(issue.after) }
-          : hold ? { color: 'muted', status: limitWait(hold), detail: limitDetail(hold) }
+          : wait ? { color: 'muted', ...wait }
             : starts.includes(issue.number) ? { color: 'running', status: 'starts now' } : { color: 'muted', status: 'waits for a free place' };
       return <Card key={issue.number} issue={issue} {...props} />;
     }} />

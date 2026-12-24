@@ -9,7 +9,7 @@ const OLD = 15 * 60_000;
 
 export function startReading(usage: UsageState | undefined, host: SessionHost, now: number) {
   const tool = usage?.limits.find(item => item.id === host);
-  return usageForStart(tool, usage?.startLimits ?? startLimits(), now);
+  return usageForStart(tool, usage?.startLimits ?? startLimits(), now, usage?.reading?.includes(host));
 }
 
 /** This advice never adds a confirmation or disables an individual start. */

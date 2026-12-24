@@ -227,7 +227,9 @@ export type Tokens = { input: number; output: number };
 export type IssueTokens = { issue: string; claude?: Tokens; codex?: Tokens };
 export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string };
 /** `tokens` covers the last 7 days, as counted at `tokensAt`. */
-export type UsageState = { limits: ToolLimits[]; startLimits?: StartLimits; tokens: RepoTokens[]; tokensAt?: number };
+export type UsageState = {
+  limits: ToolLimits[]; startLimits?: StartLimits; reading?: SessionHost[]; tokens: RepoTokens[]; tokensAt?: number;
+};
 export type InboxKind = 'agent-waiting' | 'agent-resume' | 'agent-stalled' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'batch-limit' | 'agent-cache';
 export type InboxAction =
   | { type: 'agents' }

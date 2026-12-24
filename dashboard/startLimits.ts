@@ -6,7 +6,7 @@ export function startLimits(settings?: Partial<StartLimits>): StartLimits {
 }
 
 /** The same reading advises a manual start and holds a batch. All high windows must clear. */
-export function usageForStart(tool: ToolLimits | undefined, limits: StartLimits, now: number) {
+export function usageForStart(tool: ToolLimits | undefined, limits: StartLimits, now: number, pending = false) {
   let hold: LimitHold | undefined;
   const windows = (tool?.windows ?? []).map(({ label, minutes, remaining, resetsAt, resetSinceReading, readAt }) => {
     const reset = resetSinceReading || (resetsAt !== undefined && resetsAt <= now);
@@ -17,7 +17,8 @@ export function usageForStart(tool: ToolLimits | undefined, limits: StartLimits,
     }
     return { label, used, threshold };
   });
-  return { windows, hold };
+  const reading = pending && (limits.fiveHourStartBelow < 100 || limits.weeklyStartBelow < 100);
+  return { windows, hold, reading };
 }
 
 export function limitWait({ resetsAt }: LimitHold) {

@@ -83,12 +83,12 @@ test('labels any window length', () => {
 });
 
 function reader() {
-  const state = { now: NOW, busy: false, fail: '', calls: [] as string[] };
+  const state = { now: NOW, busy: false, fail: '', empty: false, calls: [] as string[] };
   const window: LimitWindow = { id: 'w', label: 'Weekly', remaining: 40, resetsAt: NOW + 60_000, readAt: NOW };
   const adapter = (id: ToolId) => ({ id, name: id, limits: async () => {
     state.calls.push(id);
     if (state.fail) throw new Error(state.fail);
-    return [window];
+    return state.empty ? [] : [window];
   } }) as unknown as Adapter;
   const tools: Partial<Record<ToolId, { found?: Found; on: boolean }>> = {
     claude: { found, on: true }, codex: { found, on: true }, antigravity: { on: false },
@@ -100,6 +100,25 @@ function reader() {
   const read = async () => { await usage.refresh(); await usage.idle(); return usage.current(); };
   return { state, tools, usage, read };
 }
+
+test('an update delays the first limit check but an empty or failed answer ends the wait', async () => {
+  for (const answer of ['ok', 'none', 'error']) {
+    const { usage, state, read } = reader();
+    state.busy = true;
+    await read();
+    assert.equal(usage.reading('claude'), true);
+    assert.equal(usage.reading('codex'), true);
+    assert.deepEqual((await usage.state()).reading, ['claude', 'codex']);
+    state.busy = false;
+    state.empty = answer === 'none';
+    state.fail = answer === 'error' ? 'offline' : '';
+    const [claude, codex] = await read();
+    assert.equal(claude.state, answer);
+    assert.equal(codex.state, answer);
+    assert.equal(usage.reading('claude'), false);
+    assert.equal(usage.reading('codex'), false);
+  }
+});
 
 test('waits for updates', async () => {
   const { state, read } = reader();

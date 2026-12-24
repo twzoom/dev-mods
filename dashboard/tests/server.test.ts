@@ -235,6 +235,9 @@ test('launcher reuses before building and previews leave live state alone', asyn
   assert.deepEqual([...new Set(state.sessions?.map(session => session.group))],
     ['needs-input', 'review', 'working', 'completed']);
   assert.deepEqual(state.usage?.limits.map(tool => tool.state), ['ok', 'ok', 'missing']);
+  const held = state.repos.find(repo => repo.batch)?.batch?.issues.find(issue => issue.hold);
+  assert.ok(held?.hold);
+  assert.equal(held.hold.resetsAt, state.usage?.limits.find(tool => tool.id === 'claude')?.windows[0].resetsAt);
   assert.equal(await readFile(join(directory, 'dashboard.lock'), 'utf8'), before);
   const picked = await fetch(`http://127.0.0.1:${preview.port}/api/planet`, {
     method: 'POST', body: '{"folder":"atlas","style":"sun"}',

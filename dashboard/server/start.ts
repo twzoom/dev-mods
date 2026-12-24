@@ -7,7 +7,7 @@ import { cacheSettings, loadSettings, savePlanet, saveSettings } from './setting
 import { cacheStep } from './cache.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleAgents, sampleSetup, sampleShares, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
+  sampleAgents, sampleBatch, sampleSetup, sampleShares, sampleTools, sampleUpdate, sampleUsage } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
@@ -151,7 +151,8 @@ export async function launch(args: string[], options: Options = {
   let live: Live | undefined;
   try {
     const baseline = sample ? await loadBaseline(options.checkout).catch(() => undefined) : undefined;
-    const samples = sampleSnapshot(Date.now()).map(repo => ({ ...repo, ...baseline
+    const sampleAt = Date.now();
+    const samples = sampleSnapshot(sampleAt).map(repo => ({ ...repo, ...baseline
       ? { setup: sampleSetup(repo, baseline) } : { setupError: 'py-flow templates not found' } }));
     const samplePauses = { 'github.com': Date.now() + 15 * 60_000 };
     await options.build(web, options.directory);
@@ -186,8 +187,11 @@ export async function launch(args: string[], options: Options = {
         const scanned = await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() });
         return { ...state, repos: scanned ?? found, sessions, tools: updates?.state(),
           usage: readings && { ...readings, startLimits: live?.batches?.limits } };
-      } : async () => ({ repos: samples, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(),
-        usage: sampleUsage() }),
+      } : async () => {
+        const usage = sampleUsage();
+        const repos = samples.map(repo => repo.batch ? { ...repo, batch: sampleBatch(sampleAt, usage) } : repo);
+        return { repos, budgets: sampleBudgets, pauses: samplePauses, sessions: sampleSessions(), tools: sampleTools(), usage };
+      },
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
         merge: (repo, number, head) => refresh!.merge(repo, number, head),

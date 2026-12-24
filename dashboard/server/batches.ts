@@ -434,11 +434,9 @@ export class Batches {
   private usageWait(host: SessionHost) {
     const { usage } = this.source;
     const tool = usage.current().find(item => item.id === host);
-    const { hold } = usageForStart(tool, this.limits, this.now());
+    const { hold, reading } = usageForStart(tool, this.limits, this.now(), usage.reading(host));
     if (hold) return { hold, reason: limitWait(hold) };
-    if (usage.reading(host) && (this.limits.fiveHourStartBelow < 100 || this.limits.weeklyStartBelow < 100)) {
-      return { reason: `Reading ${names[host]} limits` };
-    }
+    if (reading) return { reason: `Reading ${names[host]} limits` };
   }
 
   private launchNext(entry: Entry, repo: RepoSnapshot, atOnce: { limit?: number } | undefined, active: number, read: boolean) {

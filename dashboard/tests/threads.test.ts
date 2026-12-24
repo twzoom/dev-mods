@@ -60,8 +60,13 @@ function fake({ stuck = false, fail = '', late = false, release = 'immediate', l
 async function setup(options?: Parameters<typeof fake>[0]) {
   const directory = await mkdtemp(join(tmpdir(), 'threads-'));
   const codex = fake(options);
-  const connecting = { wait: Promise.resolve() };
-  const threads = new Threads(async () => { await connecting.wait; return codex.server; }, directory, () => 5000, 20);
+  const connecting = { wait: Promise.resolve(), refused: 0, asked: 0 };
+  const threads = new Threads(async () => {
+    connecting.asked++;
+    await connecting.wait;
+    if (connecting.refused-- > 0) throw new Error('Codex is being updated');
+    return codex.server;
+  }, directory, () => 5000, 20);
   const lines = async (id: string) => (await readFile(join(directory, 'events', 'sessions', `codex-${id}.jsonl`), 'utf8'))
     .trim().split('\n').map(text => JSON.parse(text));
   const line = async (id: string) => (await lines(id)).at(-1);
@@ -187,6 +192,28 @@ test('rejoins only still-loaded dashboard threads and keeps terminal turns alive
   assert.equal(threads.busy(), true);
   await threads.close();
   assert.deepEqual(sent, [['thread/loaded/list', {}], ['thread/resume', { threadId: 'mine' }]]);
+});
+
+test('agents come back after an update of Codex that refused the first reconnections', async t => {
+  const loaded = ['one', 'two', 'three'];
+  const { threads, connecting, exit, line, clean } = await setup({ loaded });
+  t.after(clean);
+  const left = (id: string) => ({ host: 'codex' as const, id, event: 'finished' as const, at: 1, cwd: '/orchard', name: `orchard-${id}` });
+  await threads.recover(loaded.map(left));
+  assert.equal(threads.list().length, 3);
+  // The update restarts the daemon, which forgets one of them.
+  loaded.splice(2, 1);
+  Object.assign(connecting, { refused: 2, asked: 0 });
+  exit();
+  assert.deepEqual(threads.list(), []);
+  // The owner says meanwhile that this one is over.
+  await threads.dismiss(left('two'));
+  while (!threads.list().length) await setTimeout(5);
+  await setTimeout(50);
+  assert.deepEqual(threads.list().map(row => row.id), ['one']);
+  assert.equal((await line('three')).event, 'ended');
+  // It asks no more once every session is accounted for.
+  assert.equal(connecting.asked, 3);
 });
 
 test('a failed start preserves its original error without waiting for thread unload', async t => {

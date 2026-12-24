@@ -12,7 +12,10 @@ const OUTPUT = 16 * 1024 * 1024;
 /** The repository's state forbids the request; the message says why. */
 export class Refused extends Error {}
 
-export type GitResult = { code: number; stdout: string; stderr: string; truncated: boolean };
+export type GitResult = { code: number; stdout: string; stderr: string; truncated: boolean; expired?: boolean };
+
+/** For what changes the index or a worktree: git killed there leaves its lock or half a folder, and hooks can run a whole test suite. */
+export const WRITE = 15 * 60_000;
 
 /** A hook or a remote can leave children behind that hold the pipes open. */
 function killTree(pid: number) {
@@ -47,7 +50,7 @@ export function git(path: string, args: string[], timeout = 60_000, limit = OUTP
     const finish = (code: number, failure = '') => {
       clearTimeout(timer);
       done({ code: expired ? 1 : code, stdout: Buffer.concat(out).toString('utf8'),
-        stderr: expired ? 'git timed out' : failure || Buffer.concat(err).toString('utf8'), truncated });
+        stderr: expired ? 'git timed out' : failure || Buffer.concat(err).toString('utf8'), truncated, expired });
     };
     child.on('error', error => finish(1, error.message));
     child.on('close', code => finish(code ?? 1));
@@ -138,7 +141,7 @@ export async function changes(path: string, folder: string): Promise<Changes> {
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 
 /** Commits exactly the ticked files; whatever else is staged stays staged. */
-export async function commit(path: string, folder: string, request: CommitRequest): Promise<WriteResult> {
+export async function commit(path: string, folder: string, request: CommitRequest, timeout = WRITE): Promise<WriteResult> {
   const { head, files, message, secrets } = request;
   if (await mainHead(path, folder) !== head) throw new Refused('main moved since this page showed it. Open Commit again.');
   if (!files.length) throw new Refused('No files are ticked');
@@ -160,13 +163,17 @@ export async function commit(path: string, folder: string, request: CommitReques
     const fresh = files.filter(file => current.get(file)!.state === 'untracked');
     const added = fresh.length ? await from('added', fresh) : undefined;
     if (added) {
-      const result = await git(path, ['add', ...added]);
+      const result = await git(path, ['add', ...added], timeout);
       if (result.code) return { ok: false, message: say(result.stderr) };
     }
     const result = await git(path, ['commit', '--cleanup=verbatim', '-F', await write('message', message), '--only',
-      ...await from('files', files)]);
+      ...await from('files', files)], timeout);
+    if (result.expired) {
+      return { ok: false, message: `git commit was stopped after ${Math.ceil(timeout / 60_000)} min, probably in a hook. `
+        + 'If git now says that index.lock exists, delete .git/index.lock.' };
+    }
     if (result.code) {
-      if (added) await git(path, ['reset', '-q', ...added]);
+      if (added) await git(path, ['reset', '-q', ...added], timeout);
       return { ok: false, message: say(result.stderr || result.stdout) || 'git commit failed' };
     }
     const short = (await read(path, ['rev-parse', '--short', 'HEAD'])).trim();

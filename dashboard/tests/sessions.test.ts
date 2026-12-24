@@ -542,6 +542,25 @@ test('a session listed under two IDs and a restarted agent are one row', async t
   assert.deepEqual(asking.map(row => [row.id, row.group]), [['old', 'needs-input'], ['new', 'working']]);
 });
 
+test('actions and presence reach an agent listed under another ID than its hook lines', async t => {
+  const { directory, sessions, root, places, open } = await setup(t);
+  const atlas = join(root, 'atlas');
+  await writeFile(join(sessions, 'claude-hooked.jsonl'), line('hooked', 'working', atlas, 6));
+  const rows = [{ id: 'listed', short: '6c509b42', cwd: atlas, status: 'busy', name: 'atlas-7', startedAt: 5 }];
+  const agents = { update: async () => {}, current: () => ({ readAt: 20, since: new Map([['listed', 5]]), rows }) };
+  const found = new Sessions(directory, () => {}, () => 30, agents as never);
+  open.push(found);
+  const [row] = await found.list(places);
+  assert.equal(row.id, 'hooked');
+  assert.ok(row.actions?.includes('stop') && row.actions.includes('terminal'));
+  assert.equal(found.target('claude', 'hooked')?.short, '6c509b42');
+  // Its process is gone, but the hook lines say a terminal has the session.
+  const hook = { host: 'claude' as const, id: 'hooked', event: 'ended' as const, at: 6, cwd: atlas };
+  const gone = [{ ...rows[0], status: 'stopped' }];
+  assert.equal(presence([], [hook], gone, [], true).stopped.length, 1);
+  assert.deepEqual(presence([], [{ ...hook, terminal: true }], gone, [], true).stopped, []);
+});
+
 const HOUR = 3600_000;
 
 /** A Claude agent on issue 12 whose turn ended at 1 h, with a reviewer it started 5 minutes before. */

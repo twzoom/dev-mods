@@ -283,9 +283,10 @@ const isOpen = (session: Session, places: Place[]) => places.find(place => place
 /** Errs on busy: nothing is removed under a session that may still run. `fresh` says `claude agents` just answered. */
 export function presence(rows: Session[], hooks: HookSession[], agents: Agent[], threads: LiveThread[],
   fresh: boolean): Presence {
+  const agentOf = agentsOf(hooks, agents);
   const places = rows.map(row => {
     const hook = hooks.find(item => item.host === row.host && item.id === row.id);
-    const agent = row.host === 'claude' ? agents.find(item => item.id === row.id) : undefined;
+    const agent = row.host === 'claude' ? agentOf(row.id) : undefined;
     const thread = row.host === 'codex' ? threads.find(item => item.id === row.id) : undefined;
     // A thread a terminal took over says nothing until its next hook line.
     const handed = row.state === 'ended' && Boolean(hook?.terminal);
@@ -296,7 +297,7 @@ export function presence(rows: Session[], hooks: HookSession[], agents: Agent[],
       busy: row.state !== 'ended' || Boolean(hook?.terminal) || Boolean(agent && !gone(agent)) || Boolean(thread) };
   });
   const stopped = !fresh ? [] : agents.flatMap(agent => {
-    const hook = hooks.find(item => item.host === 'claude' && item.id === agent.id);
+    const hook = hooks.find(item => item.host === 'claude' && agentOf(item.id) === agent);
     if (!agent.short || !agent.cwd || !gone(agent)) return [];
     if (hook && (hook.terminal || hook.event !== 'ended')) return [];
     return [{ short: agent.short, name: agent.name, cwd: agent.cwd }];
@@ -329,10 +330,9 @@ function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short
  * An agent that does not wait after the prompt began has left it. A subagent's prompt never shows as waiting.
  */
 export function promptOver(hooks: HookSession[], agents?: Agents) {
-  const listed = new Map(agents?.rows.map(row => [row.id, row]));
-  const claimed = sameFolder(hooks, listed);
+  const agentOf = agentsOf(hooks, agents?.rows);
   return (session: string, ask: AgentAsk) => {
-    const agent = listed.get(claimed.get(session) ?? session);
+    const agent = agentOf(session);
     return !ask.sub && agent !== undefined && agent.status !== 'waiting' && agents!.readAt > ask.at;
   };
 }
@@ -470,6 +470,13 @@ function sameFolder(hooks: HookSession[], listed: Map<string, Agent>) {
     }
   }
   return claimed;
+}
+
+/** The listed Claude agent of a session, also when its hook lines carry another ID. */
+function agentsOf(hooks: HookSession[], agents: Agent[] = []) {
+  const listed = new Map(agents.map(agent => [agent.id, agent]));
+  const claimed = sameFolder(hooks, listed);
+  return (session: string) => listed.get(claimed.get(session) ?? session);
 }
 
 /**
@@ -625,11 +632,10 @@ export class Sessions {
     const agents = this.agents.current();
     const hooks = this.watch.sessions();
     const asks = await this.asks.read(promptOver(hooks, agents));
-    const listed = new Map(agents?.rows.map(row => [row.id, row]));
-    const claimed = sameFolder(hooks, listed);
+    const agentOf = agentsOf(hooks, agents?.rows);
     // Only sessions that can still wait for something, so that old transcripts are not read.
     const paths = new Map(hooks.flatMap(hook => {
-      const agent = listed.get(claimed.get(hook.id) ?? hook.id);
+      const agent = agentOf(hook.id);
       if (!agent || !hook.transcript || hook.host !== 'claude' || hook.event === 'ended') return [];
       return !gone(agent) || resting(agent) && hook.snapshot?.tasks?.length ? [[hook.id, hook.transcript] as const] : [];
     }));
@@ -667,8 +673,9 @@ export class Sessions {
   target(host: SessionHost, id: string): Target | undefined {
     const row = this.row(host, id);
     if (!row) return;
-    const hook = this.watch.sessions().find(item => item.host === host && item.id === id);
-    const agent = host === 'claude' ? this.agents.current()?.rows.find(item => item.id === id) : undefined;
+    const hooks = this.watch.sessions();
+    const hook = hooks.find(item => item.host === host && item.id === id);
+    const agent = host === 'claude' ? agentsOf(hooks, this.agents.current()?.rows)(id) : undefined;
     const thread = host === 'codex' ? this.threads().find(item => item.id === id) : undefined;
     return { actions: row.actions ?? [], short: agent?.short, cwd: thread?.cwd ?? hook?.cwd ?? agent?.cwd,
       transcript: thread?.transcript ?? hook?.transcript, name: row.name };

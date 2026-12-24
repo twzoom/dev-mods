@@ -27,6 +27,7 @@ test('macOS Terminal gets one quoted line', () => {
 });
 
 test('other words and systems are refused', () => {
+  assert.throws(() => terminalCommand('win32', 'C:\\dev', claude, ['attach', undefined as never]), /Unexpected session ID/);
   const local = terminalCommand('win32', 'C:\\dev', 'codex.exe', ['resume', '--remote', 'unix://', id]);
   assert.ok(local.args.at(-1)!.includes(`'resume','--remote','unix://','${id}'`));
   assert.throws(() => terminalCommand('win32', 'C:\\dev', 'codex.exe', ['resume', '--remote', 'ws://other', id]));

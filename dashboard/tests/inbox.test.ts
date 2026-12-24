@@ -146,3 +146,16 @@ test('a session whose pull request closed asks nothing', () => {
     repo: 'atlas', issue: 2, phase: 'pr-closed' as const, closedPr: { number: 3, merged: false, branch: 'issue/2-x' }, limited: false };
   assert.deepEqual(inboxItems({ repos: [], sessions: [session] }), []);
 });
+
+test('a sent review asks for a resume once the agent\'s turn is over', () => {
+  const waiting = { reviews: [71, 72], comments: 4, url: 'https://github.com/example/garden/pull/8#pullrequestreview-71', since: 9 };
+  const repo = { folder: 'garden', host: 'github.com', owner: 'example', name: 'garden', reviews: [{ pr: 8, rev: 3, comments: 0, waiting }, { pr: 9, rev: 1, comments: 2 }],
+    prs: [{ number: 8, branch: 'issue/6-watering', closes: [], fork: false, checks: 'pass', labels: [], merge: { state: 'waiting', reasons: [] } }],
+    issues: [{ number: 6, url: 'https://github.com/example/garden/issues/6' }] } as unknown as RepoSnapshot;
+  const agent = { host: 'claude', id: 'one', state: 'working', group: 'working', last: 'working', at: 5, repo: 'garden', issue: 6, limited: false } as Session;
+  const item = { id: 'review-sent:garden#8:71-72', kind: 'review-sent', repo: 'garden', number: 8, title: 'Your review of PR #8 waits for the agent', since: 9,
+    action: { type: 'repo', folder: 'garden' } };
+  assert.deepEqual(inboxItems({ repos: [repo], sessions: [] }), [item]);
+  assert.deepEqual(inboxItems({ repos: [repo], sessions: [agent] }), [{ ...item, fixing: true }]);
+  assert.deepEqual(inboxItems({ repos: [{ ...repo, issues: [] }], sessions: [] }), []);
+});

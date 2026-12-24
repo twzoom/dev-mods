@@ -1,6 +1,7 @@
 import { failingRun, fixOf, issuePr } from '../ci.ts';
 import { isManual } from '../queue.ts';
 import { affected } from '../batch.ts';
+import { nextFor, reviewIssue } from '../review.ts';
 import type { CiFix, InboxItem, InboxKind, MergePr, RepoSnapshot, Session, ToolsState } from '../types.ts';
 
 type Input = { repos: RepoSnapshot[]; sessions?: Session[]; tools?: ToolsState };
@@ -113,6 +114,15 @@ const producers: ((input: Input) => InboxItem[])[] = [
         title: [sentence(reason), others].filter(Boolean).join(' · ') }];
     });
   }).map(item => [item.id, item] as const)).values()],
+  // While the agent is in a turn, the review waits for it and not for the owner.
+  ({ repos, sessions = [] }) => repos.flatMap(repo => (repo.reviews ?? []).flatMap(({ pr, waiting }) => {
+    const issue = waiting && reviewIssue(repo, pr, sessions);
+    return issue === undefined ? [] : [{
+      id: `review-sent:${repo.folder}#${pr}:${waiting!.reviews.join('-')}`, kind: 'review-sent' as const, repo: repo.folder, number: pr,
+      title: `Your review of PR #${pr} waits for the agent`, since: waiting!.since, action: { type: 'repo' as const, folder: repo.folder },
+      ...nextFor(sessions, repo.folder, issue).kind === 'wait' && { fixing: true },
+    }];
+  })),
   ({ tools }) => (tools?.rows ?? []).flatMap(row => row.failure ? [{
     id: `update-failed:${row.id}:${row.failure.at}`, kind: 'update-failed' as const, place: 'Tools',
     title: `${row.name} update failed: ${row.failure.error}`, since: row.failure.at, action: { type: 'tools' as const },

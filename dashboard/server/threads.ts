@@ -66,13 +66,18 @@ const AGENT_STATES: Record<string, Launch['result']> = { completed: 'finished', 
 /**
  * Takes one item of a thread into what it launched. Codex reports the end of a command or subagent on the thread that
  * launched it, also after its turn (seen with 0.180).
+ * `replay`: the item is history, and no change of a subagent's own thread told that it went on after an end.
  */
-function launched(work: Launch[], item: any, now: number, done: boolean) {
+function launched(work: Launch[], item: any, now: number, done: boolean, replay = false) {
   const at = Number.isSafeInteger(item.startedAtMs) ? item.startedAtMs : now;
   const end = Number.isSafeInteger(item.completedAtMs) ? item.completedAtMs : now;
   const over = (launch: Launch | undefined, result: Launch['result']) => {
-    if (launch && launch.endedAt === undefined) { launch.endedAt = end; launch.result = result; }
+    if (!launch) return;
+    if (launch.endedAt === undefined) { launch.endedAt = end; launch.result = result; }
+    // Its thread told that it is over before anything told how.
+    else if (launch.result === 'unknown') launch.result = result;
   };
+  const again = (launch: Launch) => { if (replay) Object.assign(launch, { endedAt: undefined, result: undefined }); };
   const agent = (id: string, more: Partial<Launch> = {}) => {
     let launch = work.find(entry => entry.id === id);
     if (!launch) work.push(launch = { id, toolUseId: item.id, kind: 'subagent', startedAt: at, ...more });
@@ -90,10 +95,13 @@ function launched(work: Launch[], item: any, now: number, done: boolean) {
     const launch = agent(item.agentThreadId, { type: String(item.agentPath ?? '').split('/').at(-1) || undefined });
     if (item.kind === 'completed') over(launch, 'finished');
     else if (item.kind === 'interrupted') over(launch, 'stopped');
+    else again(launch);
   } else if (item.type === 'collabAgentToolCall' && done) {
     for (const [id, state] of Object.entries<any>(item.agentsStates ?? {})) {
       const result = AGENT_STATES[state?.status];
-      if (result) over(agent(id), result); else agent(id);
+      if (result) over(agent(id), result);
+      else if (['running', 'pendingInit'].includes(state?.status)) again(agent(id));
+      else agent(id);
     }
   }
 }
@@ -295,15 +303,21 @@ export class Threads {
     const turn = thread.turns.findLast(item => item.status === 'inProgress')?.id;
     // Without its items nobody knows what it launched before.
     const work: Launch[] | undefined = thread.turns.every(item => Array.isArray(item.items)) ? [] : undefined;
-    if (work) for (const { items } of thread.turns) for (const item of items!) launched(work, item, session.at, true);
+    if (work) for (const { items } of thread.turns) for (const item of items!) launched(work, item, session.at, true, true);
     this.live.set(thread.id, { work, id: thread.id, name: session.name, cwd: thread.cwd, transcript: thread.path,
       at: session.at, terminal: session.terminal, turn, turnAt: session.turnAt ?? session.at,
       state: turn ? (waitingForOwner(thread.status.activeFlags) ? 'waiting' : 'working') : 'finished' });
     // The end of a subagent can have come while nobody listened. From here on its events count.
-    await Promise.all((work ?? []).filter(item => item.kind === 'subagent' && item.endedAt === undefined).map(async item => {
-      const child = await server.request('thread/read', { threadId: item.id }).catch(() => undefined) as { thread?: { status?: { type?: string } } } | undefined;
-      if (child?.thread?.status?.type !== 'active') Object.assign(item, { endedAt: this.now(), result: 'unknown' });
-    }));
+    await Promise.all((work ?? []).filter(item => item.kind === 'subagent' && item.endedAt === undefined).map(item => this.settle(server, item)));
+  }
+
+  /** Asks whether a subagent still works. Without an answer it counts as running, and is asked again. */
+  private async settle(server: AppServer, item: Launch): Promise<void> {
+    const child = await server.request('thread/read', { threadId: item.id }).catch(() => undefined) as { thread?: { status?: { type?: string } } } | undefined;
+    // Its own events can have told meanwhile, and the connection or its agent can be gone.
+    if (item.endedAt !== undefined || this.closed || ![...this.live.values()].some(({ work }) => work?.includes(item))) return;
+    if (!child) setTimeout(() => { void this.settle(server, item); }, this.patience).unref();
+    else if (child.thread?.status?.type !== 'active') Object.assign(item, { endedAt: this.now(), result: 'unknown' });
   }
 
   /** Only stop work that has no terminal. Closing the client releases the other subscriptions. */
@@ -390,13 +404,13 @@ export class Threads {
     if (thread.turn) thread.work = thread.work.filter(entry => entry.kind !== 'command' || entry.endedAt === undefined);
   }
 
-  /** A subagent is a thread of its own. It can go on after its end, when its agent asks for more. */
+  /** A subagent is a thread of its own. It can go on after its end, when its agent asks for more. How it ended comes on its agent's thread. */
   private child(id: string, active: boolean) {
     for (const { work } of this.live.values()) {
       const launch = work?.find(item => item.kind === 'subagent' && item.id === id);
       if (!launch || active === (launch.endedAt === undefined)) continue;
       if (active) Object.assign(launch, { endedAt: undefined, result: undefined });
-      else Object.assign(launch, { endedAt: this.now(), result: 'finished' });
+      else Object.assign(launch, { endedAt: this.now(), result: 'unknown' });
     }
   }
 

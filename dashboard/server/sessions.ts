@@ -7,7 +7,7 @@ import { Launches } from './launches.ts';
 import { Messages } from './messages.ts';
 import { Threads, type LiveThread } from './threads.ts';
 import { FIX_WINDOW } from '../ci.ts';
-import { waitOf, type Snapshot, type WaitInput } from '../waits.ts';
+import { hasWork, waitOf, type Snapshot, type WaitInput } from '../waits.ts';
 import type { AgentAsk, CiStart, ClosedPr, Launch, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
 import type { FlowNote } from './watch.ts';
 import type { Issue, Pr } from '../../plugins/gh-status/types/index.d.ts';
@@ -24,6 +24,8 @@ export type HookSession = {
   /** Only lines of this dashboard's own Codex threads have these: their name, and that a terminal took them over. */
   name?: string; terminal?: boolean;
   turnAt?: number;
+  /** While it waits for the owner: when its last turn ended, if none began since. Then a subagent asks. */
+  overAt?: number;
   /** What still ran when the last turn ended. */
   snapshot?: Snapshot;
   /** When its process began, as far as the lines tell. */
@@ -64,8 +66,8 @@ const text = (value: unknown) => typeof value === 'string' && value ? value : un
 /** What the `finished` line says still runs. A missing field means that Claude Code or an older hook did not tell. */
 function snapshotOf(data: any): Snapshot | undefined {
   if (data.event !== 'finished') return;
-  const tasks = Array.isArray(data.tasks) ? data.tasks.flatMap((task: any) =>
-    typeof task?.id === 'string' && /^[\w-]{1,128}$/.test(task.id) ? [{ id: task.id, type: text(task.type) }] : []) : undefined;
+  const known = Array.isArray(data.tasks) && data.tasks.every((task: any) => typeof task?.id === 'string' && /^[\w-]{1,128}$/.test(task.id));
+  const tasks = known ? data.tasks.map((task: any) => ({ id: task.id, type: text(task.type) })) : undefined;
   return { at: data.time, tasks, crons: Number.isSafeInteger(data.crons) ? data.crons : undefined };
 }
 
@@ -159,14 +161,20 @@ export class SessionsWatch {
       const before = tail.session;
       // Claude's service restarts a session whose process was lost, and a finished one can be compacted. Neither begins a
       // turn: that takes a line of its own. What the old process ran is over.
-      if (before && host === 'claude' && before.event === 'finished' && ['resume', 'compact'].includes(next.source ?? '')) {
-        tail.session = { ...before, bornAt: next.source === 'resume' ? next.at : before.bornAt };
+      if (before && host === 'claude' && (before.event === 'finished' || before.overAt !== undefined)
+        && ['resume', 'compact'].includes(next.source ?? '')) {
+        // A prompt that was open is gone with its process.
+        const rest = before.overAt === undefined ? before : { ...before, event: 'finished' as const, at: before.overAt, notification: undefined, overAt: undefined };
+        tail.session = { ...rest, bornAt: next.source === 'resume' ? next.at : before.bornAt };
         if (this.primed && !this.closed) this.changed(tail.session);
         continue;
       }
       const born = next.event === 'ended' || next.source !== undefined && next.source !== 'compact';
       tail.session = { ...next, snapshot: next.snapshot ?? (born ? undefined : tail.session?.snapshot),
-        bornAt: born ? next.at : tail.session?.bornAt, turnAt: next.turnAt ?? (next.event === 'working' || next.event === 'started' ? next.at : tail.session?.turnAt),
+        bornAt: born ? next.at : tail.session?.bornAt,
+        // A compaction can come in the middle of a turn.
+        turnAt: next.turnAt ?? (next.event === 'working' || next.event === 'started' && next.source !== 'compact' ? next.at : tail.session?.turnAt),
+        overAt: next.event !== 'waiting' ? undefined : before?.event === 'finished' ? before.at : before?.overAt,
         cwd: next.cwd ?? tail.session?.cwd, name: next.name ?? tail.session?.name,
         terminal: next.terminal ?? tail.session?.terminal };
       if (this.primed && !this.closed) this.changed(tail.session);
@@ -399,8 +407,13 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       const interrupted = agent.status === 'idle' && (state === 'started' || state === 'working');
       // Restarted in the middle of a turn, which nothing goes on with.
       const cut = interrupted && hook.source === 'resume' && agents!.readAt > hook.at;
+      // A subagent asked after the turn, and that prompt is gone. While it is open the agent shows as busy too, so that takes the
+      // word of the prompt's own hook, which only background sessions have.
+      const answered = hook.overAt !== undefined && agents!.readAt > hook.at && !asks.has(hook.id)
+        && (agent.status === 'idle' || resumed && agent.short !== undefined);
       if (gone(agent) && agents!.readAt >= hook.at) { state = 'ended'; notification = undefined; }
       else if (cut) { state = 'finished'; last = agent.status; }
+      else if (answered) { state = last = 'finished'; at = hook.overAt!; notification = undefined; }
       else if (since > hook.at && state !== 'ended' && (resumed || asking || interrupted)) {
         state = stateOf(agent.status); last = agent.status; at = since; notification = undefined;
       }
@@ -422,9 +435,9 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
         open: Boolean(agent?.short) && !hook.terminal && (state === 'finished' && process !== undefined || resting(agent)),
         asks: asks.get(hook.id),
         wait: state === 'ended' && !rested ? undefined : {
-          turnAt, endedAt: state === 'finished' ? at : rested ? hook.at : undefined, interrupted: hook.event !== 'finished',
+          turnAt, endedAt: state === 'finished' ? at : rested ? hook.at : undefined, interrupted: hook.event !== 'finished' && hook.overAt === undefined,
           launches: launches.get(hook.id), snapshot: hook.snapshot, bornAt: hook.bornAt,
-          process: process && { status: process, readAt: read! } } });
+          process: process && { status: process, readAt: read!, since: agent && agents!.since.get(agent.id) } } });
   }
   for (const agent of listed.values()) {
     const state = stateOf(agent.status);
@@ -499,8 +512,13 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
   // Mockups wait for the owner however long that takes; anything else a rested session was doing is over.
   const { waits, work } = session;
   // A wake-up starts a new turn, while the reviewer of an earlier one goes on.
-  const current = (note: FlowNote) => note.at >= turnAt ||
-    note.kind !== 'mockups' && work?.some(item => item.kind === 'subagent' && item.state === 'running' && (item.startedAt ?? 0) >= note.at);
+  const current = (note: FlowNote) => note.at >= turnAt || note.kind !== 'mockups' && reviewing(note);
+  /** Whether its reviewer is at work or just handing over: a subagent started since, and one that is called so if there is any. */
+  const reviewing = (note: FlowNote) => {
+    const since = work?.filter(item => item.kind === 'subagent' && (item.startedAt ?? 0) >= note.at) ?? [];
+    const named = since.filter(item => /review/i.test(item.type ?? ''));
+    return (named.length ? named : since).some(item => item.state === 'running' || waits?.state === 'waking' && waits.on?.id === item.id);
+  };
   const phase = notes.filter(note => note.repo === repo && note.number === number && current(note) &&
     (rested ? ['mockups'] : ['plan-review', 'code-review', 'mockups']).includes(note.kind))
     .sort((a, b) => b.at - a.at)[0];
@@ -517,8 +535,9 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
     return;
   }
   if (rested) return;
-  // Nothing runs any more, so nobody reviews.
-  if ((phase?.kind === 'plan-review' || phase?.kind === 'code-review') && waits?.state !== 'none') {
+  // In a turn the note is enough. After it the reviewer must still run, as far as it is known what runs.
+  const told = waits && waits.state !== 'unknown' && !(waits.state === 'running' && !waits.on);
+  if ((phase?.kind === 'plan-review' || phase?.kind === 'code-review') && (!told || reviewing(phase))) {
     session.phase = phase.kind; session.group = 'working'; return;
   }
   if ((session.state === 'started' || session.state === 'working') &&
@@ -539,8 +558,9 @@ function offerResume(rows: Session[]) {
   // Work was lost with the agent's process. It matters while its session can go on and no other took the issue over.
   for (const row of rows) {
     if (row.phase !== 'stalled' || row.state !== 'ended') continue;
+    // A session this dashboard does not follow never tells its end, so only a later sign of it counts.
     const others = rows.some(other => other !== row && row.issue !== undefined && other.repo === row.repo && other.issue === row.issue
-      && (other.state !== 'ended' || other.at > row.at));
+      && (other.state !== 'ended' && !other.limited || other.at > row.at));
     if (row.replies && !others) row.group = 'needs-input';
     else { delete row.phase; delete row.waits; delete row.work; }
   }
@@ -649,7 +669,7 @@ export class Sessions {
 
   /** Whether a repository folder or a CLI had a session working at the last `list()`, run on each scan. */
   working({ repo, host }: { repo?: string; host?: SessionHost } = {}): boolean {
-    return this.rows.some(row => (row.group === 'working' || row.state === 'working' || row.state === 'started') &&
+    return this.rows.some(row => (row.group === 'working' || row.state === 'working' || row.state === 'started' || hasWork(row)) &&
       (repo === undefined || row.repo === repo) && (host === undefined || row.host === host));
   }
 

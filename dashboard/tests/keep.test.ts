@@ -7,11 +7,12 @@ import { parsePrs } from '../../plugins/gh-status/hooks/gh.ts';
 import { bringCurrent, Keeper, type KeepContext, type Source } from '../server/keep.ts';
 import type { ActivityLine } from '../types.ts';
 import { identify, repository, run } from './repository.ts';
+import { waitingAgent } from './waiting.ts';
 
 const repo = { folder: 'checkout', host: 'github.com', owner: 'o', name: 'r' };
 const oid = (path: string, ref: string) => run(path, 'rev-parse', ref).trim();
 const parents = (path: string, commit: string) => run(path, 'show', '-s', '--format=%P', commit).trim().split(' ');
-type Working = { cwds: string[]; repo?: string; issue?: number; worktree?: string };
+type Working = { cwds: string[]; repo?: string; issue?: number; worktree?: string; working?: boolean };
 
 /** `issue/1-map` with a pushed commit, its pull request and, unless told otherwise, its worktree. Main has moved on. */
 async function setup(t: TestContext, { worktree = true, name = 'issue/1-map' } = {}) {
@@ -137,6 +138,18 @@ test('an agent waking mid-update stops the push and retries when idle', async t 
   for (let tries = 0; (head() === before || here() !== head()) && tries < 300; tries++) await setTimeout(50);
   assert.notEqual(head(), before);
   assert.equal(here(), head());
+});
+
+test('an agent whose subagent still runs after its turn holds the update', async t => {
+  const { state, path, pass, head } = await setup(t);
+  const before = head();
+  const places = (status: 'busy' | 'idle') => waitingAgent({ repo, path, issue: 1, now: state.now }, status).presence.places;
+  state.working = places('busy');
+  assert.deepEqual((await pass()).held, [{ branch: 'issue/1-map', pr: 5, reason: 'its agent is working' }]);
+  assert.equal(head(), before);
+  state.working = places('idle');
+  await pass();
+  assert.notEqual(head(), before);
 });
 
 test('never updates a conflicting branch', async t => {

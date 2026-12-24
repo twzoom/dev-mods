@@ -118,13 +118,18 @@ looks at agents that wait for the owner needs `hasWork`.
 - A `finished` line without `tasks` (an older hook) leaves it to the transcript. A transcript that can't be read means "can't tell".
 - Claude's service restarts a session whose process was lost, with a `started` line of source `resume` and without a turn. The
   work it ran is then recorded as stopped, so that agent stalls. Only a `working` line begins a turn.
+- A `finished` line can also name workflows, monitors and other kinds. Only their notice or the end of the process ends them.
+- A plan or code review lasts after the turn as long as a subagent started since its note, one named after a review if there is any.
+- After the turn a subagent can ask the owner. `overAt` keeps the end of the turn meanwhile. The agent shows as `busy` with the prompt
+  open as well, so for background sessions the prompt's file in `asks/` tells when it is answered, and for others the next hook line.
 - A message can run a finished subagent again under the same ID. Its end then names the tool call that sent the message.
 - `GRACE` (60 s) is how long an ended wait may take to start a turn: 99 of 100 did within 3 minutes, 95 within 7 seconds.
   `QUIET` (15 min) only marks a subagent, as a command it waits for can take 10 minutes.
 - Doubt counts as running for anything automatic. A dev server left in the background so holds branch updates, CI fixes and the stop
   after a merge until it ends.
 - Codex reports the end of commands and subagents on the parent thread, also after its turn (0.180). In a turn its commands are not
-  listed, as nothing tells which ones the turn waits for.
+  listed, as nothing tells which ones the turn waits for. A subagent's own thread tells that it is over, the parent thread how. After a
+  reconnection `thread/read` tells which still work; one without an answer counts as running and is asked again.
 - Descriptions and commands go to the page only, as what agents ask does (see Answering agents).
 
 ## Starting agents

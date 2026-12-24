@@ -4,7 +4,7 @@ Read the [repository instructions](../../AGENTS.md). `hooks/hooks.json` is Claud
 
 `record.py` runs inside both hosts, so it prints nothing, always exits 0 and never records prompt or message text, nor the
 description or command of a background task. A field the host left out stays out of the line: without `tasks` nobody knows
-what still runs, while `[]` says that nothing does.
+what still runs, while `[]` says that nothing does. So one task without a usable ID leaves out all of them.
 The dashboard reads the lines (`dashboard/server/sessions.ts`); change the format and its reader together.
 
 `ask.py` runs on Claude's `PermissionRequest`, also for `AskUserQuestion`, in background sessions only (`CLAUDE_JOB_DIR`).

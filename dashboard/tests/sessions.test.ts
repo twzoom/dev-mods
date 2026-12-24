@@ -631,6 +631,75 @@ test('work lost with its process', async t => {
   assert.equal(row({ status: 'done', now }).group, 'completed');
 });
 
+test('a review ends with its reviewer, whatever else runs', async t => {
+  const { row, reviewer, url } = await waiting(t);
+  const notes = [{ repo: url, number: 12, kind: 'code-review', at: reviewer.startedAt - 1000 }];
+  const other = { ...reviewer, id: 'b1', toolUseId: 'other', startedAt: HOUR - 200_000 };
+  const over = { ...reviewer, endedAt: HOUR + 5000, result: 'finished' as const };
+  const tasks = [{ id: 'a1', type: 'subagent' }, { id: 'b1' }];
+  for (const more of [{ kind: 'command' as const, type: undefined }, { type: 'Explore' }]) {
+    const found = row({ notes, tasks, launches: [over, { ...other, ...more }] });
+    assert.deepEqual([found.phase, found.waits?.state, found.waits?.on?.id, found.replies], [undefined, 'running', 'b1', true]);
+  }
+  // It hands over, or is the only subagent and goes by another name, or nothing names what runs.
+  assert.equal(row({ notes, status: 'idle', launches: [over] }).phase, 'code-review');
+  assert.equal(row({ notes, launches: [{ ...reviewer, type: 'general-purpose' }] }).phase, 'code-review');
+  assert.equal(row({ notes: [{ ...notes[0], at: HOUR - 1 }], tasks: [], launches: [] }).phase, 'code-review');
+});
+
+test('a subagent\'s prompt after the turn holds the row only while it is open', async t => {
+  const { places, reviewer, parts } = await waiting(t);
+  const at = HOUR + 5000;
+  const row = (status: string, { asks = new Map(), background = true, launches = [reviewer] as import('../types.ts').Launch[], now = at + 20_000 } = {}) => {
+    const { hooks: [hook], agents } = parts({ status });
+    return merge([{ ...hook, event: 'waiting', at, overAt: HOUR, notification: 'permission_prompt' }],
+      { ...agents, rows: [{ ...agents.rows[0], short: background ? 'aaaaaaaa' : undefined }] }, places, now, [], [], asks, new Map([['one', launches]]))[0];
+  };
+  assert.deepEqual([row('busy').state, row('busy').waits?.state, row('busy').at, row('busy').notification], ['working', 'running', HOUR, undefined]);
+  const lost = row('idle', { launches: [{ ...reviewer, endedAt: at + 1, result: 'finished' }], now: at + 90_000 });
+  assert.deepEqual([lost.phase, lost.group], ['stalled', 'needs-input']);
+  // It is open, also when only the terminal can show it. Without its hook nobody knows.
+  assert.equal(row('busy', { asks: new Map([['one', []]]) }).state, 'waiting');
+  assert.equal(row('busy', { background: false }).state, 'waiting');
+  assert.equal(row('waiting').state, 'waiting');
+});
+
+test('the end of the turn stays known while a subagent asks', async t => {
+  const { sessions, open } = await setup(t);
+  const path = join(sessions, 'claude-one.jsonl');
+  const hook = (event: string, time: number, more = {}) => JSON.stringify({ v: 1, event, session: 'one', time, ...more }) + '\n';
+  const watcher = new SessionsWatch(sessions, () => {});
+  open.push(watcher);
+  const read = async (...lines: string[]) => { await appendFile(path, lines.join('')); await watcher.reconcile(); return watcher.sessions()[0]; };
+  const asked = await read(hook('working', 1), hook('finished', 2, { tasks: [{ id: 'a1' }] }), hook('waiting', 3), hook('waiting', 4));
+  assert.deepEqual([asked.event, asked.overAt, asked.turnAt], ['waiting', 2, 1]);
+  const lost = await read(hook('started', 5, { source: 'resume' }));
+  assert.deepEqual([lost.event, lost.at, lost.bornAt, lost.overAt, lost.snapshot?.tasks?.length], ['finished', 2, 5, undefined, 1]);
+  assert.equal((await read(hook('working', 6), hook('waiting', 7))).overAt, undefined);
+});
+
+test('an older session from elsewhere does not hide lost work', async t => {
+  const { places, parts, reviewer } = await waiting(t);
+  const { hooks, agents } = parts({ status: 'done' });
+  const foreign = (at: number) => merge([...hooks, { ...hooks[0], host: 'codex', id: 'two', at }], agents, places, HOUR + 90_000, [], [], undefined,
+    new Map([['one', [reviewer]]])).find(item => item.id === 'one')!.group;
+  assert.deepEqual([foreign(HOUR - 1000), foreign(HOUR + 1000)], ['needs-input', 'completed']);
+});
+
+test('an agent that asks while its subagent runs is working for an update', async t => {
+  const { directory, sessions, places, open } = await setup(t);
+  const transcript = join(directory, 'one.jsonl');
+  const now = Date.now();
+  await writeFile(transcript, JSON.stringify({ type: 'assistant', timestamp: new Date(now - 5000).toISOString(),
+    message: { content: [{ type: 'tool_use', id: 'c', name: 'Agent', input: {} }] } }) + '\n');
+  await writeFile(join(sessions, 'claude-one.jsonl'), JSON.stringify({ v: 1, event: 'waiting', session: 'one', transcript, time: now - 1000 }) + '\n');
+  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', 5]]), rows: [{ id: 'one', short: 'aaaaaaaa', status: 'waiting', cwd: '' }] }) };
+  const found = new Sessions(directory, () => {}, () => now, agents as never);
+  open.push(found);
+  assert.equal((await found.list(places))[0].group, 'needs-input');
+  assert.deepEqual([found.working({ host: 'claude' }), found.working({ host: 'codex' })], [true, false]);
+});
+
 test('a session this dashboard can\'t look into says so', () => {
   const [foreign] = merge([{ host: 'codex', id: 'x', event: 'finished', at: 10 }], undefined, [], 20);
   assert.deepEqual([foreign.limited, foreign.waits?.state], [true, 'unknown']);
@@ -651,7 +720,7 @@ test('hook lines keep what ran and when the process began, also after a restart 
   const hook = (event: string, time: number, more = {}) => JSON.stringify({ v: 1, event, session: 'one', cwd, transcript, time, ...more }) + '\n';
   const path = join(sessions, 'claude-one.jsonl');
   await writeFile(path, hook('started', now - 100_000, { source: 'startup' }) + hook('working', now - 95_000)
-    + hook('finished', now - 60_000, { tasks: [{ id: 'a1', type: 'subagent' }, { id: '../x' }, 7], crons: 0 }));
+    + hook('finished', now - 60_000, { tasks: [{ id: 'a1', type: 'subagent' }], crons: 0 }));
   const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', 5]]), rows: [{ id: 'one', short: 'aaaaaaaa', status: 'busy', cwd }] }) };
   const list = async () => {
     const found = new Sessions(directory, () => {}, () => now, agents as never);
@@ -669,6 +738,12 @@ test('hook lines keep what ran and when the process began, also after a restart 
   await appendFile(path, hook('started', now - 40_000, { source: 'resume' }));
   const resumed = (await list()).recorded;
   assert.deepEqual([resumed.snapshot, resumed.bornAt], [undefined, now - 40_000]);
+  // A compaction in the middle of a turn keeps the turn.
+  await appendFile(path, hook('working', now - 30_000) + hook('started', now - 20_000, { source: 'compact' }));
+  assert.deepEqual([(await list()).recorded.turnAt, (await list()).recorded.event], [now - 30_000, 'started']);
+  // One task nobody can name leaves open what runs.
+  await appendFile(path, hook('finished', now - 10_000, { tasks: [{ id: 'a1' }, { id: '../x' }], crons: 0 }));
+  assert.deepEqual((await list()).recorded.snapshot, { at: now - 10_000, tasks: undefined, crons: 0 });
 });
 
 test('a process that is lost and restarted by its service stalls the agent', async t => {

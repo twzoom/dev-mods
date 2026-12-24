@@ -120,14 +120,19 @@ def test_missing_tasks_are_left_out(tmp_path: Path, tasks: object) -> None:
 
 
 def test_odd_tasks_do_not_lose_the_line(tmp_path: Path) -> None:
-    odd = [1, {"id": "../x", "type": "shell"}, {"id": "b1", "type": "a\nb"}]
+    odd = [{"id": "../x", "type": "shell"}, {"id": "b1", "type": "shell"}]
+    fine = [{"id": "b1", "type": "a\nb"}]
     many = [{"id": f"b{number}", "type": "shell"} for number in range(60)]
-    hook(tmp_path, payload("Stop", background_tasks=odd))
+    hook(tmp_path, payload("Stop", background_tasks=odd, session_crons=[]))
+    hook(tmp_path, payload("Stop", background_tasks=fine))
     hook(tmp_path, payload("Stop", background_tasks=many))
 
-    first, second = lines(tmp_path, "claude-abc-123.jsonl")
-    assert first["tasks"] == [{"id": "b1", "type": None}]
-    tasks = second["tasks"]
+    first, second, third = lines(tmp_path, "claude-abc-123.jsonl")
+    # Without the field it is not known what runs.
+    assert "tasks" not in first
+    assert first["crons"] == 0
+    assert second["tasks"] == [{"id": "b1", "type": None}]
+    tasks = third["tasks"]
     assert isinstance(tasks, list)
     assert len(tasks) == 50
 

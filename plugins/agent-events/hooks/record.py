@@ -47,12 +47,15 @@ def running(payload: dict[str, object]) -> dict[str, object]:
     found: dict[str, object] = {}
     tasks = payload.get("background_tasks")
     if isinstance(tasks, list):
-        found["tasks"] = [
+        known = [
             {"id": task_id, "type": matching(r"[\w -]{1,40}", task.get("type"))}
             for task in tasks
             if isinstance(task, dict)
             and (task_id := matching(r"[\w-]{1,128}", task.get("id")))
-        ][:MOST_TASKS]
+        ]
+        # Leaving one out would say that it does not run.
+        if len(known) == len(tasks):
+            found["tasks"] = known[:MOST_TASKS]
     crons = payload.get("session_crons")
     if isinstance(crons, list):
         found["crons"] = len(crons)

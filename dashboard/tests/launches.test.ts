@@ -106,6 +106,13 @@ test('a monitor is a launch, and an unknown status is still an end', async t => 
   assert.deepEqual((await read())!.map(({ kind, type, result, endedAt }) => [kind, type, result, endedAt]), [['other', 'monitor', 'unknown', at(9)]]);
 });
 
+test('the end of what no line launched is kept, the last one', async t => {
+  const { write, read } = await setup(t);
+  await write(...agent(0, 'a1'), queued(5, notice('w1', 'completed')), queued(9, notice('w1', 'failed')));
+  assert.deepEqual((await read())!.map(({ id, kind, startedAt, endedAt, result, endOnly }) => [id, kind, startedAt, endedAt, result, endOnly]),
+    [['a1', 'subagent', at(0), undefined, undefined, undefined], ['w1', 'other', at(9), at(9), 'failed', true]]);
+});
+
 test('a line that is still being written counts once it is whole', async t => {
   const { path, write, read } = await setup(t);
   await write(...shell(0, 'b1'));

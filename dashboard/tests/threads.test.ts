@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { Threads } from '../server/threads.ts';
 import type { AppServer } from '../server/codex.ts';
 
@@ -10,7 +11,7 @@ const agent = { cwd: '/orchard', model: 'configured', effort: 'high', prompt: 'W
 
 /** An app-server that records requests and lets a test send its notifications. */
 function fake({ stuck = false, fail = '', late = false, release = 'immediate', loaded = [] as string[], items = undefined as object[] | undefined,
-  children = {} as Record<string, string> } = {}) {
+  children = {} as Record<string, string>, unread = { times: 0 } } = {}) {
   const sent: [string, any][] = [];
   const listeners = new Map<string, (params: unknown) => void>();
   let exit = () => {};
@@ -30,6 +31,7 @@ function fake({ stuck = false, fail = '', late = false, release = 'immediate', l
       if (method === 'thread/loaded/list') return { data: loaded };
       if (method === 'thread/resume') return { thread: { id: params.threadId, cwd: agent.cwd, path: '/sessions/one.jsonl',
         status: { type: 'active', activeFlags: ['waitingOnApproval'] }, turns: [{ id: 'continuing', status: 'inProgress', items }] } };
+      if (method === 'thread/read' && unread.times-- > 0) throw new Error('no answer');
       if (method === 'thread/read') return { thread: { status: { type: children[params.threadId] ?? 'notLoaded' } } };
       if (method === 'thread/start') return { thread: { id: `thread-${++threads}`, path: '/rollouts/one.jsonl' } };
       if (method === 'turn/start') return { turn: { id: `turn-${params.threadId}` } };
@@ -373,6 +375,29 @@ test('a rejoined thread keeps what it still runs', async () => {
   };
   assert.deepEqual(await rejoin({ items, children: { child: 'active' } }),
     [['one', 'finished'], ['two', undefined], ['child', undefined], ['lost', 'unknown'], ['third', 'failed']]);
+  // Asked again after its end, in both forms that tell it.
+  const more = [activity('started'), activity('completed'), activity('interacted')];
+  const state = (status: string) => ({ type: 'collabAgentToolCall', id: `c-${status}`, tool: 'wait', agentsStates: { child: { status } } });
+  for (const items of [more, [state('completed'), state('running')]]) {
+    assert.deepEqual(await rejoin({ items, children: { child: 'active' } }), [['child', undefined]]);
+    assert.deepEqual(await rejoin({ items }), [['child', 'unknown']]);
+  }
   // An app-server that leaves the items out does not tell what runs.
   assert.equal(await rejoin({}), undefined);
+});
+
+test('a subagent runs until Codex says otherwise, and how it ended can come later', async () => {
+  const { threads, emit, clean } = await setup({ loaded: ['one'], items: [activity('started')], unread: { times: 2 } });
+  await threads.recover([{ host: 'codex', id: 'one', event: 'working', at: 4000, turnAt: 5500, cwd: '/orchard', name: 'orchard-7' }]);
+  const result = () => { const [item] = threads.list()[0].work!; return [item.endedAt, item.result]; };
+  assert.deepEqual(result(), [undefined, undefined]);
+  for (let tries = 0; result()[1] === undefined && tries < 200; tries++) await setTimeout(10);
+  assert.deepEqual(result(), [5000, 'unknown']);
+  const item = (state: string) => emit('item/completed', { threadId: 'one', item: { type: 'collabAgentToolCall', id: 'c', tool: 'wait', agentsStates: { child: { status: state } } } });
+  item('errored');
+  item('completed');
+  assert.deepEqual(result(), [5000, 'failed']);
+  for (const type of ['active', 'systemError']) emit('thread/status/changed', { threadId: 'child', status: { type } });
+  assert.deepEqual(result(), [5000, 'unknown']);
+  await clean();
 });

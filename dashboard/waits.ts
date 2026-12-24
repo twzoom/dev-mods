@@ -29,12 +29,15 @@ export type WaitInput = {
   /** When the session's process began. What an earlier one launched is over. */
   bornAt?: number;
   /** What `claude agents` said about the session at `readAt`, after its last hook line. */
-  process?: { status: 'busy' | 'idle' | 'gone'; readAt: number };
+  process?: { status: 'busy' | 'idle' | 'gone'; readAt: number;
+    /** The earliest moment that status can have begun. */
+    since?: number };
 };
 
 type Item = AgentWork & { startedAt?: number; background: boolean };
 
 const kindOf = (type?: string): AgentWork['kind'] => type === 'shell' ? 'command' : type === 'subagent' ? 'subagent' : 'other';
+const typeOf = (type?: string) => type === 'shell' || type === 'subagent' ? undefined : type;
 
 function items({ launches = [], snapshot, bornAt = 0, process, endedAt, now }: WaitInput): Item[] {
   const tasks = new Map(snapshot?.tasks?.map(task => [task.id, task]));
@@ -43,19 +46,22 @@ function items({ launches = [], snapshot, bornAt = 0, process, endedAt, now }: W
     const task = id === undefined ? undefined : tasks.get(id);
     if (id !== undefined) tasks.delete(id);
     const item: Item = { id: id ?? toolUseId, kind, type, description, startedAt, state: 'running', background: Boolean(task) };
+    // Only its end was told, so the host's word for it says the most.
+    if (launch.endOnly) Object.assign(item, { kind: kindOf(task?.type), type: typeOf(task?.type), startedAt: undefined });
     // The host saw it running after this end, so it was started again in a way the transcript does not tell.
     const stale = task && launch.endedAt !== undefined && launch.endedAt < snapshot!.at - LATE;
     if (launch.endedAt !== undefined && !stale) return { ...item, state: launch.result ?? 'unknown', endedAt: launch.endedAt };
     if (startedAt < bornAt) return { ...item, state: 'stopped', endedAt: bornAt };
-    // The turn is over and the host did not name it: it ended unseen.
-    if (endedAt !== undefined && snapshot?.tasks && !task && startedAt <= snapshot.at) return { ...item, state: 'unknown' };
+    // The host did not name it when a later turn ended: it ended unseen.
+    if (snapshot?.tasks && !task && startedAt <= snapshot.at) return { ...item, state: 'unknown' };
     if (activeAt !== undefined && now - activeAt > QUIET) item.quietSince = activeAt;
     // It wrote something after the read that would call it over.
     if (activeAt !== undefined && process && activeAt > process.readAt) return { ...item, state: 'running' };
     return over(item, process, endedAt);
   });
   for (const { id, type } of tasks.values()) {
-    found.push(over({ id, kind: kindOf(type), type: ['shell', 'subagent'].includes(type ?? '') ? undefined : type, state: 'running', background: true }, process, endedAt));
+    const item: Item = { id, kind: kindOf(type), type: typeOf(type), state: 'running', background: true };
+    found.push(snapshot!.at < bornAt ? { ...item, state: 'stopped', endedAt: bornAt } : over(item, process, endedAt));
   }
   return found;
 }
@@ -89,7 +95,8 @@ export function waitOf(input: WaitInput): { work: AgentWork[]; waits?: Waits } {
     const scheduled = (snapshot?.crons ?? 0) > 0 && process?.status !== 'gone' && { scheduled: true as const };
     const last = awaited.sort((a, b) => (a.endedAt ?? endedAt) - (b.endedAt ?? endedAt)).at(-1);
     if (last && !scheduled) {
-      const since = last.endedAt ?? endedAt;
+      // Without a time, it ended no earlier than the agent can have gone idle.
+      const since = last.endedAt ?? Math.max(endedAt, process?.since ?? 0);
       return { state: now - since < GRACE ? 'waking' : 'stalled', on: plain(last), since };
     }
     const known = launches !== undefined && (input.complete || snapshot?.tasks !== undefined || process?.status === 'idle');

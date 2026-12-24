@@ -151,7 +151,7 @@ For a live Codex session, the title of Open terminal explains that joining keeps
 | Status | Group and color | When shown | Owner needed |
 |---|---|---|---|
 | Working | Working, running | Starting or running a turn, or its turn is over and what it launched still runs or ended less than a minute ago, also with a PR open | No |
-| Plan review | Working, running | The plan reviewer is active, also over a later turn. Once nothing runs after a turn, it is over | No |
+| Plan review | Working, running | The plan reviewer is active, also over a later turn. After a turn it is over with its reviewer, whatever else runs | No |
 | Code review | Working, running | The same for the code reviewer | No |
 | Fixing CI | Working, running | The dashboard resumed it for a failed run on its PR, current turn | No |
 | Waiting for permission / Asking a question / Waiting for you | Needs input, asking | Actual approval or input request | Yes |

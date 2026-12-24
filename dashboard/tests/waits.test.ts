@@ -98,6 +98,33 @@ test('what an earlier process launched is over', () => {
   assert.deepEqual([work[0].state, waits?.state], ['stopped', 'none']);
 });
 
+test('work of a kind the transcript does not launch ends too', () => {
+  const snapshot = { at: END, tasks: [task('w1', 'workflow')], crons: 0 };
+  const now = END + 600 * MINUTE;
+  assert.equal(after({ snapshot, now, ...read('idle') }).waits?.state, 'running');
+  const end = { ...launch('w1'), kind: 'other' as const, type: undefined, description: undefined, startedAt: END + 9, endedAt: END + 9, result: 'finished' as const, endOnly: true as const };
+  const told = after({ snapshot, now, launches: [end], ...read('idle') }).waits;
+  assert.deepEqual([told?.state, told?.since, told?.on?.type, told?.on?.state, told?.on?.startedAt], ['stalled', END + 9, 'workflow', 'finished', undefined]);
+  // Its process was lost and restarted.
+  const lost = after({ snapshot, now, bornAt: END + 20, ...read('idle') }).waits;
+  assert.deepEqual([lost?.state, lost?.since, lost?.on?.state], ['stalled', END + 20, 'stopped']);
+});
+
+test('what the host no longer named stays over in the next turn', () => {
+  const during = waitOf({ now: END + MINUTE, turnAt: END + 1000, launches: [launch('a'), launch('b', { startedAt: END + 2000 })], snapshot: { at: END, tasks: [], crons: 0 } });
+  assert.deepEqual(during.work.map(item => [item.id, item.state]), [['b', 'running']]);
+  assert.equal(hasWork(waitOf({ now: END + MINUTE, turnAt: END + 1000, launches: [launch('a')], snapshot: { at: END, tasks: [], crons: 0 } })), false);
+});
+
+test('without a time of the end the grace period starts when the agent went idle', () => {
+  const idleAt = END + 20 * MINUTE;
+  const input = { launches: undefined, snapshot: { at: END, tasks: [task('x', 'shell')], crons: 0 },
+    process: { status: 'idle' as const, readAt: idleAt + 1000, since: idleAt } };
+  const { waits } = after({ ...input, now: idleAt + 1000 });
+  assert.deepEqual([waits?.state, waits?.since], ['waking', idleAt]);
+  assert.equal(after({ ...input, now: idleAt + GRACE }).waits?.state, 'stalled');
+});
+
 test('later signs of life win over an older idle read', () => {
   const snapshot = { at: END, tasks: [task('a')], crons: 0 };
   const state = (activeAt: number) => after({ launches: [launch('a', { activeAt })], snapshot, now: END + 2 * MINUTE, ...read('idle') }).waits?.state;

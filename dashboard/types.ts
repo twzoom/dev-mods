@@ -100,6 +100,8 @@ export type Launch = {
   result?: 'finished' | 'failed' | 'stopped' | 'unknown';
   /** When a subagent last wrote to its transcript. */
   activeAt?: number;
+  /** Only its end was told, so `startedAt` is that same moment. */
+  endOnly?: true;
 };
 /** One thing an agent launched, as the page lists it. */
 export type AgentWork = {

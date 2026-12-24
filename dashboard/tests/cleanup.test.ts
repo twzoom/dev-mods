@@ -9,6 +9,7 @@ import { cleanupPlan, cleanupRun, type CleanupContext } from '../server/cleanup.
 import { parseAgents, presence, type Agent, type HookSession, type Presence } from '../server/sessions.ts';
 import type { Session } from '../types.ts';
 import { repository } from './repository.ts';
+import { waitingAgent } from './waiting.ts';
 
 const git = (path: string, ...args: string[]) => execFileSync('git', args, { cwd: path, encoding: 'utf8', stdio: 'pipe' });
 const head = (path: string, branch: string) => git(path, 'rev-parse', `refs/heads/${branch}`).trim();
@@ -98,6 +99,14 @@ test('never touches busy or dirty worktrees', async t => {
   assert.equal(exists(path, 'clean'), false);
   assert.equal(existsSync(tree('three')), true);
   assert.deepEqual(calls, []);
+});
+
+test('keeps the branch of an agent whose subagent still runs after its turn', async t => {
+  const { path } = await repository(t);
+  const merged = { 'issue/4-busy': branch(path, 'issue/4-busy') };
+  const repo = { folder: 'checkout', host: 'github.com', owner: 'o', name: 'r' };
+  const { value } = context(path, merged, {}, () => waitingAgent({ repo, path, issue: 4, now: Date.now() }, 'busy').presence);
+  assert.deepEqual(await reasons(value), { 'issue/4-busy': 'an agent is running' });
 });
 
 test('runs only confirmed items', async t => {

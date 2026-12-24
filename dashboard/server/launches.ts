@@ -19,7 +19,9 @@ const ID = /^[\w-]{1,128}$/;
 type Call = { name: string; at: number; description?: string; type?: string };
 type Tail = { offset: number; identity: string; rest: Buffer; calls: Map<string, Call>;
   /** By the tool call that first launched it. */
-  launches: Map<string, Entry> };
+  launches: Map<string, Entry>;
+  /** By ID, the last end of what no line launched, such as a workflow. */
+  ends: Map<string, Launch> };
 /** `runs`: the calls that started it, the newest last. A message can run a finished subagent again. */
 type Entry = Launch & { runs: string[] };
 
@@ -58,9 +60,13 @@ function take(tail: Tail, line: any) {
     // The summary and result after these can quote more of them.
     const field = (name: string) => new RegExp(`<${name}>([\\w-]{1,128})</${name}>`).exec(notice)?.[1];
     const [id, status, use] = [field('task-id'), field('status'), field('tool-use-id')];
-    const launch = id && status ? ofId(tail, id) : undefined;
+    if (!id || !status) return;
+    const launch = ofId(tail, id);
     // A notice of an earlier run can be delivered after the subagent was started again.
-    if (launch && !(use && launch.runs.slice(0, -1).includes(use))) ends(launch, at, RESULTS[status!] ?? 'unknown');
+    if (launch && !(use && launch.runs.slice(0, -1).includes(use))) ends(launch, at, RESULTS[status] ?? 'unknown');
+    if (!launch) {
+      tail.ends.set(id, { id, toolUseId: use ?? id, kind: 'other', startedAt: at, endedAt: at, result: RESULTS[status] ?? 'unknown', endOnly: true });
+    }
     return;
   }
   if (line.type !== 'user') return;
@@ -127,7 +133,7 @@ export class Launches {
     const identity = `${info.dev}:${info.ino}:${info.birthtimeMs}`;
     let tail = this.files.get(path);
     if (!tail || tail.identity !== identity || info.size < tail.offset) {
-      tail = { offset: 0, identity, rest: Buffer.alloc(0), calls: new Map(), launches: new Map() };
+      tail = { offset: 0, identity, rest: Buffer.alloc(0), calls: new Map(), launches: new Map(), ends: new Map() };
     }
     if (info.size > tail.offset) {
       const handle = await open(path, 'r');
@@ -143,8 +149,9 @@ export class Launches {
     }
     this.files.set(path, tail);
     const folder = join(path.replace(/\.jsonl$/, ''), 'subagents');
-    return Promise.all([...tail.launches.values()].map(async ({ runs, ...launch }) =>
+    const launches = await Promise.all([...tail.launches.values()].map(async ({ runs, ...launch }) =>
       launch.kind === 'subagent' && launch.endedAt === undefined ? this.subagent(folder, launch, runs.length > 1) : launch));
+    return [...launches, ...[...tail.ends.values()].filter(end => !launches.some(launch => launch.id === end.id))];
   }
 
   private lines(tail: Tail, added: Buffer) {

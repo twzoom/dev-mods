@@ -139,6 +139,7 @@ test('files that are not a prompt are left to the terminal', async t => {
   await offer('AskUserQuestion', { questions: [question, question] }, 'a'.repeat(16));
   await offer('AskUserQuestion', { questions: [{ question: 'x' }] }, 'b'.repeat(16));
   await offer('Bash', {}, 'c'.repeat(16));
-  assert.equal((await asks.read()).size, 0);
+  // Still told apart from a session that asks nothing.
+  assert.deepEqual([...await asks.read()], [['one', []]]);
   assert.equal((await readdir(folder)).length, 5);
 });

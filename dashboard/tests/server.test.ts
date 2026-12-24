@@ -564,7 +564,7 @@ test('answers, replies and mockup decisions are checked, passed on and shown at 
     ['answer', answer], ['answer', { ...answer, allow: true, answers: { a: ['b'] } }], ['answer', { ...answer, allow: true, reason: 'x' }],
     ['answer', { ...answer, allow: false, reason: ' ' }], ['answer', { ...answer, answers: { a: 'b' } }], ['answer', { ...answer, answers: { a: [''] } }],
     ['answer', { ...answer, host: 'agy', allow: true }], ['reply', { ...reply, text: ' ' }], ['reply', { ...reply, text: 'x'.repeat(8001) }],
-    ['reply', { ...reply, text: 'a\0b' }], ['reply', { ...reply, at: '5' }], ['mockup-image', { ...picture, index: -1 }],
+    ['reply', { ...reply, text: 'a\0b' }], ['reply', { ...reply, at: '5' }], ['reply', { ...reply, ends: false }], ['mockup-review', { ...review, ends: 1 }], ['mockup-image', { ...picture, index: -1 }],
     ['mockup-review', { ...review, approve: false }], ['mockup-review', { ...review, approve: 'yes' }], ['mockup-review', { ...review, host: 'agy' }],
   ] as const) assert.equal((await post(`/api/${path}`, body)).status, 400, JSON.stringify([path, body]).slice(0, 200));
   assert.equal((await post('/api/mockups', { ...picture, folder: 'none' })).status, 404);
@@ -574,10 +574,12 @@ test('answers, replies and mockup decisions are checked, passed on and shown at 
   assert.deepEqual(await post('/api/answer', { ...answer, answers: { Which: ['Red', 'Blue'] } }), done);
   assert.equal((await post('/api/answer', { ...answer, allow: false, reason: 'Not now' })).status, 200);
   assert.equal((await post('/api/reply', reply)).status, 200);
+  assert.equal((await post('/api/reply', { ...reply, ends: true })).status, 200);
   assert.equal((await post('/api/mockup-review', review)).status, 200);
   assert.deepEqual(asked, [
     ['claude', 'one', 'q', { answers: { Which: ['Red', 'Blue'] } }], ['claude', 'one', 'q', { allow: false, reason: 'Not now' }],
-    ['claude', 'one', 5, 'Go\non', undefined], [9, { comment: 1, approve: true, text: '', host: 'claude', id: 'one', at: 5 }],
+    ['claude', 'one', 5, 'Go\non', undefined, undefined], ['claude', 'one', 5, 'Go\non', true, undefined],
+    [9, { comment: 1, approve: true, text: '', host: 'claude', id: 'one', at: 5, ends: undefined }],
   ]);
   while (scans === before) await setTimeout(5);
   assert.deepEqual(await post('/api/mockup-review', { ...review, comment: 2 }),
@@ -896,8 +898,9 @@ test('dropped files need the token and never reach the console', async t => {
   }
   assert.equal((await post('/api/start', { ...start, share })).status, 200);
   assert.equal((await post('/api/reply', { ...who, at: 5, text: '', share })).status, 200);
+  assert.equal((await post('/api/reply', { ...who, at: 5, text: 'x', ends: true, share })).status, 200);
   assert.equal((await post('/api/answer', { ...who, ask: 'q', answers: { a: [] }, shares: { a: share } })).status, 200);
-  assert.deepEqual(sent, [['start', share, undefined], ['claude', 'one', 5, '', share], ['claude', 'one', 'q', { answers: { a: [] }, shares: { a: share } }]]);
+  assert.deepEqual(sent, [['start', share, undefined], ['claude', 'one', 5, '', undefined, share], ['claude', 'one', 5, 'x', true, share], ['claude', 'one', 'q', { answers: { a: [] }, shares: { a: share } }]]);
   assert.equal((await post('/api/share-remove', { share, item: 1 })).status, 200);
   assert.ok(!said.some(line => line.includes('secret plan') || line.includes('aux')), said.join('\n'));
 });

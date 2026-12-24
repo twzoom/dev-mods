@@ -292,6 +292,20 @@ test('a reply stops the idle process and goes on in the same session', async t =
   assert.ok(codex.log.includes('reply one Proceed.'));
 });
 
+test('a reply that would end running work needs the owner\'s word', async t => {
+  const on = { id: 'b1', kind: 'command' as const, description: 'secret words', state: 'running' as const };
+  const busy: Session = { ...resting, state: 'working', group: 'working', waits: { state: 'running', on, since: 1 }, work: [on] };
+  const { agents, calls } = await setup(t, { sessions: [busy], target: claudeTarget, resumed: went('aaaaaaaa') });
+  assert.deepEqual(await agents.reply('claude', 'one', 50, 'Proceed.'), { status: 409,
+    body: { message: 'That agent still waits on a background command, which this would end. Look at it again.' } });
+  assert.deepEqual(calls, []);
+  assert.equal((await agents.reply('claude', 'one', 50, 'Proceed.', true)).status, 200);
+  assert.deepEqual(calls[0], ['stop', 'aaaaaaaa']);
+  // Codex goes on beside it.
+  const codex = await setup(t, { sessions: [{ ...busy, host: 'codex' }] });
+  assert.equal((await codex.agents.reply('codex', 'one', 50, 'Proceed.')).status, 200);
+});
+
 test('a stopped session is no longer in the terminal that was opened on it', async t => {
   const target: Target = { ...claudeTarget, actions: ['terminal', 'stop'], cwd: '/grove' };
   const { agents } = await setup(t, { sessions: [resting], target, resumed: went('aaaaaaaa') });
@@ -375,16 +389,16 @@ test('a start names the folder of the shared files', async t => {
 test('a reply names the shared files', async t => {
   const { shares } = sharing();
   const claude = await setup(t, { sessions: [resting], target: claudeTarget, resumed: went('aaaaaaaa'), shares });
-  assert.equal((await claude.agents.reply('claude', 'one', 50, 'Look', share)).status, 200);
+  assert.equal((await claude.agents.reply('claude', 'one', 50, 'Look', undefined, share)).status, 200);
   assert.equal(claude.calls.at(-1)!.at(-1), `Look\n\n${block}`);
   const codex = await setup(t, { sessions: [{ ...resting, host: 'codex' }], shares });
-  assert.equal((await codex.agents.reply('codex', 'one', 50, '', share)).status, 200);
+  assert.equal((await codex.agents.reply('codex', 'one', 50, '', undefined, share)).status, 200);
   assert.ok(codex.log.includes(`reply one ${block}`));
   const many = await setup(t, { sessions: [{ ...resting, host: 'codex' }], shares: sharing(21).shares });
-  await many.agents.reply('codex', 'one', 50, '', share);
+  await many.agents.reply('codex', 'one', 50, '', undefined, share);
   assert.match(many.log.find(line => line.startsWith('reply'))!, /:\n- folder "[^"]*files" \(21 items\)$/);
   const gone = await setup(t, { shares: { use: async () => ({ status: 409, body: { message: new Gone(share).message, gone: true } }) } });
-  assert.equal(((await gone.agents.reply('claude', 'one', 50, 'Look', share)).body as { gone?: boolean }).gone, true);
+  assert.equal(((await gone.agents.reply('claude', 'one', 50, 'Look', undefined, share)).body as { gone?: boolean }).gone, true);
 });
 
 test('failed sends keep the names of shared files out of the console', async t => {
@@ -392,7 +406,7 @@ test('failed sends keep the names of shared files out of the console', async t =
   t.mock.method(console, 'error', (...args: unknown[]) => { said.push(args.join(' ')); });
   const { shares, statuses } = sharing();
   const failing = await setup(t, { fail: 'resume', sessions: [resting], target: claudeTarget, shares });
-  assert.equal((await failing.agents.reply('claude', 'one', 50, 'Look', share)).status, 502);
+  assert.equal((await failing.agents.reply('claude', 'one', 50, 'Look', undefined, share)).status, 502);
   const start = await setup(t, { fail: 'coding failed: no', shares });
   for (const host of ['claude', 'codex'] as const) assert.equal((await start.start({ host, share })).status, 502);
   const answer = await setup(t, { fail: 'answer', shares });

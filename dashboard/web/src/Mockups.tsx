@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useDraft } from './Answer';
 import { Modal } from './Modal';
-import type { MockupReview, Mockups, MockupImage, MockupResult } from './state';
+import { endsText } from './sessions';
+import { hasWork } from '../../waits';
+import type { MockupReview, Mockups, MockupImage, MockupResult, Session } from './state';
 
 export type MockupActions = {
   mockups: (folder: string, number: number) => Promise<Mockups>;
@@ -10,8 +12,8 @@ export type MockupActions = {
 };
 type Shown = { source?: string; problem?: string };
 
-export function MockupView({ label, found, images = {}, problem, text, busy, url, onText, onDecide, onCancel }: {
-  label: string; found?: Mockups; images?: Record<number, Shown>; problem?: string; text: string; busy: boolean; url?: string;
+export function MockupView({ label, found, images = {}, problem, warning, text, busy, url, onText, onDecide, onCancel }: {
+  label: string; found?: Mockups; images?: Record<number, Shown>; problem?: string; warning?: string; text: string; busy: boolean; url?: string;
   onText: (text: string) => void; onDecide: (approve: boolean) => void; onCancel: () => void;
 }) {
   const typed = text.trim() !== '';
@@ -29,6 +31,7 @@ export function MockupView({ label, found, images = {}, problem, text, busy, url
     {link && <p className="note"><a href={link} target="_blank" rel="noreferrer">Open on GitHub</a></p>}
     {found && <textarea rows={3} value={text} maxLength={8000} aria-label="Comment on the mockups" placeholder="What to change, or a note with your approval"
       onChange={event => onText(event.target.value)} />}
+    {found && warning && <p className="note asking">{warning}</p>}
     <div className="actions end">
       <button type="button" autoFocus onClick={onCancel}>Cancel</button>
       {found && <>
@@ -40,7 +43,7 @@ export function MockupView({ label, found, images = {}, problem, text, busy, url
 
 /** Shows the latest mockups of an issue and records the decision there. */
 export function MockupDialog({ folder, number, agent, url, actions, onDone, onCancel }: {
-  folder: string; number: number; agent: Pick<MockupReview, 'host' | 'id' | 'at'>; url?: string; actions: MockupActions;
+  folder: string; number: number; agent: Session; url?: string; actions: MockupActions;
   onDone: (message: string) => void; onCancel: () => void;
 }) {
   const [found, setFound] = useState<Mockups>();
@@ -70,13 +73,16 @@ export function MockupDialog({ folder, number, agent, url, actions, onDone, onCa
     // The actions are new objects on every render and always do the same.
   }, [folder, number, round]);
 
+  /** The dialog says it, so a decision from here is the owner's word. An agent that takes no message goes on with its work. */
+  const ends = agent.host === 'claude' && agent.replies && hasWork(agent);
+
   async function decide(approve: boolean) {
     if (!found) return;
     setBusy(true);
     setProblem('');
     try {
       const { host, id, at } = agent;
-      const result = await actions.reviewMockups(folder, number, { comment: found.comment, approve, text: text.trim(), host, id, at });
+      const result = await actions.reviewMockups(folder, number, { comment: found.comment, approve, text: text.trim(), host, id, at, ...ends && { ends } });
       if (result.ok) { clear(); onDone(result.message); return; }
       // The dialog stays, so the words are kept and the decision can be sent again.
       setProblem(result.message);
@@ -85,6 +91,6 @@ export function MockupDialog({ folder, number, agent, url, actions, onDone, onCa
     finally { setBusy(false); }
   }
 
-  return <MockupView label={`Mockups · ${folder} #${number}`} found={found} images={images} problem={problem} text={text} busy={busy} url={url}
+  return <MockupView label={`Mockups · ${folder} #${number}`} found={found} images={images} problem={problem} warning={ends ? endsText(agent) : undefined} text={text} busy={busy} url={url}
     onText={setText} onDecide={approve => void decide(approve)} onCancel={onCancel} />;
 }

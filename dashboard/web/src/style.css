@@ -165,6 +165,10 @@ a.button.primary.small { background: var(--accent); border-color: var(--accent);
 .where a:hover, a.name:hover { text-decoration: underline; }
 .rows li.work .details { margin-top: 3px; gap: 3px 12px; }
 .rows li.work .details:empty { display: none; }
+.agent-work { display: grid; gap: 2px; margin: 5px 0 0; padding: 0 0 0 10px; list-style: none; font-size: var(--font-secondary); border-left: 1px solid var(--border-strong); }
+.rows .agent-work li { display: flex; flex-flow: row wrap; align-items: baseline; gap: 0 8px; min-width: 0; min-height: 0; padding: 0; background: none; border: 0; }
+.rows .agent-work .name { font-weight: 400; }
+.agent-work .description { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag { padding: 0 6px; font-size: var(--font-secondary); color: var(--text-muted); border: 1px solid var(--border-strong); border-radius: 4px; }
 .age { font-size: var(--font-secondary); white-space: nowrap; }
 .rows li.work .row-actions { flex-wrap: nowrap; justify-content: flex-end; gap: 6px; }

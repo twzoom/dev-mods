@@ -117,6 +117,43 @@ it('an answer says whether it arrived', async () => {
   expect(answer).toHaveBeenCalledWith(agent, permission, { allow: true });
 });
 
+it('going on asks first when it would end running work', async () => {
+  const reply = vi.fn<TalkActions['reply']>().mockResolvedValue('Sent');
+  const work = [{ id: 'r', kind: 'subagent', type: 'py-flow:reviewer', state: 'running' }] as const;
+  const busy = session({ ...idle, state: 'working', group: 'working', phase: undefined, work: [...work], waits: { state: 'running', on: work[0] } });
+  const ask = (agent: Session, confirmed?: boolean) => {
+    let sent!: Promise<boolean>;
+    const { dialog } = play({ reply }, [], page => { sent = page.reply(agent, 'Go'); });
+    if (confirmed !== undefined) {
+      expect(dialog!.props.question).toBe('Claude still runs reviewer. Going on now ends that work.');
+      dialog!.props.onAnswer(confirmed);
+    } else expect(dialog).toBeUndefined();
+    return sent;
+  };
+  expect(await ask(busy, false)).toBe(false);
+  expect(reply).not.toHaveBeenCalled();
+  expect(await ask(busy, true)).toBe(true);
+  expect(reply).toHaveBeenLastCalledWith(busy, 'Go', true, undefined);
+  // Files leave their box only with the owner's word.
+  const share = 'a'.repeat(16);
+  boxes.set('atlas#2', { share, items: [{ id: 1, name: 'a', folder: false, files: 1, size: 1 }] });
+  const withFiles = async (confirmed: boolean) => {
+    let sent!: Promise<boolean>;
+    play({ reply }, [], page => { sent = page.reply(busy, '', 'atlas#2'); }).dialog!.props.onAnswer(confirmed);
+    return [await sent, boxes.get('atlas#2').items.length];
+  };
+  expect(await withFiles(false)).toEqual([false, 1]);
+  expect(reply).toHaveBeenCalledTimes(1);
+  expect(await withFiles(true)).toEqual([true, 0]);
+  expect(reply).toHaveBeenLastCalledWith(busy, '', true, share);
+  // Codex goes on beside its work, and an idle agent has none.
+  for (const agent of [{ ...busy, host: 'codex' as const }, session(idle)]) {
+    expect(await ask(agent)).toBe(true);
+    expect(reply).toHaveBeenLastCalledWith(agent, 'Go', undefined, undefined);
+  }
+  expect(view({ found, warning: 'Claude still runs reviewer.' })).toContain('<p class="note asking">Claude still runs reviewer.</p>');
+});
+
 it('the mockup dialog decides for the agent as it stands now', () => {
   const agent = session({ mockupsUrl: 'https://example.test/m' });
   const props = (sessions: Session[]) => play({}, sessions, work => work.review('atlas', 2, agent)).dialog!.props;
@@ -165,6 +202,10 @@ it('files alone are an answer', () => {
     expect(reply()).toMatch(/class="primary small" title="Goes on in the same session/);
     expect(reply()).toMatch(/class="small" disabled="" title="Send your reply and files, or remove them first">Continue/);
     expect(page({ sessions: [session(working)] })).toContain('Held until the agent asks something or ends its turn.');
+    // An agent that waits for its own work takes a reply already.
+    const waiting = page({ sessions: [session({ ...working, phase: undefined, replies: true, message: 'Two searches run.', waits: { state: 'running' } })] });
+    expect(waiting).toContain('Goes along with your next reply.');
+    expect(waiting).not.toContain('Held until');
     expect(page({ sessions: [session({ asks: [{ id: 'q', at: 5, kind: 'question', questions: [{ ...color, other: false }] }] })] })).toContain('What you dropped stays here for your next reply');
     boxes.set('atlas#2', { copying: true });
     expect(question()).not.toContain(send);
@@ -231,7 +272,7 @@ it('starts, answers and replies take the files of their boxes, and Fix conflict 
   expect(answer).toHaveBeenLastCalledWith(session({}), ask, { answers, shares: { [layers.id]: two } });
   fill('atlas#2', one);
   expect(await work!.reply(session({}), '', 'atlas#2')).toBe(true);
-  expect(reply).toHaveBeenLastCalledWith(session({}), '', one);
+  expect(reply).toHaveBeenLastCalledWith(session({}), '', undefined, one);
   await work!.reply(session({}), 'Proceed.');
-  expect(reply).toHaveBeenLastCalledWith(session({}), 'Proceed.', undefined);
+  expect(reply).toHaveBeenLastCalledWith(session({}), 'Proceed.', undefined, undefined);
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { PassThrough } from 'node:stream';
-import { AppServer, daemonSocket } from '../server/codex.ts';
+import { AppServer, CodexError, daemonSocket } from '../server/codex.ts';
 import { agentEnv, codexAdapter } from '../server/agents.ts';
 
 /** An app-server that answers every request with its own method name. */
@@ -76,6 +76,18 @@ test('rejects pending requests on exit and starts again', async () => {
   assert.equal(started, 2);
   await server.close();
   await assert.rejects(new AppServer(() => fake([], new Set(['initialize'])), 5).request('one'), /did not answer initialize/);
+});
+
+test('tells what Codex refused from a lost connection', async () => {
+  let child!: ReturnType<typeof fake>;
+  const server = new AppServer(() => child = fake([], new Set(['one', 'two'])));
+  await server.request('ready');
+  const [refused, lost] = [server.request('one'), server.request('two')].map(asked => asked.catch(error => error));
+  await new Promise(done => setImmediate(done));
+  child.stdout.write('{"id":3,"error":{"message":"no such thread"}}\n');
+  await new Promise(done => setImmediate(done));
+  child.emit('exit');
+  assert.deepEqual([await refused instanceof CodexError, (await refused).message, await lost instanceof CodexError], [true, 'no such thread', false]);
 });
 
 test('the Codex adapter owns one client and closes it before an update', async () => {

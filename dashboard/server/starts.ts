@@ -11,6 +11,7 @@ import { findExecutable, type System } from './agents.ts';
 import { folderCommand, open, terminalCommand, windowsTerminal, type Open } from './terminal.ts';
 import type { Target } from './sessions.ts';
 import { Refused } from './git.ts';
+import { hasWork } from '../waits.ts';
 import type { Look } from './batches.ts';
 import { sharedBlock, startLine, type Shared, type Shares } from './shares.ts';
 import type { Blocks } from './asks.ts';
@@ -29,8 +30,11 @@ export type AgentRequests = {
   act: (host: SessionHost, id: string, action: SessionAction) => Promise<Reply>;
   /** Answers the question or permission prompt `ask` of a session. */
   answer: (host: SessionHost, id: string, ask: string, answer: AskAnswer) => Promise<Reply>;
-  /** Sends the owner's message, or only files, to a session whose turn ended at `at`, which goes on with it. */
-  reply: (host: SessionHost, id: string, at: number, text: string, share?: string) => Promise<Reply>;
+  /**
+   * Sends the owner's message, or only files, to a session whose turn ended at `at`, which goes on with it. `ends` says that the
+   * owner knows of the work this would end.
+   */
+  reply: (host: SessionHost, id: string, at: number, text: string, ends?: boolean, share?: string) => Promise<Reply>;
 };
 
 const names = { claude: 'Claude', codex: 'Codex' } as const;
@@ -248,23 +252,30 @@ export class Agents implements AgentRequests {
     }));
   }
 
-  /** Why the owner's message can't go to this session now. `at` is when its turn ended, as the page showed it. */
-  held(session: Session | undefined, at: number): string | undefined {
+  /**
+   * Why the owner's message can't go to this session now. `at` is when its turn ended, as the page showed it, and `ends` says
+   * that the owner knows of the work this would end. Codex goes on beside its own.
+   */
+  held(session: Session | undefined, at: number, ends = false): string | undefined {
     if (!session) return 'That agent is gone. Look at it again.';
     // Its process ends only after a while without a terminal.
     if (session.terminal || (session.state !== 'ended' && this.inTerminal(session.host, session.id))) {
       return 'You opened that agent in a terminal, so answer it there, or stop it first.';
     }
     if (!session.replies || session.at !== at) return 'That agent went on since this page showed it. Look at it again.';
+    if (session.host === 'claude' && !ends && hasWork(session)) {
+      const kind = session.waits?.on?.kind;
+      return `That agent still waits on ${kind === 'subagent' ? 'a subagent' : kind === 'command' ? 'a background command' : 'its own work'}, which this would end. Look at it again.`;
+    }
   }
 
-  reply(host: SessionHost, id: string, at: number, words: string, share?: string) {
+  reply(host: SessionHost, id: string, at: number, words: string, ends = false, share?: string) {
     return this.sharing(share ? [share] : [], shared => this.alone(host, id, async () => {
       const text = [words, share && sharedBlock(shared.get(share)!)].filter(Boolean).join('\n\n');
       const { read, sessions } = await this.options.look();
       const session = sessions.find(item => item.host === host && item.id === id);
       if (host === 'claude' && !read) throw new Refused(UNREAD);
-      const held = this.held(session, at);
+      const held = this.held(session, at, ends);
       if (held) throw new Refused(held);
       const { repo, issue } = session!;
       const key = repo && issue ? `${repo}#${issue}` : `${host}:${id}`;

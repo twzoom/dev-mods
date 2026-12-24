@@ -16,7 +16,7 @@ type Image = { label: string; path: string; ref: string };
 type Tools = {
   github: Pick<GitHub, 'latestMockups' | 'comment' | 'image'>;
   /** Tells the agent, as the page's Reply does. */
-  reply: (host: SessionHost, id: string, at: number, text: string) => Promise<Reply>;
+  reply: (host: SessionHost, id: string, at: number, text: string, ends?: boolean) => Promise<Reply>;
   /** Whether the same agent can still take a message about this issue. */
   canReply: (repo: Repo, number: number, request: MockupReview) => boolean;
 };
@@ -79,7 +79,7 @@ export class MockupReviews {
     if (this.busy.has(key)) throw new Refused('A decision on these mockups is already being posted');
     this.busy.add(key);
     try {
-      const { host, id, at, comment, approve } = request;
+      const { host, id, at, comment, approve, ends } = request;
       const said = request.text.replace(/\r\n?/g, '\n').trim();
       if (!approve && !said) throw new Refused('Say what to change');
       const found = await this.read(repo, number);
@@ -97,7 +97,7 @@ export class MockupReviews {
       if (!this.tools.canReply(repo, number, request)) return posted;
       const reply = await this.tools.reply(host, id, at, approve
         ? `I approved the mockups in this comment on the issue: ${url}\nProceed.`
-        : `I asked for changes to the mockups in this comment on the issue: ${url}\nRevise them.`);
+        : `I asked for changes to the mockups in this comment on the issue: ${url}\nRevise them.`, ends);
       return reply.status === 200 ? { ok: true, message: `${saved}, and the agent goes on` } : posted;
     } finally { this.busy.delete(key); }
   }

@@ -11,9 +11,9 @@ test('producers build each kind and drop gone causes', () => {
   const repos = sampleSnapshot(now);
   const items = inboxItems({ repos, sessions: sampleSessions(now) });
   assert.deepEqual(items.map(item => item.kind),
-    ['conflict', 'agent-waiting', 'agent-cache', 'ci-failing', 'agent-resume', 'batch', 'mockups', 'agent-cache', 'pr-ready', 'batch', 'ci-failing']);
+    ['conflict', 'agent-waiting', 'agent-cache', 'ci-failing', 'agent-resume', 'batch', 'mockups', 'agent-stalled', 'agent-cache', 'pr-ready', 'batch', 'ci-failing']);
   assert.deepEqual(items.map(item => item.since), [...items.map(item => item.since)].sort((a, b) => b - a));
-  const [, , , , , , , , pr, , ci] = items;
+  const [, , , , , , , , , pr, , ci] = items;
   assert.deepEqual(pr.action, { type: 'merge', folder: 'garden', number: 8, head: 'sample-8' });
   assert.equal(pr.title, 'Add the watering schedule');
   assert.deepEqual([ci.id, ci.repo, ci.title], ['ci-failing:atlas:1', 'atlas', 'Tests failed on main']);
@@ -26,10 +26,26 @@ test('producers build each kind and drop gone causes', () => {
   assert.deepEqual(inboxItems({ repos, sessions: [] }), []);
 });
 
+test('the sample shows every way an agent can wait', () => {
+  const found = sampleSessions(now).flatMap(({ waits }) => waits ? [`${waits.state} ${waits.on?.kind ?? ''}`.trim()] : []);
+  for (const wait of ['running subagent', 'running command', 'stalled subagent', 'none', 'unknown']) assert.ok(found.includes(wait), wait);
+});
+
 test('a sample agent starts waiting every other half minute', () => {
   const waiting = (at: number) => inboxItems({ repos: [], sessions: sampleSessions(at) })
     .filter(item => item.id.startsWith('agent-waiting:claude:sample-6')).length;
   assert.deepEqual([waiting(now), waiting(now + 30000), waiting(now + 60000)], [0, 1, 0]);
+});
+
+test('a stalled agent asks without saying what it ran, and each stall is an item of its own', () => {
+  const on = { id: 'a1', kind: 'subagent' as const, description: 'secret words', type: 'secret:reviewer', state: 'failed' as const, endedAt: 70 };
+  const stalled = (since: number, at = 10) => inboxItems({ repos: [], sessions: [{ host: 'claude', id: 'one', state: 'finished', group: 'needs-input', phase: 'stalled',
+    last: 'finished', at, repo: 'atlas', issue: 12, limited: false, work: [on], waits: { state: 'stalled', on, since } }] });
+  assert.deepEqual(stalled(70), [{ id: 'agent-stalled:claude:one:10', kind: 'agent-stalled', repo: 'atlas', place: undefined, number: 12,
+    title: 'Claude stalled: what it waited on is over', since: 70, action: { type: 'agents' } }]);
+  // The same stall, whose end is known better by now, and the stall of a later turn.
+  assert.equal(stalled(80)[0].id, stalled(70)[0].id);
+  assert.notEqual(stalled(80, 20)[0].id, stalled(80)[0].id);
 });
 
 test('each question of an agent is an item of its own', () => {

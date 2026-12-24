@@ -51,6 +51,19 @@ test('does not stop a session a terminal took over or the dashboard did not star
   assert.deepEqual([stopped, lines], [[], []]);
 });
 
+test('waits while the agent has subagents or commands running, also when it asks something', async () => {
+  const item = { id: 'a1', kind: 'subagent' as const, description: 'secret words', startedAt: 1, state: 'running' as 'running' | 'finished' };
+  const asking = row({ state: 'waiting', work: [item] });
+  const busy = row({ id: 'two', state: 'waiting', waits: { state: 'waking', since: 1 } });
+  const { stops, stopped, lines } = setup([asking, busy]);
+  await stops.scan([repo], [asking, busy]);
+  assert.deepEqual(stopped, []);
+  item.state = 'finished';
+  await stops.scan([repo], [asking, busy]);
+  assert.deepEqual(stopped, ['claude:one']);
+  assert.doesNotMatch(JSON.stringify(lines), /secret/);
+});
+
 test('a failed stop is logged once and not tried again; a stale Claude read waits', async () => {
   const sessions = [row()];
   const stale = setup(sessions, { read: false });

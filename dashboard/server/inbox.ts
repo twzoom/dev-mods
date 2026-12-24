@@ -50,6 +50,12 @@ const producers: ((input: Input) => InboxItem[])[] = [
   })),
   input => agents(input, session => session.group === 'needs-input' && session.state === 'waiting', 'agent-waiting', 'is waiting for your answer'),
   input => agents(input, session => session.resume === true, 'agent-resume', 'needs you to resume it'),
+  // Its ID is the end of the turn, as the time of the stall can become known better.
+  // It names no work, as an Inbox item can go into a notification.
+  ({ sessions }) => (sessions ?? []).filter(session => session.phase === 'stalled').map(({ host, id, repo, folder, issue, waits, at }) => ({
+    id: `agent-stalled:${host}:${id}:${at}`, kind: 'agent-stalled' as const, repo, place: folder, number: issue,
+    title: `${hostName[host]} stalled: what it waited on is over`, since: waits?.since ?? at, action: { type: 'agents' as const },
+  })),
   ({ sessions }) => (sessions ?? []).flatMap(session => {
     const { cache, host, id } = session;
     // An agent whose process ended is not waiting for anyone. Its row says so beside Continue.

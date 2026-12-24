@@ -3,7 +3,7 @@ import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, Cle
 import type { Planets } from '../../planets';
 export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue, InboxKind, MergePr as Pr } from '../../types';
-export type { AgentAsk, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups } from '../../types';
+export type { AgentAsk, AgentWork, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
@@ -152,8 +152,8 @@ export const actOn = (token: string, session: Session, action: SessionAction) =>
 export const answerAgent = (token: string, { host, id }: Session, ask: AgentAsk, answer: AskAnswer) =>
   post<{ message: string }>(token, '/api/answer', { host, id, ask: ask.id, ...answer }, 'Could not send the answer').then(data => data.message);
 
-export const replyTo = (token: string, { host, id, at }: Session, text: string, share?: string) =>
-  post<{ message: string }>(token, '/api/reply', { host, id, at, text, share }, 'Could not send the message').then(data => data.message);
+export const replyTo = (token: string, { host, id, at }: Session, text: string, ends?: true, share?: string) =>
+  post<{ message: string }>(token, '/api/reply', { host, id, at, text, ends, share }, 'Could not send the message').then(data => data.message);
 
 export const mockups = (token: string, folder: string, number: number) =>
   post<Mockups>(token, '/api/mockups', { folder, number }, 'Could not read the mockups');

@@ -2,7 +2,7 @@ import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
 import { randomBytes } from 'node:crypto';
 import { listed, readDrop, type ShareRequests } from './shares.ts';
-import type { BatchIssueView, BatchView, Dropped, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../types.ts';
+import type { AgentWork, BatchIssueView, BatchView, Dropped, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import { lanes, order, type Link } from './batchOrder.ts';
 import type { Actions } from './http.ts';
@@ -233,6 +233,10 @@ export const sampleShares: ShareRequests = {
 
 export function sampleSessions(now = Date.now()): Session[] {
   const ago = (minutes: number) => now - minutes * 60000;
+  const reviewer = (minutes: number): AgentWork =>
+    ({ id: 'sample-review', kind: 'subagent', type: 'py-flow:reviewer', description: 'Review the branch', state: 'running', startedAt: ago(minutes) });
+  const waiting = (state: 'running' | 'stalled', work: AgentWork[], more?: number): Pick<Session, 'work' | 'waits'> =>
+    ({ work, waits: { state, on: work[0], more, since: state === 'running' ? work[0].startedAt : work[0].endedAt } });
   // One agent starts waiting every other half minute, so a notification can be seen.
   const turn = Math.floor(now / 30000);
   const asks = turn % 2 === 1;
@@ -249,12 +253,14 @@ export function sampleSessions(now = Date.now()): Session[] {
     { host: 'claude', id: 'sample-2', state: 'finished', group: 'needs-input', phase: 'idle', resume: true, last: 'finished', at: ago(9),
       repo: 'garden', issue: 4, branch: 'main', limited: false, actions: ['terminal', 'stop'], replies: true,
       message: 'The export works for one bed. Two things are left:\n\n1. Beds without a sowing date\n2. The print layout\n\nI would leave out beds without a date. Shall I go on?',
+      waits: { state: 'none', since: ago(9) },
       idleSince: ago(52), cache: { expiresAt: now + 8 * 60000, warnedAt: ago(2), expired: false } },
     { host: 'codex', id: 'sample-3', state: 'finished', group: 'review', last: 'finished', at: ago(24),
-      repo: 'workbench', issue: 7, worktree: '7', branch: 'issue/7-faster-search', phase: 'unknown', limited: true, actions: ['transcript', 'dismiss'] },
-    { host: 'claude', id: 'sample-4', state: 'working', group: 'working', last: 'working', at: ago(1),
+      repo: 'workbench', issue: 7, worktree: '7', branch: 'issue/7-faster-search', phase: 'unknown', limited: true, waits: { state: 'unknown', since: ago(24) }, actions: ['transcript', 'dismiss'] },
+    { host: 'claude', id: 'sample-4', state: 'working', group: 'working', last: 'finished', at: ago(4), ...waiting('running', [reviewer(4)]),
       repo: 'atlas', issue: 15, worktree: '15', branch: 'issue/15-tile-cache', phase: 'code-review', limited: false, actions: ['transcript'] },
     { host: 'codex', id: 'sample-7', state: 'working', group: 'working', last: 'working', at: ago(3), name: 'workbench-5',
+      work: [{ id: 'sample-plan', kind: 'subagent', type: 'plan_check', state: 'running', startedAt: ago(2) }],
       repo: 'workbench', issue: 5, phase: 'plan-review', limited: false, actions: ['terminal', 'stop', 'transcript'] },
     { host: 'claude', id: 'sample-8', state: 'finished', group: 'needs-input', phase: 'mockups', last: 'finished', at: ago(10),
       repo: 'garden', issue: 9, limited: false, mockupsUrl: 'https://github.com/example/garden/issues/9#issuecomment-1',
@@ -267,6 +273,21 @@ export function sampleSessions(now = Date.now()): Session[] {
       limited: false, actions: ['terminal'] },
     { host: 'claude', id: 'sample-10', state: 'finished', group: 'completed', phase: 'done', last: 'finished', at: ago(60),
       repo: 'garden', issue: 2, limited: false, actions: ['terminal', 'stop'] },
+    // Its turn is over, but two of its subagents are not. One has gone quiet.
+    { host: 'claude', id: 'sample-13', state: 'working', group: 'working', last: 'finished', at: ago(21), name: 'atlas-18',
+      repo: 'atlas', issue: 18, worktree: '18', branch: 'issue/18-legend-for-the-map', limited: false, actions: ['terminal', 'stop', 'transcript'], replies: true,
+      message: 'I started two searches and go on when both are back.', ...waiting('running', [
+        { id: 'sample-a', kind: 'subagent', type: 'Explore', description: 'Find every place that draws a symbol', state: 'running', startedAt: ago(26), quietSince: ago(17) },
+        { id: 'sample-b', kind: 'subagent', type: 'general-purpose', description: 'Compare the symbols with the style guide', state: 'running', startedAt: ago(23) },
+        { id: 'sample-c', kind: 'subagent', type: 'py-flow:researcher', description: 'Look up legend conventions', state: 'finished', startedAt: ago(26), endedAt: ago(22) }], 1) },
+    { host: 'claude', id: 'sample-14', state: 'working', group: 'working', last: 'finished', at: ago(12), name: 'workbench-8',
+      repo: 'workbench', issue: 8, worktree: '8', branch: 'issue/8-nightly-import', limited: false, actions: ['terminal', 'stop', 'transcript'],
+      ...waiting('running', [{ id: 'sample-d', kind: 'command', description: 'Run the full test suite', state: 'running', startedAt: ago(12) }]) },
+    // Its reviewer ended, and it never went on.
+    { host: 'claude', id: 'sample-15', state: 'finished', group: 'needs-input', phase: 'stalled', last: 'finished', at: ago(31), name: 'workbench-9',
+      repo: 'workbench', issue: 9, worktree: '9', branch: 'issue/9-undo-in-the-editor', limited: false, actions: ['terminal', 'stop', 'transcript'],
+      replies: true, message: 'The review runs. I fix what it finds and open the pull request.',
+      ...waiting('stalled', [{ ...reviewer(30), state: 'failed', endedAt: ago(14) }]) },
     { host: 'claude', id: 'sample-11', state: 'working', group: 'working', phase: 'fixing-ci', last: 'working', at: ago(2),
       name: 'garden-7', repo: 'garden', issue: 7, limited: false, actions: ['terminal', 'stop'] },
     { host: 'claude', id: 'sample-5', state: 'ended', group: 'completed', last: 'ended', at: ago(190),

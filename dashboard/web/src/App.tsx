@@ -249,7 +249,7 @@ export function App() {
         cleanupRun: (name, ids) => cleanupRun(location.hash.slice(1), name, ids),
         talk: {
           answer: (session, ask, answer) => answerAgent(location.hash.slice(1), session, ask, answer),
-          reply: (session, text, share) => replyTo(location.hash.slice(1), session, text, share),
+          reply: (session, text, ends, share) => replyTo(location.hash.slice(1), session, text, ends, share),
           mockups: (name, number) => mockups(location.hash.slice(1), name, number),
           mockupImage: (name, number, comment, index) => mockupImage(location.hash.slice(1), name, number, comment, index),
           reviewMockups: (name, number, review) => reviewMockups(location.hash.slice(1), name, number, review),

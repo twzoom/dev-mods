@@ -88,12 +88,21 @@ Home and a repo's screen use the same row: the status with a dot in its color, t
 its age and its buttons. Below the title are the agents in their tool color, each pull request with its merge state and reasons,
 what an Inbox item says, the tier and labels. Below 1040px the row stacks.
 
+After a turn, the agent's name is followed by what it waits on: "Waiting on reviewer, 4 min" (since the oldest running one
+started, with "and 2 more" for the others), "Reviewer finished, its next turn should start", "Reviewer failed 3 min ago, but no
+turn followed", "Not waiting on anything for 9 min", "Waiting on a scheduled wake-up" or "Can't tell whether it waits on anything".
+A plugin's name in front of a subagent's is left out. An agent that waits for the owner says only that.
+
+Below the details is a small list of what the agent launched: the subagents of its current or last turn and everything that still
+runs, running ones first. Each has its state and time, its kind and its short description. A running subagent without activity for
+15 minutes adds "last active 16 min ago" in asking pink. Without entries there is no list.
+
 The next step is the first button, filled only when the row needs the owner:
 
 | Status | Main button |
 |---|---|
 | Waiting for permission, Asking a question | In the row's form (see Answering an agent), otherwise Open terminal |
-| Waiting to resume, Cache running out | Continue, or Open terminal when the agent takes no message |
+| Waiting to resume, Stalled, Cache running out | Continue, or Open terminal when the agent takes no message |
 | Mockups to review | Review mockups |
 | Ready to merge | Merge (asks first) |
 | CI failing | Open run, or Open PR without a run link |
@@ -124,6 +133,9 @@ A question or permission is always open. The last message is open when the row w
 also not offered while mockups wait, as that decision belongs on the issue. What is typed or picked stays until it is sent, also
 when the row moves. A new permission ignores clicks for a moment, as one may be meant for the prompt before it.
 
+Claude's next turn begins in a new process. So while its subagents or commands run, Continue and Reply first ask, naming what
+that ends, and the mockup dialog says it above its buttons. Stop names it too. Codex goes on beside its work, so only Stop says it.
+
 There is no "always allow". A call too long to show in full, a plan's approval and a session without these controls (started in a
 terminal, or by a Codex this dashboard does not follow) have only Open terminal.
 
@@ -140,7 +152,7 @@ files are over it. Below stand the files, one per line with name, size and Remov
 | Where | When | The files go with |
 |---|---|---|
 | Below the row | It offers Start or Resume | The start |
-| Below the row | Its agent is in a turn and can be answered here later | The next reply or answer; the box says that they are held |
+| Below the row | Its agent is in a turn or waits for its own work, and can be answered here | The next reply or answer; the box says that they are held, or, while the agent waits for its own work, that they go with the next reply |
 | Reply box | The agent's turn ended | Reply, also without words |
 | Under a question | It takes own words | The answer, beside a pick or own words, or as the answer |
 
@@ -160,14 +172,15 @@ For a live Codex session, the title of Open terminal explains that joining keeps
 
 | Status | Group and color | When shown | Owner needed |
 |---|---|---|---|
-| Working | Working, running | Starting or running a turn | No |
-| Plan review | Working, running | Current turn's plan reviewer is active | No |
-| Code review | Working, running | Current turn's code reviewer is active | No |
+| Working | Working, running | Starting or running a turn, or its turn is over and what it launched still runs or ended less than a minute ago, also with a PR open | No |
+| Plan review | Working, running | The plan reviewer is active, also over a later turn. After a turn it is over with its reviewer, whatever else runs | No |
+| Code review | Working, running | The same for the code reviewer | No |
 | Fixing CI | Working, running | The dashboard resumed it for a failed run on its PR, current turn | No |
 | Waiting for permission / Asking a question / Waiting for you | Needs input, asking | Actual approval or input request | Yes |
 | Mockup review | Needs input, asking | Current mockup post awaits an owner reply | Yes |
+| Stalled | Needs input, asking | What it waited on finished, failed, stopped or is gone, nothing else runs and no turn followed within a minute. Also when its process ended meanwhile, while the session can go on and no newer one is on the issue | Yes, continue |
 | Idle | Needs input, asking | Confirmed idle, open issue, resumable session, no other phase | Yes, resume |
-| Idle | Inactive, muted | Finished or interrupted turn without a confirmed resume request | No |
+| Idle | Inactive, muted | Finished or interrupted turn without a confirmed resume request, or a scheduled wake-up will start the next one | No |
 | PR open | Inactive, muted | Matched open PR, absent an explicit ask or active review | PR's own items |
 | PR merged / PR closed | Completed, muted | The issue's pull request closed after the current turn began; the dashboard stops the agent unless a terminal has it | No |
 | Activity unknown | Inactive, muted | Limited Codex session without current turn evidence | No |
@@ -254,6 +267,7 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 |---|---|---|---|
 | agent-waiting | Real permission or question wait, one item per prompt | Answered or work ends | Yes |
 | agent-resume | Confirmed idle agent with open unfinished work and available terminal | New turn, review, PR open or completion | Yes |
+| agent-stalled | A stalled agent (see Agents), one item per stall. It never names the work | New turn, or the session ends for good | Yes |
 | mockups | Current mockup comment awaiting owner reply | Owner replies, next turn or phase clears | Yes |
 | pr-ready | Manual merge PR ready to merge | No longer ready or PR closes | Yes |
 | ci-failing | Latest relevant main run failed, or an issue PR's head failed | Passing or newer run, or a new head | Yes, unless an automatic fix is under way |

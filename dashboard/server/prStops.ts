@@ -1,4 +1,5 @@
 /** Stops an issue's agent when its pull request closes, merged or not. It never touches a session the owner may be driving. */
+import { hasWork } from '../waits.ts';
 import type { Look } from './batches.ts';
 import type { Reply } from './starts.ts';
 import type { ActivityLine, Repo, RepoSnapshot, Session, SessionHost } from '../types.ts';
@@ -27,6 +28,8 @@ export class PrStops {
     if (session.phase !== 'pr-closed' || !session.closedPr || session.issue === undefined) return false;
     // A turn in progress may be the agent's own merge and cleanup: it is stopped once the turn ends.
     if (session.state === 'started' || session.state === 'working') return false;
+    // It asks the owner something while its subagents or commands go on.
+    if (hasWork(session)) return false;
     if (session.limited || session.terminal || this.options.inTerminal(session.host, session.id)) return false;
     if (!session.actions?.includes('stop')) return false;
     // The launcher names its Claude sessions `<repo>-<issue>`.

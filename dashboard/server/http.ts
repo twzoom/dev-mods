@@ -322,13 +322,15 @@ export async function serve(options: {
     answer(response, reply.status, reply.body);
     void scan();
   }
+  /** A flag that is set or left out. */
+  const yes = (value: unknown): value is true | undefined => value === undefined || value === true;
   async function reply(request: IncomingMessage, response: ServerResponse) {
-    const { id, at, text, share: files, ...body } = await readJson(request, 64 * 1024) ?? {};
+    const { id, at, text, ends, share: files, ...body } = await readJson(request, 64 * 1024) ?? {};
     const host = hosts.find(item => item === body.host);
-    if (typeof id !== 'string' || !whole(at) || !(words(text) || (text === '' && files !== undefined)) || !host
+    if (typeof id !== 'string' || !whole(at) || !yes(ends) || !(words(text) || (text === '' && files !== undefined)) || !host
       || (files !== undefined && !isShare(files))) { response.writeHead(400).end(); return; }
     if (!options.agents) { response.writeHead(404).end(); return; }
-    const sent = await options.agents.reply(host, id, at, (text as string).replace(/\r\n?/g, '\n').trim(), files as string | undefined);
+    const sent = await options.agents.reply(host, id, at, (text as string).replace(/\r\n?/g, '\n').trim(), ends, files as string | undefined);
     answer(response, sent.status, sent.body);
     void scan();
   }
@@ -365,12 +367,12 @@ export async function serve(options: {
     await repository(response, folder, false, (repo, actions) => actions.mockupImage(repo, number, comment, index));
   }
   async function mockupReview(request: IncomingMessage, response: ServerResponse) {
-    const { folder, number, comment, approve, text, id, at, ...body } = await readJson(request, 64 * 1024) ?? {};
+    const { folder, number, comment, approve, text, id, at, ends, ...body } = await readJson(request, 64 * 1024) ?? {};
     const host = hosts.find(item => item === body.host);
     if (typeof folder !== 'string' || !whole(number) || !whole(comment) || typeof approve !== 'boolean' || typeof id !== 'string'
-      || !whole(at) || !host || !(words(text) || (approve && text === ''))) { response.writeHead(400).end(); return; }
+      || !whole(at) || !yes(ends) || !host || !(words(text) || (approve && text === ''))) { response.writeHead(400).end(); return; }
     await repository(response, folder, false, (repo, actions) =>
-      actions.reviewMockups(repo, number, { comment, approve, text: text as string, host, id, at }));
+      actions.reviewMockups(repo, number, { comment, approve, text: text as string, host, id, at, ends }));
     void scan();
   }
   /** Runs an agent request; a bug in one must not end the server. */

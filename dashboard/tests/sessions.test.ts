@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
 import { Threads } from '../server/threads.ts';
+import { CacheClock } from '../server/cache.ts';
 
 const fixtures = join(import.meta.dirname, 'fixtures', 'sessions');
 
@@ -539,4 +540,246 @@ test('a session listed under two IDs and a restarted agent are one row', async t
   const asking = merge([{ ...named('old'), event: 'waiting', at: 1 }, { ...named('new'), event: 'working', at: 9 }],
     undefined, places, 30);
   assert.deepEqual(asking.map(row => [row.id, row.group]), [['old', 'needs-input'], ['new', 'working']]);
+});
+
+const HOUR = 3600_000;
+
+/** A Claude agent on issue 12 whose turn ended at 1 h, with a reviewer it started 5 minutes before. */
+async function waiting(t: import('node:test').TestContext) {
+  const { places, root } = await setup(t);
+  const place = places[0];
+  const cwd = join(root, 'atlas', '.claude', 'worktrees', '12');
+  place.issues = [{ number: 12, url: 'https://github.com/example/atlas/issues/12', title: 'Map', labels: [], assignees: [], milestone: '', status: '' }];
+  place.fetchedAt = 2 * HOUR;
+  const reviewer = { id: 'a1', toolUseId: 'call', kind: 'subagent' as const, type: 'py-flow:reviewer', description: 'secret words', startedAt: HOUR - 300_000 };
+  type Options = { status?: string; tasks?: { id: string; type?: string }[]; launches?: import('../types.ts').Launch[]; now?: number; event?: import('../types.ts').SessionState;
+    turnAt?: number; since?: number; notes?: Parameters<typeof merge>[5]; more?: Parameters<typeof merge>[0]; asks?: Parameters<typeof merge>[6] };
+  const parts = ({ status = 'busy', event = 'finished', turnAt = HOUR - 600_000, since = HOUR - 600_000,
+    tasks = [{ id: 'a1', type: 'subagent' }], more = [] }: Options) => ({
+    hooks: [{ host: 'claude' as const, id: 'one', event, cwd, at: HOUR, turnAt, snapshot: { at: HOUR, tasks, crons: 0 } }, ...more],
+    agents: { rows: [{ id: 'one', short: 'aaaaaaaa', status, cwd, startedAt: 0 }, ...more.map(hook => ({ id: hook.id, short: 'bbbbbbbb', status: 'idle', cwd, startedAt: 0 }))],
+      readAt: HOUR + 10_000, since: new Map([['one', since], ...more.map(hook => [hook.id, 0] as const)]) } });
+  const rows = (options: Options = {}) => {
+    const { hooks, agents } = parts(options);
+    return merge(hooks, agents, places, options.now ?? HOUR + 20_000, [], options.notes ?? [], options.asks, new Map([['one', options.launches ?? [reviewer]]]));
+  };
+  return { place, places, reviewer, parts, rows, row: (options?: Options) => rows(options).find(row => row.id === 'one')!, url: 'github.com/example/atlas' };
+}
+
+test('a turn that ended with work running is Working', async t => {
+  const { row, place } = await waiting(t);
+  // The agent was busy since before its turn ended, which says nothing about a new turn.
+  const found = row();
+  assert.deepEqual([found.state, found.group, found.phase, found.at, found.idleSince], ['working', 'working', undefined, HOUR, undefined]);
+  assert.deepEqual([found.waits?.state, found.waits?.on?.type, found.work?.length], ['running', 'py-flow:reviewer', 1]);
+  assert.equal(row({ tasks: [], launches: [] }).group, 'working');
+  place.prs = [{ number: 50, branch: 'issue/12-map', closes: [], title: 'Map', author: '', url: '', isDraft: false,
+    review: '', checks: 'pass', conflicts: false, behind: false, mergeState: 'CLEAN', labels: [] }];
+  assert.deepEqual([row().phase, row().group, row().pr], [undefined, 'working', 50]);
+  assert.equal(row({ status: 'idle', tasks: [], launches: [] }).phase, 'pr-open');
+});
+
+test('running work holds resume, cache and presence', async t => {
+  const { row, rows, parts } = await waiting(t);
+  assert.deepEqual([row().resume, row().replies, row().idleSince], [undefined, true, undefined]);
+  const { hooks, agents } = parts({});
+  assert.deepEqual(presence(rows(), hooks, agents.rows, [], true).places.map(({ working, busy }) => [working, busy]), [[true, true]]);
+  const idle = row({ status: 'idle', tasks: [], launches: [] });
+  assert.deepEqual([idle.phase, idle.resume, idle.waits?.state, idle.idleSince], ['idle', true, 'none', HOUR]);
+  const warned = async (session: typeof idle) => (await new CacheClock(() => 9 * HOUR).mark([session], { claudeMinutes: 60, warnMinutes: 10 }, () => undefined))[0].cache;
+  assert.deepEqual([await warned(row()), (await warned(idle))?.expired], [undefined, true]);
+  // It asks the owner while the subagent runs.
+  const asks = new Map([['one', [{ id: 'q', at: HOUR + 1, kind: 'question' as const, questions: [] }]]]);
+  assert.deepEqual([row({ asks }).state, row({ asks }).work?.[0].state], ['waiting', 'running']);
+});
+
+test('work that ended without a new turn stalls the agent', async t => {
+  const { row, reviewer } = await waiting(t);
+  const launches = [{ ...reviewer, endedAt: HOUR + 5000, result: 'failed' as const }];
+  const soon = row({ status: 'idle', launches });
+  assert.deepEqual([soon.group, soon.waits?.state], ['working', 'waking']);
+  const lost = row({ status: 'idle', launches, now: HOUR + 5000 + 60_000 });
+  assert.deepEqual([lost.phase, lost.group, lost.state, lost.waits?.on?.state, lost.replies, lost.resume], ['stalled', 'needs-input', 'finished', 'failed', true, undefined]);
+  const next = row({ event: 'working', launches, now: HOUR + 5000 + 60_000 });
+  assert.deepEqual([next.phase, next.waits], [undefined, undefined]);
+});
+
+test('a review lasts as long as its reviewer', async t => {
+  const { row, reviewer, url } = await waiting(t);
+  const notes = [{ repo: url, number: 12, kind: 'code-review', at: reviewer.startedAt - 1000 }];
+  assert.deepEqual([row({ notes }).phase, row({ notes }).waits?.state, row({ notes }).replies], ['code-review', 'running', undefined]);
+  // Another wake-up began a turn since.
+  assert.equal(row({ notes, turnAt: HOUR - 1000 }).phase, 'code-review');
+  assert.equal(row({ notes, turnAt: HOUR - 1000, event: 'working' }).phase, 'code-review');
+  assert.equal(row({ notes, turnAt: HOUR - 1000, launches: [{ ...reviewer, endedAt: HOUR - 2000, result: 'finished' }], tasks: [] }).phase, undefined);
+  assert.equal(row({ notes, status: 'idle', tasks: [], launches: [] }).phase, 'idle');
+});
+
+test('work lost with its process', async t => {
+  const { row, rows, place } = await waiting(t);
+  const now = HOUR + 90_000;
+  const lost = row({ status: 'done', now });
+  assert.deepEqual([lost.phase, lost.state, lost.group, lost.replies], ['stalled', 'ended', 'needs-input', true]);
+  // Nothing was running, or someone stopped it.
+  for (const options of [{ tasks: [], launches: [] }, { event: 'ended' as const }]) {
+    const over = row({ status: 'done', now, ...options });
+    assert.deepEqual([over.phase, over.group, over.waits, over.work], [undefined, 'completed', undefined, undefined]);
+  }
+  const newer = { host: 'claude' as const, id: 'two', event: 'finished' as const, cwd: join(place.path, '.claude', 'worktrees', '12'), at: HOUR + 50_000 };
+  assert.equal(rows({ status: 'done', now, more: [newer] }).find(item => item.id === 'one')?.group, 'completed');
+  place.issues = [];
+  assert.equal(row({ status: 'done', now }).group, 'completed');
+});
+
+test('a review ends with its reviewer, whatever else runs', async t => {
+  const { row, reviewer, url } = await waiting(t);
+  const notes = [{ repo: url, number: 12, kind: 'code-review', at: reviewer.startedAt - 1000 }];
+  const other = { ...reviewer, id: 'b1', toolUseId: 'other', startedAt: HOUR - 200_000 };
+  const over = { ...reviewer, endedAt: HOUR + 5000, result: 'finished' as const };
+  const tasks = [{ id: 'a1', type: 'subagent' }, { id: 'b1' }];
+  for (const more of [{ kind: 'command' as const, type: undefined }, { type: 'Explore' }]) {
+    const found = row({ notes, tasks, launches: [over, { ...other, ...more }] });
+    assert.deepEqual([found.phase, found.waits?.state, found.waits?.on?.id, found.replies], [undefined, 'running', 'b1', true]);
+  }
+  // Both calls went out at once, or its transcript can't be read.
+  assert.equal(row({ notes: [{ ...notes[0], at: reviewer.startedAt + 1000 }], turnAt: HOUR - 1000 }).phase, 'code-review');
+  const { places, parts } = await waiting(t);
+  const { hooks, agents } = parts({});
+  assert.equal(merge(hooks, agents, places, HOUR + 20_000, [], notes)[0].phase, 'code-review');
+  // It hands over, or is the only subagent and goes by another name, or nothing names what runs.
+  assert.equal(row({ notes, status: 'idle', launches: [over] }).phase, 'code-review');
+  assert.equal(row({ notes, launches: [{ ...reviewer, type: 'general-purpose' }] }).phase, 'code-review');
+  assert.equal(row({ notes: [{ ...notes[0], at: HOUR - 1 }], tasks: [], launches: [] }).phase, 'code-review');
+});
+
+test('a subagent\'s prompt after the turn holds the row only while it is open', async t => {
+  const { places, reviewer, parts } = await waiting(t);
+  const at = HOUR + 5000;
+  const row = (status: string, { asks = new Map(), seen = at + 1000, launches = [reviewer] as import('../types.ts').Launch[], now = at + 20_000 } = {}) => {
+    const { hooks: [hook], agents } = parts({ status });
+    return merge([{ ...hook, event: 'waiting', at, overAt: HOUR, notification: 'permission_prompt' }],
+      agents, places, now, [], [], asks, new Map([['one', launches]]), new Map([['one', seen]]))[0];
+  };
+  assert.deepEqual([row('busy').state, row('busy').waits?.state, row('busy').at, row('busy').notification], ['working', 'running', HOUR, undefined]);
+  const lost = row('idle', { launches: [{ ...reviewer, endedAt: at + 1, result: 'finished' }], now: at + 90_000 });
+  assert.deepEqual([lost.phase, lost.group], ['stalled', 'needs-input']);
+  // Claude's service ends the idle process some time later.
+  const ended = row('done', { launches: [{ ...reviewer, endedAt: at + 1, result: 'finished' }], now: at + HOUR });
+  assert.deepEqual([ended.phase, ended.group, ended.at, ended.state], ['stalled', 'needs-input', HOUR, 'ended']);
+  // It is open, also when only the terminal can show it. One that never was in `asks` can still be open.
+  assert.equal(row('busy', { asks: new Map([['one', []]]) }).state, 'waiting');
+  assert.equal(row('busy', { seen: at - 1 }).state, 'waiting');
+  assert.equal(row('waiting').state, 'waiting');
+});
+
+test('the end of the turn stays known while a subagent asks', async t => {
+  const { sessions, open } = await setup(t);
+  const path = join(sessions, 'claude-one.jsonl');
+  const hook = (event: string, time: number, more = {}) => JSON.stringify({ v: 1, event, session: 'one', time, ...more }) + '\n';
+  const watcher = new SessionsWatch(sessions, () => {});
+  open.push(watcher);
+  const read = async (...lines: string[]) => { await appendFile(path, lines.join('')); await watcher.reconcile(); return watcher.sessions()[0]; };
+  const asked = await read(hook('working', 1), hook('finished', 2, { tasks: [{ id: 'a1' }] }), hook('waiting', 3), hook('waiting', 4));
+  assert.deepEqual([asked.event, asked.overAt, asked.turnAt], ['waiting', 2, 1]);
+  const lost = await read(hook('started', 5, { source: 'resume' }));
+  assert.deepEqual([lost.event, lost.at, lost.bornAt, lost.overAt, lost.snapshot?.tasks?.length], ['finished', 2, 5, undefined, 1]);
+  assert.equal((await read(hook('working', 6), hook('waiting', 7))).overAt, undefined);
+});
+
+test('an older session from elsewhere does not hide lost work', async t => {
+  const { places, parts, reviewer } = await waiting(t);
+  const { hooks, agents } = parts({ status: 'done' });
+  const foreign = (at: number) => merge([...hooks, { ...hooks[0], host: 'codex', id: 'two', at }], agents, places, HOUR + 90_000, [], [], undefined,
+    new Map([['one', [reviewer]]])).find(item => item.id === 'one')!.group;
+  assert.deepEqual([foreign(HOUR - 1000), foreign(HOUR + 1000)], ['needs-input', 'completed']);
+});
+
+test('an agent that asks while its subagent runs is working for an update', async t => {
+  const { directory, sessions, places, open } = await setup(t);
+  const transcript = join(directory, 'one.jsonl');
+  const now = Date.now();
+  await writeFile(transcript, JSON.stringify({ type: 'assistant', timestamp: new Date(now - 5000).toISOString(),
+    message: { content: [{ type: 'tool_use', id: 'c', name: 'Agent', input: {} }] } }) + '\n');
+  await writeFile(join(sessions, 'claude-one.jsonl'), JSON.stringify({ v: 1, event: 'waiting', session: 'one', transcript, time: now - 1000 }) + '\n');
+  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', 5]]), rows: [{ id: 'one', short: 'aaaaaaaa', status: 'waiting', cwd: '' }] }) };
+  const found = new Sessions(directory, () => {}, () => now, agents as never);
+  open.push(found);
+  assert.equal((await found.list(places))[0].group, 'needs-input');
+  assert.deepEqual([found.working({ host: 'claude' }), found.working({ host: 'codex' })], [true, false]);
+});
+
+test('a session this dashboard can\'t look into says so', () => {
+  const [foreign] = merge([{ host: 'codex', id: 'x', event: 'finished', at: 10 }], undefined, [], 20);
+  assert.deepEqual([foreign.limited, foreign.waits?.state], [true, 'unknown']);
+  const [listed] = merge([], { rows: [{ id: 'y', cwd: '', status: 'idle', startedAt: 1 }], readAt: 10, since: new Map([['y', 1]]) }, [], 20);
+  assert.equal(listed.waits?.state, 'unknown');
+});
+
+test('hook lines keep what ran and when the process began, also after a restart of the dashboard', async t => {
+  const { directory, sessions, places, root, open } = await setup(t);
+  const cwd = join(root, 'atlas', '.claude', 'worktrees', '12');
+  const transcript = join(directory, 'one.jsonl');
+  const now = Date.now();
+  const iso = (ago: number) => new Date(now - ago).toISOString();
+  await writeFile(transcript, [
+    { type: 'assistant', timestamp: iso(90_000), message: { content: [{ type: 'tool_use', id: 'c', name: 'Agent', input: { subagent_type: 'Explore', description: 'Find it' } }] } },
+    { type: 'user', timestamp: iso(89_000), message: { content: [{ type: 'tool_result', tool_use_id: 'c' }] }, toolUseResult: { isAsync: true, status: 'async_launched', agentId: 'a1' } },
+  ].map(item => JSON.stringify(item) + '\n').join(''));
+  const hook = (event: string, time: number, more = {}) => JSON.stringify({ v: 1, event, session: 'one', cwd, transcript, time, ...more }) + '\n';
+  const path = join(sessions, 'claude-one.jsonl');
+  await writeFile(path, hook('started', now - 100_000, { source: 'startup' }) + hook('working', now - 95_000)
+    + hook('finished', now - 60_000, { tasks: [{ id: 'a1', type: 'subagent' }], crons: 0 }));
+  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', 5]]), rows: [{ id: 'one', short: 'aaaaaaaa', status: 'busy', cwd }] }) };
+  const list = async () => {
+    const found = new Sessions(directory, () => {}, () => now, agents as never);
+    open.push(found);
+    const [row] = await found.list(places);
+    return { row, recorded: found.recorded()[0], presence: await found.presence(places) };
+  };
+  const first = await list();
+  assert.deepEqual([first.row.waits?.state, first.row.waits?.on?.description, first.row.group], ['running', 'Find it', 'working']);
+  assert.deepEqual([first.recorded.snapshot, first.recorded.bornAt], [{ at: now - 60_000, tasks: [{ id: 'a1', type: 'subagent' }], crons: 0 }, now - 100_000]);
+  assert.equal(first.presence.places[0].working, true);
+  assert.deepEqual((await list()).row, first.row);
+  await appendFile(path, hook('started', now - 50_000, { source: 'compact' }) + hook('working', now - 49_000));
+  assert.equal((await list()).recorded.snapshot?.tasks?.length, 1);
+  await appendFile(path, hook('started', now - 40_000, { source: 'resume' }));
+  const resumed = (await list()).recorded;
+  assert.deepEqual([resumed.snapshot, resumed.bornAt], [undefined, now - 40_000]);
+  // A compaction in the middle of a turn keeps the turn.
+  await appendFile(path, hook('working', now - 30_000) + hook('started', now - 20_000, { source: 'compact' }));
+  assert.deepEqual([(await list()).recorded.turnAt, (await list()).recorded.event], [now - 30_000, 'started']);
+  // One task nobody can name leaves open what runs.
+  await appendFile(path, hook('finished', now - 10_000, { tasks: [{ id: 'a1' }, { id: '../x' }], crons: 0 }));
+  assert.deepEqual((await list()).recorded.snapshot, { at: now - 10_000, tasks: undefined, crons: 0 });
+});
+
+test('a process that is lost and restarted by its service stalls the agent', async t => {
+  const { directory, sessions, places, root, open } = await setup(t);
+  const cwd = join(root, 'atlas', '.claude', 'worktrees', '12');
+  const transcript = join(directory, 'one.jsonl');
+  const now = Date.now();
+  const iso = (ago: number) => new Date(now - ago).toISOString();
+  const write = (path: string, lines: object[]) => appendFile(path, lines.map(item => JSON.stringify(item) + '\n').join(''));
+  await write(transcript, [
+    { type: 'assistant', timestamp: iso(300_000), message: { content: [{ type: 'tool_use', id: 'c', name: 'Bash', input: { description: 'Build' } }] } },
+    { type: 'user', timestamp: iso(299_000), message: { content: [{ type: 'tool_result', tool_use_id: 'c' }] }, toolUseResult: { backgroundTaskId: 'b1' } }]);
+  const hook = (event: string, ago: number, more = {}) => ({ v: 1, event, session: 'one', cwd, transcript, time: now - ago, ...more });
+  const path = join(sessions, 'claude-one.jsonl');
+  await write(path, [hook('started', 310_000, { source: 'startup' }), hook('working', 305_000),
+    hook('finished', 290_000, { tasks: [{ id: 'b1', type: 'shell' }], crons: 0 }), hook('started', 200_000, { source: 'resume' })]);
+  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', now - 210_000]]), rows: [{ id: 'one', short: 'aaaaaaaa', status: 'idle', cwd }] }) };
+  const list = new Sessions(directory, () => {}, () => now, agents as never);
+  open.push(list);
+  const row = async () => (await list.list(places))[0];
+  const lost = await row();
+  assert.deepEqual([lost.state, lost.phase, lost.group, lost.at], ['finished', 'stalled', 'needs-input', now - 290_000]);
+  assert.deepEqual([lost.waits?.on?.state, lost.waits?.since], ['stopped', now - 200_000]);
+  // What Claude Code really writes once the session is back.
+  await write(transcript, [{ type: 'user', timestamp: iso(199_000), origin: { kind: 'task-notification' }, message: { content:
+    '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>c</tool-use-id>\n<status>stopped</status>\n</task-notification>' } }]);
+  assert.deepEqual([(await row()).phase, (await row()).waits?.since], ['stalled', now - 199_000]);
+  // Lost in the middle of a turn: it is idle, not at work.
+  await write(path, [hook('working', 100_000), hook('started', 90_000, { source: 'resume' })]);
+  assert.deepEqual([(await row()).state, (await row()).phase, (await row()).waits?.state], ['finished', 'idle', 'none']);
 });

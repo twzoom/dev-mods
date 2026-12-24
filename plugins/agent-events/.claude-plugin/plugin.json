@@ -1,6 +1,6 @@
 {
   "name": "agent-events",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Records Claude Code and Codex session events for the dev-mods dashboard.",
   "author": {
     "name": "twzoom"

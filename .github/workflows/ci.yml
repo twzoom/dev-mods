@@ -106,6 +106,10 @@ jobs:
           GH_STATUS_TEST_UV: '1'
         run: node --test plugins/gh-status/status.test.mjs "plugins/gh-status/codex/*.test.mjs" plugins/gh-status/terminal/terminal.test.mjs
 
+      - name: gh-status pane lifetime
+        if: needs.changes.outputs.dashboard == 'true' && runner.os == 'Windows'
+        run: powershell.exe -NoProfile -File plugins/gh-status/terminal/lifetime.test.ps1
+
       - name: Dashboard packages
         if: needs.changes.outputs.dashboard == 'true'
         run: npm ci

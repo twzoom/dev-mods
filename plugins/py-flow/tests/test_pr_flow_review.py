@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 
 PID = 999_999_999  # no such process: nothing real is ever signaled
 PORT = 8599
+STARTED = "Thu Dec 24 09:00:00 2026"
 
 
 class FakeProcess:
@@ -40,6 +41,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     use_project_config(tmp_path)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     monkeypatch.setattr(pr_flow.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(pr_flow.removal, "started", lambda _pid: STARTED)
     return tmp_path
 
 
@@ -72,7 +74,9 @@ def started(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 def write_record(root: Path) -> Path:
     record = root / ".claude" / "apps" / "7.json"
     record.parent.mkdir(parents=True)
-    record.write_text(json.dumps({"pid": PID, "port": PORT}), encoding="utf-8")
+    record.write_text(
+        json.dumps({"pid": PID, "port": PORT, "started": STARTED}), encoding="utf-8"
+    )
     return record
 
 
@@ -98,7 +102,7 @@ def test_review_starts_app_on_test_data_and_prints_link(
     assert command[-2:] == ["--", "--test-data"]
     assert str(root / ".claude" / "worktrees" / "7") in command
     record = json.loads((root / ".claude" / "apps" / "7.json").read_text("utf-8"))
-    assert record == {"pid": PID, "port": PORT}
+    assert record == {"pid": PID, "port": PORT, "started": STARTED}
 
 
 @pytest.mark.usefixtures("root", "started")
@@ -185,6 +189,39 @@ def test_stop_kills_and_forgets_the_app(
     assert killed == [PID]
     assert not record.exists()
     assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    ("record", "now"),
+    [
+        ({"pid": PID, "started": STARTED}, "Sat Dec 26 10:00:00 2026"),
+        ({"pid": PID}, STARTED),  # written by an older version
+    ],
+)
+def test_stop_spares_a_process_that_got_the_pid(
+    root: Path,
+    run_cmd: Callable[..., tuple[int, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    record: dict[str, object],
+    now: str,
+) -> None:
+    killed: list[int] = []
+    monkeypatch.setattr(pr_flow, "kill_tree", killed.append)
+    monkeypatch.setattr(pr_flow.removal, "started", lambda _pid: now)
+    path = write_record(root)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert run_cmd("stop", "7") == (0, "#7: no review app running")
+    assert killed == []
+    assert not path.exists()
+
+
+def test_started_names_a_process() -> None:
+    process = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    with process:
+        first = pr_flow.removal.started(process.pid)
+        assert first
+        assert pr_flow.removal.started(process.pid) == first
+        process.kill()
 
 
 def test_cleanup_stops_the_app_before_removing_the_worktree(

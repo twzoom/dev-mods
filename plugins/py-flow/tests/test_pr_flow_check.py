@@ -8,7 +8,7 @@ import pytest
 
 from tests.test_pr_flow import HEAD, make_worktree, pr_flow, use_project_config
 from tests.test_pr_flow_merge import Fake
-from tests.test_pr_flow_review import PID, PORT, FakeProcess
+from tests.test_pr_flow_review import PID, PORT, STARTED, FakeProcess
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -26,6 +26,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     use_project_config(tmp_path)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     monkeypatch.setattr(pr_flow.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(pr_flow.removal, "started", lambda _pid: STARTED)
     return tmp_path
 
 

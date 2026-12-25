@@ -1,20 +1,16 @@
 """PreToolUse hook: keep the reviewer and planner agents from committing, pushing or merging.
 
 Their instructions say they are read-only, but they have the Bash tool. This hook
-blocks (exit 2) what would change history, the working tree or the pull request: git's
-history and working-tree commands, the `gh` commands that change an issue or a PR, and
-mutating workflow commands.
+blocks (exit 2) what would change history, the working tree or the pull request: every
+git and `gh` command that is not known to only read, and mutating workflow commands.
 Best-effort when the host supplies the agent's identity: scripts and variables evade it.
 """
 
 import json
-import shlex
+import re
 import sys
-from pathlib import PurePath
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+from shell_words import nested, program, segments, strip_prefixes
 
 READ_ONLY = {
     "py-flow:planner",
@@ -22,28 +18,114 @@ READ_ONLY = {
     "py-flow:reviewer",
     "py_flow_reviewer",
 }
-GIT_WRITES = {
-    "am",
-    "checkout",
-    "cherry-pick",
-    "clean",
-    "commit",
-    "merge",
-    "pull",
-    "push",
-    "rebase",
-    "reset",
-    "restore",
-    "revert",
-    "stash",
-    "switch",
+# Git commands that change nothing of the project. A scratch clone is fine.
+GIT_READS = {
+    "annotate",
+    "archive",
+    "blame",
+    "cat-file",
+    "check-attr",
+    "check-ignore",
+    "check-ref-format",
+    "cherry",
+    "clone",
+    "count-objects",
+    "describe",
+    "diff",
+    "diff-files",
+    "diff-index",
+    "diff-tree",
+    "fetch",
+    "for-each-ref",
+    "fsck",
+    "grep",
+    "help",
+    "hash-object",
+    "init",
+    "log",
+    "ls-files",
+    "ls-remote",
+    "ls-tree",
+    "merge-base",
+    "merge-tree",
+    "name-rev",
+    "range-diff",
+    "rev-list",
+    "rev-parse",
+    "shortlog",
+    "show",
+    "show-branch",
+    "show-ref",
+    "status",
+    "var",
+    "verify-commit",
+    "verify-tag",
+    "version",
+    "whatchanged",
+}
+# Git commands that read only with one of these words after them ("": also alone).
+GIT_SUBREADS = {
+    "bundle": {"list-heads", "verify"},
+    "notes": {"", "list", "show"},
+    "reflog": {"", "exists", "list", "show"},
+    "remote": {"", "get-url", "show"},
+    "sparse-checkout": {"list"},
+    "stash": {"list", "show"},
+    "submodule": {"", "status", "summary"},
+    "worktree": {"list"},
+}
+LISTING = {
+    "--contains",
+    "--format",
+    "--list",
+    "--merged",
+    "--no-contains",
+    "--no-merged",
+    "--points-at",
+    "--sort",
+    "-l",
+}
+BRANCH_LONG_WRITES = {
+    "--copy",
+    "--create-reflog",
+    "--delete",
+    "--edit-description",
+    "--force",
+    "--move",
+    "--set-upstream-to",
+    "--track",
+    "--unset-upstream",
+}
+# Short flags of `git branch` and `git tag` that write, and of `git tag` that list.
+BRANCH_WRITES, TAG_WRITES, TAG_LISTS = "dDmMcCfut", "adsfmFu", "nv"
+CONFIG_READS = {
+    "--get",
+    "--get-all",
+    "--get-regexp",
+    "--get-urlmatch",
+    "--list",
+    "-l",
+    "get",
+    "list",
 }
 # Git's own options that take a separate value.
-GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree"}
-GH_WRITES = {"close", "comment", "create", "edit", "merge", "ready", "reopen", "review"}
-SHELLS = {"bash", "sh", "zsh", "powershell", "pwsh", "cmd"}
-SHELL_COMMAND_FLAGS = {"-c", "-lc", "-command", "/c", "/k"}
-SEPARATORS = ";&|()\n"
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+GH_READS = {
+    "checks",
+    "diff",
+    "download",
+    "field-list",
+    "get",
+    "item-list",
+    "list",
+    "ls",
+    "status",
+    "verify",
+    "view",
+    "watch",
+}
+GH_VALUE_OPTIONS = {"-R", "--repo", "--hostname"}
+API_FIELDS = ("-f", "-F", "--field", "--raw-field", "--input")
 MESSAGE = (
     "Blocked: '{what}'. Planners and reviewers are read-only: they never commit, push, "
     "merge, change the working tree through git, or change an issue or PR. "
@@ -51,73 +133,98 @@ MESSAGE = (
 )
 
 
-def _segments(command: str, escape: str) -> Iterator[list[str]]:
-    """Split a command into its simple commands; separators inside quotes don't count."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=SEPARATORS)
-    lexer.whitespace = " \t\r"
-    lexer.whitespace_split = True
-    lexer.escape = escape
-    lexer.commenters = ""
-    try:
-        tokens = list(lexer)
-    except ValueError:  # unbalanced quotes
-        tokens = command.split()
-    segment: list[str] = []
-    for token in tokens:
-        if set(token) <= set(SEPARATORS):
-            yield segment
-            segment = []
-        else:
-            segment.append(token)
-    yield segment
-
-
-def _git_subcommand(args: list[str]) -> str:
+def _skip_options(args: list[str], with_value: set[str]) -> list[str]:
     i = 0
     while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in GIT_VALUE_OPTIONS else 1
-    return args[i] if i < len(args) else ""
+        i += 2 if args[i] in with_value else 1
+    return args[i:]
+
+
+def _lists_only(sub: str, args: list[str]) -> bool:
+    """Whether `git branch` or `git tag` only lists."""
+    writes = BRANCH_WRITES if sub == "branch" else TAG_WRITES
+    long = {arg.partition("=")[0] for arg in args if arg.startswith("--")}
+    short = "".join(arg[1:] for arg in args if re.fullmatch("-[a-zA-Z]+[0-9]*", arg))
+    if set(short) & set(writes) or long & BRANCH_LONG_WRITES:
+        return False
+    listing = long & LISTING or "l" in short
+    if sub == "tag":
+        listing = listing or set(short) & set(TAG_LISTS)
+    return bool(listing) or all(arg.startswith("-") for arg in args)
+
+
+def _git_reads(sub: str, args: list[str]) -> bool:
+    words = [arg for arg in args if not arg.startswith("-")]
+    first = words[0] if words else ""
+    if sub in GIT_SUBREADS:
+        return first in GIT_SUBREADS[sub]
+    if sub in {"branch", "tag"}:
+        return _lists_only(sub, args)
+    flags = set(args)
+    special = {
+        "apply": flags & {"--check", "--stat", "--numstat"} and "--apply" not in flags,
+        "config": flags & CONFIG_READS or (len(args) == 1 and words),
+        "format-patch": "--stdout" in flags,
+        "symbolic-ref": len(words) == 1 and not flags & {"-d", "--delete"},
+    }
+    return bool(special.get(sub, sub in GIT_READS or not sub))
+
+
+def _api_reads(args: list[str]) -> bool:
+    """Whether `gh api` only reads: a GET, or a GraphQL query without a mutation."""
+    if "graphql" in args:
+        return not any("mutation" in arg for arg in args)
+    for i, arg in enumerate(args):
+        method = None
+        if arg in {"-X", "--method"}:
+            method = "".join(args[i + 1 : i + 2])
+        elif arg.startswith("--method="):
+            method = arg.partition("=")[2]
+        elif arg.startswith("-X"):
+            method = arg[2:].removeprefix("=")
+        if method is not None:
+            return method.upper() in {"GET", "HEAD"}
+    return not any(arg.startswith(API_FIELDS) for arg in args)
+
+
+def _blocked_gh(args: list[str]) -> str | None:
+    args = _skip_options(args, GH_VALUE_OPTIONS)
+    if not args or args[0] in {"help", "search", "status", "version"}:
+        return None
+    if args[0] == "api":
+        return None if _api_reads(args[1:]) else "gh api"
+    rest = _skip_options(args[1:], GH_VALUE_OPTIONS)
+    if not rest or rest[0] in GH_READS:
+        return None
+    return f"gh {args[0]} {rest[0]}"
 
 
 def _blocked_segment(tokens: list[str]) -> str | None:
-    # Leading VAR=value assignments.
-    while tokens and "=" in tokens[0]:
-        tokens = tokens[1:]
+    tokens = strip_prefixes(tokens)
     if not tokens:
         return None
-    name = PurePath(tokens[0].replace("\\", "/")).name.lower()
-    program = name.removesuffix(".exe").removesuffix(".cmd")
+    name = program(tokens[0]).removesuffix(".cmd")
     args = tokens[1:]
     what = None
-    if program == "git" and (sub := _git_subcommand(args)) in GIT_WRITES:
-        what = f"git {sub}"
-    elif program == "gh" and args[:1] in (["pr"], ["issue"]) and args[1:2]:
-        what = f"gh {args[0]} {args[1]}" if args[1] in GH_WRITES else None
-    elif program == "py-check" and "--no-fix" not in args:
+    if name == "git":
+        sub, *rest = _skip_options(args, GIT_VALUE_OPTIONS) or [""]
+        what = None if _git_reads(sub, rest) else f"git {sub}"
+    elif name == "gh":
+        what = _blocked_gh(args)
+    elif name == "py-check" and "--no-fix" not in args:
         what = "py-check without --no-fix"
     elif (
-        program == "pr-flow"
-        and args
-        and args[0] not in {"paths", "issue", "-h", "--help"}
+        name == "pr-flow" and args and args[0] not in {"paths", "issue", "-h", "--help"}
     ):
         what = f"pr-flow {args[0]}"
-    elif program in SHELLS:
-        for i, token in enumerate(args):
-            if token.lower() in SHELL_COMMAND_FLAGS:
-                return blocked(" ".join(args[i + 1 :]))
+    elif (inner := nested(tokens)) is not None:
+        return blocked(inner)
     return what and MESSAGE.format(what=what)
 
 
 def blocked(command: str) -> str | None:
     """Return a block message when the command changes history, an issue or a PR."""
-    # Bash escapes spaces while PowerShell uses literal path separators.
-    # Tool events can omit the shell, so deny a write under either reading.
-    escapes = ("\\", "") if "\\" in command else ("\\",)
-    messages = (
-        _blocked_segment(segment)
-        for escape in escapes
-        for segment in _segments(command, escape)
-    )
+    messages = (_blocked_segment(segment) for segment in segments(command)[0])
     return next((message for message in messages if message), None)
 
 

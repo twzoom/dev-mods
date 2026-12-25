@@ -959,18 +959,25 @@ def kill_tree(pid: int) -> None:
 
 
 def stop_app(root: Path, number: int) -> bool:
-    """Stop the issue's review app, if one was started; return whether there was one."""
+    """Stop the issue's review app, if one runs; return whether there was one.
+
+    The record outlives a crash or a restart, and its pid then goes to another process:
+    only one that began when the app did is stopped.
+    """
     record = app_file(root, number)
     if not record.is_file():
         return False
     try:
-        pid = int(json.loads(record.read_text(encoding="utf-8"))["pid"])
+        app = json.loads(record.read_text(encoding="utf-8"))
+        pid, started = int(app["pid"]), app["started"]
     except ValueError, KeyError, TypeError:
-        pid = 0
-    if pid:
+        pid, started = 0, ""
+    # Off Windows a group can outlive its leader, and no new process gets its number.
+    ours = bool(started) and removal.started(pid) in {started, ""}
+    if ours:
         kill_tree(pid)
     record.unlink(missing_ok=True)
-    return True
+    return ours
 
 
 def free_port() -> int:
@@ -1027,7 +1034,9 @@ def start_app(root: Path, number: int, app: tuple[str, ...]) -> str:
             # Off Windows: its own process group, which `kill_tree` ends as a whole.
             start_new_session=sys.platform != "win32",
         )
-    record.write_text(json.dumps({"pid": process.pid, "port": port}), encoding="utf-8")
+    started = removal.started(process.pid)
+    app_record = {"pid": process.pid, "port": port, "started": started}
+    record.write_text(json.dumps(app_record), encoding="utf-8")
     deadline = time.monotonic() + APP_START_WAIT
     while not port_open(port):
         if process.poll() is not None or time.monotonic() > deadline:
@@ -1370,6 +1379,48 @@ def merged_head(root: Path, branch: str, merged: list[str] | None) -> dict[str, 
     return pr
 
 
+def delete_remote(root: Path, branch: str, head: str) -> None:
+    """Delete the branch on origin while it is at `head`; one already gone is fine."""
+    git = ["git", "-C", str(root)]
+    ref = f"refs/heads/{branch}"
+    heads = [*git, "ls-remote", "--heads", "origin", ref]
+    if not run("git ls-remote", heads).strip():
+        return
+    push = [*git, "push", "origin", "--delete", branch]
+    try:
+        run("git push --delete", [*push, f"--force-with-lease={ref}:{head}"])
+    except FlowError:
+        # GitHub deletes a merged branch by itself when the repository says so.
+        if run("git ls-remote", heads).strip():
+            raise
+
+
+def delete_branches(
+    root: Path, number: int, branch: str, local: str, *, merged: bool
+) -> None:
+    """Delete the branch on origin, the plans and the local branch, in an order that can be repeated."""
+    git = ["git", "-C", str(root)]
+    ref = f"refs/heads/{branch}"
+    if merged:
+        trees = run("git worktree list", [*git, "worktree", "list", "--porcelain"])
+        if f"branch {ref}" in trees.splitlines():
+            fail("cleanup", "branch still checked out")
+    if run("git rev-parse", [*git, "rev-parse", branch]).strip() != local:
+        fail("cleanup", "local head changed")
+    # The local branch goes last: `cleanup` and `sweep` find the issue by it, so
+    # whatever fails before can be tried again.
+    delete_remote(root, branch, local)
+    for plan in workflow_paths.plans(root, number):
+        try:
+            plan.unlink(missing_ok=True)
+        except OSError as error:
+            fail("delete plan", f"{plan}: {error.strerror or error}")
+    if merged:
+        run("local head changed", [*git, "update-ref", "-d", ref, local])
+    else:
+        run("git branch -D", [*git, "branch", "-D", branch])
+
+
 def clean_branch(
     root: Path,
     number: int,
@@ -1398,30 +1449,7 @@ def clean_branch(
         remove_worktree(root, wt, branch)
     except removal.RemovalError as error:
         fail("remove worktree", str(error))
-    if merged:
-        git = ["git", "-C", str(root)]
-        trees = run("git worktree list", [*git, "worktree", "list", "--porcelain"])
-        if f"branch {ref}" in trees.splitlines():
-            fail("cleanup", "branch still checked out")
-        run("local head changed", [*git, "update-ref", "-d", ref, local])
-    else:
-        run("git branch -D", ["git", "-C", str(root), "branch", "-D", branch])
-    if remote:
-        run(
-            "git push --delete",
-            [
-                "git",
-                "-C",
-                str(root),
-                "push",
-                "origin",
-                "--delete",
-                branch,
-                f"--force-with-lease={ref}:{local}",
-            ],
-        )
-    for plan in workflow_paths.plans(root, number):
-        plan.unlink(missing_ok=True)
+    delete_branches(root, number, branch, local, merged=bool(merged))
     run("git fetch", ["git", "-C", str(root), "fetch", "origin"])
     current = run(
         "git branch", ["git", "-C", str(root), "branch", "--show-current"]

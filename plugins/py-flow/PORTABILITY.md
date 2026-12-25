@@ -95,7 +95,7 @@ remote hosts without local scripts and disabled hooks require the fallbacks belo
 | Action | Hook coverage | Fallback |
 | --- | --- | --- |
 | Shell | Claude Bash/PowerShell and Codex Bash rewrite simple bare Python commands with `uv run`. Pip and complex bare invocations stay blocked. | Run from the main checkout with `uv run`, `uv --directory` and `git -C`. |
-| Review | When tool events identify a planner or reviewer role, block history and working-tree changes, PR and issue writes, mutating workflow commands and fixing py-check runs. | Codex can omit role metadata and profiles inherit permissions. Restrict write access at the host where possible. Use only read commands and `py-check -C <worktree> --no-fix`, with the assigned report as the sole project write. |
+| Review | When tool events identify a planner or reviewer role, allow only git and gh commands known to read, and block history and working-tree changes, PR and issue writes, mutating workflow commands and fixing py-check runs. | Codex can omit role metadata and profiles inherit permissions. Restrict write access at the host where possible. Use only read commands and `py-check -C <worktree> --no-fix`, with the assigned report as the sole project write. |
 | Python edits | Claude Write/Edit and Codex apply_patch run Ruff on existing project Python destinations. | After shell edits or missed hooks run `py-check -C <worktree>` as the author. |
 
 Command matching is best effort. Scripts, variables and other tools can bypass it.

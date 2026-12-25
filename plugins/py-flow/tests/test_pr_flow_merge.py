@@ -1109,11 +1109,54 @@ def test_cleanup_local_race(root: Path, fake: Fake) -> None:
     pr = json.loads(pr_json("MERGED"))[0]
     pr.update(headRefName=BRANCH, isCrossRepository=False)
     fake.on("gh pr list", out=json.dumps([pr]))
-    fake.on("update-ref", rc=1, err="unexpected value")
+    # A commit lands while the worktree is being removed.
+    fake.on("ls-remote", out=f"{HEAD}\trefs/heads/{BRANCH}")
+    fake.then("rev-parse issue/", (0, HEAD, ""), (0, "f" * 40, ""))
     with pytest.raises(pr_flow.FlowError, match="local head changed"):
         pr_flow.clean_branch(root, 7, [pr["url"], HEAD])
-    assert fake.ran(f"update-ref -d refs/heads/{BRANCH} {HEAD}")
+    assert not fake.ran("update-ref")
     assert not fake.ran("push origin")
+
+
+def test_cleanup_can_be_tried_again_after_a_refused_push(
+    root: Path, fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    fake.on("gh pr list", out=pr_json("MERGED"))
+    fake.on("ls-remote", out=f"{HEAD}\trefs/heads/{BRANCH}")
+    fake.then("push origin --delete", (1, "", "protected branch"), (0, "", ""))
+    code, message = run_cmd("cleanup", "7")
+    assert code == 1
+    assert "protected branch" in message
+    assert not fake.ran("branch -D")
+    assert (root / ".claude" / "plans" / "7-1.md").exists()
+    assert run_cmd("sweep")[1].startswith("#7: cleaned up")
+    assert fake.ran("branch -D " + BRANCH)
+
+
+def test_cleanup_goes_on_when_github_deleted_the_branch_first(
+    fake: Fake, run_cmd: Callable[..., tuple[int, str]]
+) -> None:
+    fake.on("gh pr list", out=pr_json("MERGED"))
+    there = (0, f"{HEAD}\trefs/heads/{BRANCH}", "")
+    fake.then("ls-remote", there, there, (0, "", ""))
+    fake.on("push origin --delete", rc=1, err="remote ref does not exist")
+    assert run_cmd("cleanup", "7") == (0, "#7: cleaned up, main updated")
+
+
+def test_sweep_goes_on_after_a_plan_that_is_open(
+    fake: Fake,
+    run_cmd: Callable[..., tuple[int, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(13, "in use by another process")
+
+    fake.on("gh pr list", out=pr_json("MERGED"))
+    monkeypatch.setattr(pr_flow.Path, "unlink", refuse)
+    code, message = run_cmd("sweep")
+    assert code == 0
+    assert "#7: skipped, delete plan failed" in message
+    assert not fake.ran("branch -D")
 
 
 def test_concurrent_cleanup(root: Path, fake: Fake) -> None:

@@ -93,7 +93,7 @@ quote-style = "double"
 
 [tool.pyrefly]
 project-includes = ["plugins/agent-events", "plugins/py-flow", "setup", "dashboard"]
-search-path = ["plugins/py-flow", "plugins/py-flow/scripts"]
+search-path = ["plugins/py-flow", "plugins/py-flow/scripts", "plugins/py-flow/hooks"]
 python-version = "3.14"
 # One platform for every machine: the POSIX-only calls sit behind `sys.platform` checks.
 python-platform = "linux"

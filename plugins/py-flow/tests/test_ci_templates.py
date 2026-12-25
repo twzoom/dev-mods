@@ -138,8 +138,14 @@ def test_repository_os(
 @pytest.mark.parametrize(
     ("changes", "renames", "expected"),
     [
-        (["dashboard/AGENTS.md"], (), "true"),
+        (["dashboard/server/a.ts"], (), "true"),
+        (["plugins/gh-status/hooks/gh.ts"], (), "true"),
+        (["plugins/py-flow/scripts/a.py"], (), "true"),
+        (["setup/trust-hooks.ts"], (), "true"),
+        ([], (), "true"),
+        (["dashboard/AGENTS.md"], (), "false"),
         (["README.md"], (), "false"),
+        (["setup/bootstrap.py"], (), "false"),
         ([], (("dashboard.py", "dashboard/main.py"),), "true"),
         ([], (("dashboard/main.py", "main.py"),), "true"),
     ],

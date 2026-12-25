@@ -17,6 +17,8 @@ assert _spec.loader is not None
 enforce_uv = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(enforce_uv)
 
+COMMIT = "git commit -m \"$(cat <<'EOF'\n{}\nEOF\n)\""
+
 BLOCKED = [
     "python -V",
     "pip install requests",
@@ -59,6 +61,13 @@ BLOCKED = [
     "uvx pip install requests",
     "uv tool run pip list",
     "bash -c 'uv run pip install x'",
+    "for f in a b; do pytest $f; done",
+    "if pytest -q; then echo ok; else python x.py; fi",
+    "while ! pytest; do sleep 1; done",
+    "timeout 60 pytest",
+    "timeout -k 5 1.5m pytest",
+    'echo "$(echo (a); pytest)"',
+    'echo "$(cat <<EOF\ntext\nEOF\npytest)"',
 ]
 
 ALLOWED = [
@@ -113,6 +122,8 @@ def test_pip_through_uv_points_at_uv_add() -> None:
         "cat <<'EOF'\npytest\n; ruff\nEOF\n",
         "cat <<-END\npip list\n\tEND\n",
         "bash -c 'echo \"ok; pytest\"'",
+        COMMIT.format("Fix the parser (see #3) so `pytest -q` works"),
+        COMMIT.format('Say "hi" (it\'s #3)\npytest passes; `ruff` too'),
     ],
 )
 def test_literal_text(command: str) -> None:

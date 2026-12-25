@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 
 # The repository root: a uv project with ruff.
 ROOT = Path(__file__).parents[3]
+# A hook started as a script finds the modules beside it.
+sys.path.insert(0, str(Path(__file__).parents[1] / "hooks"))
 
 
 @pytest.fixture(autouse=True)

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { cleanupArgv, fetchSnapshot, parseRuns, runTiming, workState } from './hooks/gh.ts'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 test('launch installed py-flow with spaces', { skip: !process.env.GH_STATUS_TEST_UV }, () => {
@@ -13,7 +13,9 @@ test('launch installed py-flow with spaces', { skip: !process.env.GH_STATUS_TEST
   mkdirSync(cwd)
   execFileSync('git', ['init', '-q'], { cwd })
   const [cmd, ...args] = cleanupArgv(7, 'https://github.com/example/repo/pull/8', 'a'.repeat(40))
-  const env = { ...process.env, CLAUDE_CONFIG_DIR:dir, CODEX_HOME:dir }
+  // A session of Claude Code has the installed py-flow on its PATH.
+  const PATH = process.env.PATH.split(delimiter).filter(folder => !existsSync(join(folder, 'pr-flow'))).join(delimiter)
+  const env = { ...process.env, PATH, CLAUDE_CONFIG_DIR:dir, CODEX_HOME:dir }
   const invoke = () => execFileSync(cmd, args, { cwd, env, encoding:'utf8' }).trim()
   assert.match(invoke(), /Install py-flow/)
   for (const name of ['bin/pr-flow','.claude-plugin/plugin.json','scripts/pr_flow.py']) {

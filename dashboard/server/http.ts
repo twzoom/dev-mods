@@ -5,7 +5,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
 import type { AgentRequests } from './starts.ts';
 import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, ReviewChange, Session, SessionAction,
-  SessionHost, StartAction, ToolsState, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
+  SessionHost, RemoteState, StartAction, ToolsState, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { inboxItems } from './inbox.ts';
 import { Outdated } from './mockups.ts';
@@ -16,12 +16,13 @@ import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import { homeViews, type HomeView } from './settings.ts';
 import { Gone, Malformed, SHARE, type ShareRequests } from './shares.ts';
 import { NoRecording, TooLong, Untold, type VoiceRequests } from './voice.ts';
+import { forwarded, type Listener, type Remote, type RemoteRequests } from './remote.ts';
 import { VOICE } from '../voice.ts';
 import { WORDS } from '../words.ts';
 import { isStyle, pickPlanet, type Planets } from '../planets.ts';
 
 type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState };
-export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView; planets: Planets };
+export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView; planets: Planets; remote?: RemoteState };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -77,7 +78,7 @@ function changeOf(value: unknown): ReviewChange | undefined {
 }
 
 /** A small JSON object from the page; anything else is undefined. */
-async function readJson(request: IncomingMessage, limit = 1024): Promise<Record<string, unknown> | undefined> {
+export async function readJson(request: IncomingMessage, limit = 1024): Promise<Record<string, unknown> | undefined> {
   const chunks: Buffer[] = [];
   let size = 0;
   try {
@@ -92,7 +93,7 @@ async function readJson(request: IncomingMessage, limit = 1024): Promise<Record<
   } catch { /* A broken body is a bad request. */ }
 }
 
-function answer(response: ServerResponse, status: number, body: object) {
+export function answer(response: ServerResponse, status: number, body: object) {
   response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
 }
 
@@ -112,6 +113,8 @@ export async function serve(options: {
   shares?: ShareRequests;
   reviews?: ReviewRequests;
   voice?: VoiceRequests;
+  /** Phone access. Only `Remote` itself opens the second listener; a sample shows made-up phones. */
+  remote?: RemoteRequests & Partial<Pick<Remote, 'attach' | 'admit'>>;
 }) {
   const token = randomBytes(32).toString('hex');
   const readSnapshot = async (): Promise<Snapshot & { inbox: InboxItem[] }> => {
@@ -124,7 +127,18 @@ export async function serve(options: {
     homeView: options.homeView ?? 'list', planets: options.planets ?? {},
   };
   const clients = new Set<ServerResponse>();
-  const send = (response: ServerResponse) => response.write(`data: ${JSON.stringify(state)}\n\n`);
+  const shown = (): State => options.remote ? { ...state, remote: options.remote.state() } : state;
+  const behind = new Set<ServerResponse>();
+  const send = (response: ServerResponse) => {
+    // A phone without a signal reads nothing. It gets the newest state later instead of all it missed.
+    if (response.writableNeedDrain) {
+      if (behind.has(response)) return;
+      behind.add(response);
+      response.once('drain', () => { behind.delete(response); if (clients.has(response)) send(response); });
+      return;
+    }
+    response.write(`data: ${JSON.stringify(shown())}\n\n`);
+  };
   const broadcast = () => { for (const client of clients) send(client); };
   let saving: Promise<unknown> = Promise.resolve();
   /** One save at a time: each rewrites the whole settings file. */
@@ -461,6 +475,29 @@ export async function serve(options: {
     });
     void scan();
   }
+  /** A request on phone access. A code goes to the page only. */
+  async function phones(response: ServerResponse, run: (remote: RemoteRequests) => Promise<object>) {
+    if (!options.remote) { response.writeHead(404).end(); return; }
+    try { answer(response, 200, await run(options.remote)); }
+    catch (error) {
+      if (error instanceof Refused) { answer(response, 409, { message: error.message }); return; }
+      console.error('Dashboard phone access: a request failed');
+      answer(response, 500, { message: 'That did not work. Try again.' });
+    }
+  }
+  async function turnOn(request: IncomingMessage, response: ServerResponse) {
+    if ((await readJson(request))?.on !== true) { response.writeHead(400).end(); return; }
+    await phones(response, async remote => ({ message: await remote.turnOn() }));
+  }
+  async function removeDevice(request: IncomingMessage, response: ServerResponse) {
+    const id = (await readJson(request))?.id;
+    if (typeof id !== 'string') { response.writeHead(400).end(); return; }
+    await phones(response, async remote => {
+      try { await remote.remove(id, response); }
+      catch { throw new Refused('That phone gets nothing from now on, but devices.json could not be written. Remove it again before you restart the dashboard.'); }
+      return {};
+    });
+  }
   /** Runs an agent request; a bug in one must not end the server. */
   async function guarded(run: typeof start, request: IncomingMessage, response: ServerResponse) {
     try { await run(request, response); }
@@ -469,13 +506,16 @@ export async function serve(options: {
       if (!response.headersSent) answer(response, 500, { message: 'That did not work. See the dashboard\'s terminal.' });
     }
   }
-  const server = createServer(async (request, response) => {
+  /** `remote`: it came to the listener that the Tailscale route points to. */
+  async function handle(request: IncomingMessage, response: ServerResponse, remote: boolean) {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('X-Content-Type-Options', 'nosniff');
-    const port = (server.address() as { port: number }).port;
-    if (![ `127.0.0.1:${port}`, `localhost:${port}` ].includes(request.headers.host ?? '')) {
-      response.writeHead(403).end(); return;
+    if (!remote) {
+      const port = (server.address() as { port: number }).port;
+      if (![ `127.0.0.1:${port}`, `localhost:${port}` ].includes(request.headers.host ?? '') || forwarded(request)) {
+        response.writeHead(403).end(); return;
+      }
     }
     const supplied = Buffer.from(String(request.headers['x-dashboard-token'] ?? ''));
     const secret = Buffer.from(token);
@@ -483,6 +523,7 @@ export async function serve(options: {
     let pathname: string;
     try { pathname = decodeURIComponent((request.url ?? '').split('?')[0]); }
     catch { response.writeHead(400).end(); return; }
+    if (remote && !await options.remote!.admit!(request, response, pathname, token)) return;
     if (request.method === 'GET' && pathname === '/api/instance') {
       const challenge = new URL(request.url!, 'http://localhost').searchParams.get('challenge');
       if (!challenge || !/^[a-f0-9]{64}$/.test(challenge)) {
@@ -495,13 +536,13 @@ export async function serve(options: {
     if (request.method === 'POST' || pathname.startsWith('/api/')) {
       if (!authorized) { response.writeHead(403).end(); return; }
       if (request.method === 'GET' && pathname === '/api/state') {
-        response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(state)); return;
+        response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(shown())); return;
       }
       if (request.method === 'GET' && pathname === '/api/events') {
         response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
         clients.add(response);
         send(response);
-        response.on('close', () => clients.delete(response));
+        response.on('close', () => { clients.delete(response); behind.delete(response); });
         return;
       }
       if (request.method === 'POST' && pathname === '/api/home-view') {
@@ -533,6 +574,9 @@ export async function serve(options: {
       if (request.method === 'POST' && pathname === '/api/review-send') { await reviewSend(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/review-resume') { await reviewResume(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/mockup-review') { await mockupReview(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/pairing') { await phones(response, asked => asked.pair()); return; }
+      if (request.method === 'POST' && pathname === '/api/remote') { await turnOn(request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/device-remove') { await removeDevice(request, response); return; }
       response.writeHead(404).end(); return;
     }
     if (request.method !== 'GET') { response.writeHead(405).end(); return; }
@@ -556,7 +600,25 @@ export async function serve(options: {
       if (!response.headersSent) response.writeHead(404);
       response.end();
     }
-  });
+  }
+  const server = createServer((request, response) => handle(request, response, false));
+  /** Opens the listener for phones, on a free port of loopback. */
+  async function listen(): Promise<Listener> {
+    const second = createServer((request, response) => {
+      handle(request, response, true).catch((error: Error) => {
+        console.error('Dashboard phone access: a request failed:', (error as NodeJS.ErrnoException).code ?? error.name);
+        response.destroy();
+      });
+    });
+    await new Promise<void>((success, failure) => {
+      second.once('error', failure);
+      second.listen(0, '127.0.0.1', () => { second.off('error', failure); success(); });
+    });
+    return { port: (second.address() as { port: number }).port, close: () => new Promise(done => {
+      second.close(() => done());
+      second.closeAllConnections();
+    }) };
+  }
   let port = options.port;
   for (;;) {
     try {
@@ -590,6 +652,7 @@ export async function serve(options: {
     broadcast();
     if (again) await scan();
   }
+  options.remote?.attach?.(listen, broadcast);
   const timer = setInterval(() => { if (!scanning) void scan(); }, options.scanInterval ?? 3000);
   return {
     port: (server.address() as { port: number }).port, token,

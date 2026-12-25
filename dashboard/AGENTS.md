@@ -46,6 +46,9 @@ with `gone: true` and the `share` when its copies are no longer there.
 
 `/api/transcribe` takes a recording (`audio/wav`, 16 kHz mono 16-bit, at most 12 MB) and answers its `text`. A second one at a time is a 409.
 
+`/api/pairing` makes a pairing code and `/api/remote` (`on: true`) turns remote mode on; phones get neither. `/api/device-remove` takes the `id` of
+a phone. `/api/pair` and `/api/session` exist for phones only (see Phone access). A refusal is a 409.
+
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
 `state.inbox` lists what needs the owner. `server/inbox.ts` derives it from each scan with one producer per kind;
@@ -66,14 +69,14 @@ default 10; `codexMinutes`, no default, so Codex gets no cache warning). Unknown
 Optional `limits.fiveHourStartBelow` and `limits.weeklyStartBelow` are percentages used from 0 to 100.
 They default to 80 and 90 respectively. Set either to 100 to disable that check.
 The optional `voice` settings are `model` for the whisper.cpp model file and `whisper` for the `whisper-cli` to use instead of the one on `PATH`.
-Both are absolute paths, read again on every scan and transcription. The `remote` key is reserved for future use.
-Never store long-lived credentials. GitHub access goes through gh auth per host.
-The per-start token belongs only in the owner-only lock and opened URL fragment. API requests
+Both are absolute paths, read again on every scan and transcription. `remote` is `tailscale` or left out (see Phone access).
+Never store long-lived credentials; of a paired phone's token only the SHA-256 hash is kept. GitHub access goes through gh auth per host.
+The per-start token belongs only in the owner-only lock, the opened URL fragment and the answer to a paired phone's `/api/session`. API requests
 carry the token in a header. Bind to loopback, validate Host and send no CORS headers.
 Verify the lock's process start time and challenge response before reopening a running instance.
 
 Put each kind of persistent data in its own subfolder, such as `activity/`, `events/pr-flow/`,
-`events/sessions/`, `asks/`, `ci/`, `batches/`, `reviews/`, `shares/`, `voice/` and `builds/`. Only `settings.json`, `dashboard.lock`,
+`events/sessions/`, `asks/`, `ci/`, `batches/`, `reviews/`, `shares/`, `voice/`, `remote/` and `builds/`. Only `settings.json`, `dashboard.lock`, `devices.json`,
 `limits.json` and `updates.jsonl` sit at the top of the folder. Every JSON line includes `"v": 1`.
 Use UTF-8 and node:path for filesystem operations.
 
@@ -244,6 +247,25 @@ it. `voice.ts` holds the limits of both. Text boxes of several lines are `TextBo
 - The dashboard installs neither `whisper-cli` nor a model. Tools says how, for the machine that the dashboard runs on.
 - Browsers offer the microphone on HTTPS and localhost only.
 
+## Phone access
+
+`just dash --tailscale`, or the `remote` setting, publishes the dashboard on the owner's tailnet for paired phones. `server/remote.ts` holds the
+pairing, `server/devices.ts` the phones, `server/tailscale.ts` the route and `server/pairPage.ts` the page of an unpaired browser.
+
+- Whether a request is remote is decided by its listener, never by a header. The Tailscale route points only to a second listener on
+  127.0.0.1, where everything needs a device cookie, files too. The main listener refuses whatever a proxy passed on. Never bind another interface, use Funnel or
+  point a route to the main port.
+- An unpaired browser gets `/pair` and `POST /api/pair`, nothing else. A new route needs no check of its own for that; one that only the
+  desktop may use goes into `LOCAL` in `remote.ts`.
+- Other machines of a tailnet are the same site, so `SameSite=Strict` does not stop their pages. `Origin` and `Sec-Fetch-Site` do.
+- The code is in the link's fragment, so a link preview neither sees nor uses it. Codes, links and tokens go to no log and not into the state.
+- `tailscale serve` runs in the foreground as a child. tailscaled drops that route with the process and refuses it when port 443 is taken, so
+  the owner's own configuration stays as it is. Never run `serve off`, `serve reset` or `--bg`. `remote/route.json` names the process. Each start that takes the
+  lock ends one that a crash left, when its start time matches, and only names one that it can't tell apart. Signal the child only while it runs.
+- `devices.json` is `{"v": 1, "devices": [{id, name, hash, added, used}]}`. One that can't be read lets no phone in and is never overwritten.
+- In the page, `token()` of `web/src/session.ts` is the only way to the write token. On a phone, `renew()` gets it before each connection.
+- Tests use `tests/fixtures/tailscale.mjs`, whose shapes come from the source of Tailscale 1.106.7. Tests and samples never run Tailscale.
+
 ## Plugin hooks in Codex threads
 
 App-server threads run trusted plugin hooks, on Windows too (confirmed with Codex 0.179 for agent-events'
@@ -253,6 +275,7 @@ same client to review the installed versions and verify new trust entries from a
 
 Threads append named lines to `events/sessions/`, as Codex has no hook for an end.
 `terminal: true` records a terminal joining. On reconnection, rejoin named sessions still loaded by the daemon.
+An update of Codex refuses connections, so `recover` tries again until it was answered about each of them.
 Session paths never go to the page. Never call `claude rm`: it can delete a worktree. The one
 exception is Clean up (below).
 
@@ -319,7 +342,7 @@ after a restart. Only the live view and Inbox carry the reason. Individual start
 `/api/changes` (`folder`), `/api/commit` (`folder`, `head`, `files`, `message`, `secrets`) and `/api/push`
 (`folder`, `head`) work on a main checkout that is on `main` and follows `origin/main`; anything else is a 409 with
 the reason. `server/git.ts` passes the message and paths to git through files, commits only the named files and
-refuses a moved HEAD or an unconfirmed secret file. Push fetches first, refuses a diverged main and never forces.
+refuses a moved HEAD or an unconfirmed secret file. Git that is killed leaves its `index.lock`, so whatever writes gets `WRITE` as its limit. Push fetches first, refuses a diverged main and never forces.
 
 `/api/cleanup` with `folder` lists, and with `ids` also removes (`server/cleanup.ts`). Only branches whose PR merged
 at their current head are removed: issue branches through py-flow's cleanup (`cleanupArgv`), others with

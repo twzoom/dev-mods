@@ -183,7 +183,8 @@ async function merge($: Api, pr: Snapshot['prs'][number]) {
   if (!answer.startsWith('Merge')) return
 
   await flash($, `Merging #${pr.number}…`)
-  const result = await mergePr(run($), pr.number, cfg.mergeMethod, cfg.deleteBranch)
+  // Only the commit the question was about: a push since then is refused.
+  const result = await mergePr(run($), pr.number, cfg.mergeMethod, cfg.deleteBranch, pr.head)
   await flash($, result.message)
   await refresh($)
 }

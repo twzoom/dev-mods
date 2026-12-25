@@ -1,7 +1,7 @@
 # Run in a fresh PowerShell process on Windows with Node and uv on PATH.
 # Real hidden sample dashboards, no GitHub, clipboard or Codex account needed.
 $ErrorActionPreference = 'Stop'
-$node = (Get-Command node.exe -CommandType Application).Source
+$node = (Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 $panes = [Collections.Generic.List[Diagnostics.Process]]::new()
 function Start-SamplePane([string] $owner) {
     $arguments = @("`"$PSScriptRoot/status.mjs`"", '--watch', '--sample')

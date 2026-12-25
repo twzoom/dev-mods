@@ -1,15 +1,16 @@
-import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, Dropped, DropManifest, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, ReviewChange, ReviewSend, ReviewState, ReviewView, Session, SessionAction, SessionHost, StartAction, StartResult,
+import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, Dropped, DropManifest, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, Pairing, RemoteState, RepoSnapshot, ReviewChange, ReviewSend, ReviewState, ReviewView, Session, SessionAction, SessionHost, StartAction, StartResult,
   ToolsState, UsageState, VoiceState, WorkIssue } from '../../types';
 import { VOICE } from '../../voice';
 import type { Planets } from '../../planets';
 export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, VoiceState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue, InboxKind, MergePr as Pr } from '../../types';
 export type { AgentAsk, AgentWork, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups } from '../../types';
+export type { Pairing, RemoteDevice, RemoteState } from '../../types';
 export type { ReviewChange, ReviewDraft, ReviewFile, ReviewMark, ReviewNote, ReviewSend, ReviewSide, ReviewState, ReviewView } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
-export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState };
+export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState; remote?: RemoteState };
 
 export async function streamStates(
   response: Response,
@@ -36,25 +37,38 @@ export async function streamStates(
 }
 
 export async function subscribe(
-  token: string,
+  token: () => string,
   signal: AbortSignal,
   onState: (state: State) => void,
   onError: (message: string) => void,
+  /** On a phone: `renew` gets the token before each connection, and one without a state for `quiet` ms is given up. */
+  { renew, quiet }: { renew?: (signal: AbortSignal) => Promise<void>; quiet?: number } = {},
 ) {
-  const options = { signal, headers: { 'X-Dashboard-Token': token } };
   let loaded = false;
   while (!signal.aborted) {
+    const stalled = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const alive = () => {
+      if (!quiet) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => stalled.abort(), quiet);
+    };
+    const either = quiet ? AbortSignal.any([signal, stalled.signal]) : signal;
     try {
+      alive();
+      await renew?.(either);
+      const options = { signal: either, headers: { 'X-Dashboard-Token': token() } };
       if (!loaded) {
         const response = await fetch('/api/state', options);
         if (!response.ok) throw new Error('Could not load repositories');
         onState(await response.json());
         loaded = true;
       }
-      await streamStates(await fetch('/api/events', options), onState);
+      await streamStates(await fetch('/api/events', options), state => { alive(); onState(state); });
     } catch (error) {
-      if (!signal.aborted) onError(loaded ? 'Disconnected from dashboard. Reconnecting…' : (error as Error).message);
-    }
+      const { message } = error as Error;
+      if (!signal.aborted) onError(loaded && !message.includes('no longer paired') ? 'Disconnected from dashboard. Reconnecting…' : message);
+    } finally { clearTimeout(timer); }
     if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 1500));
   }
 }
@@ -142,6 +156,11 @@ export const startBatch = (token: string, folder: string, numbers: number[], hos
 
 export const resolveBatch = (token: string, folder: string, request: import('../../types').BatchResolution) =>
   post<{ message: string }>(token, '/api/batch', { folder, ...request }, 'Could not update the batch').then(data => data.message);
+
+/** A new code to pair a phone with. */
+export const pairPhone = (token: string) => post<Pairing>(token, '/api/pairing', {}, 'Could not make a code');
+
+export const removePhone = (token: string, id: string) => post<object>(token, '/api/device-remove', { id }, 'Could not remove the phone');
 
 export const search = (token: string, folder: string, query: string) =>
   post<{ issues: WorkIssue[] }>(token, '/api/search', { folder, query }, 'Could not search issues')

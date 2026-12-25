@@ -122,6 +122,7 @@ Open it with `/gh-status`; it also opens at session start.
 - **Plan** (magenta, beside Work or Resume) submits the plan prompt: a plan of the issue, without starting the work.
   It leaves the issue where it is.
 - **Merge** on a PR asks for confirmation, then runs `gh pr merge --squash --delete-branch`.
+  GitHub refuses it when the PR got new commits since the pane's last refresh.
   Blocked PRs have no Merge button; waiting ones show a warning in the confirmation.
 - **Link** (blue, on issue and PR rows) opens the item in the browser; a CI run opens from its status mark.
   Section headers collapse.

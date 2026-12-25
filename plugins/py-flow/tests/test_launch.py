@@ -18,7 +18,7 @@ error = pr_flow.models.ModelError
 @pytest.fixture
 def preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
+    issue = im.Issue(7, ["model:balanced"])
     return pr_flow.coding_preview(tmp_path, remote, issue, "codex")
 
 
@@ -28,7 +28,7 @@ def test_issue_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, label: str, host: str
 ) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    issue = im.Issue(7, [label], [], "digest", {})
+    issue = im.Issue(7, [label])
     first = pr_flow.coding_preview(tmp_path, remote, issue, host)
     expected = "strongest" if label == "model:strongest" else "balanced"
     assert first["choices"][0]["tier"] == expected
@@ -54,26 +54,19 @@ def test_issue_model(
 
 
 @pytest.mark.parametrize(
-    ("labels", "record", "tier"),
+    ("labels", "tier"),
     [
-        ([], {}, "balanced"),
-        (["model:balanced", "model:strongest"], {}, "balanced"),
-        (["model:workhorse"], {}, "balanced"),
-        (["model:frontier"], {}, "strongest"),
-        (["model:strongest"], {"digest": "old"}, "strongest"),
-        (["model:balanced+plan"], {}, "balanced"),
-        (["model:balanced"], {"digest": "old"}, "balanced"),
+        ([], "balanced"),
+        (["model:balanced", "model:strongest"], "balanced"),
+        (["model:workhorse"], "balanced"),
+        (["model:frontier"], "strongest"),
     ],
 )
 def test_any_label_starts(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    labels: list[str],
-    record: dict[str, Any],
-    tier: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, labels: list[str], tier: str
 ) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    issue = im.Issue(7, labels, [], "digest", record)
+    issue = im.Issue(7, labels)
     data = pr_flow.coding_preview(tmp_path, remote, issue, "claude")
     assert not data["ready"]
     assert data["choices"][0]["tier"] == tier
@@ -131,7 +124,7 @@ def test_claude_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
 
 @pytest.mark.parametrize("action", ["work", "resume"])
-def test_changed_requirement_still_starts_work(
+def test_unclear_label_still_starts_work(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     preview: dict[str, Any],
@@ -142,10 +135,8 @@ def test_changed_requirement_still_starts_work(
     monkeypatch.setattr(
         launch, "interactive", lambda _root, args: commands.append(args)
     )
-    stale = preview | {"status": "changed", "ready": False}
-    result = json.loads(launch.dispatch(tmp_path, stale, action, 0))
-    assert "assessment" not in result
-    assert "Assessment only" not in commands[0][-1]
+    stale = preview | {"status": "conflict", "ready": False}
+    launch.dispatch(tmp_path, stale, action, 0)
     assert "using py-flow:issue-work" in commands[0][-1]
 
 
@@ -153,16 +144,13 @@ def test_stale_confirmation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
 ) -> None:
     monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
-    monkeypatch.setattr(
-        im, "read", lambda *_: im.Issue(7, ["model:strongest"], [], "digest", {})
-    )
+    monkeypatch.setattr(im, "read", lambda *_: im.Issue(7, ["model:strongest"]))
     with pytest.raises(pr_flow.FlowError, match="changed"):
         pr_flow.cmd_coding(
             tmp_path,
             7,
             "codex",
             repo=preview["repo"],
-            assess=None,
             launch="work",
             expect=preview["key"],
         )
@@ -183,7 +171,7 @@ def test_launch_workflow(
     monkeypatch.setattr(
         launch, "interactive", lambda _root, args: commands.append(args)
     )
-    stale = preview | {"status": "changed"} if workflow == "off" else preview
+    stale = preview | {"status": "conflict"} if workflow == "off" else preview
     chosen = stale | {"workflow": workflow}
     launch.dispatch(tmp_path, chosen | {"context": "/do-issue 7"}, action, 1)
     prompt = commands[0][-1]
@@ -210,7 +198,7 @@ def test_workflow_option(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: dict[str, Any]
 ) -> None:
     monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
-    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
+    issue = im.Issue(7, ["model:balanced"])
     monkeypatch.setattr(im, "read", lambda *_: issue)
     monkeypatch.setattr(pr_flow, "set_status", lambda *_: None)
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
@@ -239,7 +227,7 @@ def test_launch_status(
 ) -> None:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
-    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
+    issue = im.Issue(7, ["model:balanced"])
     monkeypatch.setattr(im, "read", lambda *_: issue)
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / f"{host}.exe"))
     calls: list[object] = []
@@ -276,9 +264,7 @@ def test_status_failure_keeps_launch(
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
     monkeypatch.setattr(launch, "start", lambda *_: {})
     monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
-    monkeypatch.setattr(
-        im, "read", lambda *_: im.Issue(7, ["model:balanced"], [], "digest", {})
-    )
+    monkeypatch.setattr(im, "read", lambda *_: im.Issue(7, ["model:balanced"]))
 
     def fail_status(*_: object) -> None:
         msg = "permission denied"
@@ -322,7 +308,7 @@ def claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "claude.exe"))
     monkeypatch.setattr(launch, "interactive", lambda *_: pytest.fail("window opened"))
-    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
+    issue = im.Issue(7, ["model:balanced"])
     data = pr_flow.coding_preview(tmp_path, remote, issue, "claude")
     return data | {"background": True}
 
@@ -424,8 +410,7 @@ def test_plan_action(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any]
 ) -> None:
     calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
-    result = json.loads(launch.dispatch(tmp_path, claude, "plan", 0))
-    assert "assessment" not in result
+    launch.dispatch(tmp_path, claude, "plan", 0)
     prompt = calls[0][0][-1]
     assert "Plan GitHub issue #7 of example/orchard using py-flow:issue-plan" in prompt
     assert "bin/pr-flow" not in prompt
@@ -434,22 +419,21 @@ def test_plan_action(
 
 
 @pytest.mark.parametrize("action", ["work", "resume", "plan"])
-def test_background_changed(
+def test_background_with_an_unclear_label(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claude: dict[str, Any], action: str
 ) -> None:
     calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard-7\n")
-    stale = claude | {"status": "changed", "ready": False}
+    stale = claude | {"status": "conflict", "ready": False}
     result = json.loads(launch.dispatch(tmp_path, stale, action, 0))
     assert result["session"] == "6c509b42"
-    assert "assessment" not in result
-    assert "Assessment only" not in calls[0][0][-1]
+    assert f"{action.capitalize()} GitHub issue #7" in calls[0][0][-1]
 
 
 def test_background_needs_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
-    issue = im.Issue(7, ["model:balanced"], [], "digest", {})
+    issue = im.Issue(7, ["model:balanced"])
     monkeypatch.setattr(im, "read", lambda *_: issue)
     argv = ["coding", "7", "--host", "claude", "--background"]
     options = vars(pr_flow.build_parser().parse_args(argv))

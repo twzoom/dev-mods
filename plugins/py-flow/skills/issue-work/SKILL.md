@@ -10,11 +10,9 @@ values it prints. Stop on a conflict; never create a second plan or worktree. Th
 rules (skip what is missing).
 
 **Coding label, including direct invocation and resume.** For an assessment-only request, follow
-`../issue-creation/tiers.md` beside this skill for this issue only and stop. For direct work, first read
-`pr-flow coding <n> --host <host>` with the active host (`claude` or `codex`) from the main checkout and, on
-changed requirements, reassess as in that file. The label only recommends a model and effort: never stop, wait or
-relaunch because of it or of this session's settings. When the preview or the reassessment fails, report it and go on.
-This session implements. Keep planner selection independent of the coding label.
+`../issue-creation/tiers.md` beside this skill for this issue only and stop. The label only recommends a model and
+effort for a launch: never stop, wait or relaunch because of it or of this session's settings, and never change it
+unless the owner asks. This session implements. Keep planner selection independent of the coding label.
 
 One session per issue: start a new conversation once it is merged or open for review. For `<wt>` (`<worktree>`),
 `git -C <wt>`, `uv --directory <wt>`, `py-check -C <wt>` and absolute paths work from anywhere. First run `pr-flow sweep` and report it.
@@ -33,8 +31,8 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    `/py-flow:issue-creation` first. At most one merge label (none: `default_merge` of `<config>`).
    Work the whole issue: never split it, or suggest it, because of its size. Only when the owner asks for a split:
    this issue keeps and works the first part. Use issue-creation to classify each child independently, copying unrelated
-   labels. A comment here narrows the scope, recording the new requirements under "Owner decisions". Reassess the
-   narrowed parent as in `../issue-creation/tiers.md`.
+   labels. A comment here narrows the scope, recording the new requirements under "Owner decisions". The
+   narrowed parent keeps its label.
    Read no other open issues.
 2. **Plan.** Plan in this session; when the issue needs more than one commit, write `<plan>` from `plan.md` beside
    this file. A change to stored data or a public API, a migration or anything that deletes data: a fresh
@@ -49,9 +47,6 @@ A failed cleanup: read `../pr-creation/manual.md`, relative to this file; ask th
    run `pr-flow phase <n> clear` when it returns, fails or is cancelled, before moving on.
    **No approval.** Never ask the owner to approve a plan, reviewed or not. Go on once the owner questions are
    answered and the findings of a required plan review are fixed.
-   **Reassess.** After posting decisions read `pr-flow coding <n> --host <host>` again and reassess changed
-   requirements using `../issue-creation/tiers.md`, preserving manual choices. Go on in this session whatever the
-   result: a new label counts for the next launch.
 3. **Worktree.** `pr-flow start <n> <slug>` (a few words of the title, joined by `-`) creates `<wt>` from
    `origin/main` and sets it up (`workflow.md` "Worktree"). Building on an unmerged PR: ask the owner first and read
    `../pr-creation/stacked.md`, relative to this file. A worktree that exists: continue from its commits.

@@ -211,18 +211,13 @@ settings stay independent. An existing plan or worktree takes priority on resume
 
 To migrate, run `/py-flow:init migrate model labels` in Claude Code or ask Codex to
 **migrate py-flow model labels for all open issues** in the main checkout. Use the same request
-to rerun. The skill provisions missing labels, enumerates all open issues and assesses unlabeled
+to rerun. The skill provisions missing labels, goes through all open issues and assesses unlabeled
 issues using the creation rubric. It converts workhorse and balanced+plan to balanced
-and frontier to strongest. It preserves unmarked choices as manual. To change a tier
-manually, leave exactly one current model label on the issue in GitHub.
+and frontier to strongest.
 
-A managed issue comment records the choice, whether automatic, a digest of
-the title, body and trusted Owner decisions, and the last tier event ID. It also tracks interrupted
-edits. Labels are added before an old label is removed. Rerun after an interruption. If history
-conflicts, first inspect the latest edits, choose one current tier on GitHub and resolve the
-pending comment as instructed. The next planning or work request checks for changed requirements.
-Routine comments, status, progress ticks and unrelated labels do not trigger reclassification.
-No background service runs. Deleted or conflicting choices stay visible for resolution.
+py-flow never changes a current model label by itself, also when the requirements change. Edit the label
+on GitHub or ask a session to assess the issue again, and leave exactly one. Versions before 0.34 kept a
+managed comment about the label on each issue; nothing reads it anymore, so it can stay or be deleted.
 
 ### Starting work
 

@@ -469,7 +469,7 @@ export class Refresh {
       if (!active()) return;
       if (issue.updatedAt && entry.notes.get(issue.number) === issue.updatedAt) continue;
       try {
-        await this.github.modelComments(entry.repo, issue.number, active);
+        await this.github.readComments(entry.repo, issue.number, active);
         if (issue.updatedAt) entry.notes.set(issue.number, issue.updatedAt);
       } catch {
         this.github.assertAvailable(entry.repo.host);

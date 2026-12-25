@@ -12,6 +12,7 @@ passes both; deleting then fails naming the file, and the next run recovers.
 """
 
 import contextlib
+import ctypes
 import json
 import os
 import re
@@ -33,6 +34,7 @@ LIST_TIMEOUT = 60  # seconds for the process listing
 STOP_ATTEMPTS = 10
 PROBE_ATTEMPTS = 5
 POLL = 1  # seconds between attempts
+QUERY_LIMITED = 0x1000  # the right to ask Windows for a process's times
 SHOWN_COMMAND = 120  # characters of a command line in a message
 GIT_META = (".gitignore", ".gitattributes")
 REMEDY = (
@@ -216,6 +218,34 @@ def list_processes() -> list[Process]:
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as e:
         message = f"could not list processes: {' '.join(str(e).split())}"
         raise RemovalError(message) from e
+
+
+def started(pid: int) -> str:
+    """Return when the process began, or "" when it is gone; with the pid it names one process."""
+    if sys.platform == "win32":
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.OpenProcess.restype = ctypes.c_void_p
+        handle = kernel.OpenProcess(QUERY_LIMITED, 0, pid)
+        if not handle:
+            return ""
+        # Creation, exit, kernel and user time.
+        times = [ctypes.c_ulonglong() for _ in range(4)]
+        try:
+            pointers = [ctypes.byref(value) for value in times]
+            known = kernel.GetProcessTimes(ctypes.c_void_p(handle), *pointers)
+        finally:
+            kernel.CloseHandle(ctypes.c_void_p(handle))
+        return str(times[0].value) if known else ""
+    result = subprocess.run(
+        ["ps", "-o", "lstart=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
+        check=False,
+    )
+    return result.stdout.strip()
 
 
 def _norm(path: str) -> str:

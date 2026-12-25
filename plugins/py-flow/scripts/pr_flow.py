@@ -1739,7 +1739,7 @@ def cmd_model(root: Path, role: str, host: str | None = None) -> str:
 def coding_preview(
     root: Path, remote: github_repo.Remote, issue: issue_models.Issue, host: str
 ) -> dict[str, Any]:
-    """Bind the confirmation to the fresh recommendation, plan state and overrides."""
+    """Bind the confirmation to the current label, plan state and overrides."""
     status = issue.status()
     ready = status == "ready"
     data = {
@@ -1751,15 +1751,13 @@ def coding_preview(
         "ready": ready,
         "plan": issue_models.plan_state(root, issue.number),
         "choices": launch.choices(load_config(root), host, issue.tier),
-        "snapshot": issue.token,
-        "manual": issue.manual,
     }
     data["key"] = issue_models.digest((remote.slug, str(root.resolve()), data))
     return data
 
 
 def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
-    """Preview by default. Re-read the issue and compare the snapshot before each write."""
+    """Preview by default. Re-read the issue and compare the key before a launch."""
     args: dict[str, Any] = dict(options)
     remote = github_repo.origin(root)
     if number <= 0 or (
@@ -1767,12 +1765,6 @@ def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
     ):
         fail("coding", "Project or issue mismatch. Refresh the pane.")
     issue = issue_models.read(remote, number)
-    if args["assess"]:
-        if args["expect"] != issue.token:
-            fail(
-                "coding", "Read the latest issue and supply --expect with its snapshot."
-            )
-        return issue_models.assess(remote, issue, args)
     if args.get("background") and not args["launch"]:
         fail("coding", "--background needs --launch.")
     data = coding_preview(root, remote, issue, host)
@@ -1839,10 +1831,7 @@ def add_coding(sub: argparse._SubParsersAction) -> None:
     coding.add_argument("number", type=int)
     coding.add_argument("--host", choices=tuple(models.HOSTS), required=True)
     coding.add_argument("--repo")
-    mode = coding.add_mutually_exclusive_group()
-    mode.add_argument("--launch", choices=("work", "resume", "plan"))
-    mode.add_argument("--assess", choices=("balanced", "strongest"))
-    coding.add_argument("--created", action="store_true")
+    coding.add_argument("--launch", choices=("work", "resume", "plan"))
     coding.add_argument("--context", default="")
     coding.add_argument(
         "--workflow", choices=("skill", "prompt", "off"), default="skill"

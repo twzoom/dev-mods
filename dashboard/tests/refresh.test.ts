@@ -206,7 +206,7 @@ test('a busy turn retains pending work for its repo while notes refresh immediat
   assert.equal(calls.length, 5);
 });
 
-test('unchanged issue timestamps reuse model comments while local hints are refreshed', async t => {
+test('unchanged issue timestamps reuse comments while local hints are refreshed', async t => {
   let updatedAt = 'first';
   const calls: number[] = [];
   let enrichments = 0;
@@ -216,10 +216,9 @@ test('unchanged issue timestamps reuse model comments while local hints are refr
       return { ...initial, pending: [], issues: [1, 2].map(number => ({ number, labels: [], assignees: [],
         title: 'issue', url: '', updatedAt: number === 1 ? updatedAt : 'fixed' })) } as never;
     }
-    override async modelComments(_repo: typeof repo, number: number) {
+    override async readComments(_repo: typeof repo, number: number) {
       calls.push(number);
       if (number === 2 && failOnce) { failOnce = false; throw Error('Unavailable'); }
-      return [];
     }
   }
   const refresh = new Refresh('.', new Fake(() => async () => { throw Error('unexpected command'); }), Date.now,
@@ -415,8 +414,8 @@ test('a mockup on an old issue is read past the hint limit, retried, linked and 
       return { ...initial, pending: [], issues: Array.from({ length: 1001 }, (_, index) => ({ number: index + 1,
         labels: [], assignees: [], title: 'issue', url: '', updatedAt: index === 1000 ? updatedAt : undefined })) } as never;
     }
-    override async modelComments(...args: Parameters<GitHub['modelComments']>) {
-      return args[1] === 1001 ? super.modelComments(...args) : [];
+    override async readComments(...args: Parameters<GitHub['readComments']>) {
+      if (args[1] === 1001) await super.readComments(...args);
     }
   }
   const root = resolve('.');
@@ -482,7 +481,7 @@ test('branch checks retain a good scan on error and clear resolved conflicts on 
     override async snapshot() {
       return { ...initial, defaultBranch: 'main', issues: [issue], issueBodies: new Map([[3, 'See a.txt']]), pending: [] } as never;
     }
-    override async modelComments() { return []; }
+    override async readComments() {}
   }
   const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }),
     Date.now, undefined, async () => {});
@@ -677,7 +676,7 @@ test('a batch is ordered from a new snapshot and the files on the default branch
       return { ...initial, defaultBranch: 'main', pending: [], issues: [{ number: 3, title: 'Update', labels: [] }], prs: [],
         issueBodies: new Map([[3, 'See a.txt']]), issueLinks: links } as never;
     }
-    override async modelComments() { return []; }
+    override async readComments() {}
   }
   const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }), Date.now, undefined, async () => {});
   t.after(() => refresh.close());

@@ -163,9 +163,8 @@ export class GitHub {
           decision: team ? DECISION.exec(c.body)?.[0].trim() : undefined,
           mockup: team && /^(?:#{1,6}\s+|\*\*)?Mockups(?:\*\*)?\s*(?:\r?\n|$)/.test(c.body) }];
       });
-      parsed = parsed.filter(c => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association)
-        && typeof c.body === 'string' && c.body.startsWith('<!-- py-flow:model:v1 '))
-        .map(({ id, body, author_association }) => ({ id, body, author_association }));
+      // Nothing of a comment is kept but its marker.
+      parsed = [];
     }
     const page = { body: parsed, etag: headers.get('etag'), next: next ?? undefined, markers };
     if (!fields.length && keep) this.pages.set(key, page);
@@ -333,23 +332,20 @@ export class GitHub {
     return dashboardChecksPending(data, ids);
   }
 
-  /** Comment pages use the same quota and conditional requests as other REST reads. */
-  async modelComments(repo: Repo, number: number, active = () => true) {
-    const comments: { id: number; body: string; author_association: string }[] = [];
+  /** Reads the markers of an issue's comments, with the same quota and conditional requests as other REST reads. */
+  async readComments(repo: Repo, number: number, active = () => true) {
     let page = '1';
     do {
       const result = await this.request(repo, `repos/${repo.owner}/${repo.name}/issues/${number}/comments?per_page=100&page=${page}`, [], active);
       if (!Array.isArray(result.body)) throw Error('Invalid comments');
-      comments.push(...result.body);
       if (result.next && Number(result.next) <= Number(page)) throw Error('Invalid pagination');
       page = result.next ?? '';
     } while (page);
-    return comments;
   }
 
   /** The latest Mockups comment as it is now, and the dashboard's decisions on the issue by their mark. */
   async latestMockups(repo: Repo, number: number) {
-    await this.modelComments(repo, number);
+    await this.readComments(repo, number);
     const found = this.mockup(repo, number);
     if (!found) return;
     const { body } = await this.request(repo, `repos/${repo.owner}/${repo.name}/issues/comments/${found.id}`, [], () => true);

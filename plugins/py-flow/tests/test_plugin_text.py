@@ -218,20 +218,23 @@ def test_issue_model_at_creation() -> None:
     text = _read(ISSUE_CREATION)
     assert "--label <model:balanced|model:strongest>" in text
     assert "pr-flow tiers --provision" in text
-    assert "--created" in text
-    assert "pr-flow tiers --open" in _read("skills/issue-creation/tiers.md")
+    tiers = _flat(_read("skills/issue-creation/tiers.md"))
+    assert "pr-flow tiers --open" in tiers
+    assert (
+        "Never change a model label that is already there unless the owner asks"
+        in tiers
+    )
 
 
 def test_split_reclassifies_children() -> None:
     text = _flat(_read(ISSUE_WORK))
     assert "classify each child independently" in text
-    assert "Reassess the narrowed parent" in text
+    assert "The narrowed parent keeps its label" in text
 
 
 def test_model_never_stops_work() -> None:
     text = _flat(_read(ISSUE_WORK))
     assert "never stop, wait or relaunch because of it" in text
-    assert "Go on in this session whatever the result" in text
     assert "--verify" not in text.replace("--no-verify", "")
 
 

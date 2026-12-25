@@ -30,7 +30,6 @@ when missing).
    gh issue create --repo <repo> --title "<FEATURE|BUG>: <title>" --label <enhancement|bug> --label <merge:auto|merge:manual> --label <model:balanced|model:strongest> --assignee "@me" --body-file <file>
    ```
    Post the choices you settled as one comment on it headed "Decisions made".
-   Record the classification with `--created` as described in `tiers.md`.
 5. `pr-flow status <n> backlog`. It sets the status when the repository has issue statuses; without them, issues are
    only open or closed, and it says so and succeeds. Never set a status any other way.
 6. Return the issue number.

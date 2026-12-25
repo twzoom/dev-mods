@@ -103,7 +103,7 @@ test('one click previews and launches the recommendation in the background', asy
 });
 
 test('an issue starts whatever its model label says', async t => {
-  for (const status of ['missing', 'removed', 'conflict', 'legacy', 'interrupted', 'changed']) {
+  for (const status of ['missing', 'conflict', 'legacy']) {
     const { start, calls } = await setup(t, { preview: { ready: false, status } });
     assert.equal((await start()).status, 200, status);
     assert.equal(calls.length, 2);

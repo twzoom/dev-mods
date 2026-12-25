@@ -137,7 +137,7 @@ precedence on resume.
 
 1. Click Work or Resume. The pane reads the current issue. Review the proposed model and effort.
 2. Choose Launch, or choose Once for a different configured pair on just this invocation. Without one
-   clear model label, Launch uses the balanced tier. Changed requirements are reassessed by the session.
+   clear model label, Launch uses the balanced tier.
 3. Check the new interactive terminal. It opens in the main checkout with the issue,
    action and existing plan or worktree context. The original chat stays unchanged. A pending window
    does not confirm a start. If the model is unavailable, correct the problem and preview again. No prompt is sent to the old session as a fallback.

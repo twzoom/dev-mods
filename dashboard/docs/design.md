@@ -56,25 +56,25 @@ Code is set 12px on 20px in Cascadia Mono, or the system's own code font.
 ## Shell
 
 Sidebar: product name, a "Search or run…" button with a Ctrl K hint, then Home (the number of rows that need the owner, in the
-accent), Repos (count), Usage and Tools. A count stays hidden until its data exists, and at zero on Home. The sidebar stays in
+accent, hidden at zero), Usage and Tools. The sidebar stays in
 view while a page scrolls. Below 720px wide it stacks above the content, and on a phone it is a bar at the bottom.
 
 ## Phone
 
 From the approved mockups for [#115](https://github.com/twzoom/dev-mods/issues/115). A window up to 480px wide has the phone layout; the
 largest phones are 440px wide. Text is 15px, secondary text 13px and what is typed 16px, below which iOS zooms in. Everything to tap
-is at least 44px high; only links inside a sentence are smaller. No screen scrolls sideways, only the tabs do.
+is at least 44px high; only links inside a sentence are smaller. No screen scrolls sideways, only Needs you does.
 
-- The bar at the bottom is 58px high: Home with its count, Repos, Usage and Tools, each an icon and its name. It leaves room for the
+- The bar at the bottom is 58px high: Home with its count, Usage and Tools, each an icon and its name. It leaves room for the
   phone's own line below it.
-- Beside a title stand search and a ⋯ menu with what the desktop has as buttons. Home adds a funnel, which shows the filter and the
-  repo picker; closing it clears them. A repo and a transcript have ‹, as the home-screen app has no back button.
+- Beside a title stand search and a ⋯ menu with what the desktop has as buttons. Home adds a funnel, which shows the filter;
+  closing it clears it. A repo and a transcript have ‹, as the home-screen app has no back button.
 - A ⋯ menu is a sheet at the bottom, headed by the row it belongs to and ended by Cancel. Questions stand at the bottom too, with
   two wide buttons and the desktop's words.
-- Home shows List and Solar system as one wide switch above the tabs. Each phone keeps its choice in its browser and begins with List.
-- A row is a card with its actions as wide buttons. The repo's name in it is no link, as its ⋯ menu has Open repo. The limits are one card that opens Usage.
-- Repos has a card per repo instead of the table, with the last finished task and the next one below its facts, and Usage two lines per issue.
-- The solar scene fills the width. A planet's panel is below it, with the newest Inbox item, the main action and Open repo; planets and
+- Home shows List and Solar system as one wide switch above the usage bars, which stand two in a row. Each phone keeps its choice in its browser and begins with List.
+- A row is a card with its actions as wide buttons. A repo's own buttons are in the ⋯ menu beside its name.
+- Needs you is one line that scrolls sideways. Usage has two lines per issue.
+- The solar scene fills the width, with the limits as one card below it that opens Usage. A planet's panel is below it, with the newest Inbox item, the main action and Open repo; planets and
   agent styles are picked on a wider screen.
 - On a paired phone, and in a window this narrow, nothing opens a window on the computer: Transcript stands where Open terminal does, and
   Open transcript folder and Notifications are left out.
@@ -102,35 +102,51 @@ until it is closed.
 
 ## Home
 
-One board for all repos, so that an issue can be started, followed, reviewed and merged without changing screens. The header has
-the List and Solar system switch, "Notifications: on/off", New session and a primary Start batch button. The notifications button asks the
-browser's permission the first time; the choice stays in that browser.
+One screen to run all repos: see what is left of each limit, what needs the owner, what the agents do and what to start next,
+without a filter or another screen. The header has the List and Solar system switch and "Notifications: on/off". The notifications
+button asks the browser's permission the first time; the choice stays in that browser. In the solar view it also has New session and a
+primary Start batch.
 
-The tabs are All, Needs you (count in the accent), Agents (issues with a session that is not over), Pull requests and Not
-started. Each has its own address and filters the same rows. Beside them are a filter on title and number and a repo picker.
+From top to bottom, the list has:
 
-The line below the tabs helps to pick a CLI. It has the "Start with" Claude and Codex switch when both are on, which is kept in that
-browser, and for each enabled CLI, also a single one, its name in its tool color and every limit: "5-hour 64% left · resets in 2h 10m ·
-Sat 4:40 PM". A reading older than 15 minutes adds "read 1h ago". A CLI without numbers says why, and a failed read shows its error in
-the failing color and no number. The line opens Usage.
+1. The bars of Usage, one column per CLI that is on, with two compact cards side by side. A reading older than 15 minutes adds "read 1h ago".
+   A CLI without numbers says why. "Past usage" opens Usage.
+2. The "Start with" Claude and Codex switch when both are on, which is kept in that browser, and a filter on repo, title and number. A
+   filter opens what is folded. The name of a repo shows all of that repo.
+3. Needs you: one button per row that needs the owner, with its repo, number and status. A click scrolls to the row and outlines it. When
+   nothing does, it says "✓ Nothing needs you right now."
+4. One card per repo, in the order of their names, so that a card stays in its place. Repos without work or open issues come last.
+5. Elsewhere, for what belongs to no repo, such as a failed update. Hidden when empty.
+
+A repo's card has:
+
+| Part | Content |
+|---|---|
+| Head | The name (opens the repo), CI on main, changes on main, a running batch, the last activity, then New session, Start batch and Open repo. Merge ready from two ready pull requests on |
+| Rows | What is under way: needs the owner, agents working, pull requests (ready ones first), then paused, each newest first |
+| Next up | The last row: the suggested issue, why, and Start (see Next up). Without one the foot says what holds the others up |
+| Foot | "3 more issues not started" and "Last finished: #11 …", which unfold. The issues that can start come first, the others say what they wait for. Finished has the last tasks, ended agents and a link to all closed issues on GitHub |
+
+On Home the drop box of a row without files is one quiet line without a border.
+
+`/list` is Home as a list, whatever view it opens with, and `/list?row=<key>` leads to a row. The addresses of the former tabs
+and of Repos open it too.
 
 A row is one piece of work: an issue with its agents, pull requests and what it asks of the owner. A pull request or session
-without an issue, failing CI on main and a failed update are rows of their own. Every row is in one section:
+without an issue, failing CI on main and a failed update are rows of their own. Every row has one stage, which decides its place:
 
-| Section | What it holds |
+| Stage | What it holds |
 |---|---|
 | Needs you | An Inbox item that is not being fixed, or an agent that needs input |
 | Agents working | A session in a turn, or an automatic fix of CI or a conflict under way |
 | Pull requests | An open pull request, ready ones first |
 | Paused | In work without a working agent |
-| Not started | Nobody works on it. All shows the first 8 and links to the rest |
-| Finished | Only sessions that are over; folded |
-
-Sections are newest first. Empty ones are left out. When nothing needs the owner, All says "✓ Nothing needs you right now."
+| Not started | Nobody works on it |
+| Finished | Only sessions that are over |
 
 ## Rows
 
-Home and a repo's screen use the same row: the status with a dot in its color, the repo and number, the title (a link to GitHub),
+Home and a repo's screen use the same row: the status with a dot in its color, the number, the title (a link to GitHub),
 its age and its buttons. Below the title are the agents in their tool color, each pull request with its merge state and reasons,
 what an Inbox item says, the tier and labels. Below 1040px the row stacks.
 
@@ -161,7 +177,7 @@ The next step is the first button, filled only when the row needs the owner:
 Conflicting branch tips that already merged appear under Already merged on the repo screen, with a link to the PR
 and a way to review the branches. They leave Needs you until the branch changes or a new PR opens.
 
-Stop (asks first), Transcript (the live view), Open transcript folder, Dismiss and the terminals of further agents are in the row's ⋯ menu, which names
+While an agent works, its Transcript (the live view) is a button on the row, else it is in the ⋯ menu. Stop (asks first), Open transcript folder, Dismiss and the terminals of further agents are in the row's ⋯ menu, which names
 the agent when there is more than one. A row that needs the owner but has no button of its own offers Open repo.
 
 Every pull request has a Review button after Merge, or "Continue review · 2" with a draft, which the details also name. "Dismiss
@@ -291,8 +307,8 @@ While an agent is working, needs you, idle or has a PR open, its row shows the a
 with the balanced tier. Start asks first if branch checks are incomplete or the issue names files another branch
 changes, listing the known paths and branches.
 
-New session on Home, on a repo's screen and in the command palette starts an agent without an issue, for a question, a chore or feedback
-that should become an issue. Home and the palette ask for the repo first. The dialog has the Claude and Codex switch when both are on,
+New session on a repo's card or screen, in the solar view and in the command palette starts an agent without an issue, for a question, a chore or feedback
+that should become an issue. The solar view and the palette ask for the repo first. The dialog has the Claude and Codex switch when both are on,
 starting from the browser's choice without changing it, an optional prompt with dictation, a drop box, and a line that says that the CLI's
 own default model is used. What was typed and dropped stays after a failure and when the dialog closes. The row has the start of the
 prompt as its title. Without a prompt it is titled "New session" with the status Ready, and its open reply box says "Claude is ready for
@@ -303,8 +319,8 @@ and names the threshold. The start still takes one click. A batch card’s indiv
 
 ## Batch
 
-From the approved mockups for [#109](https://github.com/twzoom/dev-mods/issues/109). Start batch on Home or in the command
-palette asks for the repo first. The Not started head of a repo has the same button, disabled while a batch runs there. It turns
+From the approved mockups for [#109](https://github.com/twzoom/dev-mods/issues/109). Start batch on a repo's card opens that
+repo to pick issues; in the solar view and the command palette it asks for the repo first. The Not started head of a repo has the same button, disabled while a batch runs there. It turns
 Start and Resume into checkboxes, also under Pull requests and In work, with a bar that counts the picked issues, Pick all and Start batch….
 
 Before anything starts, a dialog shows the order: one column per step (Starts first, Then, After that), where each card says
@@ -352,12 +368,12 @@ Of several, one that names no file another branch changes goes first, then the o
 lowest number. Its reason says so: "Nothing blocks it · 2 issues wait for it". Without one, a muted line says what holds the
 others up: "Nothing ready: #2 is in work, #16 waits for #2". Nothing starts by itself.
 
-The Repos table has both as its first columns, Last finished and Next up, each one line that is cut to fit and has the reason in its title. So
-does a planet's panel. Before the first GitHub read they show "—".
+A repo's card on Home has the suggested issue as a row with Start, and what was finished last below it. A planet's panel has both, each on
+one line that is cut to fit and has the reason in its title. Before the first GitHub read it shows "—".
 
 ## Branches
 
-The Repos table counts each repo's agents that are not over, and names those asking in pink. The Branches column counts open branches and shows the conflicts that need the owner in the failing color. Files in flight on the repo
+Files in flight on the repo
 screen lists conflicts first, those that need nobody as "Same lines" in the normal color with what happens next, then shared paths with the branches that change them. Expand a branch to see its files.
 Shared paths alone do not trigger the red crack in Solar system.
 
@@ -481,8 +497,7 @@ Single-key shortcuts show beside their actions. They are ignored while typing.
 | --- | --- |
 | Ctrl K (Cmd K on macOS) | Open or close the command palette |
 | Esc | Close the palette, else the Setup pane |
-| h, i, a, p, n | Home and its tabs: Needs you, Agents, Pull requests, Not started |
-| r, u, t | Repos, Usage, Tools |
+| h, u, t | Home, Usage, Tools |
 | l, s | List view, Solar system view (on Home) |
 
 ## Solar system

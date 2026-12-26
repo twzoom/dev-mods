@@ -97,14 +97,18 @@ export function StartButton({ repo, issue, work, box, resume = false, primary = 
 }
 
 /** One piece of work: where it stands, what it is, and what can be done with it next. */
-export function WorkRow({ item, now, work, pick, showRepo = false, named = false, hash, onGo }: {
-  item: WorkItem; now: number; work: Work; pick?: Pick; showRepo?: boolean;
+export function WorkRow({ item, now, work, pick, onHome = false, suggested = false, hint, named = false, hash, onGo }: {
+  item: WorkItem; now: number; work: Work; pick?: Pick;
+  /** The row is on Home, where a card names the repo. Without one the row says where it belongs. */
+  onHome?: boolean;
+  /** The issue to do next, and why it or another one can start or not. */
+  suggested?: boolean; hint?: string;
   /** The address leads to this row. */
   named?: boolean; hash: string; onGo: (path: string) => void;
 }) {
   const { repo, issue, prs, asks, number } = item;
-  const { narrow, away } = useContext(ViewContext);
-  const [status, color] = statusOf(item);
+  const { away } = useContext(ViewContext);
+  const [status, color] = suggested ? ['Next up', 'passing'] : statusOf(item);
   const sessions = shownSessions(item);
   const row = useRowBox(item.key, item.sessions);
   const needs = item.stage === 'needs';
@@ -149,6 +153,9 @@ export function WorkRow({ item, now, work, pick, showRepo = false, named = false
   const terminal = reachable && (away ? <span key="transcript">{link(transcriptPath(reachable), 'Transcript', asking && main() ? 'button primary small' : 'button small')}</span> : <button key="terminal" type="button" className={asking && main() ? 'primary small' : 'small'} disabled={work.busy}
     title={hints(reachable, 'terminal')} onClick={act(reachable, 'terminal')}>{labels.terminal}</button>);
   if (asking) buttons.push(terminal);
+  // Following the work is what is left to do while an agent is at it.
+  const watched = !away && item.stage === 'working' ? sessions.find(session => session.group === 'working' && session.actions?.includes('transcript')) : undefined;
+  if (watched) buttons.push(<span key="watch">{link(transcriptPath(watched), 'Transcript', 'button small')}</span>);
   for (const pr of prs) {
     buttons.push(<MergeButton key={`merge-${pr.number}`} pr={pr} busy={work.busy} primary={pr.merge.state === 'ready' && main()}
       text={prs.length > 1 ? `Merge #${pr.number}` : 'Merge'} onMerge={() => work.ask({ folder: item.place, number: pr.number })} />);
@@ -178,7 +185,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, named = false
   }
 
   // Nothing else to do here, so the repo's screen is the next step.
-  if (needs && repo && showRepo && !buttons.length && !answers.some(opened)) buttons.push(<span key="repo">{link(repoPath(repo.folder), 'Open repo', 'button primary small')}</span>);
+  if (needs && repo && onHome && !buttons.length && !answers.some(opened)) buttons.push(<span key="repo">{link(repoPath(repo.folder), 'Open repo', 'button primary small')}</span>);
 
   function askButtons({ kind, action }: InboxItem): ReactNode[] {
     if (action.type === 'conflict' && action.issues.length) return [<FixButtons key="fix" small primary={main()} action={action} fix={work.fix} busy={work.busy} />];
@@ -194,16 +201,17 @@ export function WorkRow({ item, now, work, pick, showRepo = false, named = false
     : !(action === 'terminal' && session === reachable)).map(action => ({ session, action })));
   const several = new Set(extra.map(({ session }) => session)).size > 1;
   const whose = (session: Session) => several && <span className="muted"> {hostNames[session.host]} · {stateName(session)}</span>;
-  const home = narrow && showRepo && repo;
+  const place = onHome && !repo && item.place;
 
   return <li className={['work', needs && 'needs', named && 'named'].filter(Boolean).join(' ')} data-row={item.key} {...box && dropsInto(row)}>
     <span className={`status ${color}`}>{status}</span>
     <div className="what">
       <div className="title">{pick && issue && <label className="tap"><input type="checkbox" checked={pick.checked} onChange={pick.onToggle} aria-label={`Pick #${issue.number}`} /></label>}
-        {(showRepo || number !== undefined) && <span className="where">{showRepo && (repo && !narrow ? link(repoPath(repo.folder), item.place) : item.place)}
-          {number !== undefined && <span className="muted">{showRepo && ' '}#{number}</span>}</span>}
+        {(place || number !== undefined) && <span className="where">{place}
+          {number !== undefined && <span className="muted">{place && ' '}#{number}</span>}</span>}
         {item.url ? <a className="name" href={item.url} target="_blank" rel="noreferrer">{item.title}</a> : <span className="name">{item.title}</span>}</div>
       <div className="details">
+        {hint && <span className="secondary">{hint}</span>}
         {sessions.map((session, index) => <span key={`${session.host}:${session.id}`} title={session.worktree && `worktree ${session.worktree}`}>
           <span className={`tool ${session.host}`}>{hostNames[session.host]}</span>
           {(index > 0 || !told && stateName(session) !== status) && <>{' '}<span className={sessionColor(session)}>{stateName(session)}</span></>}
@@ -227,13 +235,12 @@ export function WorkRow({ item, now, work, pick, showRepo = false, named = false
     </div>
     <span className="age muted">{item.at > 0 && `${ago(new Date(item.at).toISOString(), now)} ago`}</span>
     <div className="row-actions">{buttons}
-      {(extra.length > 0 || waiting.length > 0 || home) && <Menu label={`More actions for ${[item.place, number && `#${number}`].filter(Boolean).join(' ')}`}
+      {(extra.length > 0 || waiting.length > 0) && <Menu label={`More actions for ${[item.place, number && `#${number}`].filter(Boolean).join(' ')}`}
         title={[[item.place, number && `#${number}`].filter(Boolean).join(' '), sessions[0] && hostNames[sessions[0].host]].filter(Boolean).join(' · ')}>
-        {home && link(repoPath(home.folder), 'Open repo')}
         {waiting.map(({ pr, waiting }) => <button key={`dismiss-${pr}`} type="button" disabled={work.busy} title="The agent is not told of it. The review stays on GitHub"
           onClick={() => work.dismissReview(repo!.folder, pr, waiting.reviews)}>Dismiss review{waiting.reviews.length > 1 && 's'}{prs.length > 1 && ` of #${pr}`}</button>)}
         {extra.map(({ session, action }) => <Fragment key={`${session.host}:${session.id}:${action}`}>
-          {action === 'transcript' && <a href={transcriptPath(session) + hash} onClick={event => follow(event, transcriptPath(session) + hash, onGo)}>Transcript{whose(session)}</a>}
+          {action === 'transcript' && session !== watched && <a href={transcriptPath(session) + hash} onClick={event => follow(event, transcriptPath(session) + hash, onGo)}>Transcript{whose(session)}</a>}
           {!(away && action === 'transcript') && <button type="button" disabled={work.busy} className={action === 'stop' ? 'stop' : undefined}
             title={hints(session, action)} onClick={act(session, action)}>{labels[action]}{whose(session)}</button>}
         </Fragment>)}

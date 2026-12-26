@@ -6,9 +6,9 @@ import { BatchSection, useBatch, type BatchActions } from './Batch';
 import { CleanupDialog, type CleanupActions } from './Cleanup';
 import { Header, type Status } from './Header';
 import { Menu } from './Menu';
-import { ciSymbols } from './Repos';
 import { SetupPane } from './Setup';
 import { Standing } from './Standing';
+import { ciSymbols } from './summary';
 import { FixButtons, InspectConflict, type ConflictAction } from './Start';
 import type { InboxItem, Repo, Session, SessionHost, UsageState, WorkIssue } from './state';
 import { Toast } from './Toast';
@@ -112,7 +112,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
     </button>
   </>;
   return <>
-    <Header title={repo.folder} totals={totals} status={{ ...status, error }} back={{ address: '/repos' + hash, label: 'Back to Repos' }}
+    <Header title={repo.folder} totals={totals} status={{ ...status, error }} back={{ address: '/' + hash, label: 'Back to Home' }}
       phone={<Menu label={`More for ${repo.folder}`} title={repo.folder}>{tools}<AgentChoice work={work} /></Menu>}>
       <AgentSwitch work={work} />
       {tools}

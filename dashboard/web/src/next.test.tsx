@@ -47,24 +47,26 @@ it('leaves out what is not ready and says why', () => {
     .toBe('Nothing ready: #1 is in work, #2 is in work, #3 is in work and 2 more');
 });
 
-it('stands in the Repos table, on a card, on the repo screen and in the planet panel', () => {
-  const full: Repo = { ...repo(issue(6, { title: 'Cut the panel' })), finished: [
+it('stands on the card of Home, on the repo screen and in the planet panel', () => {
+  const full: Repo = { ...repo(issue(6, { title: 'Cut the panel' }), issue(7, { blockers: [link(6)] })), finished: [
     { number: 5, title: 'Label the drawers', url: 'https://example.test/issues/5', at: 60_000 },
     { number: 4, title: 'Tidy up', url: 'https://example.test/pull/4', at: 60_000, pr: true }] };
-  const render = (route: 'repos' | 'repo' | 'home', shown: Repo, more: object = {}) => renderToStaticMarkup(<Dashboard state={{ sample: true, repos: [shown],
+  const render = (route: 'list' | 'repo' | 'home', shown: Repo, more: object = {}) => renderToStaticMarkup(<Dashboard state={{ sample: true, repos: [shown],
     updated: 1000, error: '', homeView: 'solar' } satisfies State} route={route} folder="atlas" error="" now={120_000} {...more} />).replaceAll('<!-- -->', '');
-  const table = render('repos', full);
-  for (const text of ['>Last finished</th>', '>Next up</th>', '#5 Label the drawers</a><span class="muted">1m ago', '#6 Cut the panel</a>']) expect(table).toContain(text);
-  expect(table).not.toContain('Tidy up');
-  // The whole card is a link, so there is none in it.
-  const card = render('repos', full, { narrow: true });
-  for (const text of ['<span>#5 Label the drawers</span>', '<span>#6 Cut the panel</span>']) expect(card).toContain(text);
+  const card = render('list', full);
+  expect(card).toMatch(/<span class="status passing">Next up<\/span>.*Cut the panel<\/a>.*Nothing blocks it · 1 issue waits for it.*>Start<\/button>/);
+  for (const text of ['1 more issue not started', 'Last finished: #5 Label the drawers <span class="muted">1m ago']) expect(card).toContain(text);
+  expect(card).not.toContain('Tidy up');
+  // The others unfold, each with what holds it up.
+  const open = render('list', full, { row: 'atlas#7' });
+  expect(open).toMatch(/aria-label="Issues not started in atlas".*Waits for #6/);
+  const panel = render('home', full, { solar: { planet: 'atlas' } });
+  for (const text of ['#5 Label the drawers</a>', '#6 Cut the panel</a>']) expect(panel).toContain(text);
   const detail = render('repo', full);
   const top = detail.slice(detail.indexOf('Just finished'), detail.indexOf('Pull requests'));
   for (const text of ['#5 Label the drawers', '#4 Tidy up', 'Next up', '#6 Cut the panel', 'Nothing blocks it', '>Start</button>']) expect(top).toContain(text);
-  for (const text of ['Nothing finished yet', 'No open issues']) {
-    expect(render('repo', { ...repo(), finished: [] })).toContain(text);
-    expect(render('repos', { ...repo(), finished: [] })).toContain(text);
-  }
-  expect(render('repos', { ...base, fetchedAt: undefined })).toContain('<span class="task muted"><span>—</span></span>');
+  for (const text of ['Nothing finished yet', 'No open issues']) expect(render('repo', { ...repo(), finished: [] })).toContain(text);
+  expect(render('list', { ...repo(), finished: [] })).toContain('No open issues');
+  expect(render('list', repo(issue(3, { inWork: true })))).toContain('Nothing ready: #3 is in work');
+  expect(render('list', { ...base, fetchedAt: undefined })).toContain('Waiting for GitHub…');
 });

@@ -159,5 +159,5 @@ it('the address of a pull request opens its diff', () => {
   const shown = renderToStaticMarkup(<Dashboard state={state} route="review" folder="garden" pull={8} error="" now={5000} hash="" actions={{ reviews: { open } } as never} />).replaceAll('<!-- -->', '');
   expect(plain(shown)).toContain('Add the schedule');
   expect(plain(shown)).toContain('Reading the diff…');
-  expect(shown).toMatch(/aria-current="page"[^>]*><span>Repos/);
+  expect(shown).toMatch(/aria-current="page"[^>]*><span>Home/);
 });

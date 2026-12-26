@@ -1,8 +1,17 @@
 import { useContext } from 'react';
+import { follow } from './follow';
 import { Header, type Status } from './Header';
 import { ViewContext } from './phone';
 import { hostNames } from './host';
-import type { Budgets, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState } from './state';
+import type { Budgets, IssueTokens, LimitWindow, RepoTokens, ToolLimits, ToolsState, UsageState } from './state';
+
+/** Claude's limits are only saved while a terminal session draws its status line, so a reading can be old. */
+export const OLD = 15 * 60_000;
+export function age(ms: number) {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `${minutes}m`;
+  return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
+}
 
 const when = (at: number) =>
   new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
@@ -30,12 +39,13 @@ export const unread: Record<Exclude<ToolLimits['state'], 'ok' | 'error'>, string
 };
 
 function Limit({ tool, item, now }: { tool: ToolLimits; item: LimitWindow; now: number }) {
+  const details = [resetText(item, now), now - item.readAt > OLD && `read ${age(now - item.readAt)} ago`].filter(Boolean).join(' · ');
   return <li className="limit">
     <span className="label">{item.label}</span>
     <span className="left"><strong>{item.remaining}%</strong> left</span>
     <div className="bar" role="meter" aria-label={`${tool.name} ${item.label}`} aria-valuemin={0} aria-valuemax={100}
       aria-valuenow={item.remaining}><i className={tool.id} style={{ width: `${item.remaining}%` }} /></div>
-    {resetText(item, now) && <span className="details muted">{resetText(item, now)}</span>}
+    {details && <span className="details muted">{details}</span>}
   </li>;
 }
 
@@ -46,6 +56,29 @@ function Tool({ tool, now }: { tool: ToolLimits; now: number }) {
       <Limit tool={tool} item={item} now={now} key={item.id} />)}</ul>}
     {tool.state === 'error' && <p className="note failing">{tool.message}</p>}
     {tool.state !== 'ok' && tool.state !== 'error' && <p className="note muted">{unread[tool.state]}</p>}
+  </section>;
+}
+
+/** The CLIs to show beside a choice of which one to start: those with a reading, and those that are on but not read yet. */
+export function shownTools(usage?: UsageState, tools?: ToolsState) {
+  return {
+    read: (usage?.limits ?? []).filter(tool => tool.state !== 'off' && tool.state !== 'missing'),
+    pending: (tools?.rows ?? []).filter(row => row.state === 'on' && !usage?.limits.some(tool => tool.id === row.id)),
+  };
+}
+
+/** The same bars at the top of Home, one column per CLI that is on. */
+export function Meters({ usage, tools, now, hash, onGo }: {
+  usage?: UsageState; tools?: ToolsState; now: number; hash: string; onGo: (path: string) => void;
+}) {
+  const { read, pending } = shownTools(usage, tools);
+  if (!read.length && !pending.length) return null;
+  const address = '/usage' + hash;
+  return <section className="meters" aria-label="Usage">
+    {read.map(tool => <Tool key={tool.id} tool={tool} now={now} />)}
+    {pending.map(({ id, name }) => <section key={id} className="section" aria-label={name}>
+      <div className="section-head"><h2 className={`tool ${id}`}>{name}</h2></div><p className="note muted">Reading the limits…</p></section>)}
+    <a className="past-usage" href={address} onClick={event => follow(event, address, onGo)}>Past usage</a>
   </section>;
 }
 

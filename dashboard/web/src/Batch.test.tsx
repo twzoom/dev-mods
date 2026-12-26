@@ -116,8 +116,9 @@ it('shows a local reset in the preview and running lane without promising immedi
 it('shows a running batch in lanes with each issue\'s state and action', () => {
   const page = section({ batch }, [session]);
   for (const part of ['Batch · 1 of 5 merged · started 39 min ago', '>Stop batch</button>', '✓ merged · <a href="https://github.com/o/r/pull/31"',
-    '● Claude is working', 'href="/agents#secret">Open agent</a>', '<span class="failing">✗ did not start: Workspace not trusted</span>', 'Run claude there once.',
+    '● Claude is working', '#secret">Open agent</a>', '<span class="failing">✗ did not start: Workspace not trusted</span>', 'Run claude there once.',
     '>PR #32</a>', '>both name a.py</div>']) expect(page).toContain(part);
+  expect(page).toMatch(/href="\/list\?row=[^"]*%23\d+#secret">Open agent/);
   expect(page.match(/>Start…<\/button>/g)).toHaveLength(1);
   expect(page.match(/class="card wait"/g)).toHaveLength(1);
 });

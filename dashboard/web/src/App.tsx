@@ -11,18 +11,17 @@ import { announce, blocked, choose as chooseNotifications, notificationText, sav
 import { useNewSession } from './NewSession';
 import { Palette } from './Palette';
 import type { PhoneActions } from './PhoneAccess';
-import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
 import { Review } from './Review';
 import { NARROW, savedView, storeView, useNarrow, ViewContext } from './phone';
-import { agentFrom, isTab, paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, rowFrom, screens, sendFrom, solarFrom, type Route } from './routes';
+import { agentFrom, isHome, LIST, paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, rowFrom, rowPath, screens, sendFrom, solarFrom, type Route } from './routes';
 import { isPhone, renew, token } from './session';
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
 import { Transcript, type FollowTranscript } from './Transcript';
 import { Usage } from './Usage';
 import type { Act } from './useWork';
-import { tabCounts, workItems } from './work';
+import { workItems } from './work';
 import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, followTranscript, merge, mergeReady, mockupImage, mockups, openReview, pairPhone, push, removePhone, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startSession, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
@@ -91,14 +90,13 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   const status: Status = { updated: state?.updated, now, error: errors, budgets: state?.budgets, pauses: state?.pauses };
   const hosts = state ? startable(state) : [];
   const items = useMemo(() => state ? workItems(state) : [], [state]);
-  const counts = tabCounts(items);
+  const needs = items.filter(item => item.stage === 'needs').length;
   const title = screens.find(screen => screen.id === route)?.label ?? 'Not found';
   function content() {
-    if (isTab(route)) {
-      // The other tabs are lists, whatever view Home opens with.
-      return <Home repos={state?.repos} items={items} tab={route} row={row} inbox={state?.inbox} hosts={hosts} actions={{ ...actions, act }}
-        notifications={notifications} view={route !== 'home' ? 'list' : solar ? 'solar' : view ?? state?.homeView ?? 'list'}
-        sessions={state?.sessions} usage={state?.usage} tools={state?.tools} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView} onBatch={onBatch} onSession={() => onSession()} />;
+    if (isHome(route)) {
+      return <Home repos={state?.repos} items={items} row={row} inbox={state?.inbox} hosts={hosts} actions={{ ...actions, act }}
+        notifications={notifications} view={route === 'list' ? 'list' : solar ? 'solar' : view ?? state?.homeView ?? 'list'}
+        sessions={state?.sessions} usage={state?.usage} tools={state?.tools} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView} onBatch={onBatch} onSession={onSession} />;
     }
     if (route === 'repo' || route === 'review') {
       const repo = state?.repos.find(item => item.folder === folder);
@@ -112,7 +110,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       return <>
         <Header title={folder ?? title} status={status} />
         {state && <p className="empty">No repository named {folder}.{' '}
-          <a href={'/repos' + hash} onClick={event => follow(event, '/repos' + hash, onGo)}>Show all repos</a></p>}
+          <a href={'/' + hash} onClick={event => follow(event, '/' + hash, onGo)}>Go home</a></p>}
       </>;
     }
     if (route === 'transcript') {
@@ -122,23 +120,21 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       if (session && item) return <Transcript key={`${session.host}:${session.id}`} session={session} item={item} repos={state!.repos} sessions={state!.sessions!}
         actions={{ ...actions, act }} status={status} hash={hash} start={onFollow} onGo={onGo} />;
       return <>
-        <Header title="Transcript" status={status} back={{ address: '/agents' + hash, label: 'Back to Agents' }} />
+        <Header title="Transcript" status={status} back={{ address: LIST + hash, label: 'Back to Home' }} />
         {state && <p className="empty">The dashboard no longer lists this session.{' '}
-          <a href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>Show all agents</a></p>}
+          <a href={LIST + hash} onClick={event => follow(event, LIST + hash, onGo)}>Go home</a></p>}
       </>;
     }
     if (route === 'tools') return <Tools tools={state?.tools} voice={state?.voice} remote={state?.remote} phone={phone} phones={phones} status={status} note={note} onUpdate={onUpdate} />;
     if (route === 'usage') return <Usage usage={state?.usage} status={status} />;
     return <>
-      <Header title={title} status={status} totals={narrow && route === 'repos' && state ? `${state.repos.length} ${state.repos.length === 1 ? 'repo' : 'repos'}` : undefined} />
-      {route === 'notFound' ? <p className="empty">No screen at this address.{' '}
+      <Header title={title} status={status} />
+      <p className="empty">No screen at this address.{' '}
         <a href={'/' + hash} onClick={event => follow(event, '/' + hash, onGo)}>Go home</a></p>
-        : route === 'repos' ? state && <Repos repos={state.repos} sessions={state.sessions} now={now} hash={hash} onGo={onGo} />
-          : <p className="empty">Nothing here yet. {title} arrives in a later issue.</p>}
     </>;
   }
   return <ViewContext.Provider value={{ narrow, away: phone || narrow, onSearch, onBack }}><VoiceReady.Provider value={mic && state?.voice?.ready === true}><div className="shell">
-    {!(narrow && route === 'transcript') && <Sidebar route={route} counts={{ home: counts.inbox || undefined, repos: state?.repos.length }} sample={state?.sample} hash={hash}
+    {!(narrow && route === 'transcript') && <Sidebar route={route} counts={{ home: needs || undefined }} sample={state?.sample} hash={hash}
       onGo={onGo} onSearch={onSearch} />}
     <main>
       {content()}
@@ -235,7 +231,8 @@ export function App() {
     for (const item of fresh) {
       const { title, body } = notificationText(item);
       const shown = new Notification(title, { body, tag: item.id });
-      shown.onclick = () => { window.focus(); go('/inbox' + location.hash); shown.close(); };
+      const row = workItems(state).find(each => each.asks.some(ask => ask.id === item.id));
+      shown.onclick = () => { window.focus(); go((row ? rowPath(row.key) : LIST) + location.hash); shown.close(); };
     }
   }, [state?.inbox]);
 
@@ -303,8 +300,8 @@ export function App() {
         setPalette(id === 'palette' && !palette);
         return;
       }
-      // While the palette is open, keys belong to it. The view keys act on Home and its tabs only.
-      if (palette || (id.startsWith('view:') && !isTab(route))) return;
+      // While the palette is open, keys belong to it. The view keys act on Home only.
+      if (palette || (id.startsWith('view:') && !isHome(route))) return;
       event.preventDefault();
       commands.find(command => command.id === id)?.run();
     }

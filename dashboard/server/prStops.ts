@@ -26,6 +26,8 @@ export class PrStops {
   /** Whether the dashboard started the session, and nobody has taken it over. */
   private eligible(session: Session, repo: Pick<Repo, 'name'>) {
     if (session.phase !== 'pr-closed' || !session.closedPr || session.issue === undefined) return false;
+    // The owner started it for something else.
+    if (session.title !== undefined) return false;
     // A turn in progress may be the agent's own merge and cleanup: it is stopped once the turn ends.
     if (session.state === 'started' || session.state === 'working') return false;
     // It asks the owner something while its turn, subagents or commands go on.

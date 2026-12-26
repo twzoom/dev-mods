@@ -1,7 +1,7 @@
 """Scripted PR flow for issue branches.
 
 Commands: `issue`, `start`, `test`, `check`, `checked`, `status`, `relabel`, `open`, `ship`, `review`, `stop`, `merge`,
-`cleanup`, `sweep`, `model` and `init`.
+`cleanup`, `sweep`, `model`, `session` and `init`.
 
 Run from the main checkout: `pr-flow <cmd> <issue number> ...`; the script
 lives in the plugin, the project is the git repository of the current folder. What differs between projects (worktree
@@ -1797,6 +1797,14 @@ def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
     return json.dumps(data)
 
 
+def cmd_session(root: Path, *, host: str, repo: str, prompt: str, context: str) -> str:
+    """Start a session without an issue, in the main checkout."""
+    remote = github_repo.origin(root)
+    if repo != f"{remote.owner}/{remote.name}":
+        fail("session", "Project mismatch. Refresh the dashboard.")
+    return launch.session(root, remote.name, host, prompt, context)
+
+
 def cmd_tiers(root: Path, *, provision: bool, opened: bool, numbers: str) -> str:
     """Provision missing labels or list open issue numbers for skill-led migration."""
     remote = github_repo.origin(root)
@@ -1846,6 +1854,14 @@ def add_coding(sub: argparse._SubParsersAction) -> None:
     )
     coding.add_argument("--expect")
     coding.add_argument("--choice", type=int, default=0)
+    session = sub.add_parser(
+        "session",
+        help="start a session without an issue or a window; for Codex, print the thread to start",
+    )
+    session.add_argument("--host", choices=tuple(models.HOSTS), required=True)
+    session.add_argument("--repo", required=True)
+    session.add_argument("--prompt", default="", help="sent as it is")
+    session.add_argument("--context", default="", help="follows the prompt")
     tiers = sub.add_parser(
         "tiers", help="show issue plan and tier hints or prepare migration"
     )
@@ -1974,9 +1990,11 @@ def main(argv: list[str] | None = None) -> int:
         "migrate": cmd_migrate,
         "model": cmd_model,
         "coding": cmd_coding,
+        "session": cmd_session,
         "tiers": cmd_tiers,
     }
-    command = commands[options.pop("cmd")]
+    name = options.pop("cmd")
+    command = commands[name]
     try:
         # The parser's argument names are the commands' parameter names.
         root = project_root()
@@ -1989,7 +2007,8 @@ def main(argv: list[str] | None = None) -> int:
         emit(sys.stderr, f"layout failed: {error}")
         return 1
     except (models.ModelError, repo_init.InitError, github_repo.RepoError) as error:
-        emit(sys.stderr, f"coding failed: {error}")
+        step = "session" if name == "session" else "coding"
+        emit(sys.stderr, f"{step} failed: {error}")
         return 1
     except ValueError, KeyError, TypeError, workflow_config.ConfigError:
         if command not in {cmd_coding, cmd_tiers}:

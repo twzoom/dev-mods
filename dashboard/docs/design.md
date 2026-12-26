@@ -103,7 +103,7 @@ until it is closed.
 ## Home
 
 One board for all repos, so that an issue can be started, followed, reviewed and merged without changing screens. The header has
-the List and Solar system switch, "Notifications: on/off" and a primary Start batch button. The notifications button asks the
+the List and Solar system switch, "Notifications: on/off", New session and a primary Start batch button. The notifications button asks the
 browser's permission the first time; the choice stays in that browser.
 
 The tabs are All, Needs you (count in the accent), Agents (issues with a session that is not over), Pull requests and Not
@@ -290,6 +290,13 @@ Each issue has a Start button, or Resume for an issue in work. One click starts 
 While an agent is working, needs you, idle or has a PR open, its row shows the agent's state instead of the button. An issue without a clear model label starts
 with the balanced tier. Start asks first if branch checks are incomplete or the issue names files another branch
 changes, listing the known paths and branches.
+
+New session on Home, on a repo's screen and in the command palette starts an agent without an issue, for a question, a chore or feedback
+that should become an issue. Home and the palette ask for the repo first. The dialog has the Claude and Codex switch when both are on,
+starting from the browser's choice without changing it, an optional prompt with dictation, a drop box, and a line that says that the CLI's
+own default model is used. What was typed and dropped stays after a failure and when the dialog closes. The row has the start of the
+prompt as its title. Without a prompt it is titled "New session" with the status Ready, and its open reply box says "Claude is ready for
+your first message." and has Send instead of Reply and Continue. After a turn it is under Paused, as other sessions without an issue.
 
 Rows with Start or Resume show the chosen tool’s percent used. Above a machine threshold the text turns asking pink
 and names the threshold. The start still takes one click. A batch card’s individual Start uses the batch tool.

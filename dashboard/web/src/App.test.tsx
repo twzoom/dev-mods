@@ -101,7 +101,7 @@ it('view switch follows state', () => {
 });
 
 it('palette shows shortcuts', () => {
-  const commands = buildCommands([repo], { go: () => {}, openRepo: () => {}, setView: () => {}, update: () => {}, batch: () => {} });
+  const commands = buildCommands([repo], { go: () => {}, openRepo: () => {}, setView: () => {}, update: () => {}, batch: () => {}, session: () => {} });
   const page = renderToStaticMarkup(<Palette commands={commands} onClose={() => {}} />);
   expect(page).toContain('role="dialog" aria-modal="true"');
   for (const group of ['Screens', 'Repos', 'Actions']) expect(page).toContain(`role="group" aria-label="${group}"`);

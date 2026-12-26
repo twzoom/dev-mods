@@ -135,6 +135,9 @@ button[aria-pressed='true'] { background: var(--selected); }
 .actions.end { justify-content: flex-end; }
 
 .confirm h2 { margin-bottom: 12px; font-size: var(--font-body); color: var(--text); }
+.session > .switch { width: fit-content; margin-bottom: 12px; }
+.session .drop .actions { justify-content: flex-start; }
+.session > .drop { margin: 12px 0; }
 .confirm.plan { width: min(880px, calc(100vw - 32px)); }
 .plan .lanes { margin-bottom: 14px; }
 

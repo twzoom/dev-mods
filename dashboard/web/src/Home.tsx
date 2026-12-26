@@ -29,11 +29,11 @@ const nothing: Record<TabId, string> = {
 };
 
 /** Every issue, agent and pull request on one board, or the solar system. */
-export function Home({ repos, items, tab = 'home', row, inbox = [], sessions = [], usage, tools, planets = {}, solar, onPlanet = () => {}, view, status, hash, hosts, actions, notifications, onGo, onView, onBatch = () => {} }: {
+export function Home({ repos, items, tab = 'home', row, inbox = [], sessions = [], usage, tools, planets = {}, solar, onPlanet = () => {}, view, status, hash, hosts, actions, notifications, onGo, onView, onBatch = () => {}, onSession = () => {} }: {
   repos?: Repo[]; items: WorkItem[]; tab?: TabId; row?: string; inbox?: InboxItem[]; sessions?: Session[]; usage?: UsageState; tools?: ToolsState; planets?: Planets;
   solar?: { agents?: CraftKind; planet?: string }; onPlanet?: (folder: string, style: string) => void; view: HomeView; status: Status; hash: string;
   hosts: SessionHost[]; actions: WorkActions; notifications: Notifications;
-  onGo: (path: string) => void; onView: (view: HomeView) => void; onBatch?: () => void;
+  onGo: (path: string) => void; onView: (view: HomeView) => void; onBatch?: () => void; onSession?: () => void;
 }) {
   const [text, setText] = useState('');
   const [folder, setFolder] = useState('');
@@ -62,6 +62,7 @@ export function Home({ repos, items, tab = 'home', row, inbox = [], sessions = [
   const phone = <>
     {view === 'list' && <button type="button" className="icon" aria-label="Filter" aria-pressed={filtering} onClick={toggleFilter}><Icon name="filter" /></button>}
     <Menu label="More for Home" title="Home">
+      <button type="button" disabled={!repos} onClick={onSession}>New session</button>
       <button type="button" disabled={!repos} onClick={onBatch}>Start batch</button>
       <AgentChoice work={work} />
     </Menu>
@@ -72,6 +73,7 @@ export function Home({ repos, items, tab = 'home', row, inbox = [], sessions = [
       {/* A phone's browser shows none while the page is closed, so there is nothing to turn on. */}
       {!away && <button type="button" aria-pressed={notifications.on} onClick={notifications.onToggle}>
         Notifications: {notifications.on ? 'on' : 'off'}</button>}
+      <button type="button" disabled={!repos} onClick={onSession}>New session</button>
       <button type="button" className="primary" disabled={!repos} onClick={onBatch}>Start batch</button>
     </Header>
     {narrow && tab === 'home' && choice}

@@ -28,6 +28,8 @@ previous planet. Sample mode keeps the choice in memory.
 `/api/start` takes `folder`, `number`, `action` (`work`, `resume`), `host` (`claude`, `codex`) and optionally
 `context` (one line, at most 300 characters, added to the prompt) or `share` (the ID of dropped files), never both. It starts one agent without a window,
 with the balanced tier when the issue has no clear model label.
+`/api/session-start` takes `folder`, `host` and optionally `prompt` (at most 8,000 characters, passed on exactly as typed) and `share`.
+It starts a session without an issue. One at a time per repository; a second one meanwhile is a 409.
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
 `dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
 `/api/answer` takes `host`, `id`, the `ask` it answers and either `answers` (per question ID the picked labels and own words, with an optional `shares`: per question ID the ID of dropped files) or
@@ -166,6 +168,16 @@ WebSocket handshake on loopback to the proxy, then closes the listener. Open ter
 `codex resume --remote unix:// <id>` to join that same thread. Keep the current turn, subscriptions and
 pending approvals intact. Only Stop or confirmed shutdown interrupts work. The first Ctrl+C names running
 Codex agents without terminals and a second one within 10 seconds stops them. Joined threads stay with the daemon.
+
+A session without an issue goes through py-flow's `pr-flow session` and gh-status's `session()`, which pass no model or effort, so each CLI
+uses its own. Its name is `<repo>: <start of the prompt>`. The colon tells it from an issue's agent: `titleOf` in `server/sessions.ts`
+makes it the row's title, and the branch of the main checkout never gives it an issue. Only while it works in an issue's worktree does it count for
+that issue, and then its merged PR does not stop it. The name has the owner's words, so `server/names.ts` takes them out for `events/` and the
+console; a rejoined Codex thread gets its title back from Codex, and an ended one is only a "Codex session".
+Without a prompt the name is `<repo>: New session`, which the launcher gives to no other one. While its hook lines show no turn it is `blank`. Claude keeps nothing
+of such a session, so `claude --resume` crashes on it (2.1.358). Its first message therefore starts a new session, and only then the empty one is stopped.
+Codex takes the same way. An empty session that is over has no row, and an empty Codex thread
+does not outlast the connection. Without hook lines nothing tells whether such a session was used, so only Open terminal is offered.
 
 `server/ciFix.ts` makes the automatic CI fixes; only `liveTools` creates it, so samples and previews start nothing.
 On each scan, a failed Actions run on the head of an open PR tied to one issue starts Resume with the workflow and run

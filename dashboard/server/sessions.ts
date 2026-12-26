@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { Asks } from './asks.ts';
 import { Launches } from './launches.ts';
+import { untitled } from './names.ts';
 import { Messages } from './messages.ts';
 import { Threads, type LiveThread } from './threads.ts';
 import { FIX_WINDOW } from '../ci.ts';
@@ -33,6 +34,8 @@ export type HookSession = {
   bornAt?: number;
   /** How the session started, only after that line. A compaction goes on in the same process. */
   source?: string;
+  /** A turn began in it at some time. */
+  used?: boolean;
 };
 /** `short` is the ID `claude attach` and `claude stop` take, which only background sessions have. */
 export type Agent = { id: string; cwd: string; status: string; startedAt: number; name?: string; short?: string;
@@ -179,7 +182,9 @@ export class SessionsWatch {
         turnAt: next.turnAt ?? (next.event === 'working' || next.event === 'started' && next.source !== 'compact' ? next.at : tail.session?.turnAt),
         overAt: next.event !== 'waiting' ? undefined : before?.event === 'finished' ? before.at : before?.overAt,
         cwd: next.cwd ?? tail.session?.cwd, name: next.name ?? tail.session?.name,
-        terminal: next.terminal ?? tail.session?.terminal };
+        terminal: next.terminal ?? tail.session?.terminal,
+        // One that goes on from before was used, even if its first lines are missing.
+        used: before?.used || !['started', 'ended'].includes(next.event) || !['startup', undefined].includes(next.source) };
       if (this.primed && !this.closed) this.changed(tail.session);
     }
   }
@@ -314,12 +319,18 @@ function issueOf(name: string | undefined, folder: string | undefined, places: P
   return /^[1-9]\d{0,8}$/.test(number) ? Number(number) : undefined;
 }
 
-function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short?: string; live: boolean; transcript?: string; terminal?: boolean }) {
+/** The launcher names a session without an issue `<repo>: <start of the prompt>`. It can have gone to the folder of another repository. */
+function titleOf(name: string | undefined, places: Place[]) {
+  const repo = places.find(place => name?.startsWith(`${place.repo.name}: `))?.repo.name;
+  return repo === undefined ? undefined : name!.slice(repo.length + 2);
+}
+
+function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short?: string; live: boolean; transcript?: string; terminal?: boolean; blank?: boolean }) {
   const ended = row.state === 'ended';
   const actions: SessionAction[] = [];
   // Codex cannot resume a fresh thread until the first turn creates its rollout.
   const ready = has.live && row.state !== 'started';
-  if (row.host === 'claude' ? has.short : ready || (ended && !has.terminal)) actions.push('terminal');
+  if (row.host === 'claude' ? has.short : ready && !has.blank || (ended && !has.terminal)) actions.push('terminal');
   if (row.host === 'claude' ? has.short && !ended : ready) actions.push('stop');
   if (has.transcript) actions.push('transcript');
   // Nothing tells when such a session closes, so the owner does.
@@ -357,8 +368,20 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       rested?: boolean;
       /** The owner's next message can go on in it, as far as its CLI is concerned. */
       open?: boolean; asks?: AgentAsk[];
+      /** No turn began in it yet. */
+      unused?: boolean;
+      /** Nothing told its name yet. */
+      nameless?: boolean;
       wait?: Omit<WaitInput, 'now'> } = {}) => {
-    const found = has.wait && waitOf({ now, ...has.wait });
+    const at = locate(cwd, places);
+    const title = titleOf(row.name, places);
+    const own = row.host === 'codex' && live.has(row.id);
+    // One with a prompt has a row even if it ended before its first turn, so that the prompt is not lost without a word.
+    const unused = title !== undefined && untitled(row.name) && has.unused === true;
+    // It is gone, or Codex can't go on with it, and it held nothing.
+    if (unused && (row.state === 'ended' || row.host === 'codex' && !own)) return;
+    const blank = unused && row.state === 'finished';
+    const found = has.wait && !blank && waitOf({ now, ...has.wait });
     // Its process is gone, so only work that was lost with it still matters.
     if (found && (row.state !== 'ended' || found.waits?.state === 'stalled')) {
       row = { ...row, waits: found.waits, ...found.work.length && { work: found.work } };
@@ -371,26 +394,24 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       row = { ...row, state: 'waiting', last: 'waiting', at: first.at, asks: has.asks,
         notification: first.kind === 'question' ? 'elicitation_dialog' : 'permission_prompt' };
     }
-    const at = locate(cwd, places);
-    const own = row.host === 'codex' && live.has(row.id);
-    const session: Session = { ...row, ...at,
+    const session: Session = { ...row, ...at, ...title !== undefined && { title }, ...blank && { blank },
       // In the main checkout the branch says nothing about the agent.
-      issue: at.worktree ? at.issue : issueOf(row.name, at.repo, places) ?? at.issue, folder: cwd ? basename(cwd) : undefined,
-      group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own }) };
-    if (has.hooked && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
+      issue: at.worktree ? at.issue : title === undefined ? issueOf(row.name, at.repo, places) ?? (has.nameless ? undefined : at.issue) : undefined, folder: cwd ? basename(cwd) : undefined,
+      group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own, blank }) };
+    if (has.hooked && !blank && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
     classify(session, places.find(place => place.repo.folder === session.repo), notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested);
     // A review or an automatic fix is still under way after the turn, and a finished issue has nothing to go on with.
     if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict', 'pr-closed', 'done'].includes(session.phase ?? '')
       && (row.state === 'finished' || busy || session.phase === 'mockups' || isOpen(session, places))) {
       session.replies = true;
       // A stopped one has only the time of its stop, so its cache notice can come a little late.
-      if (has.hooked && !busy) session.idleSince ??= row.at;
+      if (has.hooked && !busy && !blank) session.idleSince ??= row.at;
     }
     rows.push(session);
   };
   for (const thread of threads) {
     add({ host: 'codex', id: thread.id, state: thread.state, last: thread.last ?? thread.state, at: thread.at, name: thread.name, ...thread.works && { works: true } },
-      thread.cwd, { ...thread, hooked: true, confirmedIdle: thread.state === 'finished', open: Threads.rests(thread),
+      thread.cwd, { ...thread, hooked: true, confirmedIdle: thread.state === 'finished', open: Threads.rests(thread), unused: thread.blank,
         wait: { turnAt: thread.turnAt ?? thread.at, endedAt: thread.state === 'finished' ? thread.at : undefined,
           interrupted: thread.last !== undefined, launches: thread.work, complete: true } });
   }
@@ -416,8 +437,10 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       // only if the prompt was seen in `asks` before. Not every prompt gets there.
       const answered = hook.overAt !== undefined && agents!.readAt > hook.at && !asks.has(hook.id)
         && (agent.status === 'idle' || resumed && (seen.get(hook.id) ?? 0) >= hook.at);
+      // Its process begins before its hook line, so `since` never tells that it waits for its first message.
+      const empty = interrupted && !hook.used && untitled(agent.name) && agents!.readAt > hook.at;
       if (gone(agent) && agents!.readAt >= hook.at) { state = 'ended'; notification = undefined; }
-      else if (cut) { state = 'finished'; last = agent.status; }
+      else if (cut || empty) { state = 'finished'; last = agent.status; }
       else if (answered) { state = last = 'finished'; at = hook.overAt!; notification = undefined; }
       else if (since > hook.at && state !== 'ended' && (resumed || asking || interrupted)) {
         state = stateOf(agent.status); last = agent.status; at = since; notification = undefined;
@@ -433,7 +456,8 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     const rested = (hook.event === 'finished' || hook.overAt !== undefined) && resting(agent);
     if (rested) at = hook.overAt ?? hook.at;
     add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name ?? hook.name },
-      hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal, hooked: true,
+      hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal, hooked: true, unused: !hook.used,
+        nameless: hook.host === 'claude' && !agent && state !== 'ended',
         // A read from before the turn finished says nothing about the session being idle now.
         turnAt, confirmedIdle: agent?.status === 'idle' && agents!.readAt >= at,
         // `claude stop` ends a session with a hook line, which its service does not.
@@ -451,7 +475,8 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     if (state === 'ended' && now - at > HIDE_AFTER) continue;
     add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd,
       { ...agent, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle',
-        open: Boolean(agent.short) && (agent.status === 'idle' || resting(agent)), asks: asks.get(agent.id),
+        // Whether an empty one was used is unknown, and Claude can't go on in one that was not. Its terminal can.
+        open: Boolean(agent.short) && !untitled(agent.name) && (agent.status === 'idle' || resting(agent)), asks: asks.get(agent.id),
         // Without a hook line its transcript is not known.
         wait: state === 'finished' ? { turnAt: at, endedAt: at } : undefined });
   }

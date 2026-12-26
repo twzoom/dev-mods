@@ -238,6 +238,11 @@ background session named `<repo>-<issue>`, and the result's `session` is the ID 
 checked folder, model, effort, prompt and name for the caller's app-server to start.
 Claude needs the main checkout to be trusted: run `claude` there once.
 
+`pr-flow session --host claude --repo <owner>/<repo> --prompt=<text>` starts a session without an issue or a window in the
+main checkout, with the host's own model and effort. The prompt is optional and sent as it is; what `--context` holds
+follows it. The session is named `<repo>: <start of the prompt>`. For Codex the result's `thread` holds the folder, prompt
+and name to start.
+
 ## Set up a project
 
 For an existing project, use `/py-flow:init upgrade` or run `pr-flow upgrade` in the main

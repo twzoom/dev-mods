@@ -8,6 +8,7 @@ import { follow } from './follow';
 import { Header, type Status } from './Header';
 import { Home, type Notifications } from './Home';
 import { announce, blocked, choose as chooseNotifications, notificationText, savedChoice } from './notify';
+import { useNewSession } from './NewSession';
 import { Palette } from './Palette';
 import type { PhoneActions } from './PhoneAccess';
 import { Repos } from './Repos';
@@ -22,7 +23,7 @@ import { Transcript, type FollowTranscript } from './Transcript';
 import { Usage } from './Usage';
 import type { Act } from './useWork';
 import { tabCounts, workItems } from './work';
-import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, followTranscript, merge, mergeReady, mockupImage, mockups, openReview, pairPhone, push, removePhone, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, followTranscript, merge, mergeReady, mockupImage, mockups, openReview, pairPhone, push, removePhone, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startSession, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
@@ -63,12 +64,14 @@ const followAgent: FollowTranscript = (session, count, signal, onPart, onError) 
 const startable = (state: State) => (['claude', 'codex'] as SessionHost[]).filter(id =>
   state.tools?.rows.some(tool => tool.id === id && tool.state === 'on'));
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch, pull, sending, said, onSent = () => {}, mic = false, phone = false, phones = noPhones, narrow = false, agent, row, onFollow = () => {}, onBack = () => {} }: {
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch, onSession = () => {}, pull, sending, said, onSent = () => {}, mic = false, phone = false, phones = noPhones, narrow = false, agent, row, onFollow = () => {}, onBack = () => {} }: {
   state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; act?: Act; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
   note?: string; onUpdate?: (tool?: string) => void;
   solar?: ReturnType<typeof solarFrom>; onPlanet?: (folder: string, style: string) => void;
   picking?: boolean; onBatch?: () => void;
+  /** Asks for a new session, in this repo or one to choose. */
+  onSession?: (folder?: string) => void;
   /** The pull request whose diff is open. */
   pull?: number; sending?: boolean; onSent?: (folder: string, message: string) => void;
   /** What the screen before this one did. */
@@ -95,7 +98,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       // The other tabs are lists, whatever view Home opens with.
       return <Home repos={state?.repos} items={items} tab={route} row={row} inbox={state?.inbox} hosts={hosts} actions={{ ...actions, act }}
         notifications={notifications} view={route !== 'home' ? 'list' : solar ? 'solar' : view ?? state?.homeView ?? 'list'}
-        sessions={state?.sessions} usage={state?.usage} tools={state?.tools} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView} onBatch={onBatch} />;
+        sessions={state?.sessions} usage={state?.usage} tools={state?.tools} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView} onBatch={onBatch} onSession={() => onSession()} />;
     }
     if (route === 'repo' || route === 'review') {
       const repo = state?.repos.find(item => item.folder === folder);
@@ -104,7 +107,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
       // Keyed, so one repo's search and messages never show on another.
       if (repo) return <RepoDetail key={repo.folder} repo={repo} status={status} actions={actions} act={act} pane={pane === 'setup'} said={said}
         sessions={state!.sessions} inbox={state!.inbox} usage={state!.usage} hosts={hosts} hash={hash} onGo={onGo}
-        picking={picking} onPick={open => onGo(repoPath(repo.folder) + (open ? '?pick=batch' : '') + hash)}
+        onSession={() => onSession(repo.folder)} picking={picking} onPick={open => onGo(repoPath(repo.folder) + (open ? '?pick=batch' : '') + hash)}
         onPane={open => onGo(repoPath(repo.folder) + (open ? '?pane=setup' : '') + hash)} />;
       return <>
         <Header title={folder ?? title} status={status} />
@@ -273,12 +276,16 @@ export function App() {
     choose(view);
   }
 
+  const starting = useNewSession(state?.repos ?? [], state ? startable(state) : [], request => startSession(token(), request));
+  const mic = canRecord();
+
   const commands = buildCommands(state?.repos ?? [], {
     go: path => go(path + location.hash),
     openRepo: name => go(repoPath(name) + location.hash),
     setView: showView,
     update: startUpdate,
     batch: () => setBatching(true),
+    session: () => starting.ask(),
   }, state?.tools?.rows);
 
   useEffect(() => {
@@ -338,8 +345,8 @@ export function App() {
       act={(session, action) => actOn(token(), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={showView}
-      note={note} onUpdate={startUpdate} mic={canRecord()} phone={phone} narrow={narrow} agent={agent} row={row} onFollow={followAgent} onBack={back}
-      phones={{ pair: () => pairPhone(token()), remove: id => removePhone(token(), id) }} solar={solar} picking={picking} onBatch={() => setBatching(true)}
+      note={note} onUpdate={startUpdate} mic={mic} phone={phone} narrow={narrow} agent={agent} row={row} onFollow={followAgent} onBack={back}
+      phones={{ pair: () => pairPhone(token()), remove: id => removePhone(token(), id) }} solar={solar} picking={picking} onBatch={() => setBatching(true)} onSession={starting.ask}
       pull={pull} sending={sending} said={said} onSent={(name, message) => { go(repoPath(name) + location.hash); setSaid(message); }}
       onPlanet={(name, style) => {
         setActionError('');
@@ -349,6 +356,7 @@ export function App() {
       setBatching(false);
       go(`${repoPath(name)}?pick=batch${location.hash}`);
     }} />}
+    <VoiceReady.Provider value={mic && state?.voice?.ready === true}>{starting.view}</VoiceReady.Provider>
     {palette && <Palette commands={commands} onClose={() => setPalette(false)} />}
   </>;
 }

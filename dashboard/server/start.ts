@@ -17,6 +17,7 @@ import { Refused } from './git.ts';
 import { adapters, detect, liveSystem, updateRunner, type CodexAdapter } from './agents.ts';
 import { Agents, type AgentRequests } from './starts.ts';
 import { Threads } from './threads.ts';
+import { wordless } from './names.ts';
 import { Keeper } from './keep.ts';
 import { MergeReady } from './mergeReady.ts';
 import { Batches } from './batches.ts';
@@ -87,7 +88,7 @@ function liveTools(refresh: Refresh, root: string): Live {
   shares.start();
   const agents = new Agents({ root, system: context.system, threads,
     session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged(),
-    shares, available: host => refresh.github.assertAvailable(host),
+    shares, available: host => refresh.github.assertAvailable(host), repo: folder => refresh.repo(folder),
     answerClaude: (...answer) => refresh.answerClaude(...answer), look: () => refresh.look() });
   const mockups = new MockupReviews({ github: refresh.github, reply: (host, id, at, text, ends) => agents.reply(host, id, at, text, ends),
     canReply: (repo, number, { host, id, at, ends }) => {
@@ -145,7 +146,7 @@ export function interrupter(running: () => string[], stop: () => unknown, say: (
     if (!names.length || now() - asked < ASK_AGAIN) return stop();
     asked = now();
     say(`Codex agents still running: ${names.join(', ')}. Press Ctrl+C again within 10 seconds to stop them. `
-      + 'Resume picks their issues up later.');
+      + 'Resume picks up work on an issue later.');
   };
 }
 
@@ -315,7 +316,7 @@ export async function launch(args: string[], options: Options = {
     };
     if (!preview) options.browser(running.port, running.token);
     return { ...running, close: stop,
-      agents: () => [...new Set([...live?.threads?.running().map(thread => thread.name) ?? [], ...live?.agents?.pending?.() ?? []])] };
+      agents: () => [...new Set([...live?.threads?.running().map(thread => wordless(thread.name)) ?? [], ...live?.agents?.pending?.() ?? []])] };
   } catch (error) {
     await usage?.close();
     await updates?.close();

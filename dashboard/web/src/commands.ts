@@ -13,7 +13,7 @@ export const views: { id: HomeView; label: string; key: string }[] = [
 
 export function buildCommands(repos: Repo[], handlers: {
   go: (path: string) => void; openRepo: (folder: string) => void; setView: (view: HomeView) => void;
-  update: (tool?: string) => void; batch: () => void;
+  update: (tool?: string) => void; batch: () => void; session: () => void;
 }, tools: ToolRow[] = []): Command[] {
   return [
     ...places.map(screen => ({
@@ -33,6 +33,7 @@ export function buildCommands(repos: Repo[], handlers: {
       id: `update:${tool.id}`, label: `Update ${tool.name} now`, group: 'Actions' as const,
       run: () => handlers.update(tool.id),
     })),
+    { id: 'session', label: 'New session', group: 'Actions' as const, run: () => handlers.session() },
     { id: 'batch', label: 'Start batch', group: 'Actions' as const, run: () => handlers.batch() },
   ];
 }

@@ -5,10 +5,11 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
-import { coding, DEFAULTS, fillTemplate, isPluginOff, ownOptions, type CodexThread, type Confirmation,
-  type Runner } from '../../plugins/gh-status/hooks/gh.ts';
+import { coding, DEFAULTS, fillTemplate, isPluginOff, ownOptions, session as launchSession, type CodexThread, type Confirmation,
+  type Runner, type SessionThread } from '../../plugins/gh-status/hooks/gh.ts';
 import { findExecutable, type System } from './agents.ts';
 import { folderCommand, open, terminalCommand, windowsTerminal, type Open } from './terminal.ts';
+import { wordless } from './names.ts';
 import type { Target } from './sessions.ts';
 import { Refused } from './git.ts';
 import { hasWork } from '../waits.ts';
@@ -24,9 +25,12 @@ export type StartRequest = {
   /** The ID of files the owner shares, which take the place of `context`. */
   share?: string;
 };
+/** A session without an issue. The prompt can be empty, and `share` is the ID of files the owner shares. */
+export type SessionStart = { repo: Repo; host: SessionHost; prompt: string; share?: string };
 export type Reply<T = { message: string }> = { status: number; body: T };
 export type AgentRequests = {
   start: (request: StartRequest) => Promise<Reply<StartResult>>;
+  startSession: (request: SessionStart) => Promise<Reply<StartResult>>;
   act: (host: SessionHost, id: string, action: SessionAction) => Promise<Reply>;
   /** Answers the question or permission prompt `ask` of a session. */
   answer: (host: SessionHost, id: string, ask: string, answer: AskAnswer) => Promise<Reply>;
@@ -71,14 +75,14 @@ function launcher(folder: string, invoke: (file: string, args: string[], options
   return { run, failure };
 }
 
-function explain(line: string, fallback: string) {
-  if (/unrecognized arguments|invalid choice/.test(line)) return 'Update py-flow from Tools: starting agents here needs version 0.27';
-  return line.replace(/^coding failed: /, '').slice(0, 300) || fallback;
+function explain(line: string, fallback: string, version = '0.27') {
+  if (/unrecognized arguments|invalid choice/.test(line)) return `Update py-flow from Tools: starting agents here needs version ${version}`;
+  return line.replace(/^(coding|session) failed: /, '').slice(0, 300) || fallback;
 }
 
 export type AgentsOptions = {
   root: string; system: System;
-  threads: { start: (thread: CodexThread) => Promise<string>; stop: (id: string) => Promise<void>;
+  threads: { start: (thread: CodexThread | SessionThread) => Promise<string>; stop: (id: string) => Promise<void>;
     handOver: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
     dismiss: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
     answer: (id: string, ask: string, answer: AskAnswer, blocks?: Blocks) => Promise<void>; reply: (id: string, text: string) => Promise<void> };
@@ -93,6 +97,8 @@ export type AgentsOptions = {
   invoke?: (file: string, args: string[], options: object) => Promise<unknown>; open?: (command: Open) => Promise<void>;
   terminal?: () => string | undefined;
   available?: (host: string) => void;
+  /** The repository in a folder. */
+  repo?: (folder: string) => Repo | undefined;
   /** Absent, no files can be shared. */
   shares?: Pick<Shares, 'use'>;
 };
@@ -113,8 +119,8 @@ export class Agents implements AgentRequests {
   /** Whether this run opened the session in a terminal. */
   inTerminal(host: SessionHost, id: string) { return host === 'claude' && this.attached.has(id); }
 
-  /** The Codex agents being started, which a stop of the dashboard would end. */
-  pending() { return [...this.starting.values()].filter(name => name !== undefined); }
+  /** The Codex agents being started, which a stop of the dashboard would end. The console shows them. */
+  pending() { return [...this.starting.values()].filter(name => name !== undefined).map(name => wordless(name)); }
 
   /** Whether an agent is being started on the issue, or was so recently that it may not be listed yet. */
   startingOn(folder: string, number: number) {
@@ -150,6 +156,49 @@ export class Agents implements AgentRequests {
       if (reply.status === 200) this.recent.set(key, this.now());
       return reply;
     } finally { this.starting.delete(key); }
+  }
+
+  startSession({ repo, host, prompt, share }: SessionStart): Promise<Reply<StartResult>> {
+    return this.sharing(share ? [share] : [], shared => this.beginSession(repo, host, prompt, share && sharedBlock(shared.get(share)!)));
+  }
+
+  /** Starts a session without an issue in the main checkout, one at a time per repository, so that a double click starts only one. */
+  private async beginSession(repo: Repo, host: SessionHost, prompt: string, files = ''): Promise<Reply<StartResult>> {
+    const key = `${repo.folder} session`;
+    if (this.starting.has(key)) return { status: 409, body: { message: `A session is just being started in ${repo.folder}. Try again in a moment.` } };
+    this.starting.set(key, host === 'codex' ? `a new session in ${repo.folder}` : undefined);
+    const { run, failure } = launcher(join(this.options.root, repo.folder), this.options.invoke);
+    try {
+      const { thread } = await launchSession(run, `${repo.owner}/${repo.name}`, host, prompt, files);
+      if (thread) {
+        try { await this.options.threads.start(thread); }
+        catch (error) { failure.text = (error as Error).message; throw error; }
+      }
+      void this.options.changed().catch(() => {});
+      return { status: 200, body: { message: `${names[host]} started in ${repo.folder}${prompt.trim() || files ? '' : ' and waits for your first message'}` } };
+    } catch (error) {
+      console.error('Dashboard session start:', failure.text || (error as Error).message);
+      if (failure.slow) return { status: 502, body: { maybe: true, message: `The session in ${repo.folder} took too long and may still start. Look at the Agents tab first.` } };
+      return { status: 502, body: { message: `The session in ${repo.folder} did not start: ${explain(failure.text, 'check uv and the py-flow plugin', '0.36')}` } };
+    } finally { this.starting.delete(key); }
+  }
+
+  /**
+   * The first message of a session without a turn. Claude keeps nothing of such a session, so nothing can go on in it: a new one
+   * starts with the message, and the empty one is stopped.
+   */
+  private async replace({ host, id, repo: folder }: Session, text: string, files?: string) {
+    const repo = this.options.repo?.(folder ?? '');
+    const target = this.options.session(host, id);
+    if (!repo || !target) throw new Refused('That agent changed. Look at it again.');
+    const { status, body } = await this.beginSession(repo, host, text, files);
+    if (status !== 200) throw status === 409 ? new Refused(body.message) : new Error(body.message);
+    try { await this.stop(host, id, target); }
+    catch (error) {
+      console.error('Dashboard agent:', (error as Error).message);
+      return `${body.message}. The empty session could not be stopped.`;
+    }
+    return body.message;
   }
 
   /** The user's, the project's and the local settings that Claude reads in a repository. */
@@ -277,6 +326,7 @@ export class Agents implements AgentRequests {
       if (host === 'claude' && !read) throw new Refused(UNREAD);
       const held = this.held(session, at, ends);
       if (held) throw new Refused(held);
+      if (session!.blank) return this.replace(session!, words, share && sharedBlock(shared.get(share)!));
       const { repo, issue } = session!;
       const key = repo && issue ? `${repo}#${issue}` : `${host}:${id}`;
       const other = repo && issue && sessions.some(item => item !== session && item.repo === repo && item.issue === issue

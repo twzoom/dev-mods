@@ -22,6 +22,10 @@ START_TIMEOUT = 40  # Below the 60 seconds a calling pane or dashboard waits
 # The agent writes its plan in the main checkout and `pr-flow start` makes its worktree. Without this, Claude refuses
 # a background session's edits there and has it create a second worktree.
 BACKGROUND = json.dumps({"worktree": {"bgIsolation": "none"}})
+TITLE = 60  # Characters of the prompt in a session's name
+UNTITLED = (
+    "New session"  # The dashboard offers a first message to a session of this name
+)
 
 
 def choices(config: workflow_config.Config, host: str, tier: str) -> list[Choice]:
@@ -37,6 +41,19 @@ def choices(config: workflow_config.Config, host: str, tier: str) -> list[Choice
     return options
 
 
+def executable(host: str) -> str:
+    """Find the host's real program. A wrapper script would interpret the prompt, and one in the checkout is not trusted."""
+    program = shutil.which(host)
+    if (
+        not program
+        or Path(program).suffix.lower() in {".cmd", ".bat"}
+        or Path(program).resolve().is_relative_to(Path.cwd())
+    ):
+        msg = f"Install {host} on PATH outside the checkout and retry."
+        raise models.ModelError(msg)
+    return program
+
+
 def command(host: str, setting: Choice, prompt: str, background: str = "") -> list[str]:
     """Only an installed executable with explicit, well-formed settings may receive the prompt.
 
@@ -49,15 +66,7 @@ def command(host: str, setting: Choice, prompt: str, background: str = "") -> li
     ):
         msg = "Invalid model or effort. Check your tier settings and try again."
         raise models.ModelError(msg)
-    program = shutil.which(host)
-    if (
-        not program
-        or Path(program).suffix.lower() in {".cmd", ".bat"}
-        or Path(program).resolve().is_relative_to(Path.cwd())
-    ):
-        msg = f"Install {host} on PATH outside the checkout and retry."
-        raise models.ModelError(msg)
-    args = [program, "--model", model]
+    args = [executable(host), "--model", model]
     if host == "claude":
         args.extend(["--effort", effort])
         if background:
@@ -172,6 +181,44 @@ def start(
 def agent_name(preview: Mapping[str, Any]) -> str:
     """Name an agent after its repository and issue."""
     return f"{preview['repo'].rpartition('/')[2]}-{preview['number']}"
+
+
+def session_name(repo: str, prompt: str, context: str = "") -> str:
+    """Name a session after its repository and the start of its prompt.
+
+    The dashboard tells it from an issue's agent, `<repo>-<issue>`, by the colon.
+    """
+    lines = (
+        " ".join("".join(c if c.isprintable() else " " for c in line).split())
+        for line in prompt.splitlines()
+    )
+    title = next(filter(None, lines), "Shared files" if context.strip() else UNTITLED)
+    if title == UNTITLED and prompt.strip():
+        title += "…"
+    if len(title) > TITLE:
+        title = title[: TITLE - 1].rstrip() + "…"
+    return f"{repo}: {title}"
+
+
+def session(root: Path, repo: str, host: str, prompt: str, context: str) -> str:
+    """Start a session without an issue or a window, with the host's own model and effort.
+
+    The prompt stays as it is. `context`, such as where shared files are, follows it. Without both the session waits
+    for its first message.
+    """
+    program = executable(host)
+    name = session_name(repo, prompt, context)
+    text = "\n\n".join(part for part in (prompt, context) if part.strip())
+    if host == "claude":
+        args = [program, "--bg", "--name", name, "--settings", BACKGROUND]
+        # Behind `--` a prompt that starts with a dash is no option.
+        started: dict[str, Any] = {
+            "session": hidden(root, [*args, "--", text] if text else args)
+        }
+    else:
+        # Only the caller's app-server can hold a Codex thread.
+        started = {"thread": {"cwd": str(root), "prompt": text, "name": name}}
+    return json.dumps({"pending": True, **started})
 
 
 def dispatch(

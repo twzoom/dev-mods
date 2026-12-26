@@ -122,7 +122,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, named = false
   const ask = asks.find(entry => !entry.fixing);
   const answers = pick ? [] : answerable(item);
   /** Its form is what the row waits for, so it is open and has the row's main button. */
-  const opened = (session: Session) => Boolean(session.asks?.length)
+  const opened = (session: Session) => Boolean(session.asks?.length) || session.blank === true
     || needs && session.phase !== 'mockups' && (ask ? waits.includes(ask.kind) : session.group === 'needs-input');
   // The decision goes on the issue even if no session can take a message.
   const mockups = item.sessions.find(session => session.phase === 'mockups');

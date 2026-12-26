@@ -37,9 +37,9 @@ function Section({ title, count, recent, onSort, empty, control, children }: {
 }
 
 /** One repository: its work by kind, then the state of its checkout and branches. */
-export function RepoDetail({ repo, status, actions, act = noAct, pane = false, onPane = () => {}, picking = false, onPick = () => {}, sessions = [], inbox = [], usage, hosts = ['claude'], hash = '', onGo = () => {}, said }: {
+export function RepoDetail({ repo, status, actions, act = noAct, pane = false, onPane = () => {}, picking = false, onPick = () => {}, onSession = () => {}, sessions = [], inbox = [], usage, hosts = ['claude'], hash = '', onGo = () => {}, said }: {
   repo: Repo; status: Status; actions: RepoActions; act?: Act; pane?: boolean; onPane?: (open: boolean) => void;
-  picking?: boolean; onPick?: (picking: boolean) => void; usage?: UsageState;
+  picking?: boolean; onPick?: (picking: boolean) => void; onSession?: () => void; usage?: UsageState;
   sessions?: Session[]; inbox?: InboxItem[]; hosts?: SessionHost[]; hash?: string; onGo?: (path: string) => void;
   /** What the screen before this one did. */
   said?: string;
@@ -105,6 +105,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
   }
 
   const tools = <>
+    <button type="button" onClick={onSession}>New session</button>
     <button type="button" onClick={() => setCleaning(true)}>Clean up…</button>
     <button type="button" aria-pressed={pane} onClick={() => onPane(!pane)}>
       Setup{repo.setup?.differences ? ` · ${repo.setup.differences} differ` : ''}

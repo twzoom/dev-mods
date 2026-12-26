@@ -143,18 +143,18 @@ function Message({ session, main, row, work }: { session: Session; main: boolean
   // The row of an agent that still runs has an item that says it.
   const cold = session.group === 'completed' && cache?.expired
     && `Its cache has expired${cache.context === undefined ? '' : ` · ${Math.round(cache.context / 1000)}k tokens of context`}`;
-  return <section className="talk" aria-label={`Last message of ${name}`}>
-    {session.message ? <p ref={box} className="message" tabIndex={0}>{session.message}</p>
+  return <section className="talk" aria-label={session.blank ? `First message to ${name}` : `Last message of ${name}`}>
+    {session.blank ? <p className="muted">{name} is ready for your first message.</p> : session.message ? <p ref={box} className="message" tabIndex={0}>{session.message}</p>
       : <p className="muted">{name} ended its turn. Its last message could not be read here.</p>}
-    <TextBox id={spoken} rows={2} value={text} maxLength={WORDS} label={`Reply to ${name}`} placeholder={`Reply to ${name}…`} onText={setText} />
+    <TextBox id={spoken} rows={2} value={text} maxLength={WORDS} label={`Reply to ${name}`} placeholder={session.blank ? `Message ${name}…` : `Reply to ${name}…`} onText={setText} />
     <DropBox id={row} label={`Reply to ${name}`} />
     <div className="actions">
       {/* A decision on mockups belongs on the issue, so a bare go-ahead is not offered there. */}
-      {session.phase !== 'mockups' && <button type="button" className={main && !typed ? 'primary small' : 'small'} disabled={work.busy || typed}
+      {session.phase !== 'mockups' && !session.blank && <button type="button" className={main && !typed ? 'primary small' : 'small'} disabled={work.busy || typed}
         title={typed ? 'Send your reply and files, or remove them first' : `Tells ${name} to proceed in the same session. This uses tokens.`} onClick={() => { if (settled()) void work.reply(session, PROCEED); }}>Continue</button>}
       <button type="button" className={main && typed ? 'primary small' : 'small'} disabled={work.busy || !typed || files.copying || dictating || over(text) > 0}
-        title="Goes on in the same session. This uses tokens."
-        onClick={() => void work.reply(session, text.trim(), row).then(sent => { if (sent) clear(); })}>Reply</button>
+        title={session.blank ? 'Starts with this message. This uses tokens.' : 'Goes on in the same session. This uses tokens.'}
+        onClick={() => void work.reply(session, text.trim(), row).then(sent => { if (sent) clear(); })}>{session.blank ? 'Send' : 'Reply'}</button>
       {cold && <span className="asking">{cold}</span>}
     </div>
   </section>;

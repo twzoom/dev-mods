@@ -29,6 +29,7 @@ export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: n
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json',
 };
 
 export type BatchRequest = { numbers: number[]; host: SessionHost; preview: boolean } | BatchResolution;
@@ -635,8 +636,8 @@ export async function serve(options: {
     let file = resolve(join(root, pathname === '/' ? 'index.html' : pathname));
     if (!file.startsWith(root + sep)) { response.writeHead(403).end(); return; }
     // Screen addresses such as /repos have no extension; the page routes them itself.
-    // A repository folder may hold a dot, so its address counts too.
-    if (!extname(file) || /^\/repos\/[^/]+(\/pulls\/\d+)?\/*$/.test(pathname)) file = join(root, 'index.html');
+    // A repository folder may hold a dot, so its address counts too. So may the ID of a session.
+    if (!extname(file) || /^\/(repos\/[^/]+(\/pulls\/\d+)?|agents\/[^/]+\/[^/]+)\/*$/.test(pathname)) file = join(root, 'index.html');
     try {
       const data = await readFile(file);
       response.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' });

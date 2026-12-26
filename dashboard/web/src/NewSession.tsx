@@ -37,7 +37,7 @@ function Prompt({ folder, hosts, busy, failure, onStart, onClose }: {
   const files = useFiles(key);
   const dictating = useDictating(key);
   const host = hosts.includes(chosen) ? chosen : hosts[0];
-  return <Modal label={`New session in ${folder}`} onCancel={onClose}>
+  return <Modal label={`New session in ${folder}`} className="session" onCancel={onClose}>
     {hosts.length > 1 && <fieldset className="switch" aria-label="Agent for this session">{hosts.map(id => <label key={id}>
       <input type="radio" name="session-agent" checked={host === id} onChange={() => setChosen(id)} />{hostNames[id]}</label>)}</fieldset>}
     <TextBox id={key} rows={6} value={prompt} maxLength={WORDS} label="Prompt" onText={setPrompt}

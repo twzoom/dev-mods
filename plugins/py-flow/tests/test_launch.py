@@ -442,7 +442,7 @@ def test_background_needs_launch(
         pr_flow.cmd_coding(tmp_path, **options)
 
 
-PROMPT = '--not "an option"\n/slash \'and\' $HOME %PATH%\n'
+PROMPT = "--not \"an option\"\n/slash 'and' $HOME %PATH%\n"
 
 
 def session(root: Path, *argv: str) -> dict[str, Any]:

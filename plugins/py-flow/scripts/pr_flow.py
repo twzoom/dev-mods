@@ -1797,9 +1797,7 @@ def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
     return json.dumps(data)
 
 
-def cmd_session(
-    root: Path, *, host: str, repo: str, prompt: str, context: str
-) -> str:
+def cmd_session(root: Path, *, host: str, repo: str, prompt: str, context: str) -> str:
     """Start a session without an issue, in the main checkout."""
     remote = github_repo.origin(root)
     if repo != f"{remote.owner}/{remote.name}":

@@ -22,7 +22,8 @@ function held(repo: Repo, sessions: Session[], issue: WorkIssue): string | undef
   }
   const parked = PARKED.find(label => has(issue, label));
   if (parked) return `is labeled ${parked}`;
-  if (viewer && issue.assignees.length && !issue.assignees.some(name => name.toLowerCase() === viewer.toLowerCase())) return 'is assigned to someone else';
+  if (issue.assignees.length && !viewer) return 'is assigned, and your GitHub account could not be read';
+  if (issue.assignees.length && !issue.assignees.some(name => name.toLowerCase() === viewer!.toLowerCase())) return 'is assigned to someone else';
   if (issue.unsure) return 'may wait for something that could not be read';
 }
 

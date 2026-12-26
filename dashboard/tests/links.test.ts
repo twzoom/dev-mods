@@ -4,7 +4,7 @@ import { Waits, type OpenIssues } from '../server/links.ts';
 
 const repo = { folder: 'repo', host: 'github.com', owner: 'example', name: 'repo' };
 const NONE = { blocked: false, parts: false };
-type Known = { blocked: boolean | undefined; parts: boolean | undefined };
+type Known = { blocked: boolean | undefined; parts: boolean | undefined; counts?: string };
 /** Each issue's text and what the list says of it. */
 const open = (issues: Record<number, [string, Known?]>, prs: number[] = []): OpenIssues => ({
   issues: Object.entries(issues).map(([number, [text]]) => ({ number: Number(number), text })), prs: new Set(prs),
@@ -81,10 +81,38 @@ test('what the list does not say is asked, and what can not be read is unsure', 
   assert.deepEqual(view(issues), { 1: '?' });
 });
 
-test('reads the links of 50 issues at most', async () => {
+test('links are read again only when the list says that they changed', async () => {
   const { state, view, read } = world();
+  state.links = { '1 dependencies/blocked_by': [[2]], '3 sub_issues': [[4]] };
+  const issues = (blockers: string, others: Record<number, [string]> = {}) => open({ 1: ['', { blocked: true, parts: false, counts: blockers }], 2: [''],
+    3: ['', { blocked: false, parts: true, counts: '1' }], 4: [''], 5: [''], ...others });
+  await read(issues('1'));
+  await read(issues('1'));
+  assert.equal(state.reads.length, 2);
+  // A second one blocks it.
+  state.links['1 dependencies/blocked_by'] = [[2], [5]];
+  await read(issues('2'));
+  assert.deepEqual(state.reads.slice(2), ['1 dependencies/blocked_by']);
+  assert.equal(view(issues('2'))[1], 'link #2, link #5');
+  // A failed read is due again.
+  state.fail = true;
+  await read(issues('3'));
+  state.fail = false;
+  await read(issues('3'));
+  assert.equal(state.reads.length, 4);
+});
+
+test('reads 50 issues at a time, and those not read yet come first', async () => {
+  const { state, waits, view, read } = world();
   const issues = open(Object.fromEntries(Array.from({ length: 60 }, (_, i) => [i + 1, ['', { blocked: undefined, parts: false }]])) as never);
   await read(issues);
   assert.equal(state.reads.length, 50);
   assert.deepEqual([view(issues)[50], view(issues)[51]], ['', '?']);
+  await read(issues);
+  assert.equal(state.reads.length, 100);
+  assert.deepEqual(state.reads.slice(50, 61).map(name => parseInt(name)), [51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 1]);
+  assert.equal(view(issues)[60], '');
+  // The quota can run low meanwhile.
+  await waits.refresh(issues, () => state.reads.length < 103);
+  assert.equal(state.reads.length, 103);
 });

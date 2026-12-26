@@ -462,8 +462,7 @@ export class Refresh {
     entry.waiting = true;
     do {
       entry.waitAgain = false;
-      if (this.github.fraction(entry.repo.host) < .05) break;
-      await entry.waits.refresh(this.open(entry.data!), active);
+      await entry.waits.refresh(this.open(entry.data!), () => active() && this.github.fraction(entry.repo.host) >= .05);
       entry.blocked = entry.waits.view(this.open(entry.data!));
     } while (entry.waitAgain && active());
     entry.waiting = false;

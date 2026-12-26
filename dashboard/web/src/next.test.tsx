@@ -36,6 +36,7 @@ it('leaves out what is not ready and says why', () => {
   expect(why({ unsure: true })).toBe('may wait for something that could not be read');
   expect(why({ labels: ['Question'] })).toBe('is labeled question');
   expect(why({ assignees: ['someone'] })).toBe('is assigned to someone else');
+  expect(why({ assignees: ['me'] }, { viewer: undefined })).toBe('is assigned, and your GitHub account could not be read');
   const batch = { id: 'b', issues: [{ number: 3 }] } as never as NonNullable<Repo['batch']>;
   expect(why({}, { batch })).toBe('is in the batch');
   for (const ended of [{ stopped: 5 }, { finished: 5 }]) expect(nextUp({ ...repo(issue(3)), batch: { ...batch, ...ended } })?.issue?.number).toBe(3);

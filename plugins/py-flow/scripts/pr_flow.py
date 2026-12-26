@@ -619,8 +619,9 @@ def cmd_open(
 ) -> str:
     """Push the branch and open the PR against `base` with the merge label; don't wait for CI.
 
-    A stacked PR (a base other than main) is always `merge:manual`. A `merge:auto` PR can
-    merge by itself once pushed, so its gates come before the push.
+    A stacked PR (a base other than main) is always `merge:manual`. A branch for
+    main has to contain it, so that the second of two PRs takes the first one in. A `merge:auto`
+    PR can merge by itself once pushed, so its gates come before the push.
     """
     wt = worktree(root, number)
     branch = find_branch(root, number)
@@ -631,14 +632,16 @@ def cmd_open(
     pr = lookup_pr(root, branch)
     if pr is not None and pr["state"] != "OPEN":
         pr = None
-    if label == "merge:auto":
-        if pr is not None and "merge:manual" in label_names(pr):
-            fail(
-                "merge label",
-                f"PR #{pr.get('number')} is labeled merge:manual: remove that label "
-                "for it to merge by itself",
-            )
+    auto = label == "merge:auto"
+    if auto and pr is not None and "merge:manual" in label_names(pr):
+        fail(
+            "merge label",
+            f"PR #{pr.get('number')} is labeled merge:manual: remove that label "
+            "for it to merge by itself",
+        )
+    if base == "main":
         require_main(root, head, head[:8])
+    if auto:
         require_local_tests(root, wt, head)
         require_ui_check(root, wt, head, head[:8], visible=visible)
     else:

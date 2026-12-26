@@ -66,7 +66,8 @@ below it and `Mockups.tsx` the mockup dialog.
 State belongs in `~/.dev-mods/`. The settings file contains `root` (absolute path, default
 the checkout's parent), `ignore` (folder names), `enterpriseHosts` (custom GitHub Enterprise
 hostnames), `homeView` (`list`, the default, or `solar`), and objects `agents`, `updates`,
-`planets`, with the optional `ci` (`autoFix`, default true, and `attempts`, 0 to 10, default 2) and `batch` (`atOnce`, how
+`planets`, with the optional `ci` (`autoFix`, default true, and `attempts`, 0 to 10, default 2), `conflicts` (the same, default 5
+attempts) and `batch` (`atOnce`, how
 many batch issues may be in work at once, 1 to 100, no limit without it) and `cache` (`claudeMinutes`, default 60; `warnMinutes`,
 default 10; `codexMinutes`, no default, so Codex gets no cache warning). Unknown keys are preserved.
 Optional `limits.fiveHourStartBelow` and `limits.weeklyStartBelow` are percentages used from 0 to 100.
@@ -99,7 +100,9 @@ using a temporary object directory for trial merges. Only pairs with shared file
 On GitHub refresh, a conflicting tip without an open PR can be verified as already merged by repository, branch,
 head and default base. Local scans reuse that evidence only for the same tip. Leave uncertain conflicts active.
 Issue bodies stay on the server. Start warns on exact paths tracked on the default branch.
-Fix conflict uses the existing Resume action with quoted branch and file names in its context.
+Fix conflict uses the existing Resume action with quoted branch and file names in its context. `conflict.ts` alone decides which
+conflicts need the owner: those of a pull request that `server/conflictFix.ts` does not take. Two open branches that conflict only
+with each other ask for nothing, as either can still merge.
 
 Agent sessions come from the agent-events hook's files in `events/sessions/`, one per session, merged with
 `claude agents --json --all` (read at most every 15 seconds). A `finished` or `waiting` line refreshes that
@@ -169,6 +172,12 @@ On each scan, a failed Actions run on the head of an open PR tied to one issue s
 in its context. It waits while the issue's agent works or waits for the owner or a run on the head is unfinished, and
 leaves forks and PRs labeled `ci:manual` alone. There is one start per head and `ci.attempts` per PR, counted from
 `~/.dev-mods/ci/<host>/<owner>/<name>.jsonl`. Before a start it reads the PR and `claude agents` again.
+
+`server/conflictFix.ts` resolves merge conflicts the same way: on each scan it resumes the agent of a PR whose published head
+conflicts with its base, once per head and `conflicts.attempts` times per PR, counted from
+`~/.dev-mods/conflicts/<host>/<owner>/<name>.jsonl`. The agent merges the base in and resolves; the dashboard never edits code. The merge
+order keeps the work small: when two PRs also conflict with each other, one that merges by itself goes first, else the older one that is
+being resolved, for at most an hour. It also waits for the usage limits that hold a batch. `ci:manual` leaves a conflict to the owner too.
 
 Leave sandbox settings and approval decisions to Codex and the owner. The dashboard only passes on what the owner clicks: it never
 answers by itself, offers no "always allow" and shows a call in full or not at all.
@@ -319,7 +328,8 @@ was deleted meanwhile is not created again. After the push everything is checked
 only the worktree has, ignored ones included, holds the update when the default branch adds the same path. Never rebase, use `--no-verify` or move a branch under a working agent.
 Branches without a local worktree go through GitHub's update-branch API.
 
-`server/mergeReady.ts` keeps its runs in memory: one ends when the dashboard closes and never resumes by itself. It uses the
+`server/mergeReady.ts` keeps its runs in memory: one ends when the dashboard closes and never resumes by itself. A PR whose conflict
+`ConflictFixer.takes` leaves the run, which goes on with the next: its new commit needs the owner's Merge again. It uses the
 same update, and merges only a commit whose own checks passed. In its turn, right before the merge, it asks again for Stop,
 working agents and the newest default branch. GitHub has no atomic check for the last one without strict branch protection,
 so a push to it within about a second of the merge goes unnoticed. Updates and merges of a repository take turns
@@ -343,7 +353,7 @@ A launch asks for the sessions again and saves `starting` before it begins. Afte
 agent or pull request makes it `started`, else it is `failed` after two minutes. Nothing starts on stale GitHub data, while the
 host is paused, the Claude agents can't be listed (for a Codex batch too, unless Claude is off), the file can't be read or
 written, settings.json is not valid or the CLI is off or being updated. A batch never retries or resumes an agent;
-the owner's own start is taken over. A failing pull request counts as running while `server/ciFix.ts` works on it, which is why `start.ts` scans the fixes first. Only `liveTools` creates `Batches`.
+the owner's own start is taken over. A failing or conflicting pull request counts as running while `server/ciFix.ts` or `server/conflictFix.ts` works on it, which is why `start.ts` scans the fixes first. Only `liveTools` creates `Batches`.
 
 Defer records a `deferred` timestamp on a stopped or failed job and its waiting descendants. They stay in batch history
 and count toward completion without counting as merged. Other jobs and independent agent or PR requests continue.

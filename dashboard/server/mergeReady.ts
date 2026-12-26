@@ -18,6 +18,8 @@ export type MergeSource = Source & {
   };
   /** Merges in its turn, unless `hold` then says why not: `held` is that reason. */
   merge: (repo: Repo, number: number, head: string, hold: () => Promise<string | undefined>) => Promise<MergeResult & { held?: string }>;
+  /** Whether a pull request's agent resolves a conflict by itself. Absent, every conflict stops the run. */
+  resolves?: (repo: Repo, number: number) => boolean;
   /** Whether a branch update of this dashboard made the commit. */
   made: (repo: Repo, number: number, commit: string) => boolean;
 };
@@ -122,6 +124,8 @@ export class MergeReady {
       heads.add(outcome.head);
       return { wait: 'waiting for its checks on the newest ' + context.base };
     }
+    // The agent's commit is new code, so the owner decides on it again: the others don't wait for that.
+    if (outcome.state === 'conflict' && source.resolves?.(repo, number)) return { next: true };
     if (outcome.state !== 'current') return outcome.wait ? { wait: outcome.reason! } : { stop: outcome.reason! };
 
     const status = mergeStatus(pr);

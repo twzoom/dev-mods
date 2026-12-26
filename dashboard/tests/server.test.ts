@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ciSettings, defaults, loadSettings, savePlanet, saveSettings } from '../server/settings.ts';
+import { ciSettings, conflictSettings, defaults, loadSettings, savePlanet, saveSettings } from '../server/settings.ts';
 import { discover, parseRepo } from '../server/repos.ts';
 import { sampleRepos, sampleSnapshot, sampleActions, sampleAgents, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
 import { inboxItems } from '../server/inbox.ts';
@@ -494,7 +494,7 @@ test('inbox follows each scan', async t => {
   const headers = { 'X-Dashboard-Token': app.token };
   const url = `http://127.0.0.1:${app.port}`;
   const first = await (await fetch(url + '/api/state', { headers })).json() as State;
-  assert.deepEqual(first.inbox.map(item => item.kind), ['conflict', 'ci-failing', 'batch-limit', 'batch', 'pr-ready', 'batch', 'ci-failing']);
+  assert.deepEqual(first.inbox.map(item => item.kind), ['ci-failing', 'batch-limit', 'batch', 'pr-ready', 'batch', 'ci-failing', 'conflict']);
   repos = [];
   const events = (await fetch(url + '/api/events', { headers })).body!.getReader();
   await until(events, state => state.inbox.length === 0);
@@ -909,6 +909,16 @@ test('ci settings default, validate and keep unknown keys', async t => {
   for (const [ci, key] of [[1, 'ci'], [{ autoFix: 'no' }, 'ci.autoFix'], [{ attempts: 11 }, 'ci.attempts'],
     [{ attempts: 1.5 }, 'ci.attempts']] as const) {
     await assert.rejects(save(ci), new RegExp(`Invalid settings.json key: ${key.replace('.', '\\.')}$`));
+  }
+});
+
+test('conflict settings default and validate', async t => {
+  const directory = await fixture(t);
+  assert.deepEqual(conflictSettings(defaults(directory)), { autoFix: true, attempts: 5 });
+  assert.deepEqual(conflictSettings({ conflicts: { autoFix: false, attempts: 1 } }), { autoFix: false, attempts: 1 });
+  for (const conflicts of [{ autoFix: 1 }, { attempts: -1 }]) {
+    await assert.rejects(saveSettings(directory, { ...defaults(directory), conflicts } as never, directory),
+      new RegExp(`Invalid settings.json key: conflicts\\.${Object.keys(conflicts)[0]}$`));
   }
 });
 

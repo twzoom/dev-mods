@@ -13,9 +13,9 @@ import type { BatchInput, Look } from './batches.ts';
 import { cleanupPlan, cleanupRun, type CleanupContext } from './cleanup.ts';
 import type { LiveThread } from './threads.ts';
 import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
-import type { ActivityLine, CiStart, ClosedPr, MergeResult, RepoSetup } from '../types.ts';
+import type { ActivityLine, CiStart, ClosedPr, ConflictStart, MergeResult, RepoSetup } from '../types.ts';
 import { Activity } from './activity.ts';
-import { CiLog } from './ciLog.ts';
+import { CiLog, ConflictLog } from './ciLog.ts';
 import type { KeepContext, Keeper, Source } from './keep.ts';
 import type { MergeReady, MergeSource } from './mergeReady.ts';
 import type { Repo } from './repos.ts';
@@ -76,6 +76,7 @@ export class Refresh {
   mergeReady?: Pick<MergeReady, 'state'>;
   private activity?: Activity;
   private ciLog?: CiLog;
+  private conflictLog?: ConflictLog;
   private writes = new Map<string, Promise<unknown>>();
   private readonly root: string;
   readonly github: GitHub;
@@ -94,6 +95,7 @@ export class Refresh {
   async start(directory: string) {
     this.activity = new Activity(directory);
     this.ciLog = new CiLog(directory);
+    this.conflictLog = new ConflictLog(directory);
     this.notes = new NotesWatch(join(directory, 'events', 'pr-flow'), key => {
       const remote = this.remotes.get(key);
       if (remote) for (const note of this.notes?.notes() ?? []) {
@@ -118,7 +120,8 @@ export class Refresh {
       }
       return { repo, path: join(this.root, repo.folder), worktrees: this.locals.get(repo.folder)?.data?.worktrees ?? [],
         issues: remote?.data?.issues, prs: remote?.data?.prs, fetchedAt: remote?.fetchedAt,
-        stale: remote?.stale, merged: remote?.merged, closed: remote?.closed, mockups, fixes: this.ciLog?.lines(repo) };
+        stale: remote?.stale, merged: remote?.merged, closed: remote?.closed, mockups, fixes: this.ciLog?.lines(repo),
+        resolves: this.conflictLog?.lines(repo) };
     });
   }
 
@@ -191,6 +194,7 @@ export class Refresh {
           leaving: new Map(), closed: new Map() });
         void this.activity?.load(repo);
         this.ciLog?.read(repo).catch(() => {});
+        this.conflictLog?.read(repo).catch(() => {});
         void this.refresh(key);
       } else this.remotes.get(key)!.repo = repo;
       if (!this.locals.has(repo.folder)) {
@@ -345,6 +349,11 @@ export class Refresh {
   async ciStarts(repo: Repo) { return await this.ciLog?.read(repo) ?? []; }
 
   async recordCiStart(repo: Repo, line: CiStart) { await this.ciLog?.add(repo, line); }
+
+  /** The same for conflicts. */
+  async conflictStarts(repo: Repo) { return await this.conflictLog?.read(repo) ?? []; }
+
+  async recordConflictStart(repo: Repo, line: ConflictStart) { await this.conflictLog?.add(repo, line); }
 
   /** Read the setup again when the main branch or what it is compared with has changed. */
   async setup(folder: string) {

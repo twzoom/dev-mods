@@ -4,7 +4,8 @@ import { follow } from './follow';
 import { ViewContext } from './phone';
 import { repoPath } from './routes';
 import type { Repo, Session } from './state';
-import { changes, conflicted, lastActivity, mainCi, sortRepos } from './summary';
+import { ownerConflicts } from '../../conflict';
+import { changes, lastActivity, mainCi, sortRepos } from './summary';
 
 export const ciSymbols = { passing: '✓', running: '●', failing: '✗' };
 
@@ -19,7 +20,7 @@ const changesText = (repo: Repo) => [repo.branch, plural(changes(repo), 'change'
 function Card({ repo, sessions, now, hash, onGo }: { repo: Repo; sessions: Session[]; now: number; hash: string; onGo: (path: string) => void }) {
   const address = repoPath(repo.folder) + hash;
   const ci = mainCi(repo), active = lastActivity(repo), { agents, asking } = agentsIn(repo, sessions);
-  const conflicts = repo.flights?.conflicts.length ?? 0;
+  const conflicts = ownerConflicts(repo).length;
   return <a className="repo-card" href={address} onClick={event => follow(event, address, onGo)}>
     <strong>{repo.folder}</strong>
     <span><span className={ci ?? 'muted'}>{ci ? `${ciSymbols[ci]} ${ci}` : repo.fetchedAt === undefined ? 'waiting for GitHub' : 'no runs'}</span>
@@ -50,6 +51,7 @@ export function Repos({ repos, sessions = [], now, hash, onGo }: {
       const ci = mainCi(repo);
       const count = changes(repo);
       const active = lastActivity(repo);
+      const conflicts = ownerConflicts(repo).length;
       const { agents, asking } = agentsIn(repo, sessions);
       // The whole row opens the repo; the name stays a real link for keyboards and new tabs.
       return <tr key={repo.folder} onClick={event => { if (!(event.target as Element).closest('a')) follow(event, address, onGo); }}>
@@ -58,9 +60,9 @@ export function Repos({ repos, sessions = [], now, hash, onGo }: {
         <td className={ci ?? 'muted'}>{ci ? `${ciSymbols[ci]} ${ci}` : repo.fetchedAt === undefined ? '—' : '— no runs'}</td>
         <td>{repo.prs?.length ?? '—'}</td>
         <td className={agents ? undefined : 'muted'}>{agents || '—'}{asking > 0 && <span className="asking"> · {asking} asking</span>}</td>
-        <td className={conflicted(repo) ? 'failing' : undefined} title={repo.flightError}>
+        <td className={conflicts ? 'failing' : undefined} title={repo.flightError}>
           {repo.flights?.branches.length ?? '—'}
-          {conflicted(repo) && ` · ${repo.flights!.conflicts.length} conflict${repo.flights!.conflicts.length === 1 ? '' : 's'}`}
+          {conflicts > 0 && ` · ${conflicts} conflict${conflicts === 1 ? '' : 's'}`}
           {repo.flightError && <span className="running"> · check failed</span>}
         </td>
         <td className="muted">{active ? `${ago(active, now)} ago` : '—'}</td>

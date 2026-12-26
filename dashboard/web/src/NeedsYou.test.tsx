@@ -181,6 +181,17 @@ it('a CI fix under way does not ask for the owner', () => {
   for (const text of ['Agents working · 1', 'CI failing', 'Tests failed · Claude is fixing it']) expect(home).toContain(text);
 });
 
+it('a conflict that its agent resolves does not ask for the owner or look like a failure', () => {
+  const blocked: Pr = { ...pr, conflicts: true, base: 'main', merge: { state: 'blocked', reasons: ['conflicts'] } };
+  const fixing: InboxItem = { id: 'f', kind: 'conflict', repo: 'atlas', number: 8, title: 'Conflicts with main · PR #5 merges first', since: 1000,
+    fixing: true, action: { type: 'agents' } };
+  const repos: Repo[] = [{ ...repo, prs: [blocked], conflictFixes: [{ pr: 8, head: 'x', stage: 'queued', ahead: 5, attempts: 0, limit: 5 }] }];
+  expect(render({ ...state, repos, inbox: [fixing] }, 'inbox')).toContain('Nothing needs you right now.');
+  const home = render({ ...state, repos, inbox: [fixing] }, 'home');
+  for (const text of ['Agents working · 1', 'Conflict waiting', 'PR #5 merges first', '● waiting: conflicts']) expect(home).toContain(text);
+  expect(home).not.toContain('✗ blocked');
+});
+
 it('a failing PR without a run link offers the PR', () => {
   const owner: InboxItem = { id: 'o', kind: 'ci-failing', repo: 'atlas', number: 3, title: 'Tests failed on #3', since: 1000,
     action: { type: 'link', url: 'https://github.com/example/atlas/pull/3' } };

@@ -21,6 +21,7 @@ import { Keeper } from './keep.ts';
 import { MergeReady } from './mergeReady.ts';
 import { Batches } from './batches.ts';
 import { CiFixer } from './ciFix.ts';
+import { ConflictFixer } from './conflictFix.ts';
 import { PrStops } from './prStops.ts';
 import { MockupReviews } from './mockups.ts';
 import { ReviewFiles, Reviews } from './reviews.ts';
@@ -47,7 +48,7 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; prStops?: PrStops; batches?: Batches;
+type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; conflictFixer?: ConflictFixer; prStops?: PrStops; batches?: Batches;
   mockups?: MockupReviews; shares?: Shares; reviews?: Reviews; voice?: Voice;
   agents?: AgentRequests & { pending?: () => string[]; inTerminal?: Agents['inTerminal'] }; threads?: Threads };
 
@@ -93,7 +94,8 @@ function liveTools(refresh: Refresh, root: string): Live {
       const session = refresh.knownSession(host, id);
       return session?.repo === repo.folder && session.issue === number && session.phase === 'mockups' && !agents.held(session, at, ends);
     } });
-  const mergeReady = refresh.mergeReady = new MergeReady(refresh.source());
+  const mergeReady = refresh.mergeReady = new MergeReady({ ...refresh.source(),
+    resolves: (repo, number) => conflictFixer.takes(repo.folder, number) });
   const keeper = refresh.keeper = new Keeper(refresh.source(), (key, number) => mergeReady.queued(key, number));
   // Until the tools are read, Claude may be there.
   const claudeOn = () => { const tool = updates.tool('claude'); return !tool || (tool.on && tool.found !== undefined); };
@@ -111,10 +113,13 @@ function liveTools(refresh: Refresh, root: string): Live {
   });
   const ciFixer = new CiFixer({ refresh, agents, github: refresh.github,
     sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout) });
+  const conflictFixer = new ConflictFixer({ refresh, agents, github: refresh.github,
+    sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout),
+    wait: host => updates.updating(host) ? `waits for the update of ${host === 'codex' ? 'Codex' : 'Claude'}` : batches.usageWait(host)?.reason });
   const prStops = new PrStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
     log: refresh.source().log, inTerminal: (host, id) => agents.inTerminal(host, id) });
   const voice = new Voice(directory, async () => (await loadSettings(directory, checkout)).voice);
-  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, prStops, batches, mockups, shares, reviews, voice };
+  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, conflictFixer, prStops, batches, mockups, shares, reviews, voice };
 }
 
 /** Turns remote mode on in the dashboard that already runs, so that its agents go on. Answers what came of it. */
@@ -218,10 +223,13 @@ export async function launch(args: string[], options: Options = {
         const state = refresh!.state(repos);
         const sessions = await refresh!.sessionList(repos);
         await markCaches!(sessions);
+        // First, as a merge of the default branch also starts new CI runs.
+        await live?.conflictFixer?.scan(state.repos, sessions);
         await live?.ciFixer?.scan(state.repos, sessions);
         void live?.prStops?.scan(state.repos, sessions);
         // The batches read where the automatic fixes stand.
         const found = await Promise.all(state.repos.map(async repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder),
+          conflictFixes: live?.conflictFixer?.state(repo.folder),
           reviews: await live?.reviews?.state(repo, sessions) })));
         const readings = await usage?.state(repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) })));
         const scanned = await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() });

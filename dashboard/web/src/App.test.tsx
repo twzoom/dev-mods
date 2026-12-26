@@ -255,8 +255,20 @@ it('shows overlaps and warns before Work even if shared files merge cleanly', ()
   expect(workWarning(issue, full)).toBeUndefined();
   expect(workWarning({ ...issue, overlaps: shared }, full)).toContain('map.py (one, two)');
   const conflict = { branches: ['one', 'two'] as [string, string], files: ['map.py'], since: 42 };
-  expect(render({ ...state, repos: [{ ...full, flights: { ...flights, conflicts: [conflict] } }] }, 'repos'))
-    .toContain('2 · 1 conflict');
+  const clashing = { ...full, flights: { ...flights, conflicts: [conflict] } };
+  // One of the two merges first, so nobody has to do anything yet.
+  expect(render({ ...state, repos: [clashing] }, 'repos')).not.toContain('conflict');
+  const detail = renderToStaticMarkup(<Dashboard state={{ ...state, repos: [clashing] }} route="repo" folder="atlas" error="" now={6000} />);
+  expect(detail).toContain('Same lines');
+  expect(detail).toContain('The one that merges second takes the first one in');
+  const stuck = { ...clashing, prs: [{ ...pr, head: 'h', base: 'main', conflicts: true }] };
+  expect(render({ ...state, repos: [stuck] }, 'repos')).toContain('2 · 1 conflict');
+  const conflictFixes = [{ pr: 8, head: 'h', issue: 7, stage: 'fixing' as const, attempts: 1, limit: 5 }];
+  expect(render({ ...state, repos: [{ ...stuck, conflictFixes }] }, 'repos')).not.toContain('conflict');
+  // A phone's card tells the same.
+  const card = (repo: State['repos'][number]) => renderToStaticMarkup(<Dashboard state={{ ...state, repos: [repo] }} route="repos" error="" now={6000} narrow />);
+  expect(card(stuck)).toContain('1 conflict');
+  for (const quiet of [clashing, { ...stuck, conflictFixes }]) expect(card(quiet)).not.toContain('conflict');
 });
 
 it('asks before Work during a delayed scan and confirms the named paths when it finishes', () => {

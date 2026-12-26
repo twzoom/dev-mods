@@ -10,7 +10,7 @@ import { UsageReader, type UsageOptions } from '../server/usage.ts';
 import { Refused } from '../server/git.ts';
 import { inboxItems } from '../server/inbox.ts';
 import type { LinkedIssue, Outcome } from '../server/github.ts';
-import type { Batch, CiStage, RepoSnapshot, Session, ToolLimits } from '../types.ts';
+import type { Batch, CiStage, ConflictStage, RepoSnapshot, Session, ToolLimits } from '../types.ts';
 
 const repo = { folder: 'checkout', host: 'github.com', owner: 'o', name: 'r' };
 const MINUTE = 60_000;
@@ -340,9 +340,16 @@ test('a stuck issue holds the later ones and says why', async t => {
   };
   for (const stage of ['checking', 'pending', 'held', 'starting', 'fixing'] as const) assert.deepEqual(await failing(stage), ['running']);
   for (const stage of [undefined, 'off', 'skipped', 'used', 'out', 'failed'] as const) assert.deepEqual(await failing(stage), ['asks', 'pr', true]);
-  // A conflict needs the owner either way.
+  // A conflict is its agent's too, and the Inbox has a row for it either way.
+  world.prs = [pr(30, 1, { conflicts: true, behind: true })];
+  const conflicting = async (stage: ConflictStage) => (await scan([{ ...snapshot(),
+    conflictFixes: [{ pr: 30, head: 'h', issue: 1, stage, attempts: 1, limit: 5 }] }])).batch!.issues[0];
+  for (const stage of ['checking', 'held', 'queued', 'starting', 'fixing'] as const) {
+    assert.deepEqual([(await conflicting(stage)).status, (await conflicting(stage)).reason], ['running', 'PR #30 conflicts with main and its agent resolves it']);
+  }
+  assert.deepEqual((await conflicting('used')).ask?.elsewhere, true);
   world.prs = [pr(30, 1, { checks: 'fail', conflicts: true })];
-  assert.deepEqual(await failing('fixing'), ['asks', 'pr', false]);
+  assert.deepEqual(await failing('fixing'), ['asks', 'pr', true]);
   // Closed without a merge, with the issue still open.
   world.prs = [];
   world.outcomes.set(1, 'open');

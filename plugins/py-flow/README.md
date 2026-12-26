@@ -14,8 +14,9 @@ neutral (it waits up to 10 minutes for pending ones), and only when it contains 
 the PR open. A red run is reported by the next `pr-flow sweep`, which also names green `merge:auto` PRs that are
 still open.
 
-A pushed `merge:auto` PR can merge by itself, so `ship` and `open` check `origin/main`, the local tests and the UI
-check before the push. `[[check.commands]]` are left to CI: add them to your CI workflow. `ship` names them as a
+`ship` and `open` push a branch for `main` only when it contains `origin/main`, so the second of two PRs that change the
+same lines takes the first one in. A pushed `merge:auto` PR can merge by itself, so they also check the local tests and
+the UI check before the push. `[[check.commands]]` are left to CI: add them to your CI workflow. `ship` names them as a
 reminder.
 
 `pr-flow merge <n>` is the by-hand fallback: it waits up to 30 minutes for the checks and applies the same gates. Use

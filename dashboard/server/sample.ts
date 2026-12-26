@@ -122,7 +122,8 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
           conflicts: [{ branches: ['main', 'issue/5-legend'], files: ['src/atlas/map.py'], since: now - 3600000 }] }],
       },
       runs: [run(atlas, 1, 'main', 'fail', 180)],
-      prs: [pr(atlas, 3, 'Draw the coastline', 'issue/2-coastline', 200, { mergeState: 'UNKNOWN' })],
+      prs: [pr(atlas, 3, 'Draw the coastline', 'issue/2-coastline', 200, { mergeState: 'DIRTY', conflicts: true })],
+      conflictFixes: [{ pr: 3, head: 'sample-3', issue: 2, stage: 'fixing', attempts: 1, limit: 5, host: 'codex' }],
       issues: [issue(atlas, 2, 'Draw the coastline', ['model:balanced'], 200, { inWork: true, notes: ['PR #3'] }),
         issue(atlas, 16, 'Add a scale to the map', ['model:balanced'], 60, {
           overlaps: [{ path: 'src/atlas/map.py', branches: ['issue/2-coastline', 'issue/12-map-export'] }],
@@ -301,8 +302,9 @@ export function sampleSessions(now = Date.now()): Session[] {
     { host: 'claude', id: 'sample-8', state: 'finished', group: 'needs-input', phase: 'mockups', last: 'finished', at: ago(10),
       repo: 'garden', issue: 9, limited: false, mockupsUrl: 'https://github.com/example/garden/issues/9#issuecomment-1',
       actions: ['terminal', 'stop'], replies: true, message: 'The mockups of the season picker are on the issue. Please approve them or tell me what to change.', idleSince: ago(75), cache: { expiresAt: ago(15), warnedAt: ago(25), expired: true, context: 143_000 } },
-    { host: 'codex', id: 'sample-9', state: 'finished', group: 'review', phase: 'pr-open', last: 'finished', at: ago(5),
-      repo: 'atlas', issue: 2, pr: 3, limited: false, actions: ['terminal', 'stop'], replies: true, message: 'PR #3 is open.' },
+    // Another pull request merged first, so this one's agent takes it in.
+    { host: 'codex', id: 'sample-9', state: 'working', group: 'working', phase: 'fixing-conflict', last: 'working', at: ago(5),
+      repo: 'atlas', issue: 2, pr: 3, limited: false, actions: ['terminal', 'stop'] },
     // A terminal has this one, so the dashboard left it running.
     { host: 'codex', id: 'sample-12', state: 'working', group: 'completed', phase: 'pr-closed', last: 'working', at: ago(20),
       name: 'garden-5', repo: 'garden', issue: 5, terminal: true, closedPr: { number: 6, merged: true, branch: 'issue/5-x' },

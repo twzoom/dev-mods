@@ -487,6 +487,9 @@ test('a session the dashboard resumed for a failed run shows Fixing CI', async t
   const fixing = row(2000);
   assert.deepEqual([fixing.row.phase, fixing.row.group, fixing.seen.working], ['fixing-ci', 'working', true]);
   assert.equal(row(1000 + 6 * 60_000).row.phase, undefined);
+  places[0].resolves = [{ v: 1, at: 1500, repo: fix.repo, pr: 3, head: 'a', issue: 12, host: 'codex' }];
+  assert.deepEqual([row(2000).row.phase, row(2000).row.group, row(2000).seen.working], ['fixing-conflict', 'working', true]);
+  delete places[0].resolves;
   // An idle session on the same issue is not offered Resume while the fix runs.
   const idle = { id: 'two', name: 'atlas-12', cwd: join(root, 'atlas'), state: 'finished' as const, at: 50, turnAt: 50 };
   const fixer = { ...idle, id: 'one', state: 'working' as const, at: 2000, turnAt: 2000 };

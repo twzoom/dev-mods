@@ -19,6 +19,7 @@ export type Settings = {
   batch?: { atOnce?: number };
   limits?: Partial<StartLimits> & Record<string, unknown>;
   ci?: { autoFix?: boolean; attempts?: number; [key: string]: unknown };
+  conflicts?: { autoFix?: boolean; attempts?: number; [key: string]: unknown };
   cache?: { claudeMinutes?: number; codexMinutes?: number; warnMinutes?: number; [key: string]: unknown };
   /** Absolute paths. Without `whisper` it is `whisper-cli` on PATH. */
   voice?: { whisper?: string; model?: string; [key: string]: unknown };
@@ -69,13 +70,14 @@ export function validate(value: unknown, checkout: string): Settings {
       if (value !== undefined && !(Number.isFinite(value) && value >= 0 && value <= 100)) invalid(`limits.${key}`);
     }
   }
-  const { ci } = settings as { ci?: unknown };
-  if (ci !== undefined) {
-    if (!object(ci)) invalid('ci');
-    if (!['boolean', 'undefined'].includes(typeof ci.autoFix)) invalid('ci.autoFix');
-    const { attempts } = ci;
+  for (const key of ['ci', 'conflicts'] as const) {
+    const fixes: unknown = settings[key];
+    if (fixes === undefined) continue;
+    if (!object(fixes)) invalid(key);
+    if (!['boolean', 'undefined'].includes(typeof fixes.autoFix)) invalid(`${key}.autoFix`);
+    const { attempts } = fixes;
     if (attempts !== undefined && !(Number.isSafeInteger(attempts) && (attempts as number) >= 0 && (attempts as number) <= 10)) {
-      invalid('ci.attempts');
+      invalid(`${key}.attempts`);
     }
   }
   const { cache } = settings as { cache?: unknown };
@@ -103,6 +105,10 @@ export function validate(value: unknown, checkout: string): Settings {
 
 /** The automatic CI fixes: on, with two attempts per pull request, unless the file says otherwise. */
 export const ciSettings = ({ ci }: Pick<Settings, 'ci'>) => ({ autoFix: ci?.autoFix ?? true, attempts: ci?.attempts ?? 2 });
+
+/** The same for conflicts. Each merge into the default branch can bring a new one, so a pull request gets more attempts. */
+export const conflictSettings = ({ conflicts }: Pick<Settings, 'conflicts'>) =>
+  ({ autoFix: conflicts?.autoFix ?? true, attempts: conflicts?.attempts ?? 5 });
 
 export type CacheSettings = { claudeMinutes: number; codexMinutes?: number; warnMinutes: number };
 

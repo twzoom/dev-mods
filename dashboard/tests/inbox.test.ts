@@ -11,9 +11,9 @@ test('producers build each kind and drop gone causes', () => {
   const repos = sampleSnapshot(now);
   const items = inboxItems({ repos, sessions: sampleSessions(now) });
   assert.deepEqual(items.map(item => item.kind),
-    ['conflict', 'agent-waiting', 'agent-cache', 'ci-failing', 'batch-limit', 'agent-resume', 'batch', 'mockups', 'agent-stalled', 'agent-cache', 'pr-ready', 'batch', 'ci-failing']);
+    ['agent-waiting', 'agent-cache', 'ci-failing', 'batch-limit', 'agent-resume', 'batch', 'mockups', 'agent-stalled', 'agent-cache', 'pr-ready', 'batch', 'ci-failing', 'conflict']);
   assert.deepEqual(items.map(item => item.since), [...items.map(item => item.since)].sort((a, b) => b - a));
-  const [, , , , , , , , , , pr, , ci] = items;
+  const [, , , , , , , , , pr, , ci] = items;
   assert.deepEqual(pr.action, { type: 'merge', folder: 'garden', number: 8, head: 'sample-8' });
   assert.equal(pr.title, 'Add the watering schedule');
   assert.deepEqual([ci.id, ci.repo, ci.title], ['ci-failing:atlas:1', 'atlas', 'Tests failed on main']);
@@ -21,7 +21,7 @@ test('producers build each kind and drop gone causes', () => {
   atlas.runs!.push({ ...atlas.runs![0], id: 9, state: 'pass', createdAt: new Date(now).toISOString() });
   garden.prs![0].labels = ['merge:auto'];
   garden.prs!.find(item => item.number === 10)!.checks = 'pass';
-  atlas.flights!.conflicts = [];
+  atlas.prs![0].conflicts = false;
   garden.batch = undefined;
   assert.deepEqual(inboxItems({ repos, sessions: [] }), []);
 });
@@ -85,6 +85,7 @@ test('merged sessions give one ask per cause beside manual merge and CI, and the
   const notes = [{ repo: 'github.com/example/atlas', number: 12, kind: 'mockups', at: 200 }];
   const [atlas, garden] = sampleSnapshot(now);
   atlas.flights = undefined;
+  atlas.prs![0].conflicts = false;
   garden.flights = undefined;
   garden.batch = undefined;
   // Its own failing PR item is tested apart.
@@ -98,19 +99,43 @@ test('merged sessions give one ask per cause beside manual merge and CI, and the
   assert.deepEqual(kinds(thread, []), ['ci-failing', 'pr-ready']);
 });
 
-test('conflict appears once and clears, with one fix for each applicable open issue', () => {
+test('a conflict is quiet while an agent has it, and else the owner\'s with its reason', () => {
   const [repo] = sampleSnapshot(now);
+  const [fix] = repo.conflictFixes!;
   const conflicts = () => inboxItems({ repos: [repo] }).filter(item => item.kind === 'conflict');
-  const [item] = conflicts();
-  assert.equal(conflicts().length, 1);
-  assert.equal(item.title, 'issue/2-coastline and issue/12-map-export conflict in src/atlas/map.py');
-  assert.deepEqual(item.action, { type: 'conflict', folder: 'atlas', conflict: repo.flights!.conflicts[0], issues: [2] });
-  repo.issues!.push({ ...repo.issues![0], number: 12 });
-  assert.deepEqual(conflicts()[0].action, { ...item.action, issues: [2, 12] });
+  const show = (more: Partial<ConflictFix>) => {
+    repo.conflictFixes = [{ ...fix, host: undefined, ...more }];
+    const [{ title, fixing, id }] = conflicts();
+    return [title, fixing ?? false, id.split(':').at(-1)];
+  };
+  assert.deepEqual(show({ host: 'codex' }), ['Conflicts with main · Codex is resolving it', true, 'agent']);
+  assert.deepEqual(show({ stage: 'starting' }), ['Conflicts with main · an agent is resolving it', true, 'agent']);
+  assert.deepEqual(show({ stage: 'checking' }), ['Conflicts with main · its agent starts on it soon', true, 'agent']);
+  assert.deepEqual(show({ stage: 'held' }), ['Conflicts with main · a fix starts when the agent on #2 stops', true, 'agent']);
+  assert.deepEqual(show({ stage: 'held', reason: 'Waiting' }), ['Conflicts with main · Waiting', true, 'agent']);
+  assert.deepEqual(show({ stage: 'queued', ahead: 8 }), ['Conflicts with main · PR #8 merges first, then its agent resolves it', true, 'agent']);
+  assert.deepEqual(show({ stage: 'off' }), ['PR #3 conflicts with main', false, 'owner']);
+  assert.deepEqual(show({ stage: 'out', attempts: 5 }), ['PR #3 conflicts with main · the automatic fixes ran out (5 of 5)', false, 'owner']);
+  assert.deepEqual(show({ stage: 'used' }), ['PR #3 conflicts with main · the automatic fix ended without a new commit', false, 'owner']);
+  assert.deepEqual(show({ stage: 'failed', reason: 'no' }), ['PR #3 conflicts with main · the automatic fix did not start: no', false, 'owner']);
+  assert.deepEqual(show({ stage: 'skipped', reason: 'it comes from a fork' }),
+    ['PR #3 conflicts with main · no agent takes it, as it comes from a fork', false, 'owner']);
+  assert.deepEqual(conflicts()[0].action, { type: 'link', url: repo.prs![0].url });
+  // A fix of an older commit says nothing of this one.
+  assert.equal(show({ head: 'old' })[1], false);
+
+  // With the trial merge the files are known, and the owner can start the fix.
+  const conflict = { branches: ['main', 'issue/2-coastline'] as [string, string], files: ['src/atlas/map.py'], since: 5, tips: ['m', 'sample-3'], published: true };
+  repo.conflictFixes = [];
+  repo.flights!.conflicts.push(conflict);
+  repo.prs![0].conflicts = false;
+  assert.equal(conflicts()[0].title, 'PR #3 conflicts with main in src/atlas/map.py');
+  assert.deepEqual(conflicts()[0].action, { type: 'conflict', folder: 'atlas', conflict, issues: [2] });
   repo.issues = [];
-  assert.deepEqual(conflicts()[0].action, { ...item.action, issues: [] });
-  repo.flights!.conflicts = [];
-  assert.equal(repo.flights!.landed?.length, 1);
+  assert.deepEqual(conflicts()[0].action, { type: 'conflict', folder: 'atlas', conflict, issues: [] });
+  // What is left is between two open branches.
+  repo.flights!.conflicts.pop();
+  assert.equal(repo.flights!.conflicts.length, 1);
   assert.deepEqual(conflicts(), []);
 });
 

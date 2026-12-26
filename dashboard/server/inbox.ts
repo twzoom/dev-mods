@@ -1,9 +1,10 @@
 import { failingRun, fixOf, issuePr } from '../ci.ts';
+import { conflictFixOf, isConflicting, isResolving, mainConflict } from '../conflict.ts';
 import { isManual } from '../queue.ts';
 import { affected } from '../batch.ts';
 import { nextFor, reviewIssue } from '../review.ts';
 import { limitDetail, limitWait } from '../startLimits.ts';
-import type { CiFix, InboxItem, InboxKind, MergePr, RepoSnapshot, Session, ToolsState } from '../types.ts';
+import type { CiFix, ConflictFix, InboxItem, InboxKind, MergePr, RepoSnapshot, Session, ToolsState } from '../types.ts';
 
 type Input = { repos: RepoSnapshot[]; sessions?: Session[]; tools?: ToolsState };
 
@@ -39,17 +40,37 @@ function failingPr(folder: string, pr: MergePr, issue: number, fix: CiFix | unde
   };
 }
 
+/** A pull request that can't merge: quiet while its agent resolves the conflict or waits for its turn, else the owner's. */
+function conflictingPr(repo: RepoSnapshot, pr: MergePr, fix: ConflictFix | undefined): InboxItem {
+  const { folder } = repo;
+  const conflict = mainConflict(repo, pr);
+  const what = `conflicts with ${pr.base}`;
+  const quiet = isResolving(fix) && {
+    checking: 'its agent starts on it soon', held: fix!.reason ?? `a fix starts when the agent on #${fix!.issue} stops`,
+    queued: `PR #${fix!.ahead} merges first, then its agent resolves it`,
+  }[fix!.stage as string];
+  const owner = fix?.stage === 'out' ? `the automatic fixes ran out (${fix.attempts} of ${fix.limit})`
+    : fix?.stage === 'used' ? 'the automatic fix ended without a new commit'
+    : fix?.stage === 'failed' ? `the automatic fix did not start: ${fix.reason}`
+    : fix?.stage === 'skipped' ? `no agent takes it, as ${fix.reason}` : undefined;
+  const item = { kind: 'conflict' as const, repo: folder, number: pr.number, since: conflict?.since ?? (Date.parse(pr.updatedAt ?? '') || 0) };
+  // The id changes when the conflict passes to the owner, as for a failing pull request.
+  const id = `conflict:${folder}#${pr.number}:${pr.head}`;
+  if (isResolving(fix)) {
+    return { ...item, id: id + ':agent', fixing: true, action: { type: 'agents' },
+      title: `${sentence(what)} · ${quiet || `${fix!.host ? hostName[fix!.host] : 'an agent'} is resolving it`}` };
+  }
+  const issue = issuePr(repo, pr);
+  return { ...item, id: id + ':owner',
+    title: [`PR #${pr.number} ${what}${conflict ? ` in ${conflict.files.join(', ')}` : ''}`, owner].filter(Boolean).join(' · '),
+    action: conflict ? { type: 'conflict', folder, conflict, issues: issue ? [issue.number] : [] } : { type: 'link', url: pr.url } };
+}
+
 /** One producer per kind. A new kind adds its producer here and its label on the screen. */
 const producers: ((input: Input) => InboxItem[])[] = [
-  ({ repos }) => repos.flatMap(({ folder, flights, issues }) => (flights?.conflicts ?? []).map(conflict => {
-    const targets = flights!.branches.filter(b => conflict.branches.includes(b.name)).flatMap(b =>
-      b.issue && issues?.some(issue => issue.number === b.issue) ? [b.issue] : []);
-    return {
-      id: 'conflict:' + JSON.stringify([folder, ...conflict.branches]), kind: 'conflict' as const, repo: folder,
-      title: conflict.branches.join(' and ') + ' conflict in ' + conflict.files.join(', '), since: conflict.since,
-      action: { type: 'conflict' as const, folder, conflict, issues: [...new Set(targets)] },
-    };
-  })),
+  // Two branches that conflict only with each other ask nothing of anyone: the one that merges second takes the first one in.
+  ({ repos }) => repos.flatMap(repo => (repo.prs ?? []).filter(pr => isConflicting(repo, pr))
+    .map(pr => conflictingPr(repo, pr, conflictFixOf(repo, pr)))),
   input => agents(input, session => session.group === 'needs-input' && session.state === 'waiting', 'agent-waiting', 'is waiting for your answer'),
   input => agents(input, session => session.resume === true, 'agent-resume', 'needs you to resume it'),
   // Its ID is the end of the turn, as the time of the stall can become known better.

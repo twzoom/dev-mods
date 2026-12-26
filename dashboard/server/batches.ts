@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixOf, isFixing, isFor, issuePr } from '../ci.ts';
+import { conflictFixOf, isConflicting, isResolving } from '../conflict.ts';
 import { isManual } from '../queue.ts';
 import { affected } from '../batch.ts';
 import { limitWait, startLimits, usageForStart } from '../startLimits.ts';
@@ -80,7 +81,7 @@ const list = (numbers: number[]) => new Intl.ListFormat('en').format(numbers.map
 const settled = (issues: BatchIssue[]) => issues.every(issue => issue.deferred || issue.state === 'merged' || issue.state === 'closed');
 /** One with mockups to approve waits for the owner, whatever it still runs. */
 const workingAgent = (session: Session) => session.phase !== 'mockups' && (session.state === 'started' || session.state === 'working'
-  || ['plan-review', 'code-review', 'fixing-ci'].includes(session.phase ?? ''));
+  || ['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict'].includes(session.phase ?? ''));
 const askingAgent = (session: Session) => session.state === 'waiting' || session.phase === 'mockups';
 
 export class Batches {
@@ -391,14 +392,16 @@ export class Batches {
     if (pr) {
       const { state, reasons } = pr.merge;
       const since = Date.parse(pr.updatedAt ?? '') || at;
+      const conflicts = isConflicting(repo, pr);
+      if (conflicts && isResolving(conflictFixOf(repo, pr))) return running(`PR #${pr.number} conflicts with ${pr.base} and its agent resolves it`);
       if (state === 'ready' && isManual(pr.labels)) return asks('pr', `PR #${pr.number} is ready to merge`, since, true);
       if (state !== 'blocked' || reasons.every(reason => PASSING.includes(reason))) {
         return running(`PR #${pr.number} ${reasons.length ? `waits: ${reasons.join(', ')}` : 'is about to merge'}`);
       }
       const onlyCi = pr.checks === 'fail' && reasons.every(reason => reason === 'checks failing' || PASSING.includes(reason));
       if (onlyCi && isFixing(fixOf(repo, pr))) return running(`PR #${pr.number} failed CI and is being fixed automatically`);
-      // The Inbox already has a row for a failing pull request of a single issue.
-      return asks('pr', `PR #${pr.number} is blocked: ${reasons.join(', ')}`, since, onlyCi && issuePr(repo, pr) !== undefined);
+      // The Inbox already has a row for a conflict, and for a failing pull request of a single issue.
+      return asks('pr', `PR #${pr.number} is blocked: ${reasons.join(', ')}`, since, conflicts || onlyCi && issuePr(repo, pr) !== undefined);
     }
     const last = Math.max(at, ...sessions.filter(session => session.issue === issue.number).map(session => session.at));
     if (this.now() - Math.max(at, entry.boot) < SETTLE) return running('was just started', true);
@@ -424,7 +427,8 @@ export class Batches {
     return this.source.unavailable(batch.host);
   }
 
-  private usageWait(host: SessionHost) {
+  /** Why no agent should start on this tool now, going by its usage. */
+  usageWait(host: SessionHost) {
     const { usage } = this.source;
     const tool = usage.current().find(item => item.id === host);
     const { hold, reading } = usageForStart(tool, this.limits, this.now(), usage.reading(host));

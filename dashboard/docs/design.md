@@ -115,12 +115,12 @@ Sat 4:40 PM". A reading older than 15 minutes adds "read 1h ago". A CLI without 
 the failing color and no number. The line opens Usage.
 
 A row is one piece of work: an issue with its agents, pull requests and what it asks of the owner. A pull request or session
-without an issue, a conflict, failing CI on main and a failed update are rows of their own. Every row is in one section:
+without an issue, failing CI on main and a failed update are rows of their own. Every row is in one section:
 
 | Section | What it holds |
 |---|---|
 | Needs you | An Inbox item that is not being fixed, or an agent that needs input |
-| Agents working | A session in a turn, or an automatic CI fix under way |
+| Agents working | A session in a turn, or an automatic fix of CI or a conflict under way |
 | Pull requests | An open pull request, ready ones first |
 | Paused | In work without a working agent |
 | Not started | Nobody works on it. All shows the first 8 and links to the rest |
@@ -153,7 +153,7 @@ The next step is the first button, filled only when the row needs the owner:
 | Review sent | Resume, which points the agent at the review (see Review) |
 | Ready to merge | Merge (asks first) |
 | CI failing | Open run, or Open PR without a run link |
-| Conflict | Fix conflict for linked issues, otherwise compare on GitHub or inspect locally |
+| Conflict | Fix conflict for a linked issue, otherwise compare on GitHub, inspect locally or Open PR |
 | Batch needs you | Start or Resume when available, Defer… for a stopped job, Stop batch… for the whole batch |
 | Update failed | Open Tools |
 | Not started, Paused | Start, Resume |
@@ -233,7 +233,7 @@ files are over it. Below stand the files, one per line with name, size and Remov
 A row has one set of files, whichever of its boxes shows it; the first question with own words has it too, and further questions have
 their own. It stays until it is sent, also when the row moves or the send fails. A reload empties it, as it does typed text. A drop
 anywhere on a row with a box counts for that box, and a drop beside every box does nothing. A question that takes only its options has
-no box and says that the files stay. Fix conflict, a batch and an automatic CI fix never take files.
+no box and says that the files stay. Fix conflict, a batch and an automatic fix never take files.
 
 ## Dictating
 
@@ -265,6 +265,7 @@ For a live Codex session, the title of Open terminal explains that joining keeps
 | Plan review | Working, running | The plan reviewer is active, also over a later turn. After a turn it is over with its reviewer, whatever else runs | No |
 | Code review | Working, running | The same for the code reviewer | No |
 | Fixing CI | Working, running | The dashboard resumed it for a failed run on its PR, current turn | No |
+| Resolving conflict | Working, running | The dashboard resumed it for a conflict of its PR, current turn | No |
 | Waiting for permission / Asking a question / Waiting for you | Needs input, asking | Actual approval or input request | Yes |
 | Mockup review | Needs input, asking | Current mockup post awaits an owner reply | Yes |
 | Stalled | Needs input, asking | What it waited on finished, failed, stopped or is gone, nothing else runs and no turn followed within a minute. Also when its process ended meanwhile, while the session can go on and no newer one is on the issue | Yes, continue |
@@ -333,8 +334,8 @@ Branch updates and Activity.
 
 ## Branches
 
-The Repos table counts each repo's agents that are not over, and names those asking in pink. The Branches column counts open branches and shows conflicts in the failing color. Files in flight on the repo
-screen lists conflicts first, then shared paths with the branches that change them. Expand a branch to see its files.
+The Repos table counts each repo's agents that are not over, and names those asking in pink. The Branches column counts open branches and shows the conflicts that need the owner in the failing color. Files in flight on the repo
+screen lists conflicts first, those that need nobody as "Same lines" in the normal color with what happens next, then shared paths with the branches that change them. Expand a branch to see its files.
 Shared paths alone do not trigger the red crack in Solar system.
 
 Branch updates, below it and hidden when empty, lists the branch being updated (the running color), own pull requests
@@ -373,7 +374,7 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 | batch | A batch issue needs the owner, unless another kind asks already and no other issue waits for it; or the batch file can't be read | The issue moves on, or the batch stops | Yes |
 | batch-limit | One notice per batch names the waiting issues, tool, window, usage, threshold and reset time | The wait ends or the batch stops | No |
 | agent-cache | A waiting agent's prompt cache is about to expire or has expired | The agent takes a turn or stops | No, a warning |
-| conflict | Two open branches conflict | The conflict is resolved or a branch closes | Yes |
+| conflict | An open PR conflicts with its base | The conflict is resolved or the PR closes | Yes, unless its agent resolves it or waits for its turn |
 
 When CI fails on the head of an issue's open PR, the dashboard resumes that issue's agent by itself: once per head and,
 unless `ci.attempts` says otherwise, twice per PR. Meanwhile the row is under Agents working, says who is on it and sends no
@@ -387,8 +388,12 @@ or Open terminal, unless something else on the row is more pressing, and Stop is
 message to the agent. Codex agents are left out unless `cache.codexMinutes` is set. The Solar panel takes this item only
 when the repo has no other.
 
-Conflict rows, also in a repo's Files in flight, name both branches and the affected files. Fix conflict offers each linked open issue and asks
-before resuming its agent, naming the tool and the token cost. A conflict without a linked issue has no fix button.
+Two open branches that change the same lines are no Inbox item: one merges first, and the other takes it in. When a PR conflicts with its
+base, the dashboard resumes its agent to do that: once per head and, unless `conflicts.attempts` says otherwise, five times per PR.
+Meanwhile the row is under Agents working, says who is on it or what goes first, and shows the PR as waiting and not as blocked.
+Once the conflict is the owner's (the fixes ran out, the fix ended without a new commit, it did not start, `conflicts.autoFix` is
+off, the PR comes from a fork, belongs to no single open issue or is labeled `ci:manual`), the row says why, in the failing color. It then names
+the affected files, and Fix conflict asks before resuming the issue's agent, naming the tool and the token cost.
 
 ## Tools
 
@@ -469,7 +474,7 @@ canvases scaled with hard pixel edges, shaded with a 4 by 4 ordered dither: the 
 ember, gas giant, ocean, jungle, ice, pluto, desert, lava, toxic, crystal, storm and tundra.
 
 Labels use Pixelify Sans (bundled): the folder and CI as PASS, RUN or FAIL. A magenta "!" above a planet means it needs
-you, a red crack means a conflict. Agents circle their planet as moons, spacecraft or an Ingenuity-style helicopter
+you, a red crack means a conflict that needs you. Agents circle their planet as moons, spacecraft or an Ingenuity-style helicopter
 (a switch above the scene, kept in that browser), magenta while asking; four are drawn, then "+N". Reduced motion
 stops them.
 

@@ -60,7 +60,7 @@ UI changes follow [the design](docs/design.md); colors and sizes come from `web/
 nothing is stored. A new kind adds a producer, its `InboxKind` in `types.ts` and its status in `web/src/WorkRow.tsx`.
 
 `web/src/work.ts` joins issues, sessions, pull requests and Inbox items into the rows of Home and the repo screens, and gives each
-one stage. Every session and Inbox item must end up on a row. `web/src/useWork.tsx` holds what a row can do, `Answer.tsx` the forms
+one stage. Every session and Inbox item must end up on a row. `RepoCard.tsx` is a repo on Home; what belongs to none is under Elsewhere. `web/src/useWork.tsx` holds what a row can do, `Answer.tsx` the forms
 below it and `Mockups.tsx` the mockup dialog.
 
 ## Settings and state
@@ -407,7 +407,7 @@ plugins, read its limits). Adding a CLI is one adapter there, its `ToolId` in `t
 
 `server/usage.ts` asks each enabled CLI's adapter for its limits, as windows of percent left (`server/limits.ts`
 turns each CLI's report into them): Claude's from `~/.dev-mods/limits.json`, which `setup/statusline.py` writes, on
-every scan, the others every 5 minutes. It reads nothing while an update runs. `current()` is the in-process view. Home (`web/src/Limits.tsx`) and Usage show it.
+every scan, the others every 5 minutes. It reads nothing while an update runs. `current()` is the in-process view. Home and Usage show the same bars (`web/src/Usage.tsx`), and the solar view its own.
 Every 15 minutes it also counts each repo's tokens per issue over the last 7 days, running this checkout's
 `plugins/py-flow/scripts/usage.py --json` in the repo, once per host.
 

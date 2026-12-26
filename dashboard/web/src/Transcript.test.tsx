@@ -47,7 +47,7 @@ const render = (more: Partial<Session> = {}, at: Partial<Parameters<typeof Dashb
 
 it('names the agent and leads to its row', () => {
   const page = render();
-  for (const text of ['<h1>Map export</h1>', 'atlas #12', 'href="/agents?row=atlas%2312#secret"', '>live<', '>Open terminal</button>', '>Stop…</button>']) expect(page).toContain(text);
+  for (const text of ['<h1>Map export</h1>', 'atlas #12', 'href="/list?row=atlas%2312#secret"', '>live<', '>Open terminal</button>', '>Stop…</button>']) expect(page).toContain(text);
   expect(render({ group: 'review', state: 'finished' })).toContain('turn ended 1 min ago');
   const phone = render({}, { narrow: true });
   expect(phone).not.toContain('Open terminal');

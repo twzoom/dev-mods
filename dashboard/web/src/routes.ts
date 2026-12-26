@@ -1,30 +1,21 @@
 import type { SessionHost } from '../../types';
 import { craftKinds } from './art';
 
-/** The tabs of Home. Each has its own address, and all show the same rows. */
-export const tabs = [
-  { id: 'home', label: 'All', path: '/', key: 'h' },
-  { id: 'inbox', label: 'Needs you', path: '/inbox', key: 'i' },
-  { id: 'agents', label: 'Agents', path: '/agents', key: 'a' },
-  { id: 'pulls', label: 'Pull requests', path: '/pulls', key: 'p' },
-  { id: 'issues', label: 'Not started', path: '/issues', key: 'n' },
-] as const;
-
-/** The sidebar. */
+/** The sidebar. Each has a key and a command. */
 export const screens = [
   { id: 'home', label: 'Home', path: '/', key: 'h' },
-  { id: 'repos', label: 'Repos', path: '/repos', key: 'r' },
   { id: 'usage', label: 'Usage', path: '/usage', key: 'u' },
   { id: 'tools', label: 'Tools', path: '/tools', key: 't' },
 ] as const;
 
-export type TabId = typeof tabs[number]['id'];
 export type ScreenId = typeof screens[number]['id'];
-export type Route = ScreenId | TabId | 'repo' | 'review' | 'transcript' | 'notFound';
+/** `list` is Home as a list, whatever view it opens with. */
+export type Route = ScreenId | 'list' | 'repo' | 'review' | 'transcript' | 'notFound';
 
-export const isTab = (route: Route): route is TabId => tabs.some(tab => tab.id === route);
-/** Every address with a key and a command: Home's tabs, then the other screens. */
-export const places = [...tabs.map((tab, index) => index ? { ...tab, label: `Home: ${tab.label}` } : screens[0]), ...screens.slice(1)];
+export const LIST = '/list';
+/** Screens that Home took in. Solar links to them, as do bookmarks. */
+const FORMER = ['/inbox', '/agents', '/pulls', '/issues', '/repos'];
+export const isHome = (route: Route) => route === 'home' || route === 'list';
 
 export const repoPath = (folder: string) => `/repos/${encodeURIComponent(folder)}`;
 
@@ -43,8 +34,8 @@ export function agentFrom(pathname: string): { host: SessionHost; id: string } |
   catch { return undefined; }
 }
 
-/** The tab of agents, scrolled to one row. */
-export const rowPath = (key: string) => `/agents?row=${encodeURIComponent(key)}`;
+/** Home, scrolled to one row. */
+export const rowPath = (key: string) => `${LIST}?row=${encodeURIComponent(key)}`;
 
 /** The row that such an address names. */
 export const rowFrom = (search: string) => new URLSearchParams(search).get('row') ?? undefined;
@@ -64,7 +55,8 @@ export function parseRoute(pathname: string): Route {
   const path = pathname === '/index.html' ? '/' : pathname.replace(/(.)\/+$/, '$1');
   if (repoFolder(path)) return pullNumber(path) ? 'review' : 'repo';
   if (agentFrom(path)) return 'transcript';
-  return places.find(place => place.path === path)?.id ?? 'notFound';
+  if (path === LIST || FORMER.includes(path)) return 'list';
+  return screens.find(screen => screen.path === path)?.id ?? 'notFound';
 }
 
 /** The pane a screen address opens beside the screen. */

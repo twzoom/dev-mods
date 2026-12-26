@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { InboxItem, Pr, Repo, Session, WorkIssue } from './state';
-import { answerable, inStage, matches, tabCounts, workItems } from './work';
+import { answerable, inStage, matches, underWay, workItems } from './work';
 
 const issue = (number: number, more: Partial<WorkIssue> = {}): WorkIssue => ({ number, title: `Issue ${number}`,
   url: `https://github.com/o/atlas/issues/${number}`, labels: [], assignees: [], milestone: '', createdAt: '', status: '', inWork: false, notes: [], ...more });
@@ -78,17 +78,17 @@ it('names the most pressing thing first', () => {
   expect(item.asks.map(entry => entry.kind)).toEqual(['agent-waiting', 'batch', 'ci-failing']);
 });
 
-it('orders, counts and filters', () => {
+it('orders and filters', () => {
   const items = workItems({ repos: [repo({ issues: [issue(1, { updatedAt: '2026-01-01' }), issue(2, { updatedAt: '2026-01-02' })],
     prs: [pr(8, 'x', { updatedAt: '2026-01-05' }), pr(9, 'y', { merge: { state: 'ready', reasons: [] }, updatedAt: '2026-01-01' })] })],
     sessions: [session('a', { issue: 5 }), session('b', { issue: 6, state: 'ended', group: 'completed' })] });
   expect(inStage(items, 'todo').map(item => item.number)).toEqual([2, 1]);
   expect(inStage(items, 'pr').map(item => item.number)).toEqual([9, 8]);
-  expect(tabCounts(items)).toEqual({ inbox: 0, agents: 1, pulls: 2, issues: 2 });
-  const found = (text: string, folder = '') => items.filter(item => matches(item, text, folder)).map(item => item.number);
+  expect(underWay(items).map(item => item.number)).toEqual([5, 9, 8]);
+  const found = (text: string) => items.filter(item => matches(item, text)).map(item => item.number);
   expect(found('')).toHaveLength(6);
   expect(found('change #9')).toEqual([9]);
-  expect(found('', 'other')).toEqual([]);
+  expect(found('other')).toEqual([]);
 });
 
 it('puts a cache warning on its agent row, behind anything more pressing', () => {

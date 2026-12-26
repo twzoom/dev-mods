@@ -72,7 +72,7 @@ it('the last message is folded while the row waits for something else', () => {
   const cold = page({ sessions: [session({ ...idle, state: 'ended', group: 'completed', phase: undefined, resume: undefined,
     cache: { expiresAt: 1, warnedAt: 0, expired: true, context: 143_000 } })] });
   expect(cold).toContain('Its cache has expired · 143k tokens of context');
-  expect(cold).toContain('Paused · 1');
+  expect(cold).toContain('<span class="status muted">');
   const mockups = page({ sessions: [session({ ...idle, phase: 'mockups', resume: undefined, mockupsUrl: 'https://example.test/m' })],
     inbox: [{ ...inbox('mockups', 'mockups:https://example.test/m')[0], action: { type: 'link', url: 'https://example.test/m' } }] });
   expect(mockups).toContain('<button type="button" class="primary small">Review mockups</button>');

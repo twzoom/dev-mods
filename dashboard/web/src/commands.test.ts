@@ -10,15 +10,14 @@ it('palette lists screens, repos and actions', () => {
     { ...tool, id: 'codex', name: 'Codex CLI', state: 'on' }, { ...tool, id: 'claude', name: 'Claude Code', state: 'off' },
   ]);
   expect(commands.map(command => [command.group, command.label, command.key])).toEqual([
-    ['Screens', 'Home', 'h'], ['Screens', 'Home: Needs you', 'i'], ['Screens', 'Home: Agents', 'a'],
-    ['Screens', 'Home: Pull requests', 'p'], ['Screens', 'Home: Not started', 'n'], ['Screens', 'Repos', 'r'], ['Screens', 'Usage', 'u'], ['Screens', 'Tools', 't'],
+    ['Screens', 'Home', 'h'], ['Screens', 'Usage', 'u'], ['Screens', 'Tools', 't'],
     ['Repos', 'atlas (example/atlas)', undefined],
     ['Actions', 'Switch to List view', 'l'], ['Actions', 'Switch to Solar system view', 's'],
     ['Actions', 'Update all tools', undefined], ['Actions', 'Update Codex CLI now', undefined],
     ['Actions', 'New session', undefined], ['Actions', 'Start batch', undefined],
   ]);
   for (const command of commands) command.run();
-  expect(handlers.go).toHaveBeenCalledWith('/inbox');
+  expect(handlers.go).toHaveBeenCalledWith('/usage');
   expect(handlers.openRepo).toHaveBeenCalledWith('atlas');
   expect(handlers.setView).toHaveBeenCalledWith('solar');
   expect(handlers.update.mock.calls).toEqual([[], ['codex']]);
@@ -32,8 +31,7 @@ it('shortcuts', () => {
   expect(shortcutFor({ key: 'k', ctrlKey: true, target: { tagName: 'INPUT', type: 'text' } })).toBe('palette');
   expect(shortcutFor({ key: 'k', metaKey: true })).toBe('palette');
   expect(shortcutFor({ key: 'Escape' })).toBe('close');
-  expect(['h', 'i', 'r', 'a', 'p', 'n', 'u', 't'].map(key => shortcutFor({ key })))
-    .toEqual(['screen:home', 'screen:inbox', 'screen:repos', 'screen:agents', 'screen:pulls', 'screen:issues', 'screen:usage', 'screen:tools']);
+  expect(['h', 'u', 't', 'i', 'r'].map(key => shortcutFor({ key }))).toEqual(['screen:home', 'screen:usage', 'screen:tools', undefined, undefined]);
   expect(shortcutFor({ key: 's', target: { tagName: 'INPUT', type: 'radio' } })).toBe('view:solar');
   expect(shortcutFor({ key: 'l' })).toBe('view:list');
   for (const ignored of [

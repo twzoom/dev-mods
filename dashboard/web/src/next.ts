@@ -13,7 +13,7 @@ const has = (issue: WorkIssue, label: string) => issue.labels.some(item => item.
 const issues = (count: number) => `${count} ${count === 1 ? 'issue waits' : 'issues wait'} for it`;
 
 /** Why an issue should not be started now, as the end of a sentence that begins with its number. */
-function held(repo: Repo, sessions: Session[], issue: WorkIssue): string | undefined {
+export function held(repo: Repo, sessions: Session[], issue: WorkIssue): string | undefined {
   if (issue.inWork || repo.prs?.some(pr => isFor(pr, issue)) || liveAgent(sessions, repo.folder, issue.number)) return 'is in work';
   const { batch, viewer } = repo;
   if (batch && !batch.stopped && !batch.finished && batch.issues.some(({ number }) => number === issue.number)) return 'is in the batch';

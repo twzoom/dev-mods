@@ -5,7 +5,9 @@ import { ago, liveAgent } from './sessions';
 import { follow } from './follow';
 import { hostNames } from './host';
 import { Modal } from './Modal';
+import { rowPath } from './routes';
 import type { BatchIssue, BatchIssueView, BatchPlan, BatchRefusal, Repo, Session, SessionHost, UsageState, WorkIssue } from './state';
+import { issueKey } from './work';
 
 export type BatchActions = {
   batchPlan: (folder: string, numbers: number[], host: SessionHost) => Promise<BatchPlan | BatchRefusal>;
@@ -180,7 +182,8 @@ export function BatchSection({ repo, sessions, usage, now, busy, hash, onGo, onS
     const agent = state !== 'merged' && liveAgent(sessions, repo.folder, number);
     const prLink = pr !== undefined && <a href={`https://${repo.host}/${repo.owner}/${repo.name}/pull/${pr}`} target="_blank" rel="noreferrer">PR #{pr}</a>;
     const mark = state === 'failed' ? '✗ ' : status === 'done' ? '✓ ' : status === 'running' ? '● ' : '';
-    const action = agent ? <a className="button small" href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>Open agent</a>
+    const row = rowPath(issueKey(repo.folder, number)) + hash;
+    const action = agent ? <a className="button small" href={row} onClick={event => follow(event, row, onGo)}>Open agent</a>
       : open && (issue.ask?.kind === 'failed' || issue.ask?.kind === 'stopped') ? <>
         <StartUsage host={batch!.host} usage={usage} now={now} />
         <button type="button" className="small" disabled={busy}

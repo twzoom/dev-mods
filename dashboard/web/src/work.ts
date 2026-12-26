@@ -2,12 +2,10 @@ import { issuePr } from '../../ci';
 import { liveAgent } from './sessions';
 import type { InboxItem, InboxKind, Pr, Repo, Session, WorkIssue } from './state';
 
-/** Where a piece of work stands, in the order the board shows it. */
+/** Where a piece of work stands, in the order Home shows it. */
 export type Stage = 'needs' | 'working' | 'pr' | 'paused' | 'todo' | 'done';
-export const stages: { id: Stage; title: string }[] = [
-  { id: 'needs', title: 'Needs you' }, { id: 'working', title: 'Agents working' }, { id: 'pr', title: 'Pull requests' },
-  { id: 'paused', title: 'Paused' }, { id: 'todo', title: 'Not started' }, { id: 'done', title: 'Finished' },
-];
+/** The stages of work under way. */
+const active: Stage[] = ['needs', 'working', 'pr', 'paused'];
 
 /**
  * One row: an issue with its agents, pull requests and what it asks of the owner. A pull request or session without
@@ -67,8 +65,9 @@ export function workItems({ repos, sessions = [], inbox = [] }: { repos: Repo[];
   }
   const bySession = new Map<Session, WorkItem>();
   for (const session of sessions) {
+    const finished = byFolder.get(session.repo ?? '')?.finished?.find(task => !task.pr && task.number === session.issue);
     // Without an issue the branch of the main checkout says nothing about the session.
-    const title = (session.issue ? undefined : session.title) ?? branchTitle(session.branch) ?? branchTitle(session.closedPr?.branch) ?? session.title ?? session.name ?? 'Agent session';
+    const title = finished?.title ?? (session.issue ? undefined : session.title) ?? branchTitle(session.branch) ?? branchTitle(session.closedPr?.branch) ?? session.title ?? session.name ?? 'Agent session';
     const item = session.repo && session.issue ? forIssue(session.repo, session.issue, title)
       : add(sessionKey(session), { repo: byFolder.get(session.repo ?? ''),
         place: session.repo ?? session.folder ?? 'Unknown folder', title });
@@ -140,28 +139,14 @@ export const hasAgent = (item: WorkItem) => item.sessions.some(session => !sessi
 
 const isReady = (item: WorkItem) => item.prs.some(pr => pr.merge.state === 'ready');
 
+/** What is under way, the most pressing first. */
+export const underWay = (items: WorkItem[]) => active.flatMap(stage => inStage(items, stage));
+
 /** The rows of one stage: newest first, and pull requests that can merge before the others. */
 export const inStage = (items: WorkItem[], stage: Stage) => items.filter(item => item.stage === stage)
   .sort((a, b) => (stage === 'pr' ? Number(isReady(b)) - Number(isReady(a)) : 0) || b.at - a.at || a.key.localeCompare(b.key));
 
-/** The rows each tab of the board shows. */
-export const tabRows = {
-  home: () => true,
-  inbox: (item: WorkItem) => item.stage === 'needs',
-  agents: (item: WorkItem) => item.sessions.length > 0,
-  pulls: (item: WorkItem) => item.prs.length > 0,
-  issues: (item: WorkItem) => item.stage === 'todo',
-};
-/** What a tab counts. Finished agents stay listed but are not counted. */
-export const tabCounts = (items: WorkItem[]) => ({
-  inbox: items.filter(tabRows.inbox).length,
-  agents: items.filter(item => tabRows.agents(item) && item.sessions.some(session => session.group !== 'completed')).length,
-  pulls: items.filter(tabRows.pulls).length,
-  issues: items.filter(tabRows.issues).length,
-});
-
-export function matches(item: WorkItem, text: string, folder: string) {
-  if (folder && item.place !== folder) return false;
+export function matches(item: WorkItem, text: string) {
   const words = text.trim().toLowerCase().split(/\s+/);
   const own = [item.place, item.number && `#${item.number}`, item.title, ...item.prs.map(pr => `#${pr.number} ${pr.title}`)].join(' ').toLowerCase();
   return words.every(word => own.includes(word));

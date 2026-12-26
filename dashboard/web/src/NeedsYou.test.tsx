@@ -21,13 +21,11 @@ const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atl
 const state: State = { sample: true, repos: [repo], updated: 1000, error: '', homeView: 'list', inbox: items };
 const render = (next: State, route: Route) =>
   renderToStaticMarkup(<Dashboard state={next} route={route} error="" now={121000} hash="#secret" />).replaceAll('<!-- -->', '');
-/** The rows of the first section, which is Needs you when there is one. */
-const rows = (page: string) => /<ul class="rows">.*?<\/ul>/.exec(page)?.[0];
 
 it('a failed update links to Tools', () => {
   const failed: InboxItem = { id: 'u', kind: 'update-failed', place: 'Tools', title: 'Codex CLI update failed: offline',
     since: 1000, action: { type: 'tools' } };
-  const page = render({ ...state, inbox: [failed] }, 'inbox');
+  const page = render({ ...state, inbox: [failed] }, 'list');
   expect(page).toContain('<span class="status failing">Update failed</span>');
   expect(page).toContain('href="/tools#secret">Open Tools');
 });
@@ -35,7 +33,7 @@ it('a failed update links to Tools', () => {
 it('a stopped Merge ready run opens its repo', () => {
   const stopped: InboxItem = { id: 's', kind: 'merge-stopped', repo: 'atlas', number: 4, title: 'Merge ready stopped: checks failing',
     since: 1000, action: { type: 'repo', folder: 'atlas' } };
-  const page = render({ ...state, inbox: [stopped] }, 'inbox');
+  const page = render({ ...state, inbox: [stopped] }, 'list');
   expect(page).toContain('<span class="status failing">Merge stopped</span>');
   expect(page).toContain('href="/repos/atlas#secret">Open repo');
 });
@@ -45,7 +43,7 @@ it('gives every item a row with its status and action, unknown kinds included', 
     limited: false, notification: 'permission_prompt', actions: ['terminal'] }];
   const waiting = { ...items[0], id: 'agent-waiting:claude:a' };
   const next = { ...state, repos: [repo, { ...repo, folder: 'garden', prs: [pr] }], sessions, inbox: [waiting, ...items.slice(1)] };
-  const page = render(next, 'inbox');
+  const page = render(next, 'list');
   for (const [status, color] of [['Waiting for permission', 'asking'], ['Ready to merge', 'passing'], ['CI failing', 'failing'], ['later-kind', 'muted']]) {
     expect(page).toContain(`<span class="status ${color}">${status}</span>`);
   }
@@ -55,15 +53,18 @@ it('gives every item a row with its status and action, unknown kinds included', 
   expect(page).toContain('<span>Home</span><em class="count badge" title="Needs you">4</em>');
 });
 
-it('needs you is the same on Home and its own tab, and is left out when empty or on the solar view', () => {
+it('Needs you names every row that waits for the owner, and is left out on the solar view', () => {
   const home = render(state, 'home');
-  expect(home).toContain('Needs you · 4');
-  expect(rows(home)).toBe(rows(render(state, 'inbox')));
-  expect(render({ ...state, homeView: 'solar' }, 'home')).not.toContain('Needs you · 4');
-  const empty = { ...state, inbox: [] };
-  expect(render(empty, 'home')).not.toContain('Needs you ·');
-  expect(render(empty, 'inbox')).toContain('Nothing needs you right now.');
-  expect(render(empty, 'inbox')).not.toContain('count badge');
+  const strip = /<nav class="needs-you".*?<\/nav>/.exec(home)?.[0];
+  expect(strip).toContain('Needs you · 4');
+  for (const text of ['atlas #12 <span class="asking">', 'garden #8 <span class="passing">Ready to merge', 'atlas <span class="failing">CI failing', 'notes <span class="muted">later-kind']) expect(strip).toContain(text);
+  // What belongs to no repo here has a row too.
+  expect(home.slice(home.indexOf('aria-label="Elsewhere"'))).toMatch(/later-kind.*notes/);
+  expect(render({ ...state, homeView: 'solar' }, 'home')).not.toContain('needs-you');
+  const empty = render({ ...state, inbox: [] }, 'home');
+  expect(empty).not.toContain('needs-you');
+  expect(empty).toContain('Nothing needs you right now.');
+  expect(empty).not.toContain('count badge');
 });
 
 const pr: Pr = { number: 8, title: 'Add watering', branch: 'x', url: 'https://example.test/pull/8', head: 'x', author: '',
@@ -108,7 +109,7 @@ it('an agent without replies still offers mockup review in the dashboard', () =>
   const page = render({ ...state, sessions, inbox: [
     { id: 'agent-resume:claude:r', kind: 'agent-resume', title: 'Claude needs you to resume it', since: 0, repo: 'atlas', number: 1, action: { type: 'agents' } },
     { id: 'mockups:https://example.test/m', kind: 'mockups', title: 'Mockups to approve', since: 0, repo: 'atlas', number: 2, action: { type: 'link', url: 'https://example.test/m' } },
-  ] }, 'inbox');
+  ] }, 'list');
   expect(page).toContain('Waiting to resume</span>');
   expect(page).toContain('<button type="button" class="primary small">Open terminal</button>');
   expect(page).toContain('<button type="button" class="primary small">Review mockups</button>');
@@ -119,7 +120,7 @@ it('offers one review before the mockup link arrives, even with another agent on
   const agent: Session = { host: 'codex', id: 'm', state: 'finished', group: 'needs-input', phase: 'mockups', last: 'finished',
     at: 5, repo: 'atlas', issue: 2, limited: true };
   const sessions = [agent, { ...agent, id: 'other', limited: false, terminal: true }];
-  const page = render({ ...state, sessions, inbox: [] }, 'inbox');
+  const page = render({ ...state, sessions, inbox: [] }, 'list');
   expect(page.match(/>Review mockups<\/button>/g)).toHaveLength(1);
 });
 
@@ -127,7 +128,7 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   const action: ConflictAction = { type: 'conflict', folder: 'atlas', issues: [2, 3],
     conflict: { branches: ['issue/2-map', 'issue/3-navigation'], files: ['src/map.py'], since: 1 } };
   const next = { ...state, inbox: [{ ...items[0], kind: 'conflict' as const, action }] };
-  for (const route of ['inbox', 'home'] as const) {
+  for (const route of ['list', 'home'] as const) {
     const page = render(next, route);
     for (const label of ['>Conflict</span>', 'Fix conflict #2', 'Fix conflict #3']) expect(page).toContain(label);
   }
@@ -176,9 +177,9 @@ it('a CI fix under way does not ask for the owner', () => {
   const fixing: InboxItem = { id: 'f', kind: 'ci-failing', repo: 'atlas', number: 8, title: 'Tests failed · Claude is fixing it',
     since: 1000, fixing: true, action: { type: 'agents' } };
   const repos: Repo[] = [{ ...repo, prs: [pr] }];
-  expect(render({ ...state, repos, inbox: [fixing] }, 'inbox')).toContain('Nothing needs you right now.');
+  expect(render({ ...state, repos, inbox: [fixing] }, 'list')).toContain('Nothing needs you right now.');
   const home = render({ ...state, repos, inbox: [fixing] }, 'home');
-  for (const text of ['Agents working · 1', 'CI failing', 'Tests failed · Claude is fixing it']) expect(home).toContain(text);
+  for (const text of ['agents work on 1', 'CI failing', 'Tests failed · Claude is fixing it']) expect(home).toContain(text);
 });
 
 it('a conflict that its agent resolves does not ask for the owner or look like a failure', () => {
@@ -186,23 +187,23 @@ it('a conflict that its agent resolves does not ask for the owner or look like a
   const fixing: InboxItem = { id: 'f', kind: 'conflict', repo: 'atlas', number: 8, title: 'Conflicts with main · PR #5 merges first', since: 1000,
     fixing: true, action: { type: 'agents' } };
   const repos: Repo[] = [{ ...repo, prs: [blocked], conflictFixes: [{ pr: 8, head: 'x', stage: 'queued', ahead: 5, attempts: 0, limit: 5 }] }];
-  expect(render({ ...state, repos, inbox: [fixing] }, 'inbox')).toContain('Nothing needs you right now.');
+  expect(render({ ...state, repos, inbox: [fixing] }, 'list')).toContain('Nothing needs you right now.');
   const home = render({ ...state, repos, inbox: [fixing] }, 'home');
-  for (const text of ['Agents working · 1', 'Conflict waiting', 'PR #5 merges first', '● waiting: conflicts']) expect(home).toContain(text);
+  for (const text of ['agents work on 1', 'Conflict waiting', 'PR #5 merges first', '● waiting: conflicts']) expect(home).toContain(text);
   expect(home).not.toContain('✗ blocked');
 });
 
 it('a failing PR without a run link offers the PR', () => {
   const owner: InboxItem = { id: 'o', kind: 'ci-failing', repo: 'atlas', number: 3, title: 'Tests failed on #3', since: 1000,
     action: { type: 'link', url: 'https://github.com/example/atlas/pull/3' } };
-  expect(render({ ...state, inbox: [owner] }, 'inbox')).toContain('Open PR');
+  expect(render({ ...state, inbox: [owner] }, 'list')).toContain('Open PR');
 });
 
 it('a cache warning says when, and offers the terminal first and Stop in the menu', () => {
   const session: Session = { host: 'claude', id: 'c', state: 'finished', group: 'review', last: 'finished', at: 0, idleSince: 0,
     repo: 'atlas', issue: 1, limited: false, actions: ['terminal', 'stop'] };
   const page = render({ ...state, sessions: [session], inbox: [{ id: 'agent-cache:claude:c:0', kind: 'agent-cache', since: 0,
-    repo: 'atlas', number: 1, title: "Claude's cache expires at 14:32", action: { type: 'agents' } }] }, 'inbox');
+    repo: 'atlas', number: 1, title: "Claude's cache expires at 14:32", action: { type: 'agents' } }] }, 'list');
   for (const text of ['Cache running out</span>', 'cache expires at 14:32',
     '<button type="button" class="primary small">Open terminal</button>', 'Stop…</button>']) expect(page).toContain(text);
 });

@@ -5,6 +5,7 @@ import { buildCommands } from './commands';
 import { Confirm } from './Confirm';
 import { useStart, workWarning, type Launch } from './Start';
 import { Palette } from './Palette';
+import { savedView, saveView } from './phone';
 import type { Route } from './routes';
 import type { Session, State } from './state';
 
@@ -52,6 +53,41 @@ it('home header and both views', () => {
   expect(solar).not.toContain('class="tabs"');
   // The other tabs are lists, whatever Home opens with.
   expect(render({ ...state, homeView: 'solar' }, 'agents')).toContain('class="tabs"');
+});
+
+it('has a bar, a menu and cards instead of tables at the width of a phone', () => {
+  const at = (route: Route, more: Partial<State> = {}) => renderToStaticMarkup(<Dashboard state={{ ...state, ...more }} route={route} folder="atlas" error="" now={6000} hash="#secret" narrow />).replaceAll('<!-- -->', '');
+  const home = at('home');
+  for (const text of ['aria-label="Search or run"', 'aria-label="Filter"', 'Start batch', 'value="solar"', '>Cancel</button>']) expect(home).toContain(text);
+  for (const text of ['Ctrl K', '<kbd>', 'Filter…', 'Notifications']) expect(home).not.toContain(text);
+  expect(at('agents')).not.toContain('value="solar"');
+  expect(at('repos')).not.toContain('<table');
+  expect(at('repos', { repos: [full] })).toMatch(/<a class="repo-card" href="\/repos\/atlas#secret"><strong>atlas<\/strong>.*✗ failing.*2 PRs.*main: 3 changes/);
+  const repo = at('repo', { repos: [full] });
+  expect(repo).toContain('href="/repos#secret" aria-label="Back to Repos"');
+  for (const text of ['Clean up…', 'Setup']) expect(repo.split(text)).toHaveLength(2);
+  const tokens = [{ folder: 'atlas', issues: [{ issue: '12', claude: { input: 2_000_000, output: 3000 } }] }];
+  const usage = at('usage', { usage: { limits: [], tokens, tokensAt: 1 } as unknown as State['usage'] });
+  expect(usage).not.toContain('<table');
+  expect(usage).toContain('2.0M in · 3k out');
+});
+
+it('a phone keeps its Home view in its own browser, and begins with the list', () => {
+  const kept = new Map<string, string>();
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } });
+  try {
+    expect(savedView()).toBe('list');
+    saveView('solar');
+    expect(savedView()).toBe('solar');
+    expect(fetch).not.toHaveBeenCalled();
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } });
+    saveView('solar');
+    expect(savedView()).toBe('list');
+  } finally { vi.unstubAllGlobals(); }
+  // What this phone chose counts, whatever the computer shows.
+  expect(renderToStaticMarkup(<Dashboard state={{ ...state, homeView: 'solar' }} view="list" phone route="home" error="" now={6000} />)).not.toContain('class="scene"');
 });
 
 it('view switch follows state', () => {

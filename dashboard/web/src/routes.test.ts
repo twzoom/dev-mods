@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, reviewPath, sendFrom, solarFrom } from './routes';
+import { agentFrom, paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, reviewPath, rowFrom, rowPath, sendFrom, solarFrom, transcriptPath } from './routes';
 
 it('parses routes', () => {
   expect(['/', '/index.html', '/inbox', '/repos', '/repos/', '/agents', '/pulls', '/issues', '/usage', '/tools', '/nope'].map(parseRoute))
@@ -17,6 +17,14 @@ it('reads the address of a pull request', () => {
   for (const other of ['/repos/a/pulls', '/repos/a/pulls/0', '/repos/a/pulls/x', '/repos/a/pulls/8/files', '/repos/%/pulls/8', '/repos/pulls/8/9']) expect(parseRoute(other)).toBe('notFound');
   expect(pullNumber('/repos/a')).toBeUndefined();
   expect([sendFrom(new URL(`http://x${reviewPath('a', 8, true)}`).search), sendFrom('')]).toEqual([true, false]);
+});
+
+it('reads the address of a transcript and of a row', () => {
+  const address = transcriptPath({ host: 'codex', id: 'a b.1' });
+  expect([parseRoute(address), agentFrom(address), agentFrom(`${address}/`)]).toEqual(['transcript', { host: 'codex', id: 'a b.1' }, { host: 'codex', id: 'a b.1' }]);
+  for (const other of ['/agents/other/a', '/agents/claude', '/agents/claude/', '/agents/claude/a/b', '/agents/claude/%']) expect(parseRoute(other)).toBe('notFound');
+  const row = new URL(`http://x${rowPath('atlas#12')}`);
+  expect([parseRoute(row.pathname), rowFrom(row.search), rowFrom('')]).toEqual(['agents', 'atlas#12', undefined]);
 });
 
 it('reads the pane from the query', () => {

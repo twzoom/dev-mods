@@ -1,10 +1,10 @@
 import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, Dropped, DropManifest, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, Pairing, RemoteState, RepoSnapshot, ReviewChange, ReviewSend, ReviewState, ReviewView, Session, SessionAction, SessionHost, StartAction, StartResult,
-  ToolsState, UsageState, VoiceState, WorkIssue } from '../../types';
+  ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue } from '../../types';
 import { VOICE } from '../../voice';
 import type { Planets } from '../../planets';
 export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, VoiceState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue, InboxKind, MergePr as Pr } from '../../types';
-export type { AgentAsk, AgentWork, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups } from '../../types';
+export type { AgentAsk, AgentWork, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups, TranscriptEntry, TranscriptPart } from '../../types';
 export type { Pairing, RemoteDevice, RemoteState } from '../../types';
 export type { ReviewChange, ReviewDraft, ReviewFile, ReviewMark, ReviewNote, ReviewSend, ReviewSide, ReviewState, ReviewView } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
@@ -12,9 +12,11 @@ export type CommitRequest = { head: string; files: string[]; message: string; se
 export type HomeView = 'list' | 'solar';
 export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState; remote?: RemoteState };
 
-export async function streamStates(
+/** `onAlive` hears of everything that arrives, a comment included. */
+export async function streamStates<T = State>(
   response: Response,
-  onState: (state: State) => void,
+  onState: (state: T) => void,
+  onAlive: () => void = () => {},
 ) {
   if (!response.ok || !response.body) throw new Error('Could not connect to updates');
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -23,6 +25,7 @@ export async function streamStates(
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      onAlive();
       pending += value;
       let end: number;
       while ((end = pending.indexOf('\n\n')) >= 0) {
@@ -36,15 +39,12 @@ export async function streamStates(
   }
 }
 
-export async function subscribe(
-  token: () => string,
-  signal: AbortSignal,
-  onState: (state: State) => void,
-  onError: (message: string) => void,
-  /** On a phone: `renew` gets the token before each connection, and one without a state for `quiet` ms is given up. */
-  { renew, quiet }: { renew?: (signal: AbortSignal) => Promise<void>; quiet?: number } = {},
-) {
-  let loaded = false;
+/** On a phone: `renew` gets the token before each connection, and one that is silent for `quiet` ms is given up. */
+export type Connection = { renew?: (signal: AbortSignal) => Promise<void>; quiet?: number };
+
+/** Reads until the signal ends it, and connects again whenever the connection is lost. */
+async function connected(signal: AbortSignal, { renew, quiet }: Connection, onError: (error: Error) => void,
+  read: (signal: AbortSignal, alive: () => void) => Promise<void>) {
   while (!signal.aborted) {
     const stalled = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -57,6 +57,26 @@ export async function subscribe(
     try {
       alive();
       await renew?.(either);
+      await read(either, alive);
+    } catch (error) {
+      if (!signal.aborted) onError(error as Error);
+    } finally { clearTimeout(timer); }
+    if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 1500));
+  }
+}
+
+const DISCONNECTED = 'Disconnected from dashboard. Reconnecting…';
+
+export async function subscribe(
+  token: () => string,
+  signal: AbortSignal,
+  onState: (state: State) => void,
+  onError: (message: string) => void,
+  connection: Connection = {},
+) {
+  let loaded = false;
+  await connected(signal, connection, ({ message }) => onError(loaded && !message.includes('no longer paired') ? DISCONNECTED : message),
+    async (either, alive) => {
       const options = { signal: either, headers: { 'X-Dashboard-Token': token() } };
       if (!loaded) {
         const response = await fetch('/api/state', options);
@@ -64,13 +84,22 @@ export async function subscribe(
         onState(await response.json());
         loaded = true;
       }
-      await streamStates(await fetch('/api/events', options), state => { alive(); onState(state); });
-    } catch (error) {
-      const { message } = error as Error;
-      if (!signal.aborted) onError(loaded && !message.includes('no longer paired') ? 'Disconnected from dashboard. Reconnecting…' : message);
-    } finally { clearTimeout(timer); }
-    if (!signal.aborted) await new Promise(resolve => setTimeout(resolve, 1500));
-  }
+      await streamStates<State>(await fetch('/api/events', options), onState, alive);
+    });
+}
+
+/** Follows the end of a session's transcript. `count` says how many entries a new connection begins with. */
+export async function followTranscript(token: () => string, { host, id }: Pick<Session, 'host' | 'id'>, count: () => number, signal: AbortSignal,
+  onPart: (part: TranscriptPart) => void, onError: (message: string) => void, connection: Connection = {}) {
+  let loaded = false;
+  await connected(signal, connection, ({ message }) => onError(loaded && !message.includes('no longer paired') ? DISCONNECTED : message),
+    async (either, alive) => {
+      const query = new URLSearchParams({ host, id, count: String(count()) });
+      const response = await fetch(`/api/transcript?${query}`, { signal: either, headers: { 'X-Dashboard-Token': token() } });
+      if (response.status === 404) { loaded = false; throw new Error('This session has no transcript to show.'); }
+      if (!response.ok) throw new Error('Could not open the transcript');
+      await streamStates<TranscriptPart>(response, part => { loaded = true; onPart(part); }, alive);
+    });
 }
 
 export async function setHomeView(token: string, view: HomeView) {

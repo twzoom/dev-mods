@@ -1,13 +1,16 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useContext, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { ago } from '../../../plugins/gh-status/hooks/gh';
 import { defaultStyle, planetStyles, SUN, type Planets } from '../../planets';
 import { craft, craftKinds, crack, planet, random, type CraftKind, type PlanetId } from './art';
+import { duration } from './sessions';
 import { savedCraft, saveCraft } from './craft';
 import { follow } from './follow';
+import { Limits } from './Limits';
 import { Pixels } from './Pixels';
+import { ViewContext } from './phone';
 import { FixButtons, type Fix } from './Start';
 import { repoPath } from './routes';
-import type { InboxItem, Repo, Session, SessionGroup, ToolLimits, UsageState } from './state';
+import type { InboxItem, Repo, Session, SessionGroup, ToolLimits, ToolsState, UsageState } from './state';
 import { conflicted, lastActivity, mainCi } from './summary';
 import { colors } from './tokens';
 import { resetText, unread } from './Usage';
@@ -99,6 +102,7 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
   repo: Repo; style: PlanetId; cracked: boolean; agents: Session[]; item?: InboxItem; now: number; hash: string;
   merger: Merger; onGo: (path: string) => void; onPlanet: (folder: string, style: string) => void;
 }) {
+  const { narrow } = useContext(ViewContext);
   const ci = mainCi(repo), last = lastActivity(repo);
   const link = (address: string, text: string, className?: string) =>
     <a className={className} href={address + hash} onClick={event => follow(event, address + hash, onGo)}>{text}</a>;
@@ -116,12 +120,20 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
       return <button type="button" className="primary" disabled={merger.merging} onClick={() => merger.ask(action)}>
         Merge #{action.number}</button>;
     }
-    return link(repoPath(repo.folder), 'Open repo', 'button primary');
   }
+  const main = mainAction();
+  const open = (first: boolean) => link(repoPath(repo.folder), 'Open repo', first ? 'button primary' : 'button');
   const groups: [SessionGroup, string][] = [['needs-input', 'asking'], ['working', 'working'],
     ['review', 'inactive']];
   const busy = groups.map(([group, word]) => [agents.filter(session => session.group === group).length, word] as const)
     .filter(([count]) => count > 0).map(([count, word]) => `${count} ${word}`).join(', ');
+  // On a phone the scene stays in view above it.
+  if (narrow) return <aside className="planet-panel" aria-label="Planet">
+    {item && <p className="status asking">{item.title}<span className="age muted">{duration(now - item.since)}</span></p>}
+    <h2>{link(repoPath(repo.folder), repo.folder)}</h2>
+    <p className="muted">{ci ? <span className={`ci-${ci}`}>CI {ci}</span> : 'No CI runs'}{` · Agents: ${busy || 'none'}`}{cracked && <> · <span className="failing">conflict</span></>}</p>
+    <div className="actions">{main}{open(!main)}</div>
+  </aside>;
   return <aside className="planet-panel" aria-label="Planet">
     <Globe style={style} cracked={cracked} className="large" />
     <h2>{link(repoPath(repo.folder), repo.folder)}</h2>
@@ -140,7 +152,7 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
         <option value={SUN}>Sun (center)</option>
       </select>
     </label>
-    {mainAction()}
+    {main ?? open(true)}
   </aside>;
 }
 
@@ -164,12 +176,13 @@ function Bars({ tool, now }: { tool: ToolLimits; now: number }) {
   </section>;
 }
 
-export function Solar({ repos, inbox, sessions, usage, planets, now, hash, merger, initial, onGo, onPlanet }: {
-  repos: Repo[]; inbox: InboxItem[]; sessions: Session[]; usage?: UsageState; planets: Planets; now: number;
+export function Solar({ repos, inbox, sessions, usage, tools, planets, now, hash, merger, initial, onGo, onPlanet }: {
+  repos: Repo[]; inbox: InboxItem[]; sessions: Session[]; usage?: UsageState; tools?: ToolsState; planets: Planets; now: number;
   hash: string; merger: Merger; initial?: { agents?: CraftKind; planet?: string };
   onGo: (path: string) => void; onPlanet: (folder: string, style: string) => void;
 }) {
   const [kind, setKind] = useState<CraftKind>(() => initial?.agents ?? savedCraft());
+  const { narrow } = useContext(ViewContext);
   const [picked, setPicked] = useState(initial?.planet);
   const sun = repos.find(repo => planets[repo.folder]?.style === SUN);
   const where = places(repos.filter(repo => repo !== sun).map(repo => repo.folder));
@@ -180,13 +193,13 @@ export function Solar({ repos, inbox, sessions, usage, planets, now, hash, merge
     ?? inbox.find(entry => entry.repo === folder);
   const style = (repo: Repo) => repo === sun ? SUN : styleOf(planets, repo.folder);
   return <div className="solar">
-    <div className="agent-style"><span className="muted" aria-hidden="true">Agents as</span><fieldset className="switch" aria-label="Show agents as">
+    {!narrow && <div className="agent-style"><span className="muted" aria-hidden="true">Agents as</span><fieldset className="switch" aria-label="Show agents as">
       {craftKinds.map(option => <label key={option.id}>
         <input type="radio" name="agent-style" value={option.id} checked={kind === option.id}
           onChange={() => { setKind(option.id); saveCraft(option.id); }} />
         {option.label}
       </label>)}
-    </fieldset></div>
+    </fieldset></div>}
     <div className="stage">
       <div className="scene-box">
         <div className="scene">
@@ -204,6 +217,7 @@ export function Solar({ repos, inbox, sessions, usage, planets, now, hash, merge
         agents={agentsOf(sessions, selected.folder)} item={item(selected.folder)} now={now} hash={hash} merger={merger}
         onGo={onGo} onPlanet={onPlanet} />}
     </div>
-    {usage && <div className="usage-bars">{usage.limits.map(tool => <Bars key={tool.id} tool={tool} now={now} />)}</div>}
+    {narrow ? <Limits usage={usage} tools={tools} now={now} hash={hash} onGo={onGo} />
+      : usage && <div className="usage-bars">{usage.limits.map(tool => <Bars key={tool.id} tool={tool} now={now} />)}</div>}
   </div>;
 }

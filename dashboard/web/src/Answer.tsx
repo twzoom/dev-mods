@@ -58,8 +58,8 @@ function Question({ question, name, draft, files, onChange }: {
       <input type={kind} name={name} checked={draft.picked.includes(label)} onChange={() => onChange(toggle(question, draft, label))} />
       <span>{label}{description && <span className="muted"> {description}</span>}</span></label>)}
     {question.other && <div className="own">
-      {question.options.length > 0 && <input type={kind} name={name} checked={draft.other} aria-label={`Something else: ${question.question}`}
-        onChange={() => onChange(toggle(question, draft))} />}
+      {question.options.length > 0 && <label className="tap"><input type={kind} name={name} checked={draft.other} aria-label={`Something else: ${question.question}`}
+        onChange={() => onChange(toggle(question, draft))} /></label>}
       <input type="text" value={draft.own} maxLength={WORDS} aria-label={`Your own answer: ${question.question}`}
         placeholder={question.options.length ? 'Something else…' : 'Your answer'} onChange={event => onChange(type(question, draft, event.target.value))} />
     </div>}

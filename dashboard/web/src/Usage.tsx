@@ -1,4 +1,7 @@
+import { useContext } from 'react';
 import { Header, type Status } from './Header';
+import { ViewContext } from './phone';
+import { hostNames } from './host';
 import type { Budgets, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState } from './state';
 
 const when = (at: number) =>
@@ -54,20 +57,26 @@ function cell(item: IssueTokens, host: 'claude' | 'codex') {
   return tokens ? `${count(tokens.input)} in · ${count(tokens.output)} out` : <span className="muted">—</span>;
 }
 
+const issueName = ({ issue }: IssueTokens) => issue === '?' ? 'No issue' : `#${issue}`;
+
 function Tokens({ repos, counted }: { repos: RepoTokens[]; counted: boolean }) {
+  const { narrow } = useContext(ViewContext);
   return <section className="section" aria-label="Tokens per issue">
     <div className="section-head"><h2>Tokens per issue, last 7 days</h2></div>
     {!repos.length && <p className="note muted">{counted ? 'No sessions in the last 7 days' : 'Counting tokens…'}</p>}
     {repos.map(repo => <div className="repo-tokens" key={repo.folder}>
       <h3>{repo.folder}</h3>
       {repo.error && <p className="note failing">{repo.error}</p>}
-      {repo.issues.length > 0 && <div className="table-scroll"><table className="tokens">
+      {repo.issues.length > 0 && (narrow ? <ul className="rows token-list">{repo.issues.map(item => <li key={item.issue}>
+        <strong>{issueName(item)}</strong>
+        <span>{(['claude', 'codex'] as const).filter(host => item[host]).map(host => <span key={host}><span className={`tool ${host}`}>{hostNames[host]}</span> {cell(item, host)}</span>)}</span>
+      </li>)}</ul> : <div className="table-scroll"><table className="tokens">
         <thead><tr><th>Issue</th><th className="claude">Claude Code</th><th className="codex">Codex CLI</th></tr></thead>
         <tbody>{repo.issues.map(item => <tr key={item.issue}>
-          <td>{item.issue === '?' ? 'No issue' : `#${item.issue}`}</td>
+          <td>{issueName(item)}</td>
           <td>{cell(item, 'claude')}</td><td>{cell(item, 'codex')}</td>
         </tr>)}</tbody>
-      </table></div>}
+      </table></div>)}
     </div>)}
   </section>;
 }

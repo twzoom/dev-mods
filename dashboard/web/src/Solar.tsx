@@ -11,6 +11,7 @@ import { ViewContext } from './phone';
 import { FixButtons, type Fix } from './Start';
 import { repoPath } from './routes';
 import type { InboxItem, Repo, Session, SessionGroup, ToolLimits, ToolsState, UsageState } from './state';
+import { LastFinished, NextLine } from './Standing';
 import { conflicted, lastActivity, mainCi } from './summary';
 import { colors } from './tokens';
 import { resetText, unread } from './Usage';
@@ -132,6 +133,8 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
     {item && <p className="status asking">{item.title}<span className="age muted">{duration(now - item.since)}</span></p>}
     <h2>{link(repoPath(repo.folder), repo.folder)}</h2>
     <p className="muted">{ci ? <span className={`ci-${ci}`}>CI {ci}</span> : 'No CI runs'}{` · Agents: ${busy || 'none'}`}{cracked && <> · <span className="failing">conflict</span></>}</p>
+    <p className="standing-line"><span className="muted">Last finished</span><LastFinished repo={repo} now={now} /></p>
+    <p className="standing-line"><span className="muted">Next up</span><NextLine repo={repo} sessions={agents} /></p>
     <div className="actions">{main}{open(!main)}</div>
   </aside>;
   return <aside className="planet-panel" aria-label="Planet">
@@ -140,6 +143,8 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
     <p>{ci ? <><span className={`pixel ci-${ci}`}>{ciWords[ci]}</span> <span className="muted">CI on main</span></>
       : <span className="muted">No CI runs</span>}</p>
     <dl>
+      <dt>Last finished</dt><dd><LastFinished repo={repo} now={now} /></dd>
+      <dt>Next up</dt><dd><NextLine repo={repo} sessions={agents} /></dd>
       <dt>Open PRs</dt><dd>{repo.prs?.length ?? 0}</dd>
       <dt>Issues in work</dt><dd>{repo.issues?.filter(issue => issue.inWork).length ?? 0}</dd>
       <dt>Agents</dt><dd>{busy || 'none'}</dd>

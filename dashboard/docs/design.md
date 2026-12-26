@@ -73,7 +73,7 @@ is at least 44px high; only links inside a sentence are smaller. No screen scrol
   two wide buttons and the desktop's words.
 - Home shows List and Solar system as one wide switch above the tabs. Each phone keeps its choice in its browser and begins with List.
 - A row is a card with its actions as wide buttons. The repo's name in it is no link, as its ⋯ menu has Open repo. The limits are one card that opens Usage.
-- Repos has a card per repo instead of the table, and Usage two lines per issue.
+- Repos has a card per repo instead of the table, with the last finished task and the next one below its facts, and Usage two lines per issue.
 - The solar scene fills the width. A planet's panel is below it, with the newest Inbox item, the main action and Open repo; planets and
   agent styles are picked on a wider screen.
 - On a paired phone, and in a window this narrow, nothing opens a window on the computer: Transcript stands where Open terminal does, and
@@ -328,9 +328,25 @@ columns stack.
 
 ## Repo screen
 
-The work comes first, by kind: a running batch, Changes on main, Pull requests, In work (without a pull request) and Not
+It starts with where the repo stands, side by side and below 720px stacked: Just finished, the last 3 tasks with their age, and Next up, one
+issue to do next with why it was picked and a Start button (see Next up).
+
+Then comes the work, by kind: a running batch, Changes on main, Pull requests, In work (without a pull request) and Not
 started, with the search over all open issues in its head. Below it is the state of the repository: CI, Files in flight,
 Branch updates and Activity.
+
+## Next up
+
+A finished task is an issue closed as completed, or a merged pull request that belongs to no such issue. Its age is since it was closed or merged.
+
+The suggested issue is open, not in work and not in a running batch, has no agent or pull request, waits for nothing, is not assigned only to
+someone else and is not labeled wontfix, duplicate, invalid or question. It waits for the same links, sub-issues and lines as in a batch.
+Of several, one that names no file another branch changes goes first, then the one that most open issues wait for, then a bug, then the
+lowest number. Its reason says so: "Nothing blocks it · 2 issues wait for it". Without one, a muted line says what holds the
+others up: "Nothing ready: #2 is in work, #16 waits for #2". Nothing starts by itself.
+
+The Repos table has both as its first columns, Last finished and Next up, each one line that is cut to fit and has the reason in its title. So
+does a planet's panel. Before the first GitHub read they show "—".
 
 ## Branches
 

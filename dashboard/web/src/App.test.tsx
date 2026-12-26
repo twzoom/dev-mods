@@ -211,7 +211,8 @@ it('starts agents in one click and moves live issues into In work', () => {
   const detail = (codex: boolean, sessions: Session[] = []) => renderToStaticMarkup(<Dashboard state={{ ...state, repos: [full], sessions,
     tools: { rows: [tool('claude'), tool('codex', codex)] } }} route="repo" folder="atlas" error="" now={6000} hash="#secret" />).replaceAll('<!-- -->', '');
   const page = detail(true);
-  expect([...page.matchAll(/>(Start|Resume|Plan)<\/button>/g)].map(match => match[1])).toEqual(['Resume', 'Start']);
+  expect([...page.matchAll(/>(Start|Resume|Plan)<\/button>/g)].map(match => match[1])).toEqual(['Start', 'Resume', 'Start']);
+  expect(page.indexOf('>Start</button>')).toBeGreaterThan(page.indexOf('Next up'));
   expect(page).toContain('title="Start work on #9 with a background Claude agent. This uses tokens."');
   expect(page).toContain('aria-label="Agent for Start and Resume"');
   expect(detail(false)).not.toContain('aria-label="Agent for Start and Resume"');

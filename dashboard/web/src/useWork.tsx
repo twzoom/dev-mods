@@ -122,6 +122,13 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
 }
 export type Work = ReturnType<typeof useWork>;
 
+/** The same choice as entries of a menu. */
+export function AgentChoice({ work }: { work: Work }) {
+  if (work.hosts.length < 2) return null;
+  return <>{work.hosts.map(id => <button key={id} type="button" aria-pressed={work.host === id} onClick={() => work.setHost(id)}>
+    Start with {hostNames[id]}{work.host === id && ' ✓'}</button>)}</>;
+}
+
 /** Which CLI Start and Resume use. Hidden when there is no choice. */
 export function AgentSwitch({ work }: { work: Work }) {
   if (work.hosts.length < 2) return null;

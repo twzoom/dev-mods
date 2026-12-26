@@ -97,7 +97,7 @@ export function ReviewScreen({ repo, number, view, problem = '', loading = false
   const newer = draft && newerText(draft);
   const now = current && listed.has(current) ? current : files?.[0]?.path;
   return <>
-    <Header crumb={crumb} title={view?.title || pr?.title || `PR #${number}`} status={status}
+    <Header crumb={crumb} back={{ address: home, label: `Back to ${repo.folder}` }} title={view?.title || pr?.title || `PR #${number}`} status={status}
       totals={<>{repo.owner}/{repo.name} · PR #{number}{view && <> · {view.branch} → {view.base} · commit {view.commit} · {count(view.changed, 'file')} · <Stat {...view} /></>}</>}>
       <a className="button" href={url} target="_blank" rel="noreferrer">Open on GitHub</a>
       {view && (draft && !draft.locked || view.problem) && <button type="button" onClick={() => onAsk('discard')}>Discard draft…</button>}

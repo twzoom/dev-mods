@@ -50,6 +50,9 @@ const plain = (code: string) => code.toUpperCase().replace(/[\s-]/g, '').replace
 /** What a phone never gets, paired or not. */
 const LOCAL = ['/api/instance', '/api/pairing', '/api/remote'];
 
+/** What a browser reads without its cookies when the owner adds the page to the home screen: a name and pictures. */
+const SHORTCUT = ['/manifest.webmanifest', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png'];
+
 const deviceToken = (request: IncomingMessage) => (request.headers.cookie ?? '').split(';').map(part => part.trim().split('='))
   .find(([name, value]) => name === COOKIE && /^[a-f0-9]{64}$/.test(value ?? ''))?.[1];
 
@@ -256,6 +259,7 @@ export class Remote implements RemoteRequests {
       || (headers.origin !== undefined && headers.origin !== `https://${this.name}`))) return refuse();
     if (method === 'POST' && pathname === '/api/pair') { await this.pairing(request, response); return false; }
     if (looks && pathname === '/pair') return page(200);
+    if (looks && SHORTCUT.includes(pathname)) return true;
     const cookie = deviceToken(request);
     const id = cookie && this.devices.find(cookie);
     if (!cookie || !id) return looks ? page(403) : refuse();

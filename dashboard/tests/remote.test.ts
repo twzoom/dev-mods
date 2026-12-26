@@ -144,7 +144,7 @@ test('the remote listener takes only the MagicDNS name', async t => {
 });
 
 test('an unpaired browser gets only the pairing page', async t => {
-  const { tunnel, token } = await setup(t);
+  const { tunnel, token, path } = await setup(t);
   for (const headers of [{}, token, { ...token, Cookie: `__Host-dev-mods-device=${'a'.repeat(64)}` }]) {
     for (const path of ['/', '/index.html', '/repos', '/assets/index.js']) {
       const reply = await send(tunnel.port, path, { headers });
@@ -152,13 +152,22 @@ test('an unpaired browser gets only the pairing page', async t => {
       assert.match(reply.text, /<h1>Pair this phone/);
       assert.doesNotMatch(reply.text, /the dashboard</);
     }
-    for (const path of ['/api/state', '/api/events', '/api/session', '/api/instance?challenge=' + 'a'.repeat(64)]) {
+    for (const path of ['/api/state', '/api/events', '/api/session', '/api/transcript?host=claude&id=a&count=5', '/api/instance?challenge=' + 'a'.repeat(64)]) {
       assert.deepEqual(await send(tunnel.port, path, { headers }).then(({ status, text }) => [status, text]), [403, ''], path);
     }
     for (const path of ['/api/merge', '/api/pairing', '/api/remote', '/api/device-remove', '/pair', '/']) {
       assert.equal((await send(tunnel.port, path, { method: 'POST', headers, body: { on: true } })).status, 403, path);
     }
   }
+  // A browser reads the home-screen shortcut's files without its cookies. Nothing beside them opens.
+  await writeFile(join(path, 'manifest.webmanifest'), '{"name":"x"}');
+  await writeFile(join(path, 'icon-192.png'), 'picture');
+  const manifest = await send(tunnel.port, '/manifest.webmanifest');
+  assert.deepEqual([manifest.status, manifest.headers['content-type'], manifest.text], [200, 'application/manifest+json', '{"name":"x"}']);
+  assert.deepEqual(await send(tunnel.port, '/icon-192.png').then(({ status, headers }) => [status, headers['content-type']]), [200, 'image/png']);
+  for (const other of ['/icon.svg', '/icon-192.png/', '/manifest.webmanifest/../index.html']) assert.equal((await send(tunnel.port, other)).status, 403, other);
+  assert.equal((await send(tunnel.port, '/manifest.webmanifest', { method: 'POST' })).status, 403);
+  assert.equal((await send(tunnel.port, '/manifest.webmanifest', { headers: { Host: 'other.example' } })).status, 403);
   const page = await send(tunnel.port, '/pair');
   assert.equal(page.status, 200);
   assert.match(String(page.headers['content-security-policy']), /^default-src 'none'; script-src 'sha256-/);

@@ -50,6 +50,11 @@ export const sizes = {
   'row-max': '36px',
   'row-padding': '10px',
   grid: '4px',
+  'phone-body': '15px',
+  'phone-secondary': '13px',
+  'phone-input': '16px',
+  'phone-touch': '44px',
+  'phone-bar': '58px',
 };
 
 export const fonts = { 'font-family': "'Inter Variable', Inter, system-ui, sans-serif",

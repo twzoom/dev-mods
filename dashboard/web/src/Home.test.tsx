@@ -4,6 +4,7 @@ import { Dashboard } from './App';
 import { ago, stateName, waitText } from './sessions';
 import type { Route } from './routes';
 import type { InboxItem, Pr, Repo, Session, State, WorkIssue } from './state';
+import { ViewContext } from './phone';
 import type { ReviewActions } from './Review';
 import { useWork, type TalkActions, type Work } from './useWork';
 
@@ -17,8 +18,8 @@ const pr = (merge: Pr['merge'], more: Partial<Pr> = {}): Pr => ({ number: 4, tit
   behind: false, mergeState: 'CLEAN', closes: [], labels: ['merge:auto'], merge, ...more });
 const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas', fetchedAt: 1 };
 const state: State = { sample: true, repos: [repo], updated: 1000, error: '', homeView: 'list' };
-const render = (more: Partial<State>, route: Route = 'home') => renderToStaticMarkup(
-  <Dashboard state={{ ...state, ...more }} route={route} error="" now={120000} hash="#secret" />).replaceAll('<!-- -->', '');
+const render = (more: Partial<State>, route: Route = 'home', at: Partial<Parameters<typeof Dashboard>[0]> = {}) => renderToStaticMarkup(
+  <Dashboard state={{ ...state, ...more }} route={route} error="" now={120000} hash="#secret" {...at} />).replaceAll('<!-- -->', '');
 /** The buttons and button-like links of a page's rows, in order. */
 const actions = (page: string) => [...page.replace(/<section class="drop".*?<\/section>/gs, '').matchAll(/<div class="row-actions">.*?<\/div>(?=<\/li>)/g)]
   .map(([row]) => [...row.matchAll(/<(?:button|a)\b([^>]*)>([^<]*)/g)].map(([, attributes, text]) =>
@@ -107,11 +108,54 @@ it('lists a few issues to start and links to the rest', () => {
 it('offers only the actions of each session, the rare ones in a menu', () => {
   const row = (more: Partial<Session>) => render({ sessions: [session('a', 'working', more)] }, 'agents');
   expect(actions(row({}))).toEqual([[]]);
-  expect(actions(row({ actions: ['terminal', 'stop', 'transcript'] }))).toEqual([['Open terminal', 'Stop…', 'Open transcript folder']]);
+  expect(actions(row({ actions: ['terminal', 'stop', 'transcript'] }))).toEqual([['Open terminal', 'Stop…', 'Transcript', 'Open transcript folder']]);
   expect(row({ actions: ['terminal'] })).not.toContain('<details class="menu"');
   expect(row({ host: 'codex', actions: ['terminal', 'stop'] })).toContain('without interrupting');
   expect(row({ host: 'codex', actions: ['terminal'] })).not.toContain('without interrupting');
   expect(row({ host: 'codex', limited: true, actions: ['dismiss'] })).toContain('does not stop Codex');
+});
+
+it('on a phone a transcript stands where the terminal does, and nothing opens a window on the computer', () => {
+  const sessions = [session('a', 'working', { issue: 7, actions: ['terminal', 'stop', 'transcript'] })];
+  for (const at of [{ phone: true }, { narrow: true }]) {
+    const page = render({ sessions }, 'agents', at);
+    expect(actions(page)[0].slice(0, 1)).toEqual(['Transcript']);
+    expect(page).toContain('href="/agents/claude/a#secret"');
+    expect(actions(page)[0]).toContain('Stop…');
+    for (const text of ['Open terminal', 'Open transcript folder', 'Notifications:']) expect(page).not.toContain(text);
+  }
+  // The way to an agent that only its terminal can answer is still the row's main button.
+  const asking = [session('a', 'needs-input', { issue: 7, notification: 'permission_prompt', actions: ['terminal', 'transcript'] })];
+  expect(actions(render({ sessions: asking }, 'agents', { phone: true }))).toEqual([['Transcript main']]);
+  // Without a transcript there is nothing to open.
+  expect(actions(render({ sessions: [session('a', 'working', { actions: ['terminal', 'stop'] })] }, 'agents', { phone: true }))).toEqual([['Stop…']]);
+});
+
+it('Stop, Merge and Resume for a conflict ask on a phone as they do on the computer', () => {
+  const act = vi.fn(async () => 'stopped'), merge = vi.fn(), start = vi.fn();
+  const mine = session('a', 'working', { issue: 4, actions: ['stop'] });
+  const current = { ...repo, prs: [pr({ state: 'ready', reasons: [] })] };
+  for (const step of [(work: Work) => work.act(mine, 'stop'), (work: Work) => work.ask({ folder: 'atlas', number: 4 }),
+    (work: Work) => work.fix({ type: 'conflict', folder: 'atlas', conflict: { branches: ['issue/4-x', 'issue/5-y'], files: ['a.py'], since: 0 }, issues: [4] }, 4)]) {
+    let shown: Work | undefined;
+    function Harness() {
+      const work = useWork([current], ['claude'], { act, merge, start, resolveBatch: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+      if (!shown) step(work);
+      shown = work;
+      return work.dialog;
+    }
+    const question = renderToStaticMarkup(<ViewContext.Provider value={{ narrow: true, away: true, onSearch: () => {}, onBack: () => {} }}><Harness /></ViewContext.Provider>);
+    expect(question).toMatch(/role="alertdialog" aria-label="(Stop Claude on atlas #4|[^"]*#4)/);
+  }
+  expect([act.mock.calls, merge.mock.calls, start.mock.calls]).toEqual([[], [], []]);
+});
+
+it('an address can lead to a row, also to a finished one', () => {
+  const page = (row?: string) => render({ sessions: [session('a', 'completed', { issue: 7, state: 'ended' }), session('b', 'working', { issue: 8 })] }, 'agents', { row });
+  expect(page('atlas#8')).toMatch(/class="work named" data-row="atlas#8"/);
+  expect(page('atlas#8')).toContain('<details class="group">');
+  expect(page('atlas#7')).toContain('<details class="group" open="">');
+  expect(page()).not.toContain('named');
 });
 
 it('tells two agents on one issue apart', () => {

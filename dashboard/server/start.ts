@@ -7,7 +7,7 @@ import { cacheSettings, loadSettings, savePlanet, saveSettings } from './setting
 import { cacheStep } from './cache.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleAgents, sampleBatch, sampleRemote, sampleSetup, sampleShares, sampleTools, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
+  sampleAgents, sampleBatch, sampleRemote, sampleSetup, sampleShares, sampleTools, sampleTranscripts, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
@@ -27,6 +27,7 @@ import { MockupReviews } from './mockups.ts';
 import { ReviewFiles, Reviews } from './reviews.ts';
 import { sampleReviews } from './sampleReview.ts';
 import { Shares } from './shares.ts';
+import { Follow } from './transcript.ts';
 import { Voice } from './voice.ts';
 import { Devices } from './devices.ts';
 import { Remote, type Tunnel } from './remote.ts';
@@ -269,6 +270,13 @@ export async function launch(args: string[], options: Options = {
         open: (...request) => own.open(...request), change: (...request) => own.change(...request), resume: (...request) => own.resume(...request),
         send: (repo, ...request) => refresh!.action(repo, () => own.send(repo, ...request)),
       },
+      transcripts: refresh ? (host, id, count) => {
+        // The page names the session, and only the server knows its file.
+        let path = refresh!.session(host, id)?.transcript;
+        if (!path) return;
+        const follow = new Follow(count);
+        return () => follow.next(path = refresh!.session(host, id)?.transcript ?? path!);
+      } : sampleTranscripts,
       voice: sample ? sampleVoice : live?.voice,
       remote: sample ? sampleRemote() : remote,
       homeView: settings?.homeView,

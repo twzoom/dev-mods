@@ -468,7 +468,7 @@ main:has(.solar) { background: var(--solar-page); }
   .rows li.work, .rows li.work:first-child, .rows li.work:last-child, .rows li.work:only-child { padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
   .rows li.work + li.work { margin-top: 10px; }
   .rows li.work .title { display: flex; flex-wrap: nowrap; gap: 0; min-height: var(--phone-touch); margin: -9px 0 -8px; font-size: 16px; }
-  .title .name { display: flex; flex: 1; align-items: center; min-width: 0; min-height: var(--phone-touch); overflow-wrap: anywhere; }
+  .title .name { display: flex; flex: 1; align-items: center; min-width: 0; min-height: var(--phone-touch); padding: 11px 0; overflow-wrap: anywhere; }
   .where { flex: none; max-width: 50%; white-space: normal; }
   .rows li.work .row-actions { gap: 8px; margin-top: 6px; }
   .rows li.work .row-actions > *:not(.menu) { flex: 1 1 auto; }

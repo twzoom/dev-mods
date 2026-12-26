@@ -46,6 +46,9 @@ with `gone: true` and the `share` when its copies are no longer there.
 
 `/api/transcribe` takes a recording (`audio/wav`, 16 kHz mono 16-bit, at most 12 MB) and answers its `text`. A second one at a time is a 409.
 
+`GET /api/transcript` (`host`, `id`, `count` from 1 to 2000) is an event stream of its own with the last `count` entries of a session's
+transcript and then what is added (`TranscriptPart` in `types.ts`). A session without a transcript is a 404.
+
 `/api/pairing` makes a pairing code and `/api/remote` (`on: true`) turns remote mode on; phones get neither. `/api/device-remove` takes the `id` of
 a phone. `/api/pair` and `/api/session` exist for phones only (see Phone access). A refusal is a 409.
 
@@ -170,6 +173,16 @@ leaves forks and PRs labeled `ci:manual` alone. There is one start per head and 
 Leave sandbox settings and approval decisions to Codex and the owner. The dashboard only passes on what the owner clicks: it never
 answers by itself, offers no "always allow" and shows a call in full or not at all.
 
+## Live transcripts
+
+`server/transcript.ts` turns a line of either CLI's transcript into what the page shows and follows the end of the file; it only reads, so it
+costs no model call. `web/src/Transcript.tsx` shows it.
+
+- The path comes from the session that the dashboard knows, never from the request, and never goes to the page, in an error neither.
+- What it holds goes only to the page that asked, never into the state, `events/`, the activity file, an Inbox item or the console.
+- Leave out thinking, system reminders, and lines that a CLI marks as its own or a subagent's. An unknown kind of line is left out too.
+- An entry's key is the place of its line in the file, so it stays the same however much is read.
+
 ## Answering agents
 
 A session lists what it waits for in `asks`, and `replies` says that its turn is over and the owner's next message can go on in it.
@@ -253,9 +266,10 @@ it. `voice.ts` holds the limits of both. Text boxes of several lines are `TextBo
 pairing, `server/devices.ts` the phones, `server/tailscale.ts` the route and `server/pairPage.ts` the page of an unpaired browser.
 
 - Whether a request is remote is decided by its listener, never by a header. The Tailscale route points only to a second listener on
-  127.0.0.1, where everything needs a device cookie, files too. The main listener refuses whatever a proxy passed on. Never bind another interface, use Funnel or
+  127.0.0.1, where everything else needs a device cookie, files too. The main listener refuses whatever a proxy passed on. Never bind another interface, use Funnel or
   point a route to the main port.
-- An unpaired browser gets `/pair` and `POST /api/pair`, nothing else. A new route needs no check of its own for that; one that only the
+- An unpaired browser gets `/pair`, `POST /api/pair` and the files in `SHORTCUT`, nothing else. Those are the manifest and icons for the home
+  screen, which a browser reads without its cookies, so nothing private goes into them. A new route needs no check of its own for that; one that only the
   desktop may use goes into `LOCAL` in `remote.ts`.
 - Other machines of a tailnet are the same site, so `SameSite=Strict` does not stop their pages. `Origin` and `Sec-Fetch-Site` do.
 - The code is in the link's fragment, so a link preview neither sees nor uses it. Codes, links and tokens go to no log and not into the state.
@@ -264,6 +278,8 @@ pairing, `server/devices.ts` the phones, `server/tailscale.ts` the route and `se
   lock ends one that a crash left, when its start time matches, and only names one that it can't tell apart. Signal the child only while it runs.
 - `devices.json` is `{"v": 1, "devices": [{id, name, hash, added, used}]}`. One that can't be read lets no phone in and is never overwritten.
 - In the page, `token()` of `web/src/session.ts` is the only way to the write token. On a phone, `renew()` gets it before each connection.
+- `ViewContext` of `web/src/phone.ts` says whether the window is `narrow`, which decides the layout, and whether the page is `away` from the
+  computer, which decides what a row offers. The Home view of a phone stays in its `localStorage` and is never posted.
 - Tests use `tests/fixtures/tailscale.mjs`, whose shapes come from the source of Tailscale 1.106.7. Tests and samples never run Tailscale.
 
 ## Plugin hooks in Codex threads
@@ -398,4 +414,5 @@ From the repository root:
 
 The screenshot script reads py-flow's app record. Its step file is a JSON array of objects with
 `name`, `width` and `height`, for example `[{"name":"repositories","width":1024,"height":768}]`.
-It uses an installed Chrome or Edge with a disposable browser profile.
+It uses an installed Chrome or Edge with a disposable browser profile and emulates the size, as a window on Windows is never
+narrower than about 500 pixels.

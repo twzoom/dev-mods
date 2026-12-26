@@ -5,12 +5,13 @@ import { ChangesSection, type ChangeActions } from './Changes';
 import { BatchSection, useBatch, type BatchActions } from './Batch';
 import { CleanupDialog, type CleanupActions } from './Cleanup';
 import { Header, type Status } from './Header';
+import { Menu } from './Menu';
 import { ciSymbols } from './Repos';
 import { SetupPane } from './Setup';
 import { FixButtons, InspectConflict, type ConflictAction } from './Start';
 import type { InboxItem, Repo, Session, SessionHost, UsageState, WorkIssue } from './state';
 import { Toast } from './Toast';
-import { AgentSwitch, useWork, type Act, type WorkActions } from './useWork';
+import { AgentChoice, AgentSwitch, useWork, type Act, type WorkActions } from './useWork';
 import { hasAgent, workItems, type WorkItem } from './work';
 import { markText, reviewLink, WorkRow } from './WorkRow';
 
@@ -102,13 +103,17 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
     setSearchFailure('');
   }
 
+  const tools = <>
+    <button type="button" onClick={() => setCleaning(true)}>Clean up…</button>
+    <button type="button" aria-pressed={pane} onClick={() => onPane(!pane)}>
+      Setup{repo.setup?.differences ? ` · ${repo.setup.differences} differ` : ''}
+    </button>
+  </>;
   return <>
-    <Header title={repo.folder} totals={totals} status={{ ...status, error }}>
+    <Header title={repo.folder} totals={totals} status={{ ...status, error }} back={{ address: '/repos' + hash, label: 'Back to Repos' }}
+      phone={<Menu label={`More for ${repo.folder}`} title={repo.folder}>{tools}<AgentChoice work={work} /></Menu>}>
       <AgentSwitch work={work} />
-      <button type="button" onClick={() => setCleaning(true)}>Clean up…</button>
-      <button type="button" aria-pressed={pane} onClick={() => onPane(!pane)}>
-        Setup{repo.setup?.differences ? ` · ${repo.setup.differences} differ` : ''}
-      </button>
+      {tools}
     </Header>
     <div className={pane ? 'split' : undefined}><div>
     <BatchSection repo={repo} sessions={sessions} usage={usage} now={status.now} busy={batch.busy || work.busy} hash={hash} onGo={onGo} onStop={() => work.resolveBatch(repo)}

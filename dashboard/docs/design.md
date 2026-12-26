@@ -6,7 +6,7 @@ The values live in `../web/src/tokens.ts`; a test checks that this file lists ea
 ## Type
 
 Inter (bundled, never fetched from the network): 13px body, 12px secondary, 22px page title.
-Rows are 32px to 36px on a 4px grid, with 10px row padding.
+Rows are 32px to 36px on a 4px grid, with 10px row padding. A phone has sizes of its own (see Phone).
 
 ## Colors
 
@@ -57,7 +57,41 @@ Code is set 12px on 20px in Cascadia Mono, or the system's own code font.
 
 Sidebar: product name, a "Search or run…" button with a Ctrl K hint, then Home (the number of rows that need the owner, in the
 accent), Repos (count), Usage and Tools. A count stays hidden until its data exists, and at zero on Home. The sidebar stays in
-view while a page scrolls. Below 720px wide it stacks above the content.
+view while a page scrolls. Below 720px wide it stacks above the content, and on a phone it is a bar at the bottom.
+
+## Phone
+
+From the approved mockups for [#115](https://github.com/twzoom/dev-mods/issues/115). A window up to 480px wide has the phone layout; the
+largest phones are 440px wide. Text is 15px, secondary text 13px and what is typed 16px, below which iOS zooms in. Everything to tap
+is at least 44px high; only links inside a sentence are smaller. No screen scrolls sideways, only the tabs do.
+
+- The bar at the bottom is 58px high: Home with its count, Repos, Usage and Tools, each an icon and its name. It leaves room for the
+  phone's own line below it.
+- Beside a title stand search and a ⋯ menu with what the desktop has as buttons. Home adds a funnel, which shows the filter and the
+  repo picker; closing it clears them. A repo and a transcript have ‹, as the home-screen app has no back button.
+- A ⋯ menu is a sheet at the bottom, headed by the row it belongs to and ended by Cancel. Questions stand at the bottom too, with
+  two wide buttons and the desktop's words.
+- Home shows List and Solar system as one wide switch above the tabs. Each phone keeps its choice in its browser and begins with List.
+- A row is a card with its actions as wide buttons. The repo's name in it is no link, as its ⋯ menu has Open repo. The limits are one card that opens Usage.
+- Repos has a card per repo instead of the table, and Usage two lines per issue.
+- The solar scene fills the width. A planet's panel is below it, with the newest Inbox item, the main action and Open repo; planets and
+  agent styles are picked on a wider screen.
+- On a paired phone, and in a window this narrow, nothing opens a window on the computer: Transcript stands where Open terminal does, and
+  Open transcript folder and Notifications are left out.
+
+Added to the home screen it opens full screen as "dev-mods". Its icon is a planet in the accent with a ring and a magenta moon.
+
+## Transcript
+
+From the approved mockups for [#115](https://github.com/twzoom/dev-mods/issues/115). `/agents/<host>/<id>` shows what an agent says and does,
+read only. The title is the row's, above it the repo and number that lead to the row, below it the agent, its status and "live", or
+how long ago its turn ended. The desktop has Open terminal, Stop… and, when it no longer works, Open row beside the title; a phone has a line at the
+bottom with the status and Stop… or Open row.
+
+The newest messages and calls are at the end, where the page stays while new ones arrive. Further up nothing moves, and "↓ 3 new" leads
+back to the end. "Show earlier" at the top reads on. The owner's own messages have the selected background. A call is one line: the tool, what it is about and
+✓, ✗ or how long it runs. It opens to its input and result, cut after 4,000 characters each. Muted lines in the middle say that a
+subagent ended or that the conversation was summarized. Thinking is left out.
 
 Every screen shows when it last refreshed and the last error, if any.
 When a GitHub host is rate limited, the header names the host and displays "GitHub limit reached, resumes at <time>".
@@ -127,7 +161,7 @@ The next step is the first button, filled only when the row needs the owner:
 Conflicting branch tips that already merged appear under Already merged on the repo screen, with a link to the PR
 and a way to review the branches. They leave Needs you until the branch changes or a new PR opens.
 
-Stop (asks first), Open transcript folder, Dismiss and the terminals of further agents are in the row's ⋯ menu, which names
+Stop (asks first), Transcript (the live view), Open transcript folder, Dismiss and the terminals of further agents are in the row's ⋯ menu, which names
 the agent when there is more than one. A row that needs the owner but has no button of its own offers Open repo.
 
 Every pull request has a Review button after Merge, or "Continue review · 2" with a draft, which the details also name. "Dismiss

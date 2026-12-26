@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { listed, readDrop, type ShareRequests } from './shares.ts';
 import { readRecording, type VoiceRequests } from './voice.ts';
 import { HEADER, RATE } from '../voice.ts';
-import type { AgentWork, BatchIssueView, BatchView, Dropped, RemoteDevice, RepoSetup, RepoSnapshot, Session, ToolsState, UsageState, VoiceState, WorkIssue } from '../types.ts';
+import type { AgentWork, BatchIssueView, BatchView, Dropped, RemoteDevice, RepoSetup, RepoSnapshot, Session, ToolsState, TranscriptEntry, UsageState, VoiceState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import { lanes, order, type Link } from './batchOrder.ts';
 import { Refused } from './git.ts';
@@ -12,6 +12,7 @@ import type { RemoteRequests } from './remote.ts';
 import { limitWait, startLimits, usageForStart } from '../startLimits.ts';
 import type { Actions } from './http.ts';
 import type { AgentRequests } from './starts.ts';
+import type { TranscriptRequests } from './transcript.ts';
 import type { Repo } from './repos.ts';
 
 export const sampleRepos: Repo[] = [
@@ -335,6 +336,48 @@ export function sampleSessions(now = Date.now()): Session[] {
         text: 'npm run import -- --file seeds.csv', reason: 'Import the seed list' }] } },
   ];
 }
+
+type SampleEntry = TranscriptEntry extends infer Entry ? Entry extends unknown ? Omit<Entry, 'key' | 'at'> : never : never;
+const sampleCall = (call: string, tool: string, about: string, answer?: string, failed = false, text = about): SampleEntry[] =>
+  [{ kind: 'call', call, tool, about, text }, ...answer === undefined ? [] : [{ kind: 'result' as const, call, failed, text: answer }]];
+const sampleTalk: SampleEntry[] = [
+  { kind: 'owner', text: '/py-flow:issue-work #12' },
+  { kind: 'agent', text: 'I read the issue. The export needs a renderer without a window, so I look at how the map is drawn now.' },
+  ...sampleCall('a', 'Read', 'src/atlas/map.py', 'def draw_map(canvas, layers):\n    for layer in layers:\n        layer.draw(canvas)'),
+  ...sampleCall('b', 'Grep', 'draw_symbol', 'src/atlas/map.py\nsrc/atlas/legend.py'),
+  { kind: 'agent', text: 'Drawing and layout are separate already. I add the export beside them:\n\n1. A renderer that draws to an image\n2. A command that names the size' },
+  ...sampleCall('c', 'Edit', 'src/atlas/export.py', 'The file was updated.', false, 'file_path: src/atlas/export.py\nold_string: width = int(scale * 100)\nnew_string: width = round(scale * 100)'),
+  { kind: 'agent', text: 'Now the tests of the export.' },
+  ...sampleCall('d', 'Bash', 'uv run pytest tests/test_export.py', 'FAILED test_export.py::test_scale\n  assert 199 == 200\n1 failed, 6 passed in 2.31s', true),
+  { kind: 'agent', text: 'The width is rounded down. I round it like the preview does.' },
+  ...sampleCall('e', 'Bash', 'uv run pytest tests/test_export.py', '7 passed in 2.28s'),
+  { kind: 'note', text: 'Agent "Look up export formats" finished' },
+];
+
+/** Made-up transcripts. One of a working agent gets a call every few seconds, and its answer after that. */
+export const sampleTranscripts: TranscriptRequests = (host, id, count) => {
+  const session = sampleSessions().find(item => item.host === host && item.id === id);
+  if (!session?.actions?.includes('transcript')) return;
+  const start = Date.now();
+  let calls = 0, open: string | undefined, due = 0;
+  const later = (entry: SampleEntry): TranscriptEntry => ({ key: `${entry.kind}-${calls}`, at: Date.now(), ...entry });
+  return async () => {
+    if (!due) {
+      due = Date.now() + 4000;
+      const entries = sampleTalk.map((entry, index) => ({ key: String(index), at: start - (sampleTalk.length - index) * 40_000, ...entry }));
+      return { reset: true, entries: entries.slice(-count), ...entries.length > count && { earlier: true } };
+    }
+    if (session.group !== 'working' || Date.now() < due) return;
+    due = Date.now() + 4000;
+    if (open) {
+      const answer = later({ kind: 'result', call: open, failed: false, text: 'ok' });
+      open = undefined;
+      return { entries: [answer] };
+    }
+    open = `more-${++calls}`;
+    return { entries: [later({ kind: 'agent', text: `Next is part ${calls}.` }), later({ kind: 'call', call: open, tool: 'Read', about: `src/atlas/part${calls}.py`, text: `src/atlas/part${calls}.py` })] };
+  };
+};
 
 /** Made-up tools: one current, one that failed and one behind main. */
 export function sampleTools(now = Date.now()): ToolsState {

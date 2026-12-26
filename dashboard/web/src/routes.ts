@@ -1,3 +1,4 @@
+import type { SessionHost } from '../../types';
 import { craftKinds } from './art';
 
 /** The tabs of Home. Each has its own address, and all show the same rows. */
@@ -19,7 +20,7 @@ export const screens = [
 
 export type TabId = typeof tabs[number]['id'];
 export type ScreenId = typeof screens[number]['id'];
-export type Route = ScreenId | TabId | 'repo' | 'review' | 'notFound';
+export type Route = ScreenId | TabId | 'repo' | 'review' | 'transcript' | 'notFound';
 
 export const isTab = (route: Route): route is TabId => tabs.some(tab => tab.id === route);
 /** Every address with a key and a command: Home's tabs, then the other screens. */
@@ -31,6 +32,22 @@ export const repoPath = (folder: string) => `/repos/${encodeURIComponent(folder)
 export const reviewPath = (folder: string, pr: number, send = false) => `${repoPath(folder)}/pulls/${pr}${send ? '?send=review' : ''}`;
 
 const REVIEW = /^\/repos\/[^/]+\/pulls\/([1-9]\d{0,8})\/*$/;
+
+/** The live transcript of an agent. */
+export const transcriptPath = ({ host, id }: { host: SessionHost; id: string }) => `/agents/${host}/${encodeURIComponent(id)}`;
+
+/** The session that a transcript's address names. */
+export function agentFrom(pathname: string): { host: SessionHost; id: string } | undefined {
+  const [, host, id] = /^\/agents\/(claude|codex)\/([^/]+)\/*$/.exec(pathname) ?? [];
+  try { return id ? { host: host as SessionHost, id: decodeURIComponent(id) } : undefined; }
+  catch { return undefined; }
+}
+
+/** The tab of agents, scrolled to one row. */
+export const rowPath = (key: string) => `/agents?row=${encodeURIComponent(key)}`;
+
+/** The row that such an address names. */
+export const rowFrom = (search: string) => new URLSearchParams(search).get('row') ?? undefined;
 
 /** The folder that a repository's address, or one below it, names. */
 export function repoFolder(pathname: string): string | undefined {
@@ -46,6 +63,7 @@ export function parseRoute(pathname: string): Route {
   // The review preview opens /index.html.
   const path = pathname === '/index.html' ? '/' : pathname.replace(/(.)\/+$/, '$1');
   if (repoFolder(path)) return pullNumber(path) ? 'review' : 'repo';
+  if (agentFrom(path)) return 'transcript';
   return places.find(place => place.path === path)?.id ?? 'notFound';
 }
 

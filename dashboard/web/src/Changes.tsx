@@ -56,7 +56,7 @@ function CommitForm({ folder, listed, busy, onCommit, onCancel }: {
   return <>
     <ul className="files">{listed.files.map(file => <li key={file.path}>
       <div className="line">
-        <input type="checkbox" aria-label={file.path} checked={form.ticked.has(file.path)} onChange={() => form.toggle(file.path)} />
+        <label className="tap"><input type="checkbox" aria-label={file.path} checked={form.ticked.has(file.path)} onChange={() => form.toggle(file.path)} /></label>
         <span className="path">{file.path}</span>
         {file.secret && <span className="failing">may hold a secret</span>}
         <span className="muted">{file.state}</span>

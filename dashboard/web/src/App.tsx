@@ -13,14 +13,16 @@ import type { PhoneActions } from './PhoneAccess';
 import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
 import { Review } from './Review';
-import { isTab, paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, screens, sendFrom, solarFrom, type Route } from './routes';
+import { NARROW, savedView, storeView, useNarrow, ViewContext } from './phone';
+import { agentFrom, isTab, paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, rowFrom, screens, sendFrom, solarFrom, type Route } from './routes';
 import { isPhone, renew, token } from './session';
 import { Sidebar } from './Sidebar';
 import { Tools } from './Tools';
+import { Transcript, type FollowTranscript } from './Transcript';
 import { Usage } from './Usage';
 import type { Act } from './useWork';
 import { tabCounts, workItems } from './work';
-import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, merge, mergeReady, mockupImage, mockups, openReview, pairPhone, push, removePhone, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, followTranscript, merge, mergeReady, mockupImage, mockups, openReview, pairPhone, push, removePhone, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
@@ -53,11 +55,15 @@ const noActions: RepoActions = {
 const noPhones: PhoneActions = { pair: () => Promise.reject(new Error('Could not make a code')), remove: () => Promise.reject(new Error('Could not remove the phone')) };
 const noAct: Act = () => Promise.reject(new Error('Could not reach that agent'));
 
+const connection = () => isPhone() ? { renew, quiet: 60_000 } : {};
+const followAgent: FollowTranscript = (session, count, signal, onPart, onError) =>
+  void followTranscript(token, session, count, signal, onPart, onError, connection());
+
 /** The agent CLIs that are on and can be started from here. */
 const startable = (state: State) => (['claude', 'codex'] as SessionHost[]).filter(id =>
   state.tools?.rows.some(tool => tool.id === id && tool.state === 'on'));
 
-export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch, pull, sending, said, onSent = () => {}, mic = false, phone = false, phones = noPhones }: {
+export function Dashboard({ state, error, actionError, route, now, view, folder, pane, hash = '', actions = noActions, act = noAct, notifications = { on: false, problem: '', onToggle: () => {} }, onGo = () => {}, onSearch = () => {}, onView = () => {}, note, onUpdate = () => {}, solar, onPlanet, picking, onBatch, pull, sending, said, onSent = () => {}, mic = false, phone = false, phones = noPhones, narrow = false, agent, row, onFollow = () => {}, onBack = () => {} }: {
   state?: State; error: string; actionError?: string; route: Route; now: number; view?: HomeView; folder?: string; pane?: 'setup'; hash?: string; actions?: RepoActions; act?: Act; notifications?: Notifications;
   onGo?: (path: string) => void; onSearch?: () => void; onView?: (view: HomeView) => void;
   note?: string; onUpdate?: (tool?: string) => void;
@@ -71,6 +77,11 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   mic?: boolean;
   /** This is a paired phone, not the dashboard's own machine. */
   phone?: boolean; phones?: PhoneActions;
+  /** The window has the width of a phone. */
+  narrow?: boolean;
+  /** The agent whose transcript is open, and the row that the address leads to. */
+  agent?: ReturnType<typeof agentFrom>; row?: string;
+  onFollow?: FollowTranscript; onBack?: (path: string) => void;
 }) {
   // A failed action never hides a connection or scan error.
   const errors = [actionError, error || state?.error].filter(Boolean).join(' · ');
@@ -82,7 +93,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
   function content() {
     if (isTab(route)) {
       // The other tabs are lists, whatever view Home opens with.
-      return <Home repos={state?.repos} items={items} tab={route} inbox={state?.inbox} hosts={hosts} actions={{ ...actions, act }}
+      return <Home repos={state?.repos} items={items} tab={route} row={row} inbox={state?.inbox} hosts={hosts} actions={{ ...actions, act }}
         notifications={notifications} view={route !== 'home' ? 'list' : solar ? 'solar' : view ?? state?.homeView ?? 'list'}
         sessions={state?.sessions} usage={state?.usage} tools={state?.tools} planets={state?.planets} solar={solar} onPlanet={onPlanet} status={status} hash={hash} onGo={onGo} onView={onView} onBatch={onBatch} />;
     }
@@ -101,24 +112,36 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
           <a href={'/repos' + hash} onClick={event => follow(event, '/repos' + hash, onGo)}>Show all repos</a></p>}
       </>;
     }
+    if (route === 'transcript') {
+      const session = state?.sessions?.find(each => each.host === agent?.host && each.id === agent.id);
+      const item = session && items.find(each => each.sessions.includes(session));
+      // Keyed, so one agent's words never show on another's page.
+      if (session && item) return <Transcript key={`${session.host}:${session.id}`} session={session} item={item} repos={state!.repos} sessions={state!.sessions!}
+        actions={{ ...actions, act }} status={status} hash={hash} start={onFollow} onGo={onGo} />;
+      return <>
+        <Header title="Transcript" status={status} back={{ address: '/agents' + hash, label: 'Back to Agents' }} />
+        {state && <p className="empty">The dashboard no longer lists this session.{' '}
+          <a href={'/agents' + hash} onClick={event => follow(event, '/agents' + hash, onGo)}>Show all agents</a></p>}
+      </>;
+    }
     if (route === 'tools') return <Tools tools={state?.tools} voice={state?.voice} remote={state?.remote} phone={phone} phones={phones} status={status} note={note} onUpdate={onUpdate} />;
     if (route === 'usage') return <Usage usage={state?.usage} status={status} />;
     return <>
-      <Header title={title} status={status} />
+      <Header title={title} status={status} totals={narrow && route === 'repos' && state ? `${state.repos.length} ${state.repos.length === 1 ? 'repo' : 'repos'}` : undefined} />
       {route === 'notFound' ? <p className="empty">No screen at this address.{' '}
         <a href={'/' + hash} onClick={event => follow(event, '/' + hash, onGo)}>Go home</a></p>
         : route === 'repos' ? state && <Repos repos={state.repos} sessions={state.sessions} now={now} hash={hash} onGo={onGo} />
           : <p className="empty">Nothing here yet. {title} arrives in a later issue.</p>}
     </>;
   }
-  return <VoiceReady.Provider value={mic && state?.voice?.ready === true}><div className="shell">
-    <Sidebar route={route} counts={{ home: counts.inbox || undefined, repos: state?.repos.length }} sample={state?.sample} hash={hash}
-      onGo={onGo} onSearch={onSearch} />
+  return <ViewContext.Provider value={{ narrow, away: phone || narrow, onSearch, onBack }}><VoiceReady.Provider value={mic && state?.voice?.ready === true}><div className="shell">
+    {!(narrow && route === 'transcript') && <Sidebar route={route} counts={{ home: counts.inbox || undefined, repos: state?.repos.length }} sample={state?.sample} hash={hash}
+      onGo={onGo} onSearch={onSearch} />}
     <main>
       {content()}
       {!state && <p className="empty">{error ? 'Retrying…' : 'Loading…'}</p>}
     </main>
-  </div></VoiceReady.Provider>;
+  </div></VoiceReady.Provider></ViewContext.Provider>;
 }
 
 export function App() {
@@ -133,6 +156,11 @@ export function App() {
   const [picking, setPicking] = useState(() => pickFrom(location.search));
   const [pull, setPull] = useState(() => pullNumber(location.pathname));
   const [sending, setSending] = useState(() => sendFrom(location.search));
+  const [agent, setAgent] = useState(() => agentFrom(location.pathname));
+  const [row, setRow] = useState(() => rowFrom(location.search));
+  const narrow = useNarrow();
+  const phone = isPhone();
+  const [phoneView, setPhoneView] = useState(savedView);
   const [said, setSaid] = useState('');
   const [batching, setBatching] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -147,7 +175,7 @@ export function App() {
     void subscribe(token, controller.signal, next => {
       setState(next);
       setError('');
-    }, setError, isPhone() ? { renew, quiet: 60_000 } : {});
+    }, setError, connection());
     return () => controller.abort();
   }, []);
   useEffect(() => {
@@ -175,15 +203,24 @@ export function App() {
     setPane(paneFrom(location.search));
     setPicking(pickFrom(location.search));
     setSolar(solarFrom(location.search));
+    setAgent(agentFrom(location.pathname));
+    setRow(rowFrom(location.search));
     setSaid('');
   }
 
   function go(address: string) {
     const from = location.pathname;
-    history.pushState(null, '', address);
-    // A diff is long, and the next screen starts at its top.
-    if (pullNumber(from) !== pullNumber(location.pathname)) scrollTo(0, 0);
+    history.pushState({ inside: true }, '', address);
+    // A diff and a transcript are long, as is any screen on a phone, and the next one starts at its top.
+    const long = (path: string) => pullNumber(path) !== undefined || agentFrom(path) !== undefined;
+    if (from !== location.pathname && (long(from) || long(location.pathname) || matchMedia(NARROW).matches)) scrollTo(0, 0);
     read();
+  }
+
+  /** Where the page came from, or `address` when it opened here. */
+  function back(address: string) {
+    if (history.state?.inside) history.back();
+    else go(address);
   }
 
   useEffect(() => {
@@ -221,9 +258,11 @@ export function App() {
     if (!state) return;
     // A choice replaces the view an address asked for.
     if (solar) { history.replaceState(null, '', '/' + location.hash); setSolar(undefined); }
+    const saved = storeView(phone, view, chosen => setHomeView(token(), chosen));
+    if (!saved) { setPhoneView(view); return; }
     setPending(view);
     setActionError('');
-    setHomeView(token(), view).then(
+    saved.then(
       () => setState(current => current && { ...current, homeView: view }),
       (failure: Error) => setActionError(failure.message),
     ).finally(() => setPending(current => current === view ? undefined : current));
@@ -267,7 +306,7 @@ export function App() {
   });
 
   return <>
-    <Dashboard state={state} error={error} actionError={actionError} route={route} now={now} view={pending} folder={folder} pane={pane}
+    <Dashboard state={state} error={error} actionError={actionError} route={route} now={now} view={phone ? phoneView : pending} folder={folder} pane={pane}
       actions={{
         merge: (name, number, head) => merge(token(), name, number, head),
         mergeReady: (name, prs) => mergeReady(token(), name, prs),
@@ -299,7 +338,7 @@ export function App() {
       act={(session, action) => actOn(token(), session, action)}
       notifications={{ on: notify, problem: notifyProblem, onToggle: toggleNotifications }}
       hash={location.hash} onGo={go} onSearch={() => setPalette(true)} onView={showView}
-      note={note} onUpdate={startUpdate} mic={canRecord()} phone={isPhone()}
+      note={note} onUpdate={startUpdate} mic={canRecord()} phone={phone} narrow={narrow} agent={agent} row={row} onFollow={followAgent} onBack={back}
       phones={{ pair: () => pairPhone(token()), remove: id => removePhone(token(), id) }} solar={solar} picking={picking} onBatch={() => setBatching(true)}
       pull={pull} sending={sending} said={said} onSent={(name, message) => { go(repoPath(name) + location.hash); setSaid(message); }}
       onPlanet={(name, style) => {

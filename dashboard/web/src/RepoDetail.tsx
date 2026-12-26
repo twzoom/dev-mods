@@ -8,6 +8,7 @@ import { Header, type Status } from './Header';
 import { Menu } from './Menu';
 import { ciSymbols } from './Repos';
 import { SetupPane } from './Setup';
+import { Standing } from './Standing';
 import { FixButtons, InspectConflict, type ConflictAction } from './Start';
 import type { InboxItem, Repo, Session, SessionHost, UsageState, WorkIssue } from './state';
 import { Toast } from './Toast';
@@ -116,6 +117,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
       {tools}
     </Header>
     <div className={pane ? 'split' : undefined}><div>
+    <Standing repo={repo} sessions={sessions} work={work} usage={usage} now={status.now} />
     <BatchSection repo={repo} sessions={sessions} usage={usage} now={status.now} busy={batch.busy || work.busy} hash={hash} onGo={onGo} onStop={() => work.resolveBatch(repo)}
       onStart={issue => work.start(repo, issue, issue.inWork ? 'resume' : 'work', repo.batch!.host)} />
     <ChangesSection repo={repo} actions={actions} onNote={setNote} onFailure={setFailure} />

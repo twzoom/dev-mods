@@ -6,6 +6,7 @@ import type { Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Repo } from './repos.ts';
 import { isManual } from '../queue.ts';
 import type { Quota } from '../types.ts';
+import { finishedTasks } from './finished.ts';
 
 const VIEWER = 60 * 60_000;
 const PASSED = ['success', 'neutral', 'skipped'];
@@ -16,7 +17,9 @@ const PNG = 'iVBORw0KGgo';
 /** An issue another one is linked to. `repo` is `owner/name`, which can be another repository. */
 export type LinkedIssue = { repo: string; number: number; open: boolean };
 /** Whether an issue has open blockers or open sub-issues. `undefined`: the list did not say, so ask for them. */
-export type IssueLinks = { blocked: boolean | undefined; parts: boolean | undefined };
+export type IssueLinks = { blocked: boolean | undefined; parts: boolean | undefined;
+  /** GitHub's numbers of both, which change with the links. */
+  counts?: string };
 /** GitHub answered with an error. `reason` is its own text, which can repeat what was sent: match it, never show or log it. */
 export class RequestFailed extends Error {
   readonly status: number;
@@ -206,9 +209,18 @@ export class GitHub {
     const issueBodies = new Map<number, string>(issues.map(r => [r.number, r.body ?? '']));
     const issueLinks = new Map<number, IssueLinks>(issues.map(r => [r.number, {
       blocked: Number.isFinite(r.issue_dependencies_summary?.blocked_by) ? r.issue_dependencies_summary.blocked_by > 0 : undefined,
-      parts: Number.isFinite(r.sub_issues_summary?.total) ? r.sub_issues_summary.total > r.sub_issues_summary.completed : undefined }]));
+      parts: Number.isFinite(r.sub_issues_summary?.total) ? r.sub_issues_summary.total > r.sub_issues_summary.completed : undefined,
+      counts: [r.issue_dependencies_summary?.blocked_by, r.issue_dependencies_summary?.total_blocked_by,
+        r.sub_issues_summary?.total, r.sub_issues_summary?.completed].join() }]));
     return { defaultBranch, runs: parsedRuns, prs: parsedPrs, issueBodies, issueLinks, ...ready.length && { ready },
       ...parseOpenIssues(issues.map(r => JSON.stringify(r)).join('\n')), pending };
+  }
+
+  /** What was finished last. The list is by update, and nothing is closed later than its last update. */
+  async finished(repo: Repo, active: () => boolean) {
+    const own = `${repo.owner}/${repo.name}`;
+    const { body } = await this.request(repo, `repos/${own}/issues?state=closed&sort=updated&direction=desc&per_page=50`, [], active);
+    return finishedTasks(body, own);
   }
 
   /** The issues that block this one, or its sub-issues. */

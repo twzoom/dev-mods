@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { listed, readDrop, type ShareRequests } from './shares.ts';
 import { readRecording, type VoiceRequests } from './voice.ts';
 import { HEADER, RATE } from '../voice.ts';
-import type { AgentWork, BatchIssueView, BatchView, Dropped, RemoteDevice, RepoSetup, RepoSnapshot, Session, ToolsState, TranscriptEntry, UsageState, VoiceState, WorkIssue } from '../types.ts';
+import type { AgentWork, BatchIssueView, BatchView, Dropped, FinishedTask, RemoteDevice, RepoSetup, RepoSnapshot, Session, ToolsState, TranscriptEntry, UsageState, VoiceState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import { lanes, order, type Link } from './batchOrder.ts';
 import { Refused } from './git.ts';
@@ -106,6 +106,8 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
   const issue = (repo: Repo, number: number, title: string, labels: string[], minutes: number,
     more: Partial<WorkIssue> = {}): WorkIssue => ({ number, title, labels, updatedAt: at(minutes), createdAt: at(minutes),
     url: url(repo, `issues/${number}`), assignees: [], milestone: '', status: '', inWork: false, notes: [], ...more });
+  const done = (repo: Repo, number: number, title: string, minutes: number, pr?: true): FinishedTask => ({ number, title, at: now - minutes * 60000,
+    url: url(repo, `${pr ? 'pull' : 'issues'}/${number}`), ...pr && { pr } });
   const page = (repo: Repo, more: Partial<RepoSnapshot>): RepoSnapshot => ({ ...repo, branch: 'main',
     defaultBranch: 'main', viewer: 'sample', ahead: 0, behind: 0, dirty: 0, branches: ['main'], fetchedAt: now, stale: false, ...more });
   const [atlas, garden, workbench] = sampleRepos;
@@ -126,8 +128,9 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
       conflictFixes: [{ pr: 3, head: 'sample-3', issue: 2, stage: 'fixing', attempts: 1, limit: 5, host: 'codex' }],
       issues: [issue(atlas, 2, 'Draw the coastline', ['model:balanced'], 200, { inWork: true, notes: ['PR #3'] }),
         issue(atlas, 16, 'Add a scale to the map', ['model:balanced'], 60, {
-          overlaps: [{ path: 'src/atlas/map.py', branches: ['issue/2-coastline', 'issue/12-map-export'] }],
+          overlaps: [{ path: 'src/atlas/map.py', branches: ['issue/2-coastline', 'issue/12-map-export'] }], blockers: [{ number: 2, why: 'link' }],
         })],
+      finished: [done(atlas, 5, 'Add a legend', 60)],
     }),
     page(garden, {
       ahead: 1, dirty: 3,
@@ -157,12 +160,16 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
         issue(garden, 19, 'Mark seeds for next spring', ['merge:auto'], 60),
       ],
       batch: sampleBatch(now),
+      finished: [done(garden, 11, 'Turn the compost', 14), done(garden, 5, 'Mark the beds', 20), done(garden, 2, 'Tidy the labels', 1500, true)],
     }),
     page(workbench, {
       dirty: 2,
       runs: [run(workbench, 4, 'main', 'pass', 5)],
       prs: [],
-      issues: [issue(workbench, 5, 'Label the drawer fronts', ['model:balanced'], 60, { inWork: true, notes: ['branch issue/5-labels'] })],
+      issues: [issue(workbench, 5, 'Label the drawer fronts', ['model:balanced'], 60, { inWork: true, notes: ['branch issue/5-labels'] }),
+        issue(workbench, 6, 'Cut the back panel', ['model:balanced', 'enhancement'], 300),
+        issue(workbench, 7, 'Fit the back panel', ['model:balanced', 'enhancement'], 290, { blockers: [{ number: 6, why: 'link' }] })],
+      finished: [],
     }),
   ];
 }

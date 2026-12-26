@@ -15,7 +15,7 @@ import { ViewContext } from './phone';
 import { repoPath, reviewPath, transcriptPath } from './routes';
 import { sessionColor, stateName, waitText } from './sessions';
 import { FixButtons, InspectConflict } from './Start';
-import type { InboxItem, InboxKind, Pr, ReviewMark, Session, SessionAction } from './state';
+import type { InboxItem, InboxKind, Pr, Repo, ReviewMark, Session, SessionAction, WorkIssue } from './state';
 import type { Work } from './useWork';
 import { answerable, hasAgent, holdsForAgent, shownSessions, type WorkItem } from './work';
 
@@ -86,6 +86,16 @@ function WaitingReview({ waiting, next }: { waiting: NonNullable<ReviewMark['wai
 /** The checkbox of a row while issues are picked for a batch. */
 export type Pick = { checked: boolean; onToggle: () => void };
 
+/** Starts an agent on an issue, or resumes it. `box` holds the files that go along. */
+export function StartButton({ repo, issue, work, box, resume = false, primary = false }: {
+  repo: Repo; issue: WorkIssue; work: Work; box: string; resume?: boolean; primary?: boolean;
+}) {
+  const files = useFiles(box);
+  return <button type="button" className={primary ? 'primary small' : 'small'} disabled={work.busy || files.copying}
+    onClick={() => work.start(repo, issue, resume ? 'resume' : 'work')}
+    title={files.copying ? 'Your files are still being copied' : `${resume ? 'Resume' : 'Start work on'} #${issue.number} with a background ${hostNames[work.host]} agent. This uses tokens.${files.items.length ? ' Your files go along.' : ''}`}>{resume ? 'Resume' : 'Start'}</button>;
+}
+
 /** One piece of work: where it stands, what it is, and what can be done with it next. */
 export function WorkRow({ item, now, work, pick, showRepo = false, named = false, hash, onGo }: {
   item: WorkItem; now: number; work: Work; pick?: Pick; showRepo?: boolean;
@@ -97,7 +107,6 @@ export function WorkRow({ item, now, work, pick, showRepo = false, named = false
   const [status, color] = statusOf(item);
   const sessions = shownSessions(item);
   const row = useRowBox(item.key, item.sessions);
-  const files = useFiles(row);
   const needs = item.stage === 'needs';
   // The status column already says where the first agent stands.
   const told = needs && asks[0] && ['agent-waiting', 'agent-resume', 'agent-stalled', 'mockups'].includes(asks[0].kind);
@@ -149,10 +158,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, named = false
   if (terminal && !asking) buttons.push(terminal);
   const startable = issue && repo && !pick && !hasAgent(item) && !next;
   if (startable) {
-    const [action, text, what] = issue.inWork || prs.length ? ['resume', 'Resume', 'Resume'] as const : ['work', 'Start', 'Start work on'] as const;
-    buttons.push(<button key="start" type="button" className={main() ? 'primary small' : 'small'} disabled={work.busy || files.copying}
-      onClick={() => work.start(repo, issue, action)}
-      title={files.copying ? 'Your files are still being copied' : `${what} #${issue.number} with a background ${hostNames[work.host]} agent. This uses tokens.${files.items.length ? ' Your files go along.' : ''}`}>{text}</button>);
+    buttons.push(<StartButton key="start" repo={repo} issue={issue} work={work} box={row} resume={issue.inWork || prs.length > 0} primary={main()} />);
   }
   // An open form brings a box of its own, and a question that takes only its options has none.
   const formed = answers.some(session => opened(session) && (session.asks?.length ? session.asks[0].kind === 'question' : session.replies));

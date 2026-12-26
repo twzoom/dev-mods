@@ -304,6 +304,16 @@ An update of Codex refuses connections, so `recover` tries again until it was an
 Session paths never go to the page. Never call `claude rm`: it can delete a worktree. The one
 exception is Clean up (below).
 
+## Finished tasks and the next issue
+
+Neither is stored. Each GitHub refresh reads the 50 closed issues and pull requests updated last in one conditional request;
+`server/finished.ts` keeps the 3 closed or merged last. The list names no branch, so a pull request belongs to an issue by a closing word in its body or a title that starts with `#<n>`.
+
+`server/links.ts` tells what an issue waits for (`blockers`), with the reads (`readLinks`) and rules (`waiting` in `batchOrder.ts`) of batches.
+Links are read after the snapshot is shown, at most 50 issues per repository and refresh, and not below 5% of the quota: first of
+those the list says have some and that were not read since its counts or their text changed, then again, by conditional requests, of those where it can't tell
+(a line that names another repository, a host without counts). Until then, and when a read fails, the issue is `unsure` and never suggested. `web/src/next.ts` picks the issue on the page.
+
 ## Closed pull requests
 
 Each GitHub refresh compares the open pull requests with the last list, in memory. One that left it and belongs to an issue

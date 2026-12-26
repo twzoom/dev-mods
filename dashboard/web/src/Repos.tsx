@@ -3,6 +3,7 @@ import { ago } from '../../../plugins/gh-status/hooks/gh';
 import { follow } from './follow';
 import { ViewContext } from './phone';
 import { repoPath } from './routes';
+import { LastFinished, NextLine } from './Standing';
 import type { Repo, Session } from './state';
 import { ownerConflicts } from '../../conflict';
 import { changes, lastActivity, mainCi, sortRepos } from './summary';
@@ -33,6 +34,8 @@ function Card({ repo, sessions, now, hash, onGo }: { repo: Repo; sessions: Sessi
       {repo.flightError && <span className="running">branch check failed</span>}
       {changes(repo) > 0 && <span className="changed">{changesText(repo)}</span>}
     </span>
+    <span className="standing-line"><span className="muted">Last finished</span><LastFinished repo={repo} now={now} link={false} /></span>
+    <span className="standing-line"><span className="muted">Next up</span><NextLine repo={repo} sessions={sessions} link={false} /></span>
   </a>;
 }
 
@@ -44,8 +47,8 @@ export function Repos({ repos, sessions = [], now, hash, onGo }: {
     return <p className="empty">No repositories found. Put GitHub checkouts in the root folder named in ~/.dev-mods/settings.json.</p>;
   }
   if (narrow) return <ul className="repo-cards">{sortRepos(repos).map(repo => <li key={repo.folder}><Card repo={repo} sessions={sessions} now={now} hash={hash} onGo={onGo} /></li>)}</ul>;
-  return <div className="table-scroll"><table>
-    <thead><tr>{['Repo', 'Main CI', 'Open PRs', 'Agents', 'Branches', 'Last activity'].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
+  return <div className="table-scroll"><table className="repos">
+    <thead><tr>{['Repo', 'Last finished', 'Next up', 'Main CI', 'Open PRs', 'Agents', 'Branches', 'Last activity'].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
     <tbody>{sortRepos(repos).map(repo => {
       const address = repoPath(repo.folder) + hash;
       const ci = mainCi(repo);
@@ -57,6 +60,8 @@ export function Repos({ repos, sessions = [], now, hash, onGo }: {
       return <tr key={repo.folder} onClick={event => { if (!(event.target as Element).closest('a')) follow(event, address, onGo); }}>
         <td><a href={address} onClick={event => follow(event, address, onGo)}>{repo.folder}</a>
           {count > 0 && <span className="changes">{changesText(repo)}</span>}</td>
+        <td><LastFinished repo={repo} now={now} /></td>
+        <td><NextLine repo={repo} sessions={sessions} /></td>
         <td className={ci ?? 'muted'}>{ci ? `${ciSymbols[ci]} ${ci}` : repo.fetchedAt === undefined ? '—' : '— no runs'}</td>
         <td>{repo.prs?.length ?? '—'}</td>
         <td className={agents ? undefined : 'muted'}>{agents || '—'}{asking > 0 && <span className="asking"> · {asking} asking</span>}</td>

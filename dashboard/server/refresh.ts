@@ -12,8 +12,9 @@ import { issueText, scan } from './flights.ts';
 import type { BatchInput, Look } from './batches.ts';
 import { cleanupPlan, cleanupRun, type CleanupContext } from './cleanup.ts';
 import type { LiveThread } from './threads.ts';
+import { Waits, type IssueWait, type OpenIssues } from './links.ts';
 import { loadBaseline, readSetup, type SetupRead } from './setup.ts';
-import type { ActivityLine, CiStart, ClosedPr, ConflictStart, MergeResult, RepoSetup } from '../types.ts';
+import type { ActivityLine, CiStart, ClosedPr, ConflictStart, FinishedTask, MergeResult, RepoSetup } from '../types.ts';
 import { Activity } from './activity.ts';
 import { CiLog, ConflictLog } from './ciLog.ts';
 import type { KeepContext, Keeper, Source } from './keep.ts';
@@ -35,7 +36,10 @@ type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolea
   /** Pull requests that left the open list and are still to be read, with the issues they belonged to. */
   leaving: Map<number, { branch: string; issues: number[] }>;
   /** Per issue, its newest pull request seen to be merged or closed while the dashboard ran. */
-  closed: Map<number, ClosedPr> };
+  closed: Map<number, ClosedPr>;
+  finished?: FinishedTask[];
+  /** What the open issues wait for, and that as of the last snapshot and read. */
+  waits: Waits; blocked?: Map<number, IssueWait>; waiting?: boolean; waitAgain?: boolean };
 type Local = { repo: Repo; watch: RefWatch; data?: LocalData; busy?: Promise<void>; again: boolean;
   scan?: Awaited<ReturnType<typeof scan>>; scanning?: Promise<void>; rescan?: boolean; fetch?: boolean;
   fetchFailed?: boolean; flightError?: string;
@@ -191,7 +195,7 @@ export class Refresh {
       if (!this.remotes.has(key)) {
         this.remotes.set(key, { repo, stale: false, attempted: 0, checking: 0, again: false, deferred: false,
           begun: 0, shown: 0, turnPending: false, notes: new Map(),
-          leaving: new Map(), closed: new Map() });
+          leaving: new Map(), closed: new Map(), waits: new Waits(this.github, repo) });
         void this.activity?.load(repo);
         this.ciLog?.read(repo).catch(() => {});
         this.conflictLog?.read(repo).catch(() => {});
@@ -423,11 +427,13 @@ export class Refresh {
               await this.enrich(entry, data.issues, active);
             } catch { /* Optional hints must not hide issues. */ }
           }
-          // Merge ready takes only this account's pull requests.
-          if (data.prs.length) entry.viewer = await this.github.viewer(entry.repo).catch(() => entry.viewer);
+          entry.finished = await this.github.finished(entry.repo, active).catch(() => entry.finished);
+          // Merge ready takes only this account's pull requests, and the next issue is not someone else's.
+          if (data.prs.length || data.issues.some(issue => issue.assignees?.length)) entry.viewer = await this.github.viewer(entry.repo).catch(() => entry.viewer);
           if (!active()) return;
           this.github.assertAvailable(entry.repo.host);
           entry.data = data; entry.shown = begun;
+          entry.blocked = entry.waits.view(this.open(data));
           entry.fetchedAt = this.now(); entry.stale = false; entry.checking = this.now();
         } catch {
           entry.stale = true;
@@ -437,11 +443,29 @@ export class Refresh {
     })();
     await entry.busy;
     entry.busy = undefined;
+    if (!entry.stale && active()) void this.readWaits(entry, active);
     // The default branch may be known only now.
     for (const local of this.locals.values()) if (slug(local.repo) === key) {
       void this.setup(local.repo.folder);
       if (!entry.stale) void this.branches(local.repo.folder, true);
     }
+  }
+
+  private open(data: RemoteData): OpenIssues {
+    return { issues: data.issues.map(issue => ({ number: issue.number, text: issueText(data, issue) })),
+      prs: new Set(data.prs.map(pr => pr.number)), links: data.issueLinks };
+  }
+
+  /** Reads what the issues wait for after the snapshot is shown, as each takes a request. */
+  private async readWaits(entry: Remote, active: () => boolean) {
+    if (entry.waiting) { entry.waitAgain = true; return; }
+    entry.waiting = true;
+    do {
+      entry.waitAgain = false;
+      await entry.waits.refresh(this.open(entry.data!), () => active() && this.github.fraction(entry.repo.host) >= .05);
+      entry.blocked = entry.waits.view(this.open(entry.data!));
+    } while (entry.waitAgain && active());
+    entry.waiting = false;
   }
 
   /** A pull request that left the open list was merged or closed: it is read once to tell which. */
@@ -518,7 +542,8 @@ export class Refresh {
     const snap = { prs: data?.prs ?? [], branches: this.locals.get(repo.folder)?.data?.branches ?? [],
       hasStatuses: data?.hasStatuses ?? false };
     const warnings = this.locals.get(repo.folder)?.scan?.warnings;
-    return issues.map(issue => ({ ...issue, ...workState(issue, snap), overlaps: warnings?.get(issue.number) }));
+    const blocked = this.remotes.get(slug(repo))?.blocked;
+    return issues.map(issue => ({ ...issue, ...workState(issue, snap), overlaps: warnings?.get(issue.number), ...blocked?.get(issue.number) }));
   }
 
   /** Merges the pull request as long as `head` is still its newest commit and `hold`, asked right before, gives no reason not to. */
@@ -606,7 +631,7 @@ export class Refresh {
       const pull = prs?.filter(pr => this.activity?.lines(repo).some(line => line.via === 'github' && line.commit === pr.head))
         .map(pr => ({ branch: pr.branch, pr: pr.number }));
       return { ...repo, ...local, defaultBranch: data?.defaultBranch, viewer: remote?.viewer, runs: data?.runs, prs,
-        issues: data && this.work(repo, data.issues),
+        issues: data && this.work(repo, data.issues), finished: remote?.finished,
         flights: entry?.scan?.flights, flightError: entry?.flightError,
         flightPending: Boolean(entry?.scanning || (data && !entry?.scan && !entry?.flightError)),
         fetchedAt: remote?.fetchedAt, stale: remote?.stale ?? false,

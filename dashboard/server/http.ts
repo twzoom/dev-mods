@@ -1,11 +1,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as pause } from 'node:timers/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
 import type { AgentRequests } from './starts.ts';
 import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, ReviewChange, Session, SessionAction,
-  SessionHost, RemoteState, StartAction, ToolsState, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
+  SessionHost, RemoteState, StartAction, ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { inboxItems } from './inbox.ts';
 import { Outdated } from './mockups.ts';
@@ -13,6 +15,7 @@ import type { Reviews } from './reviews.ts';
 import type { Queued } from './mergeReady.ts';
 import { readyPrs } from '../queue.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
+import type { TranscriptRequests } from './transcript.ts';
 import { homeViews, type HomeView } from './settings.ts';
 import { Gone, Malformed, SHARE, type ShareRequests } from './shares.ts';
 import { NoRecording, TooLong, Untold, type VoiceRequests } from './voice.ts';
@@ -54,6 +57,10 @@ const startActions: StartAction[] = ['work', 'resume'];
 const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript', 'dismiss'];
 /** One line that becomes part of a prompt. */
 const CONTEXT = /^[^\p{Cc}\u2028\u2029]{1,300}$/u;
+
+/** How many entries of a transcript a page can ask for, and how often an open one says that it is still there. */
+const ENTRIES = 2000;
+const PULSE = 20_000;
 
 /** What the owner writes to an agent. */
 const words = (value: unknown, limit = WORDS): value is string => typeof value === 'string' && value.trim() !== '' && value.length <= limit && !value.includes('\0');
@@ -112,6 +119,8 @@ export async function serve(options: {
   agents?: AgentRequests;
   shares?: ShareRequests;
   reviews?: ReviewRequests;
+  /** `followInterval`: how often an open transcript is looked at. */
+  transcripts?: TranscriptRequests; followInterval?: number;
   voice?: VoiceRequests;
   /** Phone access. Only `Remote` itself opens the second listener; a sample shows made-up phones. */
   remote?: RemoteRequests & Partial<Pick<Remote, 'attach' | 'admit'>>;
@@ -410,6 +419,41 @@ export async function serve(options: {
       answer(response, 502, { message: error instanceof Untold ? message : 'The recording could not be written down' });
     }
   }
+  /** The transcripts that pages have open. */
+  const followed = new Set<ServerResponse>();
+  /** An event stream of one agent's transcript. Only the page that asked gets it, and neither it nor its path goes to the console. */
+  async function transcript(request: IncomingMessage, response: ServerResponse) {
+    const query = new URL(request.url!, 'http://localhost').searchParams;
+    const [id, count] = [query.get('id'), Number(query.get('count'))];
+    const host = hosts.find(item => item === query.get('host'));
+    if (!host || !id || !Number.isSafeInteger(count) || count < 1 || count > ENTRIES) { response.writeHead(400).end(); return; }
+    const next = options.transcripts?.(host, id, count);
+    if (!next) { response.writeHead(404).end(); return; }
+    response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' });
+    response.flushHeaders();
+    followed.add(response);
+    const gone = new AbortController();
+    response.on('close', () => { followed.delete(response); gone.abort(); });
+    let [failed, sent] = [false, Date.now()];
+    try {
+      while (!gone.signal.aborted && !response.writableEnded) {
+        let part: TranscriptPart | undefined;
+        try { part = await next(); failed = false; }
+        catch {
+          if (!failed) part = { reset: true, entries: [], problem: 'The transcript can\'t be read right now.' };
+          failed = true;
+        }
+        if (gone.signal.aborted || response.writableEnded) break;
+        // A phone gives up a stream that says nothing for a minute.
+        if (part || Date.now() - sent >= PULSE) {
+          response.write(part ? `data: ${JSON.stringify(part)}\n\n` : ': still here\n\n');
+          sent = Date.now();
+        }
+        if (response.writableNeedDrain) await once(response, 'drain', { signal: gone.signal });
+        await pause(options.followInterval ?? 1000, undefined, { signal: gone.signal });
+      }
+    } catch { /* The page is gone. */ }
+  }
   async function mockups(request: IncomingMessage, response: ServerResponse) {
     const { folder, number } = await readJson(request) ?? {};
     if (typeof folder !== 'string' || !whole(number)) { response.writeHead(400).end(); return; }
@@ -545,6 +589,7 @@ export async function serve(options: {
         response.on('close', () => { clients.delete(response); behind.delete(response); });
         return;
       }
+      if (request.method === 'GET' && pathname === '/api/transcript') { await transcript(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/home-view') {
         await saveHomeView(request, response); return;
       }
@@ -657,10 +702,11 @@ export async function serve(options: {
   return {
     port: (server.address() as { port: number }).port, token,
     get subscribers() { return clients.size; },
+    get followers() { return followed.size; },
     close: async () => {
       closed = true;
       clearInterval(timer);
-      for (const client of clients) client.end();
+      for (const client of [...clients, ...followed]) client.end();
       await new Promise<void>(success => server.close(() => success()));
     },
   };

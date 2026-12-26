@@ -1993,7 +1993,8 @@ def main(argv: list[str] | None = None) -> int:
         "session": cmd_session,
         "tiers": cmd_tiers,
     }
-    command = commands[options.pop("cmd")]
+    name = options.pop("cmd")
+    command = commands[name]
     try:
         # The parser's argument names are the commands' parameter names.
         root = project_root()
@@ -2006,7 +2007,8 @@ def main(argv: list[str] | None = None) -> int:
         emit(sys.stderr, f"layout failed: {error}")
         return 1
     except (models.ModelError, repo_init.InitError, github_repo.RepoError) as error:
-        emit(sys.stderr, f"coding failed: {error}")
+        step = "session" if name == "session" else "coding"
+        emit(sys.stderr, f"{step} failed: {error}")
         return 1
     except ValueError, KeyError, TypeError, workflow_config.ConfigError:
         if command not in {cmd_coding, cmd_tiers}:

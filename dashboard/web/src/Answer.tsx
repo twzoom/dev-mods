@@ -146,7 +146,7 @@ function Message({ session, main, row, work }: { session: Session; main: boolean
   return <section className="talk" aria-label={session.blank ? `First message to ${name}` : `Last message of ${name}`}>
     {session.blank ? <p className="muted">{name} is ready for your first message.</p> : session.message ? <p ref={box} className="message" tabIndex={0}>{session.message}</p>
       : <p className="muted">{name} ended its turn. Its last message could not be read here.</p>}
-    <TextBox id={spoken} rows={2} value={text} maxLength={WORDS} label={`Reply to ${name}`} placeholder={`Reply to ${name}…`} onText={setText} />
+    <TextBox id={spoken} rows={2} value={text} maxLength={WORDS} label={`Reply to ${name}`} placeholder={session.blank ? `Message ${name}…` : `Reply to ${name}…`} onText={setText} />
     <DropBox id={row} label={`Reply to ${name}`} />
     <div className="actions">
       {/* A decision on mockups belongs on the issue, so a bare go-ahead is not offered there. */}

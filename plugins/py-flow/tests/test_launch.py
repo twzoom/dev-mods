@@ -497,11 +497,17 @@ def test_session_codex(
         ("Files only\r\nmore", "orchard: Files only"),
         ("\n \n\tPrune  the\x1b tree\n", "orchard: Prune the tree"),
         ("7", "orchard: 7"),
+        # The name of an empty session is only for one.
+        (" New session", "orchard: New session…"),
         ("x" * 61, f"orchard: {'x' * 59}…"),
     ],
 )
 def test_session_name(prompt: str, name: str) -> None:
     assert launch.session_name("orchard", prompt) == name
+
+
+def test_session_name_of_files() -> None:
+    assert launch.session_name("orchard", "", "Files: a") == "orchard: Shared files"
 
 
 def test_session_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -172,9 +172,12 @@ Codex agents without terminals and a second one within 10 seconds stops them. Jo
 A session without an issue goes through py-flow's `pr-flow session` and gh-status's `session()`, which pass no model or effort, so each CLI
 uses its own. Its name is `<repo>: <start of the prompt>`. The colon tells it from an issue's agent: `titleOf` in `server/sessions.ts`
 makes it the row's title, and the branch of the main checkout never gives it an issue. Only while it works in an issue's worktree does it count for
-that issue, and then its merged PR does not stop it. A session whose hook lines show no turn is `blank`. Claude keeps nothing
+that issue, and then its merged PR does not stop it. The name has the owner's words, so `server/names.ts` takes them out for `events/` and the
+console; a rejoined Codex thread gets its title back from Codex, and an ended one is only a "Codex session".
+Without a prompt the name is `<repo>: New session`, which the launcher gives to no other one. While its hook lines show no turn it is `blank`. Claude keeps nothing
 of such a session, so `claude --resume` crashes on it (2.1.358). Its first message therefore starts a new session, and only then the empty one is stopped.
-Codex takes the same way. An empty session that is over has no row.
+Codex takes the same way. An empty session that is over has no row, and an empty Codex thread
+does not outlast the connection. Without hook lines nothing tells whether such a session was used, so only Open terminal is offered.
 
 `server/ciFix.ts` makes the automatic CI fixes; only `liveTools` creates it, so samples and previews start nothing.
 On each scan, a failed Actions run on the head of an open PR tied to one issue starts Resume with the workflow and run

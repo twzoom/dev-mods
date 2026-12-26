@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { Asks } from './asks.ts';
 import { Launches } from './launches.ts';
+import { untitled } from './names.ts';
 import { Messages } from './messages.ts';
 import { Threads, type LiveThread } from './threads.ts';
 import { FIX_WINDOW } from '../ci.ts';
@@ -318,10 +319,10 @@ function issueOf(name: string | undefined, folder: string | undefined, places: P
   return /^[1-9]\d{0,8}$/.test(number) ? Number(number) : undefined;
 }
 
-/** The launcher names a session without an issue `<repo>: <start of the prompt>`. */
-function titleOf(name: string | undefined, folder: string | undefined, places: Place[]) {
-  const repo = places.find(place => place.repo.folder === folder)?.repo.name;
-  return repo && name?.startsWith(`${repo}: `) ? name.slice(repo.length + 2) : undefined;
+/** The launcher names a session without an issue `<repo>: <start of the prompt>`. It can have gone to the folder of another repository. */
+function titleOf(name: string | undefined, places: Place[]) {
+  const repo = places.find(place => name?.startsWith(`${place.repo.name}: `))?.repo.name;
+  return repo === undefined ? undefined : name!.slice(repo.length + 2);
 }
 
 function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short?: string; live: boolean; transcript?: string; terminal?: boolean; blank?: boolean }) {
@@ -369,11 +370,14 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       open?: boolean; asks?: AgentAsk[];
       /** No turn began in it yet. */
       unused?: boolean;
+      /** Nothing told its name yet. */
+      nameless?: boolean;
       wait?: Omit<WaitInput, 'now'> } = {}) => {
     const at = locate(cwd, places);
-    const title = titleOf(row.name, at.repo, places);
+    const title = titleOf(row.name, places);
     const own = row.host === 'codex' && live.has(row.id);
-    const unused = title !== undefined && has.unused === true;
+    // One with a prompt has a row even if it ended before its first turn, so that the prompt is not lost without a word.
+    const unused = title !== undefined && untitled(row.name) && has.unused === true;
     // It is gone, or Codex can't go on with it, and it held nothing.
     if (unused && (row.state === 'ended' || row.host === 'codex' && !own)) return;
     const blank = unused && row.state === 'finished';
@@ -392,7 +396,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     }
     const session: Session = { ...row, ...at, ...title !== undefined && { title }, ...blank && { blank },
       // In the main checkout the branch says nothing about the agent.
-      issue: at.worktree ? at.issue : title === undefined ? issueOf(row.name, at.repo, places) ?? at.issue : undefined, folder: cwd ? basename(cwd) : undefined,
+      issue: at.worktree ? at.issue : title === undefined ? issueOf(row.name, at.repo, places) ?? (has.nameless ? undefined : at.issue) : undefined, folder: cwd ? basename(cwd) : undefined,
       group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own, blank }) };
     if (has.hooked && !blank && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
     classify(session, places.find(place => place.repo.folder === session.repo), notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested);
@@ -433,8 +437,10 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       // only if the prompt was seen in `asks` before. Not every prompt gets there.
       const answered = hook.overAt !== undefined && agents!.readAt > hook.at && !asks.has(hook.id)
         && (agent.status === 'idle' || resumed && (seen.get(hook.id) ?? 0) >= hook.at);
+      // Its process begins before its hook line, so `since` never tells that it waits for its first message.
+      const empty = interrupted && !hook.used && untitled(agent.name) && agents!.readAt > hook.at;
       if (gone(agent) && agents!.readAt >= hook.at) { state = 'ended'; notification = undefined; }
-      else if (cut) { state = 'finished'; last = agent.status; }
+      else if (cut || empty) { state = 'finished'; last = agent.status; }
       else if (answered) { state = last = 'finished'; at = hook.overAt!; notification = undefined; }
       else if (since > hook.at && state !== 'ended' && (resumed || asking || interrupted)) {
         state = stateOf(agent.status); last = agent.status; at = since; notification = undefined;
@@ -451,6 +457,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     if (rested) at = hook.overAt ?? hook.at;
     add({ host: hook.host, id: hook.id, state, last, at, notification, name: agent?.name ?? hook.name },
       hook.cwd ?? agent?.cwd, { short: agent?.short, transcript: hook.transcript, terminal: hook.terminal, hooked: true, unused: !hook.used,
+        nameless: hook.host === 'claude' && !agent && state !== 'ended',
         // A read from before the turn finished says nothing about the session being idle now.
         turnAt, confirmedIdle: agent?.status === 'idle' && agents!.readAt >= at,
         // `claude stop` ends a session with a hook line, which its service does not.
@@ -468,7 +475,8 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     if (state === 'ended' && now - at > HIDE_AFTER) continue;
     add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd,
       { ...agent, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle',
-        open: Boolean(agent.short) && (agent.status === 'idle' || resting(agent)), asks: asks.get(agent.id),
+        // Whether an empty one was used is unknown, and Claude can't go on in one that was not. Its terminal can.
+        open: Boolean(agent.short) && !untitled(agent.name) && (agent.status === 'idle' || resting(agent)), asks: asks.get(agent.id),
         // Without a hook line its transcript is not known.
         wait: state === 'finished' ? { turnAt: at, endedAt: at } : undefined });
   }

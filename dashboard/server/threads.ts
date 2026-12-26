@@ -3,6 +3,7 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { CodexThread, SessionThread } from '../../plugins/gh-status/hooks/gh.ts';
 import { CodexError, type AppServer } from './codex.ts';
+import { untitled, wordless } from './names.ts';
 import type { HookSession } from './sessions.ts';
 import { check, GONE, permission, visible, type Blocks } from './asks.ts';
 import { Refused } from './git.ts';
@@ -376,7 +377,9 @@ export class Threads {
           // Without an answer the connection is gone again; what Codex refuses it refuses the next time too.
           if (!(error instanceof CodexError)) throw error;
           this.lost.delete(session.id);
-          console.error('Dashboard Codex rejoin:', error.message);
+          // Codex can't go on with a thread that never had a turn, and it held nothing.
+          if (untitled(session.name)) void this.write('ended', session);
+          else console.error('Dashboard Codex rejoin:', error.message);
         }
       }
       this.failures = 0;
@@ -401,7 +404,7 @@ export class Threads {
 
   private async rejoin(server: AppServer, session: HookSession) {
     const { thread } = await server.request('thread/resume', { threadId: session.id }) as {
-      thread: { id: string; cwd: string; path?: string; turns: { id: string; status: string; items?: unknown[] }[];
+      thread: { id: string; cwd: string; name?: string | null; path?: string; turns: { id: string; status: string; items?: unknown[] }[];
         status: { type: string; activeFlags?: string[] } };
     };
     if (this.closed || thread.id !== session.id || !session.name) return;
@@ -410,7 +413,9 @@ export class Threads {
     // Without its items nobody knows what it launched before.
     const work: Launch[] | undefined = thread.turns.every(item => Array.isArray(item.items)) ? [] : undefined;
     if (work) for (const { items } of thread.turns) for (const item of items!) launched(work, item, session.at, true, true);
-    const live: LiveThread = { work, id: thread.id, name: session.name, cwd: thread.cwd, transcript: thread.path,
+    // The files hold no words of the owner, so only Codex knows what a session without an issue is about.
+    const name = thread.name && wordless(thread.name) === wordless(session.name) ? thread.name : session.name;
+    const live: LiveThread = { work, id: thread.id, name, ...untitled(name) && !thread.turns.length && { blank: true }, cwd: thread.cwd, transcript: thread.path,
       at: session.at, terminal: session.terminal, turn, turnAt: session.turnAt ?? session.at,
       state: turn ? (waitingForOwner(thread.status.activeFlags) ? 'waiting' : 'working') : 'finished' };
     for (const item of active?.items ?? []) message(live, item, session.at);
@@ -561,7 +566,7 @@ export class Threads {
   /** Codex has no hook for the end of a session, so its event file gets lines from here too. */
   private write(event: SessionState, { id, cwd, transcript, name, turnAt }: Line, more: { terminal?: boolean } = {}): Promise<unknown> {
     const line = JSON.stringify({ v: 1, event, session: id, cwd: cwd ?? null, transcript: transcript ?? null,
-      time: this.now(), name, turnAt, ...more }) + '\n';
+      time: this.now(), name: wordless(name), turnAt, ...more }) + '\n';
     this.writing = this.writing.then(async () => {
       await mkdir(this.events, { recursive: true });
       await appendFile(join(this.events, `codex-${id}.jsonl`), line);

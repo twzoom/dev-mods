@@ -834,6 +834,54 @@ test('a session without an issue has a title and never an issue of the main chec
   assert.deepEqual([(await row()).title, (await row()).issue], [undefined, 7]);
 });
 
+test('an empty session takes its first message although its hook line came after its process', async t => {
+  for (const order of ['restart', 'live'] as const) {
+    const { directory, sessions, places, root, open } = await setup(t);
+    const cwd = join(root, 'atlas');
+    let now = 1_000_000, status = 'busy';
+    const agents = claudeAgents(directory, () => now, async () => ({ exitCode: 0, stderr: '', stdout: JSON.stringify([
+      { sessionId: 'one', id: 'aaaaaaaa', kind: 'background', cwd, name: 'atlas: New session', startedAt: 1_000_000, status }]) }));
+    const list = new Sessions(directory, () => {}, () => now, agents);
+    open.push(list);
+    // Live, the first answer comes before the hook line.
+    if (order === 'live') await agents.update(true);
+    now += 3000;
+    await writeFile(join(sessions, 'claude-one.jsonl'), JSON.stringify({ v: 1, event: 'started', session: 'one', cwd, time: now, source: 'startup' }) + '\n');
+    now += 20_000; status = 'idle';
+    await agents.update(true);
+    const [row] = await list.list(places);
+    assert.deepEqual([row.blank, row.replies, row.state, row.group, row.at], [true, true, 'finished', 'review', 1_003_000], order);
+    assert.equal(list.working({ host: 'claude' }), false);
+  }
+});
+
+test('the issue of the main checkout never reaches a session without one', async t => {
+  const { places, root } = await setup(t);
+  const hook = { host: 'claude' as const, id: 'one', event: 'working' as const, at: 5, cwd: join(root, 'garden'), used: true };
+  const agents = (name: string): Agents => ({ readAt: 10, since: new Map([['one', 4]]), rows: [{ id: 'one', short: 'aaaaaaaa', status: 'busy', cwd: hook.cwd, startedAt: 4, name }] });
+  // Not listed yet, so its name is unknown.
+  assert.equal(merge([hook], undefined, places, 10)[0].issue, undefined);
+  assert.equal(merge([hook], agents('garden: Tidy'), places, 10)[0].issue, undefined);
+  // It went to the folder of another repository, where an issue is checked out.
+  const [moved] = merge([hook], agents('atlas: Tidy'), places, 10);
+  assert.deepEqual([moved.repo, moved.title, moved.issue], ['garden', 'Tidy', undefined]);
+  assert.equal(merge([hook], agents('other'), places, 10)[0].issue, 4);
+});
+
+test('a prompt that never became a turn keeps its row, and unknown use offers no reply', async t => {
+  const { places, root } = await setup(t);
+  const cwd = join(root, 'atlas');
+  const agents = (name: string, status: string): Agents => ({ readAt: 10, since: new Map([['one', 4]]), rows: [{ id: 'one', short: 'aaaaaaaa', status, cwd, startedAt: 4, name }] });
+  const hook = { host: 'claude' as const, id: 'one', event: 'started' as const, at: 5, cwd, source: 'startup', used: false };
+  const [failed] = merge([hook], agents('atlas: Fix it', 'failed'), places, 10);
+  assert.deepEqual([failed.title, failed.state, failed.blank], ['Fix it', 'ended', undefined]);
+  assert.deepEqual(merge([hook], agents('atlas: New session', 'failed'), places, 10), []);
+  const [starting] = merge([hook], agents('atlas: Fix it', 'idle'), places, 10);
+  assert.equal(starting.blank, undefined);
+  const [unknown] = merge([], agents('atlas: New session', 'idle'), places, 10);
+  assert.deepEqual([unknown.replies, unknown.blank, unknown.actions], [undefined, undefined, ['terminal', 'stop']]);
+});
+
 test('an empty session leaves no row once it is over', async t => {
   const { directory, sessions, places, root, open } = await setup(t);
   const line = (host: string, id: string, event: string, more = {}) => appendFile(join(sessions, `${host}-${id}.jsonl`),

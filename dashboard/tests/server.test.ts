@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ciSettings, conflictSettings, defaults, loadSettings, savePlanet, saveSettings } from '../server/settings.ts';
+import { wordless } from '../server/names.ts';
 import { discover, parseRepo } from '../server/repos.ts';
 import { sampleRepos, sampleSnapshot, sampleActions, sampleAgents, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
 import { inboxItems } from '../server/inbox.ts';
@@ -706,6 +707,7 @@ test('Ctrl+C names running Codex agents before it stops them', () => {
   const press = interrupter(() => names, () => { stops++; }, text => said.push(text), () => now);
   press();
   assert.match(said[0], /orchard-7, orchard-8.*Ctrl\+C again within 10 seconds/);
+  assert.deepEqual(['orchard-7', 'orchard: New session', 'orchard: Token abc123 fails'].map(name => wordless(name)), ['orchard-7', 'orchard: New session', 'orchard: Codex session']);
   now = 10_000;
   press();
   assert.deepEqual([said.length, stops], [2, 0]);

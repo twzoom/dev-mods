@@ -35,6 +35,8 @@ function Prompt({ folder, hosts, busy, failure, onStart, onClose }: {
   const [prompt, setPrompt, clear] = useDraft(key, '');
   const [chosen, setChosen] = useState(savedHost);
   const files = useFiles(key);
+  const latest = useRef(prompt);
+  latest.current = prompt;
   const dictating = useDictating(key);
   const host = hosts.includes(chosen) ? chosen : hosts[0];
   return <Modal label={`New session in ${folder}`} className="session" onCancel={onClose}>
@@ -48,7 +50,7 @@ function Prompt({ folder, hosts, busy, failure, onStart, onClose }: {
     {failure && <p className="failing" role="alert">{failure}</p>}
     <div className="actions end"><button type="button" onClick={onClose}>Cancel</button>
       <button type="button" className="primary" disabled={!host || busy || files.copying || dictating || over(prompt) > 0}
-        onClick={() => void onStart({ folder, host, prompt }).then(started => { if (started) clear(); })}>{busy ? 'Starting…' : 'Start'}</button></div>
+        onClick={() => void onStart({ folder, host, prompt }).then(started => { if (started && latest.current === prompt) clear(); })}>{busy ? 'Starting…' : 'Start'}</button></div>
   </Modal>;
 }
 

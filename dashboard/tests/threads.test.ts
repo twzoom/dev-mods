@@ -72,7 +72,7 @@ async function setup(options?: Parameters<typeof fake>[0]) {
   const line = async (id: string) => (await lines(id)).at(-1);
   // Closing waits for the records still being written to the folder.
   const clean = async () => { await threads.close(); await rm(directory, { recursive: true, force: true }); };
-  return { ...codex, threads, connecting, lines, line, clean };
+  return { ...codex, directory, threads, connecting, lines, line, clean };
 }
 
 test('starts a named thread with the launcher\'s settings and follows its state', async () => {
@@ -618,4 +618,38 @@ test('a thread without a prompt or a model waits for its first message', async (
   await threads.start({ cwd: '/orchard', prompt: 'Prune', name: 'orchard: Prune' });
   assert.deepEqual(sent.at(-1), ['turn/start', { threadId: 'thread-2', input: [{ type: 'text', text: 'Prune', text_elements: [] }] }]);
   await clean();
+});
+
+test('the start of a prompt stays out of the files, and Codex gives it back', async () => {
+  const secret = 'orchard: Token abc123 fails';
+  const first = await setup();
+  const id = await first.threads.start({ cwd: '/orchard', prompt: 'Token abc123 fails', name: secret });
+  assert.equal(first.threads.list()[0].name, secret);
+  await first.threads.handOver({ id, name: secret, cwd: '/orchard' });
+  assert.deepEqual([...new Set((await first.lines(id)).map(item => item.name))], ['orchard: Codex session']);
+  await first.clean();
+  const back = (name: string, more: object) => {
+    const server = { hold() {}, on() {}, onExit() {}, onRequest() {}, request: async (method: string) => {
+      if (method === 'thread/loaded/list') return { data: ['one'] };
+      if ('error' in more) throw new CodexError('no rollout found');
+      return { thread: { id: 'one', cwd: '/orchard', status: { type: 'idle' }, ...more } };
+    } };
+    const threads = new Threads(async () => server as never, first.directory);
+    return { threads, done: threads.recover([{ host: 'codex', id: 'one', event: 'started', at: 1, name, cwd: '/orchard' }]) };
+  };
+  const named = back('orchard: Codex session', { name: secret, turns: [{ id: 't', status: 'completed', items: [] }] });
+  await named.done;
+  assert.deepEqual([named.threads.list()[0].name, named.threads.list()[0].blank], [secret, undefined]);
+  // Someone gave an issue's thread another name, which must not cost it its issue.
+  const other = back('orchard-7', { name: 'orchard: x', turns: [] });
+  await other.done;
+  assert.equal(other.threads.list()[0].name, 'orchard-7');
+  const empty = back('orchard: New session', { name: 'orchard: New session', turns: [] });
+  await empty.done;
+  assert.equal(empty.threads.list()[0].blank, true);
+  const lost = back('orchard: New session', { error: true });
+  await lost.done;
+  assert.deepEqual(lost.threads.list(), []);
+  assert.equal((await first.lines('one')).at(-1).event, 'ended');
+  await rm(first.directory, { recursive: true, force: true });
 });

@@ -24,8 +24,9 @@ Read only when it applies:
    and approval in the PR. Always fill in `${CLAUDE_SKILL_DIR}/pr.md` in a scratchpad file,
    from the issue, the plan and the review files' statuses.
 2. `pr-flow ship <n> --body <file> [--visible]` runs the `[test] local_only` tests (all with `no_ci`), pushes and
-   opens the PR with the issue's merge label, without waiting for CI. A `merge:auto` push needs `origin/main` in the
-   branch and any due agent check: the PR can merge by itself. For `merge:manual` it starts the review app. Outcomes:
+   opens the PR with the issue's merge label, without waiting for CI. Every push needs `origin/main` in the branch, so
+   the second of two PRs takes the first one in. A `merge:auto` push also needs any due agent check: the PR can merge
+   by itself. For `merge:manual` it starts the review app. Outcomes:
    - `merges once CI passes`: done. The merge workflow merges it and the next `sweep` cleans up.
    - `won't merge by itself`: no merge workflow (`pr-flow upgrade` installs it). Say so; `pr-flow merge <n>` once CI
      passes.
@@ -34,13 +35,19 @@ Read only when it applies:
    - `merge:manual`: the PR is open, with a review link if there is an app (`pr-flow stop <n>` stops it).
    - Exit code 3: nothing pushed, the agent check is missing or stale at the head.
    - `remove that label`: the PR is `merge:manual`, the issue `merge:auto`. Ask the owner; never remove it yourself.
-   - `does not contain origin/main`: `git -C <worktree> merge origin/main` (never rebase), resolve, run
-     `py-check -C <worktree>`, commit, `ship` again.
+   - `does not contain origin/main`: `git -C <worktree> merge origin/main` (never rebase), resolve as below,
+     run `py-check -C <worktree>`, commit, `ship` again.
    - Local tests failed: read the file the line names, fix, `ship` again.
    - `open, not merged: <why>`: GitHub's rules refused the merge. Don't retry; report it.
 
+   **Conflicts** are yours to resolve, not the owner's. For each file read what the other side changed and why
+   (`git -C <worktree> log -p HEAD..origin/main -- <file>`, then `pr-flow issue <n>` for the issue its commit names), and
+   keep both changes working, their tests included. Never drop the other side's change to end a conflict. Ask the owner
+   only when the two issues contradict each other.
+
    **Resuming** an open PR: for a red run read its logs (`gh run view <run-id> --log-failed`), fix, run `py-check`,
-   commit, `ship`. Behind `main`: merge it as above and `ship`. Green and unchanged: `pr-flow merge <n>`. Never call a PR with unverified CI ready.
+   commit, `ship`. Behind `main`: merge it as above and `ship`, conflicts included. Green and unchanged:
+   `pr-flow merge <n>`. Never call a PR with unverified CI ready.
 3. Report the PR link, whether it merged or waits for CI, any review link and any agent check.
 
 Never push to `main`, never force-push, never merge except through `pr-flow ship` or `merge`. PRs follow `workflow.md`

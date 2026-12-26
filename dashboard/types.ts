@@ -36,6 +36,18 @@ export type CiFix = {
   pr: number; head: string; issue: number; stage: CiStage; attempts: number; limit: number;
   workflow?: string; url?: string; host?: SessionHost; reason?: string;
 };
+/** One line of a repository's conflict log: a Resume the dashboard started for a pull request that can't merge. */
+export type ConflictStart = { v: 1; at: number; repo: string; pr: number; head: string; issue: number; host: SessionHost };
+/**
+ * Where the automatic fix of a conflicting pull request stands. `checking`, `held`, `queued`, `starting` and `fixing` are
+ * under way; `off`, `skipped`, `used`, `out` and `failed` leave the conflict to the owner.
+ */
+export type ConflictStage = 'checking' | 'held' | 'queued' | 'starting' | 'fixing' | 'off' | 'skipped' | 'used' | 'out' | 'failed';
+export type ConflictFix = {
+  pr: number; head: string; issue?: number; stage: ConflictStage; attempts: number; limit: number;
+  /** While `queued`: the pull request that merges first. */
+  ahead?: number; host?: SessionHost; reason?: string;
+};
 /** What the branch updates are doing. `pull` names branches updated on GitHub that another machine has to pull. */
 export type Keeping = {
   updating?: string; held: { branch: string; pr: number; reason: string }[]; pull: { branch: string; pr: number }[];
@@ -83,6 +95,7 @@ export type RepoSnapshot = Repo & {
   fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;
   /** The newest lines of the log, newest first; `mergeStopped` is the last Merge ready run, if it stopped early. */
   activity?: ActivityLine[]; mergeStopped?: ActivityLine; keeping?: Keeping; mergeRun?: MergeRun; ciFixes?: CiFix[];
+  conflictFixes?: ConflictFix[];
   /** The last batch, until the next one replaces it; `batchError` says why its file can't be used. */
   batch?: BatchView; batchError?: string;
   reviews?: ReviewMark[];
@@ -90,7 +103,7 @@ export type RepoSnapshot = Repo & {
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';
 export type SessionGroup = 'needs-input' | 'review' | 'working' | 'completed';
-export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'stalled' | 'pr-open' | 'pr-closed' | 'done' | 'idle' | 'unknown';
+export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'fixing-conflict' | 'stalled' | 'pr-open' | 'pr-closed' | 'done' | 'idle' | 'unknown';
 /** A pull request that left the open list: when it was merged or closed, and which of the two. */
 export type ClosedPr = { pr: number; branch: string; merged: boolean; at: number };
 /** Something an agent launched, as its transcript or Codex tells it. Without `endedAt` no end was seen. */

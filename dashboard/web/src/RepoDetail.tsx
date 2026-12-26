@@ -61,7 +61,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
   const error = [status.error, repo.flightError, repo.stale && 'GitHub refresh failed; showing the last data', searchFailure].filter(Boolean).join(' · ');
 
   const runs = repo.runs ?? [];
-  // Conflicts and failing runs on main have their own sections here.
+  // Failing runs on main have their own section here.
   const items = useMemo(() => workItems({ repos: [repo], sessions: sessions.filter(session => session.repo === repo.folder),
     inbox: inbox.filter(ask => ask.repo === repo.folder) }).filter(item => item.issue || item.prs.length || item.sessions.length), [repo, sessions, inbox]);
   const prs = items.filter(item => item.prs.length > 0);
@@ -148,7 +148,9 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
           const { branches, files } = conflict;
           const action = conflictOf(branches);
           return <li key={JSON.stringify(branches)}>
-            <div><span className="failing">Conflict · {branches.join(' and ')} · {files.join(', ')}</span>
+            <div><span className={action ? 'failing' : undefined}>{action ? 'Conflict' : 'Same lines'} · {branches.join(' and ')} · {files.join(', ')}</span>
+              {!action && <span className="secondary">{branches[0] === repo.defaultBranch ? `It takes ${branches[0]} in before it merges`
+                : 'The one that merges second takes the first one in'}</span>}
               {action?.issues.length ? <FixButtons small action={action} fix={work.fix} busy={work.busy} />
                 : <InspectConflict repo={repo} conflict={conflict} />}</div>
           </li>;

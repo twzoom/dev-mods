@@ -1,4 +1,5 @@
 import { mainCi } from '../../ci';
+import { ownerConflicts } from '../../conflict';
 import type { Repo } from './state';
 
 export { mainCi, type Ci } from '../../ci';
@@ -26,4 +27,5 @@ export function sortRepos(repos: Repo[]): Repo[] {
     time(b) - time(a) || a.folder.localeCompare(b.folder));
 }
 
-export const conflicted = (repo: Repo) => Boolean(repo.flights?.conflicts.length);
+/** Whether a conflict needs the owner. One that an agent resolves, or that only concerns two open branches, does not. */
+export const conflicted = (repo: Repo) => ownerConflicts(repo).length > 0;

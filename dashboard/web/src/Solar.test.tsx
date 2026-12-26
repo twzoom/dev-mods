@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { places, Solar, styleOf, PlanetButton } from './Solar';
-import type { InboxItem, Repo, Session, UsageState } from './state';
+import type { InboxItem, Pr, Repo, Session, UsageState } from './state';
 
 const at = '1970-01-01T00:00:01Z';
 const repo = (folder: string, state?: 'pass' | 'fail'): Repo => ({ folder, host: 'github.com', owner: 'example',
@@ -92,12 +92,16 @@ it('offers the resume and mockup actions of an item', () => {
     .toMatch(/href="\/inbox[^"]*">Review mockups<\/a>/);
 });
 
-it('only conflicts crack planets', () => {
+it('only conflicts that need the owner crack planets', () => {
   const flights = { branches: [], shared: [{ path: 'map.py', branches: ['a', 'b'] }], conflicts: [] };
   const atlas = { ...repo('atlas', 'pass'), flights };
   expect(render({ repos: [atlas] })).not.toContain('conflict');
   const conflict = { branches: ['a', 'b'] as [string, string], files: ['map.py'], since: 1 };
-  const page = render({ repos: [{ ...atlas, flights: { ...flights, conflicts: [conflict] } }],
+  const clashing = { ...atlas, flights: { ...flights, conflicts: [conflict] } };
+  expect(render({ repos: [clashing] })).not.toContain('conflict');
+  const stuck = { number: 3, head: 'h', base: 'main', conflicts: true, labels: [], merge: { state: 'blocked', reasons: ['conflicts'] } } as unknown as Pr;
+  expect(render({ repos: [{ ...clashing, prs: [stuck], conflictFixes: [{ pr: 3, head: 'h', stage: 'queued', attempts: 0, limit: 5 }] }] })).not.toContain('conflict');
+  const page = render({ repos: [{ ...clashing, prs: [stuck] }],
     inbox: [{ ...item, kind: 'conflict', action: { type: 'conflict', conflict, folder: 'atlas', issues: [2] } }],
     initial: { planet: 'atlas' } });
   expect(page).toContain('atlas PASS, needs you, conflict');

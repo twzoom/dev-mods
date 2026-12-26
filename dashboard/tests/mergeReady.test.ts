@@ -35,6 +35,8 @@ async function setup(t: TestContext) {
   const checks = new Map<string, Check[]>([4, 7].map(number => [oid(names[number]), ['pass']]));
   const state = { merged: [] as string[], log: [] as string[], lines: [] as Omit<ActivityLine, 'v' | 'at'>[], now: 0, sleeps: 0,
     labels: { 4: 'merge:manual', 7: 'merge:manual' } as Record<number, string>, runs: new Map<string, number>(), failed: 0, working: false,
+    /** The pull requests whose agent resolves a conflict. */
+    resolves: [] as number[],
     /** Runs at each wait. */
     waits: async (_step: string) => {}, limited: false };
   // A commit's next check state shows on each read; the last one stays.
@@ -57,6 +59,7 @@ async function setup(t: TestContext) {
       places: fresh && state.working ? [{ busy: true, working: true, cwds: [], repo: 'checkout', issue: 1 }] : [] }),
     serial: (_key, work) => work(), refreshed: async () => { prs = read(); return true; },
     log: async (_repo, line) => { state.lines.push(line); },
+    resolves: (_repo, number) => state.resolves.includes(number),
     closed: () => false, made: (_repo, number, made) => state.lines.some(line => line.pr === number && line.commit === made),
     sleep: async ms => { state.now += ms; state.sleeps++; await state.waits(runner.state(key)?.step ?? ''); },
     merge: async (_repo, number, head, hold) => {
@@ -123,6 +126,17 @@ test('passing checks are not enough while a workflow run is unfinished', async t
   press();
   await finished();
   assert.equal(state.log.length, 3);
+});
+
+test('goes on past a conflict that its agent resolves', async t => {
+  const { commit, press, finished, state } = await setup(t);
+  // The new head needs the owner's Merge again.
+  state.resolves = [4];
+  await commit('main', '4.txt', 'main');
+  press();
+  await finished();
+  assert.deepEqual(state.log, ['update 7', 'merge 7 current pass']);
+  assert.deepEqual(state.lines.filter(line => line.kind === 'stopped'), []);
 });
 
 test('stops and tells the Inbox', async t => {

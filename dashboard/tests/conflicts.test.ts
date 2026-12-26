@@ -4,7 +4,6 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compare, localGit } from '../server/conflicts.ts';
 import { overlaps, scan } from '../server/flights.ts';
-import { inboxItems } from '../server/inbox.ts';
 import { parseIssues, parsePrs } from '../../plugins/gh-status/hooks/gh.ts';
 import { identify, repository, run } from './repository.ts';
 
@@ -129,19 +128,18 @@ test('an origin-only squash merge leaves history, not a conflict or overlap warn
   assert.deepEqual(result.flights.landed?.[0].conflicts[0].files, ['a.txt']);
   assert.deepEqual(result.flights.branches, []);
   assert.equal(result.warnings.size, 0);
-  const alerts = (flights: typeof result.flights) => inboxItems({ repos: [{ folder: 'r', host: 'github.com', owner: 'o', name: 'r', flights }] });
-  assert.deepEqual(alerts(result.flights), []);
+  assert.deepEqual(result.flights.conflicts, []);
   const again = await scan(local, data, result.remote, 2000, result.flights, undefined, landed);
   assert.equal(again.flights.landed?.[0].pr, 7);
   const open = { ...data, prs: parsePrs(JSON.stringify([{ number: 8, headRefName: name, headRefOid: oid }])) };
-  assert.equal(alerts((await scan(local, open, result.remote, 3000, result.flights, available, landed)).flights).length, 1);
+  assert.equal((await scan(local, open, result.remote, 3000, result.flights, available, landed)).flights.conflicts.length, 1);
   const failed = await scan(local, data, undefined, 4000, undefined, available, async () => { throw Error('unavailable'); });
-  assert.equal(alerts(failed.flights).length, 1);
+  assert.equal(failed.flights.conflicts.length, 1);
   run(path, 'checkout', '-qb', name, oid);
   await writeFile(join(path, 'a.txt'), 'fresh');
   run(path, 'commit', '-qam', 'new work');
   const moved = await scan(local, data, result.remote, 5000, result.flights, undefined, landed);
-  assert.equal(alerts(moved.flights).length, 1);
+  assert.equal(moved.flights.conflicts.length, 1);
   assert.equal(calls, 1);
 });
 

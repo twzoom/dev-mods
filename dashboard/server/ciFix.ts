@@ -6,9 +6,9 @@ import type { Presence } from './sessions.ts';
 import type { AgentRequests } from './starts.ts';
 import type { CiFix, CiStart, MergePr, Repo, RepoSnapshot, Session, SessionHost, WorkIssue } from '../types.ts';
 
-/** A pull request with this label is the owner's to fix. */
+/** A pull request with this label is the owner's to fix, a conflict included. */
 export const SKIP_LABEL = 'ci:manual';
-const skipped = (labels: string[]) => labels.some(label => label.toLowerCase() === SKIP_LABEL);
+export const skipped = (labels: string[]) => labels.some(label => label.toLowerCase() === SKIP_LABEL);
 /** The longest context the dashboard's start takes. */
 const CONTEXT = 300;
 
@@ -30,8 +30,8 @@ type Options = {
 };
 
 /** Whether a session has its issue in hand, so no other agent may start on it. */
-const holds = (session: Session) => ['started', 'working', 'waiting'].includes(session.state)
-  || ['plan-review', 'code-review', 'mockups', 'fixing-ci'].includes(session.phase ?? '');
+export const holds = (session: Session) => ['started', 'working', 'waiting'].includes(session.state)
+  || ['plan-review', 'code-review', 'mockups', 'fixing-ci', 'fixing-conflict'].includes(session.phase ?? '');
 
 /** The workflow's name is data: it is quoted and cut to keep the launcher's single line. */
 export function ciContext(pr: number, head: string, run: Pick<Failure, 'id' | 'workflow' | 'url'>) {

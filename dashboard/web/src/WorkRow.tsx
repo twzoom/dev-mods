@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { conflictFixOf, isResolving } from '../../conflict';
 import { nextFor, type Next } from '../../review';
 import { ago, mergeFirst, tierText } from '../../../plugins/gh-status/hooks/gh';
 import { AgentWork } from './AgentWork';
@@ -37,7 +38,7 @@ export function statusOf(item: WorkItem): [string, string] {
     if (ask && !ask.fixing && ask.kind !== 'agent-waiting') return askStatus[ask.kind] ?? [ask.kind, 'muted'];
     return session ? [stateName(session), 'asking'] : ['Needs you', 'asking'];
   }
-  if (item.stage === 'working') return [session?.group === 'working' ? stateName(session) : 'CI failing', 'running'];
+  if (item.stage === 'working') return [session?.group === 'working' ? stateName(session) : ask?.kind === 'conflict' ? 'Conflict waiting' : 'CI failing', 'running'];
   if (item.stage === 'pr') {
     const [text, color] = prStatus[(item.prs.find(pr => pr.merge.state === 'ready') ?? item.prs[0]).merge.state];
     return [text, color];
@@ -51,8 +52,9 @@ const hints = (session: Session, action: SessionAction) =>
   action === 'terminal' && session.host === 'codex' && session.actions?.includes('stop') ? 'Joins the same Codex session without interrupting its work'
     : action === 'dismiss' ? 'Moves it to Finished. This does not stop Codex, and new activity brings it back' : undefined;
 
-function PrLine({ pr }: { pr: Pr }) {
-  const [color, text] = mergeText[pr.merge.state];
+function PrLine({ pr, resolving }: { pr: Pr; resolving: boolean }) {
+  // What its agent takes care of is not a failure.
+  const [color, text] = mergeText[resolving && pr.merge.reasons.every(reason => ['conflicts', 'behind base branch'].includes(reason)) ? 'waiting' : pr.merge.state];
   return <span><a href={pr.url} target="_blank" rel="noreferrer">PR #{pr.number}</a>{' '}
     <span className={color}>{text}{pr.merge.reasons.length > 0 && `: ${pr.merge.reasons.join(', ')}`}</span>
     {!!pr.failures?.length && <span className="failing"> · failing: {pr.failures.join(', ')}</span>}</span>;
@@ -194,7 +196,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, hash, onGo }:
           {(index > 0 || !told && stateName(session) !== status) && <>{' '}<span className={sessionColor(session)}>{stateName(session)}</span></>}
           {waitText(session, now) && <span className="secondary"> · {waitText(session, now)}</span>}
           {session.limited && <span className="muted" title="Codex reports only start and stop, so it never shows as waiting"> · start and stop only</span>}</span>)}
-        {prs.map(pr => <PrLine key={pr.number} pr={pr} />)}
+        {prs.map(pr => <PrLine key={pr.number} pr={pr} resolving={repo !== undefined && isResolving(conflictFixOf(repo, pr))} />)}
         {next && waiting.map(({ pr, waiting }) => <WaitingReview key={pr} waiting={waiting} next={next} />)}
         {marks.map(mark => markText(mark) && <span key={mark.pr} className={mark.problem ? 'failing' : 'secondary'}>{markText(mark)}</span>)}
         {reasons.map(entry => <span key={entry.id} className="secondary">{entry.title}</span>)}

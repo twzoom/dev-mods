@@ -8,7 +8,7 @@ import { Messages } from './messages.ts';
 import { Threads, type LiveThread } from './threads.ts';
 import { FIX_WINDOW } from '../ci.ts';
 import { hasWork, waitOf, type Snapshot, type WaitInput } from '../waits.ts';
-import type { AgentAsk, CiStart, ClosedPr, Launch, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
+import type { AgentAsk, CiStart, ClosedPr, ConflictStart, Launch, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
 import type { FlowNote } from './watch.ts';
 import type { Issue, Pr } from '../../plugins/gh-status/types/index.d.ts';
 
@@ -60,7 +60,9 @@ export type Place = { repo: Repo; path: string; worktrees: { folder?: string; br
   /** Per issue, its newest pull request that was merged or closed. */
   closed?: Map<number, ClosedPr>;
   /** The dashboard's automatic CI starts. */
-  fixes?: readonly CiStart[] };
+  fixes?: readonly CiStart[];
+  /** The same for conflicts. */
+  resolves?: readonly ConflictStart[] };
 
 const text = (value: unknown) => typeof value === 'string' && value ? value : undefined;
 
@@ -292,7 +294,7 @@ export function presence(rows: Session[], hooks: HookSession[], agents: Agent[],
     const handed = row.state === 'ended' && Boolean(hook?.terminal);
     return { cwds: [thread?.cwd, hook?.cwd, agent?.cwd].filter(cwd => cwd !== undefined), repo: row.repo, issue: row.issue,
       worktree: row.worktree, working: handed || ['started', 'working', 'waiting'].includes(row.state)
-        || ['plan-review', 'code-review', 'fixing-ci'].includes(row.phase ?? ''),
+        || ['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict'].includes(row.phase ?? ''),
       // An `ended` hook line may be older than what runs now, and a terminal may hold the session.
       busy: row.state !== 'ended' || Boolean(hook?.terminal) || Boolean(agent && !gone(agent)) || Boolean(thread) };
   });
@@ -377,8 +379,8 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own }) };
     if (has.hooked && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
     classify(session, places.find(place => place.repo.folder === session.repo), notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested);
-    // A review or a CI fix is still under way after the turn, and a finished issue has nothing to go on with.
-    if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'pr-closed', 'done'].includes(session.phase ?? '')
+    // A review or an automatic fix is still under way after the turn, and a finished issue has nothing to go on with.
+    if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict', 'pr-closed', 'done'].includes(session.phase ?? '')
       && (row.state === 'finished' || busy || session.phase === 'mockups' || isOpen(session, places))) {
       session.replies = true;
       // A stopped one has only the time of its stop, so its cache notice can come a little late.
@@ -554,9 +556,10 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
   if ((phase?.kind === 'plan-review' || phase?.kind === 'code-review') && (!told || reviewing(phase))) {
     session.phase = phase.kind; session.group = 'working'; return;
   }
-  if ((session.state === 'started' || session.state === 'working') &&
-    place?.fixes?.some(fix => fix.issue === number && turnAt >= fix.at && turnAt <= fix.at + FIX_WINDOW)) {
-    session.phase = 'fixing-ci'; session.group = 'working'; return;
+  if (session.state === 'started' || session.state === 'working') {
+    const began = (start: CiStart | ConflictStart) => start.issue === number && turnAt >= start.at && turnAt <= start.at + FIX_WINDOW;
+    const fixing = place?.resolves?.some(began) ? 'fixing-conflict' as const : place?.fixes?.some(began) ? 'fixing-ci' as const : undefined;
+    if (fixing) { session.phase = fixing; session.group = 'working'; return; }
   }
   if (waits?.state === 'running' || waits?.state === 'waking') return;
   if (pr) { session.phase = 'pr-open'; session.group = 'review'; return; }
@@ -581,7 +584,7 @@ function offerResume(rows: Session[]) {
   const issues = Map.groupBy(rows.filter(row => row.repo && row.issue), row => `${row.repo}#${row.issue}`);
   for (const sessions of issues.values()) {
     const held = sessions.some(row => !row.limited && row.phase !== 'done' && (['started', 'working', 'waiting'].includes(row.state)
-      || ['plan-review', 'code-review', 'mockups', 'fixing-ci'].includes(row.phase ?? '')));
+      || ['plan-review', 'code-review', 'mockups', 'fixing-ci', 'fixing-conflict'].includes(row.phase ?? '')));
     const [offered] = held ? [] : sessions.filter(row => row.resume).sort((a, b) => b.at - a.at);
     for (const row of sessions) if (row.resume) row.resume = row === offered;
     if (offered) offered.group = 'needs-input';

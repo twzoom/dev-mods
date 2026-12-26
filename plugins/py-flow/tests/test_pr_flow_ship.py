@@ -324,9 +324,11 @@ def test_auto_push_refuses_manual_label(
     assert not fake.ran("gh pr edit")
 
 
-def test_auto_push_needs_origin_main(
-    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]]
+@pytest.mark.parametrize("label", ["merge:auto", "merge:manual"])
+def test_push_needs_origin_main(
+    fake: Fake, run_cmd: Callable[..., tuple[int, list[str]]], label: str
 ) -> None:
+    fake.on("gh issue view", out=f"FEATURE: A thing\n{label}\n")
     fake.on("merge-base --is-ancestor", rc=1)
     code, lines = run_cmd(*SHIP)
     assert code == 1
@@ -339,7 +341,6 @@ def test_manual_push_needs_no_ui_check(
 ) -> None:
     fake.on("gh issue view", out="FEATURE: A thing\nmerge:manual\n")
     fake.on("diff --name-only", out=UI_DIFF)
-    fake.on("merge-base --is-ancestor", rc=1)
     assert run_cmd(*SHIP)[0] == 0
     assert fake.ran("push -u origin")
 

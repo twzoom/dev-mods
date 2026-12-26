@@ -8,6 +8,7 @@ For GitHub status alone, use gh-status in Claude Code, Codex or a terminal.
 | [`plugins/gh-status`](plugins/gh-status/README.md) | A pane showing the repo's CI runs, PRs and issues, with Work, Plan and Merge buttons. Usable alone. |
 | [`plugins/py-flow`](plugins/py-flow/README.md) | The issue-to-PR workflow for uv Python projects: skills, reviewer agents, commands and hooks. |
 | [`plugins/agent-events`](plugins/agent-events/README.md) | A hook recording Claude Code and Codex session events for the dashboard. |
+| [`dashboard`](#dashboard) | A local page to start, follow and merge the work of all your repositories, also from your phone. |
 | [`setup`](#bootstrap-options) | Shared user settings, machine profiles, a status line and a bootstrap script. |
 
 ## Shared prerequisites
@@ -190,6 +191,56 @@ In Claude Code, use `/clear` between issues. These are the slash commands:
 
 With gh-status, `/gh-status` opens the pane, and its **Work**, **Resume** and **Plan** buttons start, resume and plan ahead once `workPrompt`, `resumePrompt` and `planPrompt` are set
 (see [gh-status options](#gh-status-options)).
+
+## Dashboard
+
+The dashboard shows every repository in one folder: usage left, what needs you, running agents, pull requests and the next issue
+to start. It needs this checkout, Node.js 24, [just](https://just.systems/) and `gh auth login`. From the repository root:
+
+    just dash            # your repositories, on http://127.0.0.1:4180
+    just dash --sample   # made-up repositories, to look around
+
+It looks for repositories in the folder that holds this checkout. To use another one, set `root` in `~/.dev-mods/settings.json`.
+Stop it with Ctrl+C.
+
+### Use it on your phone
+
+Phone access uses [Tailscale](https://tailscale.com/), so only devices on your own tailnet can reach the dashboard, and only the phones you
+pair can open it. The computer has to be on with the dashboard running.
+
+**Set up Tailscale, once**
+
+1. Install Tailscale on the computer: `winget install Tailscale.Tailscale` on Windows, `brew install --cask tailscale-app` on macOS.
+   Start it and sign in.
+2. Install the Tailscale app on the phone, sign in with the same account and turn it on.
+3. In the Tailscale admin console, under [DNS](https://login.tailscale.com/admin/dns), check that **MagicDNS** is on, and turn on
+   **HTTPS Certificates**. The certificate puts the names of your computer and tailnet in a public log for good.
+
+**Turn on phone access**
+
+4. Run this from the repository root. It also works while the dashboard is already running:
+
+       just dash --tailscale
+
+   To turn it on at every start, add `"remote": "tailscale"` to `~/.dev-mods/settings.json` and restart the dashboard.
+5. Open **Tools** in the dashboard. Under **Phone access** it says "On at https://…". If it shows **Allow HTTPS** instead, open that
+   link, approve it and wait a minute.
+
+**Pair the phone**
+
+6. Choose **Pair a phone** under **Tools** on the computer.
+7. Scan the QR code with the phone's camera and tap **Pair this phone**. The code works once, for 10 minutes.
+8. Optional: add the page to the home screen with the browser's share menu or menu. It then opens full screen like an app.
+
+To take a phone's access away, choose **Remove** next to it under **Phone access**.
+
+| Message or problem | What to do |
+| --- | --- |
+| Tailscale was not found, not running, not signed in or turned off | Install it, start it or sign in on the computer. The dashboard tries again every minute |
+| This machine has no MagicDNS name | Turn on MagicDNS (step 3) |
+| Something else already uses port 443 of Tailscale | `tailscale serve status` shows what. Stop it, as the dashboard needs that port |
+| Tailscale Funnel is on for port 443 | Turn Funnel off, as it would make the dashboard public |
+| The phone can't open the address | Check that Tailscale is on in the phone, with the same account, and that the computer is awake |
 
 ## Options
 

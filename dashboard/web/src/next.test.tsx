@@ -43,7 +43,7 @@ it('leaves out what is not ready and says why', () => {
   expect(nextUp(repo())).toEqual({ why: 'No open issues' });
   expect(nextUp(base)).toBeUndefined();
   expect(nextUp(repo(...[5, 4, 3, 2, 1].map(number => issue(number, { inWork: true }))))?.why)
-    .toBe('Nothing ready: #1 is in work, #2 is in work, #3 is in work, 2 more');
+    .toBe('Nothing ready: #1 is in work, #2 is in work, #3 is in work and 2 more');
 });
 
 it('stands in the Repos table, on a card, on the repo screen and in the planet panel', () => {

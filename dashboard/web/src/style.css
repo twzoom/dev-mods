@@ -87,7 +87,7 @@ table.repos { min-width: 1120px; }
 .task > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task > .muted:not(:first-child) { flex: none; }
 .standing { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
-.standing .empty { padding: 12px var(--row-padding); }
+.standing .empty { margin: 0; padding: 12px var(--row-padding); }
 .standing-line { display: flex; gap: 10px; min-width: 0; font-size: var(--font-secondary); }
 .standing-line > :first-child { flex: none; width: 84px; }
 .standing-line .task { flex: 1; max-width: none; }

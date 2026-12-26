@@ -40,5 +40,5 @@ export function nextUp(repo: Repo, sessions: Session[] = []): NextUp | undefined
   }
   const named = reasons.sort((a, b) => a.issue.number - b.issue.number).slice(0, NAMED).map(({ issue, reason }) => `#${issue.number} ${reason}`);
   const more = reasons.length - named.length;
-  return { why: `Nothing ready: ${[...named, ...more > 0 ? [`${more} more`] : []].join(', ')}` };
+  return { why: `Nothing ready: ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}` };
 }

@@ -192,7 +192,7 @@ export function WorkRow({ item, now, work, pick, showRepo = false, named = false
     <span className={`status ${color}`}>{status}</span>
     <div className="what">
       <div className="title">{pick && issue && <label className="tap"><input type="checkbox" checked={pick.checked} onChange={pick.onToggle} aria-label={`Pick #${issue.number}`} /></label>}
-        {(showRepo || number !== undefined) && <span className="where">{showRepo && (repo ? link(repoPath(repo.folder), item.place) : item.place)}
+        {(showRepo || number !== undefined) && <span className="where">{showRepo && (repo && !narrow ? link(repoPath(repo.folder), item.place) : item.place)}
           {number !== undefined && <span className="muted">{showRepo && ' '}#{number}</span>}</span>}
         {item.url ? <a className="name" href={item.url} target="_blank" rel="noreferrer">{item.title}</a> : <span className="name">{item.title}</span>}</div>
       <div className="details">

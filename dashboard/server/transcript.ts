@@ -9,7 +9,9 @@ import type { SessionHost, TranscriptEntry, TranscriptPart } from '../types.ts';
 const SHOWN = 4000;
 const ABOUT = 200;
 const FIRST_READ = 256 * 1024;
-const LAST_READ = 16 * 1024 * 1024;
+const LARGEST_READ = 4 * 1024 * 1024;
+/** More than this at once is not followed line by line; it begins again from the end. */
+const LEAP = 16 * 1024 * 1024;
 const NEWLINE = 10;
 
 /** An entry without its key, which tells where it stands in the file. */
@@ -59,7 +61,14 @@ const some = (...found: (Found | undefined)[]) => found.filter(item => item !== 
 const said = (words: string): Found | undefined => words.trim() ? { kind: 'agent', text: cut(words.trim()) } : undefined;
 
 function claude(line: any): Found[] {
-  if (line.isSidechain || line.isMeta || (line.type !== 'assistant' && line.type !== 'user')) return [];
+  if (line.isSidechain || line.isMeta) return [];
+  // What arrives in the middle of a turn, from the owner or as a notice, stands only here. `isMeta` marks another agent's words.
+  if (line.type === 'attachment') {
+    const { type, prompt, isMeta } = line.attachment ?? {};
+    if (type !== 'queued_command' || isMeta) return [];
+    return some(...(Array.isArray(prompt) ? prompt.map(part => text(part?.text)) : [text(prompt)]).map(promptOf));
+  }
+  if ((line.type !== 'assistant' && line.type !== 'user')) return [];
   if (line.isCompactSummary) return [{ kind: 'note', text: 'The conversation so far was summarized' }];
   const { content } = line.message ?? {};
   const parts: any[] = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [];
@@ -146,23 +155,37 @@ export class Follow {
     if (same && info.size === this.size) return;
     const file = await open(path, 'r');
     try {
-      if (same && info.size - this.offset <= LAST_READ) {
+      if (same && info.size - this.offset <= LEAP) {
         const { entries, end } = parse(await readAt(file, this.offset, info.size - this.offset), this.offset);
         Object.assign(this, { offset: end, size: info.size });
         return entries.length ? { entries } : undefined;
       }
-      for (let length = FIRST_READ; ; length *= 4) {
-        const start = Math.max(0, info.size - length);
-        const more = start > 0 && length < LAST_READ;
-        const data = await readAt(file, start, info.size - start);
-        // A read that starts inside a line leaves the first one cut.
-        const skipped = start ? data.indexOf(NEWLINE) + 1 : 0;
-        const { entries, end } = parse(data.subarray(skipped), start + skipped);
-        if (entries.length < this.count && more) continue;
-        Object.assign(this, { path, file: info.ino, offset: end, size: info.size });
-        return { reset: true, entries: entries.slice(-this.count), ...(entries.length > this.count || start > 0) && { earlier: true } };
-      }
+      const { entries, start, end } = await this.last(file, info.size);
+      Object.assign(this, { path, file: info.ino, offset: end, size: info.size });
+      return { reset: true, entries: entries.slice(-this.count), ...(entries.length > this.count || start > 0) && { earlier: true } };
     } finally { await file.close(); }
+  }
+
+  /** Reads back from the end, block by block, until there are enough entries or the file begins. `start` is how far it came. */
+  private async last(file: FileHandle, size: number) {
+    let entries: TranscriptEntry[] = [];
+    let start = size;
+    let end: number | undefined;
+    /** The end of a line that begins before what was read. */
+    let rest: Buffer = Buffer.alloc(0);
+    for (let length = FIRST_READ; start > 0 && entries.length < this.count; length = Math.min(length * 4, LARGEST_READ)) {
+      const from = Math.max(0, start - length);
+      const data = Buffer.concat([await readAt(file, from, start - from), rest]);
+      start = from;
+      const skipped = from ? data.indexOf(NEWLINE) + 1 : 0;
+      rest = data;
+      if (from && !skipped) continue;
+      const found = parse(data.subarray(skipped), from + skipped);
+      end ??= found.end;
+      entries = [...found.entries, ...entries];
+      rest = Buffer.from(data.subarray(0, skipped));
+    }
+    return { entries, start, end: end ?? 0 };
   }
 }
 

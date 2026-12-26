@@ -17,7 +17,7 @@ export function added(shown: Shown | undefined, part: TranscriptPart, most = MOS
 export type Result = { failed: boolean; text: string };
 export type Line = { key: string; at?: number } & (
   | { kind: 'owner' | 'agent' | 'note'; text: string }
-  | { kind: 'call'; tool: string; about: string; text: string; result?: Result });
+  | { kind: 'call'; tool: string; about: string; text: string; result?: Result; /** It never gets one, as a new prompt followed. */ cut?: true });
 
 /** One line per message and per call, with each result at its call. A result whose call is further up is left out. */
 export function talkOf(entries: TranscriptEntry[]): Line[] {
@@ -32,7 +32,11 @@ export function talkOf(entries: TranscriptEntry[]): Line[] {
       const line = { key, at, kind, tool, about, text };
       calls.set(entry.call, line);
       lines.push(line);
-    } else lines.push(entry);
+    } else {
+      // An agent that was stopped in the middle of a call goes on with a prompt.
+      if (entry.kind === 'owner') for (const call of calls.values()) if (!call.result) call.cut = true;
+      lines.push(entry);
+    }
   }
   return lines;
 }

@@ -49,7 +49,7 @@ const Row = memo(function Row({ line, name, tool, now, onToggle }: { line: Line;
 /** The messages and calls. Without `now` nothing runs any more, so a call without a result says nothing. */
 export function Talk({ lines, host, now, onToggle = () => {} }: { lines: Line[]; host: Session['host']; now?: number; onToggle?: () => void }) {
   return <>{lines.map(line => <Row key={line.key} line={line} name={hostNames[host]} tool={host} onToggle={onToggle}
-    now={line.kind === 'call' && !line.result ? now : undefined} />)}</>;
+    now={line.kind === 'call' && !line.result && !line.cut ? now : undefined} />)}</>;
 }
 
 /** What one agent says and does, read only and followed live. */

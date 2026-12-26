@@ -72,7 +72,7 @@ is at least 44px high; only links inside a sentence are smaller. No screen scrol
 - A ⋯ menu is a sheet at the bottom, headed by the row it belongs to and ended by Cancel. Questions stand at the bottom too, with
   two wide buttons and the desktop's words.
 - Home shows List and Solar system as one wide switch above the tabs. Each phone keeps its choice in its browser and begins with List.
-- A row is a card with its actions as wide buttons. The limits are one card that opens Usage.
+- A row is a card with its actions as wide buttons. The repo's name in it is no link, as its ⋯ menu has Open repo. The limits are one card that opens Usage.
 - Repos has a card per repo instead of the table, and Usage two lines per issue.
 - The solar scene fills the width. A planet's panel is below it, with the newest Inbox item, the main action and Open repo; planets and
   agent styles are picked on a wider screen.

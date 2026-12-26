@@ -25,6 +25,9 @@ it('shows a result at its call', () => {
   expect(lines[0]).toMatchObject({ result: { failed: true, text: 'broke' } });
   const page = (now?: number) => renderToStaticMarkup(<Talk lines={lines} host="claude" now={now} />).replaceAll('<!-- -->', '');
   expect(page(13_000)).toMatch(/✗.*failed.*● 12 s/);
+  // One that Stop cut off does not run beside the work that followed.
+  const resumed = talkOf([call('1', 'a'), { key: '2', kind: 'owner', text: 'Go on' }, call('3', 'b')]);
+  expect(renderToStaticMarkup(<Talk lines={resumed} host="claude" now={13_000} />).match(/●/g)).toHaveLength(1);
   // Nothing runs once the agent stopped.
   expect(page()).not.toContain('●');
   // A closed call holds no text.

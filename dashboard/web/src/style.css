@@ -453,7 +453,7 @@ main:has(.solar) { background: var(--solar-page); }
   .tabs a { flex: none; justify-content: center; min-width: var(--phone-touch); padding: 0 12px; }
   .filters { flex: 1 1 100%; }
   .filters input[type='search'], .filters select { flex: 1 1 140px; min-width: 0; min-height: var(--phone-touch); }
-  .limits-line { position: relative; flex: none; margin-bottom: 16px; padding: 9px 26px 9px 12px; font-size: var(--font-secondary); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
+  .limits-line { position: relative; flex: none; justify-content: center; min-height: var(--phone-touch); margin-bottom: 16px; padding: 9px 26px 9px 12px; font-size: var(--font-secondary); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
   .limits-tool { flex-wrap: nowrap; gap: 8px; }
   .limits-line::after { content: '›'; position: absolute; top: 50%; right: 12px; transform: translateY(-50%); font-size: 20px; color: var(--text-muted); }
 
@@ -467,8 +467,9 @@ main:has(.solar) { background: var(--solar-page); }
   .rows:has(> .work) { background: none; border: 0; }
   .rows li.work, .rows li.work:first-child, .rows li.work:last-child, .rows li.work:only-child { padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }
   .rows li.work + li.work { margin-top: 10px; }
-  .rows li.work .title { margin: 2px 0; font-size: 16px; }
-  .where { display: inline; }
+  .rows li.work .title { display: flex; flex-wrap: nowrap; gap: 0; min-height: var(--phone-touch); margin: -9px 0 -8px; font-size: 16px; }
+  .title .name { display: flex; flex: 1; align-items: center; min-width: 0; min-height: var(--phone-touch); overflow-wrap: anywhere; }
+  .where { flex: none; max-width: 50%; white-space: normal; }
   .rows li.work .row-actions { gap: 8px; margin-top: 6px; }
   .rows li.work .row-actions > *:not(.menu) { flex: 1 1 auto; }
   .row-actions > span > .button { width: 100%; }
@@ -476,7 +477,6 @@ main:has(.solar) { background: var(--solar-page); }
   .title-row .menu > summary { border-color: transparent; }
   label.tap, .question label.tap { display: inline-grid; flex: none; place-items: center; min-width: var(--phone-touch); min-height: var(--phone-touch); margin: 0 -8px 0 -12px; vertical-align: middle; }
   .tap input[type='checkbox'], .tap input[type='radio'] { width: 20px; height: 20px; margin: 0; }
-  .title label.tap { margin-block: -10px; }
   .rows li:not(.work) > div > a:not(.button) { display: inline-flex; align-items: center; min-width: var(--phone-touch); min-height: var(--phone-touch); }
   .files .path { flex-basis: 110px; }
 

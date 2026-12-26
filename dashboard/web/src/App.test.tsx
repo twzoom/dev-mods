@@ -5,7 +5,7 @@ import { buildCommands } from './commands';
 import { Confirm } from './Confirm';
 import { useStart, workWarning, type Launch } from './Start';
 import { Palette } from './Palette';
-import { savedView, saveView } from './phone';
+import { savedView, storeView } from './phone';
 import type { Route } from './routes';
 import type { Session, State } from './state';
 
@@ -74,16 +74,19 @@ it('has a bar, a menu and cards instead of tables at the width of a phone', () =
 
 it('a phone keeps its Home view in its own browser, and begins with the list', () => {
   const kept = new Map<string, string>();
-  const fetch = vi.fn();
-  vi.stubGlobal('fetch', fetch);
+  const post = vi.fn(async () => {});
   vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } });
   try {
     expect(savedView()).toBe('list');
-    saveView('solar');
+    expect(storeView(true, 'solar', post)).toBeUndefined();
     expect(savedView()).toBe('solar');
-    expect(fetch).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+    // The computer posts its choice and keeps none in the browser.
+    expect(storeView(false, 'list', post)).toBeInstanceOf(Promise);
+    expect(post).toHaveBeenCalledExactlyOnceWith('list');
+    expect(savedView()).toBe('solar');
     vi.stubGlobal('localStorage', { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } });
-    saveView('solar');
+    storeView(true, 'solar', post);
     expect(savedView()).toBe('list');
   } finally { vi.unstubAllGlobals(); }
   // What this phone chose counts, whatever the computer shows.

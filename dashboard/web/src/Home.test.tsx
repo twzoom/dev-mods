@@ -131,14 +131,15 @@ it('on a phone a transcript stands where the terminal does, and nothing opens a 
   expect(actions(render({ sessions: [session('a', 'working', { actions: ['terminal', 'stop'] })] }, 'agents', { phone: true }))).toEqual([['Stop…']]);
 });
 
-it('Stop and Merge ask on a phone as they do on the computer', () => {
-  const act = vi.fn(async () => 'stopped'), merge = vi.fn();
+it('Stop, Merge and Resume for a conflict ask on a phone as they do on the computer', () => {
+  const act = vi.fn(async () => 'stopped'), merge = vi.fn(), start = vi.fn();
   const mine = session('a', 'working', { issue: 4, actions: ['stop'] });
   const current = { ...repo, prs: [pr({ state: 'ready', reasons: [] })] };
-  for (const step of [(work: Work) => work.act(mine, 'stop'), (work: Work) => work.ask({ folder: 'atlas', number: 4 })]) {
+  for (const step of [(work: Work) => work.act(mine, 'stop'), (work: Work) => work.ask({ folder: 'atlas', number: 4 }),
+    (work: Work) => work.fix({ type: 'conflict', folder: 'atlas', conflict: { branches: ['issue/4-x', 'issue/5-y'], files: ['a.py'], since: 0 }, issues: [4] }, 4)]) {
     let shown: Work | undefined;
     function Harness() {
-      const work = useWork([current], [], { act, merge, start: vi.fn(), resolveBatch: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+      const work = useWork([current], ['claude'], { act, merge, start, resolveBatch: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
       if (!shown) step(work);
       shown = work;
       return work.dialog;
@@ -146,7 +147,7 @@ it('Stop and Merge ask on a phone as they do on the computer', () => {
     const question = renderToStaticMarkup(<ViewContext.Provider value={{ narrow: true, away: true, onSearch: () => {}, onBack: () => {} }}><Harness /></ViewContext.Provider>);
     expect(question).toMatch(/role="alertdialog" aria-label="(Stop Claude on atlas #4|[^"]*#4)/);
   }
-  expect([act.mock.calls, merge.mock.calls]).toEqual([[], []]);
+  expect([act.mock.calls, merge.mock.calls, start.mock.calls]).toEqual([[], [], []]);
 });
 
 it('an address can lead to a row, also to a finished one', () => {

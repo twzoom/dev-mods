@@ -13,7 +13,7 @@ import type { PhoneActions } from './PhoneAccess';
 import { Repos } from './Repos';
 import { RepoDetail, type RepoActions } from './RepoDetail';
 import { Review } from './Review';
-import { NARROW, saveView, savedView, useNarrow, ViewContext } from './phone';
+import { NARROW, savedView, storeView, useNarrow, ViewContext } from './phone';
 import { agentFrom, isTab, paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, rowFrom, screens, sendFrom, solarFrom, type Route } from './routes';
 import { isPhone, renew, token } from './session';
 import { Sidebar } from './Sidebar';
@@ -258,11 +258,11 @@ export function App() {
     if (!state) return;
     // A choice replaces the view an address asked for.
     if (solar) { history.replaceState(null, '', '/' + location.hash); setSolar(undefined); }
-    // The computer's choice stays as it is.
-    if (phone) { saveView(view); setPhoneView(view); return; }
+    const saved = storeView(phone, view, chosen => setHomeView(token(), chosen));
+    if (!saved) { setPhoneView(view); return; }
     setPending(view);
     setActionError('');
-    setHomeView(token(), view).then(
+    saved.then(
       () => setState(current => current && { ...current, homeView: view }),
       (failure: Error) => setActionError(failure.message),
     ).finally(() => setPending(current => current === view ? undefined : current));

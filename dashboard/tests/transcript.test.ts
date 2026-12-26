@@ -35,6 +35,12 @@ test('entries of a Claude transcript', () => {
   assert.deepEqual(bare(claude('user', 'Work <system-reminder>hidden</system-reminder>')), [{ kind: 'owner', text: 'Work' }]);
   assert.deepEqual(bare(claude('user', '<command-message>x</command-message>\n<command-name>/work</command-name>\n<command-args>#12</command-args>')), [{ kind: 'owner', text: '/work #12' }]);
   assert.deepEqual(bare(claude('user', '<task-notification><summary>Review ended</summary></task-notification>')), [{ kind: 'note', text: 'Review ended' }]);
+  // What arrives in the middle of a turn is an attachment.
+  const queued = (prompt: unknown, more = {}) => ({ type: 'attachment', timestamp: '2026-01-01T10:00:00Z', attachment: { type: 'queued_command', prompt, ...more } });
+  assert.deepEqual(bare(queued('Stop that')), [{ kind: 'owner', text: 'Stop that' }]);
+  assert.deepEqual(bare(queued([{ type: 'text', text: 'Stop that' }, { type: 'image' }])), [{ kind: 'owner', text: 'Stop that' }]);
+  assert.deepEqual(bare(queued('<task-notification><summary>Review ended</summary></task-notification>', { commandMode: 'task-notification' })), [{ kind: 'note', text: 'Review ended' }]);
+  for (const line of [queued('x', { isMeta: true }), { ...queued('x'), isSidechain: true }, { type: 'attachment', attachment: { type: 'other', prompt: 'x' } }, { type: 'attachment' }]) assert.deepEqual(entriesOf(line, 0), []);
   assert.deepEqual(bare(claude('user', 'long', { isCompactSummary: true })), [{ kind: 'note', text: 'The conversation so far was summarized' }]);
   for (const line of [claude('user', 'x', { isMeta: true }), claude('assistant', [{ type: 'text', text: 'x' }], { isSidechain: true }), claude('system', 'x'),
     claude('user', '<local-command-stdout>x</local-command-stdout>'), { type: 'assistant' }, null, 3, []]) assert.deepEqual(entriesOf(line, 0), []);
@@ -99,6 +105,21 @@ test('reads further back until there are enough entries', async t => {
   await writeFile(path, line('one') + line('two') + JSON.stringify({ type: 'system', data: 'x'.repeat(600_000) }) + '\n' + line('three'));
   assert.deepEqual(words(await new Follow(2).next(path)), ['two', 'three']);
   assert.deepEqual(words(await new Follow(1).next(path)), ['three']);
+});
+
+test('reads on beyond any size, over lines longer than a block', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'transcript-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'one.jsonl');
+  const line = (text: string) => JSON.stringify(claude('assistant', [{ type: 'text', text }])) + '\n';
+  const picture = JSON.stringify({ type: 'system', data: 'ü'.repeat(3_000_000) }) + '\n';
+  await writeFile(path, [line('one'), picture, picture, line('two'), picture, picture, line('three'), 'half a li'].join(''));
+  const follow = new Follow(9);
+  const all = await follow.next(path);
+  assert.deepEqual([words(all), all?.earlier], [['one', 'two', 'three'], undefined]);
+  assert.deepEqual(await new Follow(2).next(path).then(part => [words(part), part?.earlier]), [['two', 'three'], true]);
+  await appendFile(path, 'ne\n' + line('four'));
+  assert.deepEqual(words(await follow.next(path)), ['four']);
 });
 
 test('the transcript stream', async t => {

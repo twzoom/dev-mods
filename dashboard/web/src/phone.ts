@@ -25,7 +25,13 @@ export function savedView(): 'list' | 'solar' {
   catch { return 'list'; }
 }
 
-export function saveView(view: 'list' | 'solar') {
+/** Keeps the choice where it belongs: a phone's in its browser, the computer's in its settings, which `post` changes. */
+export function storeView(phone: boolean, view: 'list' | 'solar', post: (view: 'list' | 'solar') => Promise<void>) {
+  if (!phone) return post(view);
+  saveView(view);
+}
+
+function saveView(view: 'list' | 'solar') {
   try { localStorage.setItem(key, view); }
   catch { /* Without storage the choice lasts until the page closes. */ }
 }

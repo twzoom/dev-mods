@@ -518,7 +518,7 @@ const LAUNCH = [
   'os.chdir(root)',
   'homes=[Path(os.getenv(k,Path.home()/d)) for k,d in [("CODEX_HOME",".codex"),("CLAUDE_CONFIG_DIR",".claude")]]',
   'dirs=[Path(p).parent for p in os.get_exec_path() if Path(p).is_absolute() and Path(p).name=="bin"]',
-  'if sys.argv[1]=="coding" and "claude" in sys.argv: homes.reverse()',
+  'if sys.argv[1] in ("coding","session") and "claude" in sys.argv: homes.reverse()',
   'for home in homes:',
   '    cache=home/"plugins/cache/claude-mods/py-flow"',
   '    dirs.extend(sorted((d for d in cache.glob("*") if all(x.isdigit() for x in d.name.split("."))),key=lambda d:tuple(map(int,d.name.split("."))),reverse=True))',
@@ -637,6 +637,8 @@ export type Receipt = {
 }
 
 export type CodexThread = { cwd: string; model: string; effort: string; prompt: string; name: string }
+/** A thread without an issue uses Codex's own model and effort. Without a prompt it waits for its first message. */
+export type SessionThread = Pick<CodexThread, 'cwd' | 'prompt' | 'name'>
 
 export type Confirmation = {
   action: 'work' | 'resume' | 'plan'; key: string; choice: number; context?: string; workflow?: 'prompt' | 'off'
@@ -674,4 +676,20 @@ export async function coding(run: Runner, repo: string, number: number, host: Pr
       data.choices.every((c: Raw) => typeof c.model === 'string' && typeof c.effort === 'string' && c.model && c.effort)) return data
   }
   throw Error('Refresh the issue and retry. Check py-flow 0.24+ (0.24.2+ for your own prompts or with py-flow off), model settings and CLI installation.')
+}
+
+/**
+ * Starts a session without an issue or a window, with the CLI's own model and effort. `prompt` is sent as it is and
+ * `context` follows it. Needs py-flow 0.36.
+ */
+export async function session(run: Runner, repo: string, host: Preview['host'], prompt: string, context = ''): Promise<{ session?: string; thread?: SessionThread }> {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error('Invalid repository')
+  const result = await run(flow('session', '--host', host, '--repo', repo, '--prompt=' + prompt, '--context=' + context))
+  const data = json(result.stdout)
+  if (!result.exitCode && !result.isStdoutTruncated && data?.pending === true) {
+    const { session, thread } = data
+    if (host === 'claude' && /^[a-f0-9]{8}$/.test(session)) return { session }
+    if (host === 'codex' && thread?.cwd && thread.name && ['cwd', 'prompt', 'name'].every(key => typeof thread[key] === 'string')) return { thread }
+  }
+  throw Error('Check py-flow 0.36+ and the CLI installation.')
 }

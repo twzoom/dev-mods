@@ -440,3 +440,76 @@ def test_background_needs_launch(
     del options["cmd"]
     with pytest.raises(pr_flow.FlowError, match="--launch"):
         pr_flow.cmd_coding(tmp_path, **options)
+
+
+PROMPT = '--not "an option"\n/slash \'and\' $HOME %PATH%\n'
+
+
+def session(root: Path, *argv: str) -> dict[str, Any]:
+    argv = ("session", "--repo", "example/orchard", *argv)
+    options = vars(pr_flow.build_parser().parse_args(argv))
+    del options["cmd"]
+    return json.loads(pr_flow.cmd_session(root, **options))
+
+
+@pytest.mark.parametrize(
+    ("words", "text"),
+    [
+        ([f"--prompt={PROMPT}"], PROMPT),
+        (["--prompt=Look", "--context=Files: a"], "Look\n\nFiles: a"),
+        (["--context=Files: a"], "Files: a"),
+        (["--prompt= \n"], None),
+        ([], None),
+    ],
+)
+def test_session_claude(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, words: list[str], text: str | None
+) -> None:
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "claude.exe"))
+    calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard: x\n")
+    result = session(tmp_path, "--host", "claude", *words)
+    assert result == {"pending": True, "session": "6c509b42"}
+    ((args, options),) = calls
+    assert args[1:3] == ["--bg", "--name"]
+    assert args[4:6] == ["--settings", launch.BACKGROUND]
+    assert args[6:] == ([] if text is None else ["--", text])
+    assert options["cwd"] == tmp_path
+
+
+@pytest.mark.parametrize("prompt", [PROMPT, ""])
+def test_session_codex(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prompt: str
+) -> None:
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "codex.exe"))
+    result = session(tmp_path, "--host", "codex", f"--prompt={prompt}")
+    name = launch.session_name("orchard", prompt)
+    # Without a model and an effort Codex uses its own.
+    thread = {"cwd": str(tmp_path), "prompt": prompt, "name": name}
+    assert result == {"pending": True, "thread": thread}
+
+
+@pytest.mark.parametrize(
+    ("prompt", "name"),
+    [
+        ("", "orchard: New session"),
+        ("Files only\r\nmore", "orchard: Files only"),
+        ("\n \n\tPrune  the\x1b tree\n", "orchard: Prune the tree"),
+        ("7", "orchard: 7"),
+        ("x" * 61, f"orchard: {'x' * 59}…"),
+    ],
+)
+def test_session_name(prompt: str, name: str) -> None:
+    assert launch.session_name("orchard", prompt) == name
+
+
+def test_session_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = pr_flow.github_repo.Remote("github.com", "example", "other")
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: other)
+    with pytest.raises(pr_flow.FlowError, match="mismatch"):
+        session(tmp_path, "--host", "claude")
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
+    monkeypatch.setattr(launch.shutil, "which", lambda _: str(tmp_path / "claude.cmd"))
+    with pytest.raises(error, match="Install claude"):
+        session(tmp_path, "--host", "claude")

@@ -11,7 +11,8 @@ import type { Settings } from './settings.ts';
 import type { UsageReader } from './usage.ts';
 import type { Batch, BatchIssue, BatchIssueView, BatchPlan, BatchResolution, BatchView, Repo, RepoSnapshot, Session, SessionHost } from '../types.ts';
 import { replaceFile } from './atomic.ts';
-import { lanes, order, textLinks, type Link, type Picked } from './batchOrder.ts';
+import { lanes, order, type Link, type Picked } from './batchOrder.ts';
+import { readLinks } from './links.ts';
 import { Refused } from './git.ts';
 import { slug, type GitHub, type IssueLinks } from './github.ts';
 import type { AgentRequests } from './starts.ts';
@@ -158,25 +159,11 @@ export class Batches {
       if (!issue) throw new Refused(`#${number} is not an open issue`);
       return issue;
     });
-    const own = `${repo.owner}/${repo.name}`.toLowerCase();
     const links = new Map<number, Link[]>();
     const read = async (issue: Picked, parts: boolean) => {
-      const found: Link[] = [];
-      links.set(issue.number, found);
-      const add = (name: string | undefined, number: number, isOpen: boolean, why: Link['why']) =>
-        found.push({ number, open: isOpen, why, ...name && name.toLowerCase() !== own && { repo: name } });
       try {
-        // `undefined`: the list did not say whether there are any, so ask.
-        if (input.links.get(issue.number)?.blocked !== false) {
-          for (const link of await this.source.github.linked(repo, issue.number, 'dependencies/blocked_by')) add(link.repo, link.number, link.open, 'link');
-        }
-        for (const { repo: name, number } of textLinks(issue.text)) {
-          add(name, number, name && name.toLowerCase() !== own ? await this.source.github.isOpen(repo, name, number)
-            : open.has(number) || input.prs.has(number), 'link');
-        }
-        if (parts && input.links.get(issue.number)?.parts !== false) {
-          for (const link of await this.source.github.linked(repo, issue.number, 'sub_issues')) add(link.repo, link.number, link.open, 'part');
-        }
+        links.set(issue.number, await readLinks(this.source.github, repo, issue, input.links.get(issue.number),
+          number => open.has(number) || input.prs.has(number), parts));
       } catch { throw new Refused(`Could not read what #${issue.number} waits for. Try again in a moment`); }
     };
     for (const issue of picked) await read(issue, true);

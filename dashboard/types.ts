@@ -10,7 +10,15 @@ export type Flights = {
   conflicts: BranchConflict[];
   landed?: { name: string; head: string; base: string; pr: number; local: boolean; conflicts: BranchConflict[] }[];
 };
-export type WorkIssue = Issue & { inWork: boolean; notes: string[]; overlaps?: FileOverlap[] };
+/** What an open issue waits for: an open issue or pull request that blocks it (`link`) or its own sub-issue (`part`). `repo`: of another repository. */
+export type Blocker = { number: number; repo?: string; why: 'link' | 'part' };
+export type WorkIssue = Issue & {
+  inWork: boolean; notes: string[]; overlaps?: FileOverlap[]; blockers?: Blocker[];
+  /** Whether anything else holds it up can't be told. */
+  unsure?: true;
+};
+/** An issue closed as completed or, with `pr`, a merged pull request that belongs to no such issue. */
+export type FinishedTask = { number: number; title: string; url: string; at: number; pr?: true };
 export type MergePr = Pr & { merge: MergeStatus };
 export type MergeResult = { merged: boolean; message: string };
 /** One line of a repository's activity log: a branch update, a merge, or a Merge ready run that stopped. */
@@ -92,6 +100,8 @@ export type RepoSnapshot = Repo & {
   viewer?: string;
   defaultBranch?: string; runs?: Run[]; prs?: MergePr[]; issues?: WorkIssue[];
   flights?: Flights; flightError?: string; flightPending?: boolean;
+  /** What was finished last, newest first. Missing until GitHub told. */
+  finished?: FinishedTask[];
   fetchedAt?: number; stale?: boolean; setup?: RepoSetup; setupError?: string;
   /** The newest lines of the log, newest first; `mergeStopped` is the last Merge ready run, if it stopped early. */
   activity?: ActivityLine[]; mergeStopped?: ActivityLine; keeping?: Keeping; mergeRun?: MergeRun; ciFixes?: CiFix[];

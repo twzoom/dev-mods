@@ -6,6 +6,7 @@ import type { Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Repo } from './repos.ts';
 import { isManual } from '../queue.ts';
 import type { Quota } from '../types.ts';
+import { finishedTasks } from './finished.ts';
 
 const VIEWER = 60 * 60_000;
 const PASSED = ['success', 'neutral', 'skipped'];
@@ -209,6 +210,13 @@ export class GitHub {
       parts: Number.isFinite(r.sub_issues_summary?.total) ? r.sub_issues_summary.total > r.sub_issues_summary.completed : undefined }]));
     return { defaultBranch, runs: parsedRuns, prs: parsedPrs, issueBodies, issueLinks, ...ready.length && { ready },
       ...parseOpenIssues(issues.map(r => JSON.stringify(r)).join('\n')), pending };
+  }
+
+  /** What was finished last. The list is by update, and nothing is closed later than its last update. */
+  async finished(repo: Repo, active: () => boolean) {
+    const own = `${repo.owner}/${repo.name}`;
+    const { body } = await this.request(repo, `repos/${own}/issues?state=closed&sort=updated&direction=desc&per_page=50`, [], active);
+    return finishedTasks(body, own);
   }
 
   /** The issues that block this one, or its sub-issues. */

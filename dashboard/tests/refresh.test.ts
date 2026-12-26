@@ -244,8 +244,9 @@ test('a comment limit keeps the previous snapshot and stops reads until expiry',
   class Fake extends GitHub {
     override async snapshot() {
       return { ...initial, pending: [], issues: [1, 2].map(number => ({ number, labels: [], assignees: [],
-        title: updatedAt, url: '', updatedAt })) } as never;
+        title: updatedAt, url: '', updatedAt })), issueLinks: new Map([1, 2].map(number => [number, { blocked: false, parts: false }])) } as never;
     }
+    override async finished() { return []; }
   }
   const github = new Fake(() => async args => {
     calls.push(args[5]);
@@ -300,6 +301,7 @@ test('a check poll limit defers the snapshot until the host resumes', async t =>
   let checks = 0;
   class Fake extends GitHub {
     override async snapshot() { full++; return initial; }
+    override async finished() { return []; }
   }
   const github = new Fake(() => async () => {
     checks++;
@@ -727,4 +729,50 @@ test('a pull request that leaves the open list is read once to tell merged from 
   await refresh.refresh(slug(repo));
   // A failed read is tried again; once read, a pull request is not read again. One still open is only dropped.
   assert.deepEqual(reads, [5, 6, 7, 5, 6, 7]);
+});
+
+test('finished tasks and what issues wait for come with the snapshot and survive a failed read', async t => {
+  let fail = false, fraction = 1, blocker = true;
+  const reads: number[] = [];
+  const known = new Map([[3, { blocked: true, parts: false }], [4, { blocked: false, parts: false }]]);
+  const issue = (number: number) => ({ number, title: `Issue ${number}`, labels: [], assignees: ['me'] });
+  class Fake extends GitHub {
+    override async snapshot() {
+      return { ...initial, pending: [], issues: [issue(3), ...blocker ? [issue(4)] : []], issueLinks: known } as never;
+    }
+    override async finished() {
+      if (fail) throw Error('Unavailable');
+      return [{ number: 1, title: 'Done', url: 'u', at: 5 }];
+    }
+    override async linked(_repo: unknown, number: number) { reads.push(number); return [{ repo: 'example/repo', number: 4, open: true }]; }
+    override async readComments() {}
+    override async viewer() { return 'me'; }
+    override fraction() { return fraction; }
+  }
+  const refresh = new Refresh('.', new Fake(() => async () => { throw Error('unexpected command'); }), Date.now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: ['main'], revision: 'a', worktrees: [] }), async () => {});
+  t.after(() => refresh.close());
+  const state = () => refresh.state([repo]).repos[0];
+  const waits = () => state().issues?.map(({ number, blockers, unsure }) => [number, blockers, unsure]);
+  await refresh.reconcile([repo]);
+  await refresh.refresh(slug(repo));
+  await setImmediate();
+  const link = { number: 4, why: 'link' };
+  assert.deepEqual(waits(), [[3, [link], undefined], [4, [], undefined]]);
+  assert.deepEqual(state().finished?.map(task => task.number), [1]);
+  // Whose issues they are matters without any pull request.
+  assert.equal(state().viewer, 'me');
+  fail = true;
+  const before = reads.length;
+  fraction = .04;
+  await refresh.refresh(slug(repo));
+  await setImmediate();
+  assert.equal(reads.length, before);
+  assert.deepEqual(waits(), [[3, [link], undefined], [4, [], undefined]]);
+  assert.deepEqual([state().finished?.length, state().stale], [1, false]);
+  // The issue it waited for is done.
+  blocker = false;
+  known.set(3, { blocked: false, parts: false });
+  await refresh.refresh(slug(repo));
+  assert.deepEqual(waits(), [[3, [], undefined]]);
 });

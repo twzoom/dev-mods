@@ -606,3 +606,16 @@ test('a subagent that Codex knows nothing of is over after a few answers', async
   assert.deepEqual([item().result, sent.filter(([method]) => method === 'thread/read').length], ['unknown', 3]);
   await clean();
 });
+
+test('a thread without a prompt or a model waits for its first message', async () => {
+  const { threads, sent, clean } = await setup();
+  const id = await threads.start({ cwd: '/orchard', prompt: '', name: 'orchard: New session' });
+  assert.deepEqual(sent, [['thread/start', { cwd: '/orchard' }], ['thread/name/set', { threadId: id, name: 'orchard: New session' }]]);
+  assert.deepEqual([threads.list()[0].state, threads.list()[0].blank], ['finished', true]);
+  assert.ok(Threads.rests(threads.list()[0]) && !threads.busy());
+  await threads.reply(id, 'Prune');
+  assert.deepEqual([threads.list()[0].state, threads.list()[0].blank], ['working', undefined]);
+  await threads.start({ cwd: '/orchard', prompt: 'Prune', name: 'orchard: Prune' });
+  assert.deepEqual(sent.at(-1), ['turn/start', { threadId: 'thread-2', input: [{ type: 'text', text: 'Prune', text_elements: [] }] }]);
+  await clean();
+});

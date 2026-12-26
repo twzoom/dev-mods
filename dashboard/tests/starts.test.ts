@@ -22,9 +22,9 @@ after(() => rm(bin, { recursive: true, force: true }));
 for (const name of ['uv.exe', 'claude.exe']) await writeFile(join(bin, name), '');
 process.env.PATH = bin;
 
-async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', killed = false, target, platform = 'win32', available, sessions = [], read = true, resumed = '', shares }: {
+async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', killed = false, target, platform = 'win32', available, sessions = [], read = true, resumed = '', shares, gate }: {
   preview?: object; receipt?: object; fail?: string; killed?: boolean; target?: Target; platform?: string; available?: (host: string) => void;
-  sessions?: Session[]; read?: boolean; resumed?: string; shares?: Pick<Shares, 'use'>;
+  sessions?: Session[]; read?: boolean; resumed?: string; shares?: Pick<Shares, 'use'>; gate?: () => Promise<void>;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'starts-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -36,7 +36,7 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
   const log: string[] = [];
   const clock = { now: 100_000 };
   const agents = new Agents({
-    root, home, now: () => clock.now, terminal: () => 'C:\\wt.exe', available, shares,
+    root, home, now: () => clock.now, terminal: () => 'C:\\wt.exe', available, shares, repo: folder => folder === repo.folder ? repo : undefined,
     system: { platform, env: { PATH: platform === 'win32' ? 'C:\\bin' : '/bin' }, exists: () => true, realpath: path => path },
     threads: { start: async item => { log.push(`start ${item.name}`); return 'id'; },
       stop: async id => {
@@ -59,7 +59,15 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
     },
     invoke: async (_file, args) => {
       const at = args.indexOf('coding');
-      calls.push(at < 0 ? args : args.slice(at));
+      if (!args.includes('session')) calls.push(at < 0 ? args : args.slice(at));
+      const session = args.indexOf('session');
+      if (session >= 0) {
+        calls.push(args.slice(session));
+        await gate?.();
+        if (fail === 'session') throw Object.assign(new Error('failed'), { stderr: 'pr_flow.py: error: argument cmd: invalid choice: \'session\'\n', killed });
+        const codex = args.includes('codex');
+        return { stdout: JSON.stringify({ pending: true, ...codex ? { thread: { cwd: '/grove', prompt: '', name: 'orchard: New session' } } : { session: '6c509b42' } }) };
+      }
       const launching = args.includes('--launch');
       if (fail && launching) throw Object.assign(new Error('failed'), { stderr: `warning: x\n${fail}\n`, killed });
       const host = args[args.indexOf('--host') + 1];
@@ -413,4 +421,69 @@ test('failed sends keep the names of shared files out of the console', async t =
   assert.equal((await answer.agents.answer('claude', 'one', 'q', { answers: { a: [] }, shares: { a: share } })).status, 409);
   assert.deepEqual(statuses, [502, 502, 502, 409]);
   assert.ok(said.length >= 3 && !said.some(line => line.includes('secret plan')), said.join('\n'));
+});
+
+const sessionCall = (host: string, prompt: string, context = '') =>
+  ['session', '--host', host, '--repo', 'example/orchard', `--prompt=${prompt}`, `--context=${context}`];
+
+test('a session without an issue gets the prompt as it is, and no model', async t => {
+  const { agents, calls, log } = await setup(t);
+  const prompt = '--not "an option"\n/slash\n';
+  assert.deepEqual(await agents.startSession({ repo, host: 'claude', prompt }), { status: 200, body: { message: 'Claude started in grove' } });
+  assert.deepEqual(calls, [sessionCall('claude', prompt)]);
+  assert.deepEqual(await agents.startSession({ repo, host: 'codex', prompt: '' }),
+    { status: 200, body: { message: 'Codex started in grove and waits for your first message' } });
+  assert.deepEqual(log, ['changed', 'start orchard: New session', 'changed']);
+});
+
+test('files go along with a session, also without a prompt', async t => {
+  const shares = { use: async (_ids: string[], run: (shared: Map<string, Shared>) => Promise<unknown>) =>
+    run(new Map([['s', { folder: '/drop', items: [{ path: '/drop/a b.txt', folder: false, files: 1 }] }]])) } as unknown as Pick<Shares, 'use'>;
+  const { agents, calls } = await setup(t, { shares });
+  const { body } = await agents.startSession({ repo, host: 'claude', prompt: '', share: 's' });
+  assert.equal(body.message, 'Claude started in grove');
+  assert.match(calls[0].at(-1)!, /^--context=Files I shared with you[^]*"\/drop\/a b\.txt"$/);
+});
+
+test('a double click starts one session, and more can follow', async t => {
+  let open = () => {};
+  const { agents, calls } = await setup(t, { gate: () => new Promise(done => { open = done; }) });
+  const first = agents.startSession({ repo, host: 'codex', prompt: 'x' });
+  assert.deepEqual(agents.pending(), ['a new session in grove']);
+  assert.equal((await agents.startSession({ repo, host: 'codex', prompt: 'x' })).status, 409);
+  while (!calls.length) await new Promise(done => setImmediate(done));
+  open();
+  assert.equal((await first).status, 200);
+  assert.equal(agents.startingOn('grove', 7), false);
+  const next = agents.startSession({ repo, host: 'claude', prompt: 'y' });
+  while (calls.length < 2) await new Promise(done => setImmediate(done));
+  open();
+  assert.equal((await next).status, 200);
+});
+
+test('a session that did not start says why', async t => {
+  const { agents } = await setup(t, { fail: 'session' });
+  const old = await agents.startSession({ repo, host: 'claude', prompt: 'x' });
+  assert.equal(old.status, 502);
+  assert.match(old.body.message, /Update py-flow from Tools: starting agents here needs version 0\.36/);
+  const slow = await setup(t, { fail: 'session', killed: true });
+  const late = await slow.agents.startSession({ repo, host: 'claude', prompt: 'x' });
+  assert.deepEqual([late.status, late.body.maybe], [502, true]);
+  assert.match(late.body.message, /may still start/);
+});
+
+test('the first message to an empty session starts a new one and stops the empty one', async t => {
+  for (const host of ['claude', 'codex'] as const) {
+    const blank = { host, id: 'one', state: 'finished', group: 'review', last: 'finished', at: 5, repo: 'grove', title: 'New session', blank: true, replies: true, limited: false } as Session;
+    const target: Target = { actions: ['stop'], short: 'aaaaaaaa' };
+    const { agents, calls, log } = await setup(t, { sessions: [blank], target });
+    assert.deepEqual(await agents.reply(host, 'one', 5, 'Prune'), { status: 200, body: { message: `${host === 'claude' ? 'Claude' : 'Codex'} started in grove` } });
+    assert.deepEqual(calls[0], sessionCall(host, 'Prune'));
+    if (host === 'claude') assert.deepEqual(calls[1], ['stop', 'aaaaaaaa']);
+    else assert.ok(log.includes('stop one'));
+    // The empty one stays when nothing took its place, so that the message can be sent again.
+    const failing = await setup(t, { sessions: [blank], target, fail: 'session' });
+    assert.equal((await failing.agents.reply(host, 'one', 5, 'Prune')).status, 502);
+    assert.ok(failing.calls.length === 1 && !failing.log.some(line => line.startsWith('stop')));
+  }
 });

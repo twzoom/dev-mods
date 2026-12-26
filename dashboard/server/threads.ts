@@ -1,7 +1,7 @@
 /** The dashboard's subscriptions to threads of the local Codex daemon. */
 import { appendFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { CodexThread } from '../../plugins/gh-status/hooks/gh.ts';
+import type { CodexThread, SessionThread } from '../../plugins/gh-status/hooks/gh.ts';
 import { CodexError, type AppServer } from './codex.ts';
 import type { HookSession } from './sessions.ts';
 import { check, GONE, permission, visible, type Blocks } from './asks.ts';
@@ -15,6 +15,8 @@ export type LiveThread = {
   turnAt?: number;
   /** A terminal joined this thread. Closing the dashboard must leave its turns alone. */
   terminal?: boolean;
+  /** Started without a prompt, and no turn began yet. */
+  blank?: true;
   /** How the last turn ended, when it did not complete. */
   last?: string;
   /** What it waits for, as far as the page can show and answer it. */
@@ -262,7 +264,8 @@ export class Threads {
   /** Whether an update of Codex would end an agent: one that works, waits or is being started. */
   busy(): boolean { return this.recovering > 0 || this.starting.size > 0 || this.list().some(thread => thread.turn || runs(thread)); }
 
-  start(thread: CodexThread): Promise<string> {
+  /** Without a model and an effort Codex uses its own. Without a prompt the thread waits for its first message. */
+  start(thread: CodexThread | SessionThread): Promise<string> {
     const started = this.begin(thread).finally(() => { this.starting.delete(started); });
     this.starting.add(started);
     return started;
@@ -271,19 +274,25 @@ export class Threads {
   /** A start that outlives `close()` would open an app-server that nothing ends. */
   private open() { if (this.closed) throw new Error('The dashboard is stopping'); }
 
-  private async begin({ cwd, model, effort, prompt, name }: CodexThread): Promise<string> {
+  private async begin({ cwd, prompt, name, ...chosen }: CodexThread | SessionThread): Promise<string> {
+    const own = 'model' in chosen ? chosen : undefined;
     this.open();
     const server = await this.connect();
     this.open();
-    const { thread } = await server.request('thread/start', { cwd, model }) as { thread: { id: string; path?: string } };
+    const { thread } = await server.request('thread/start', { cwd, ...own && { model: own.model } }) as { thread: { id: string; path?: string } };
     this.live.set(thread.id, { id: thread.id, name, cwd, transcript: thread.path ?? undefined, state: 'started', at: this.now(), work: [] });
     void this.write('started', this.live.get(thread.id)!);
     try {
       // The name is only for people: an agent without one still works.
       await server.request('thread/name/set', { threadId: thread.id, name }).catch(() => {});
       this.open();
+      if (!prompt) {
+        const live = this.live.get(thread.id);
+        if (live?.state === 'started') Object.assign(live, { state: 'finished', blank: true });
+        return thread.id;
+      }
       const { turn } = await server.request('turn/start', {
-        threadId: thread.id, model, effort, input: [{ type: 'text', text: prompt, text_elements: [] }],
+        threadId: thread.id, ...own && { model: own.model, effort: own.effort }, input: [{ type: 'text', text: prompt, text_elements: [] }],
       }) as { turn: { id: string } };
       // A notification can precede the reply, even one for a waiting or completed turn.
       if (this.live.get(thread.id)?.state === 'started') this.change(thread.id, 'working', turn.id);
@@ -525,6 +534,7 @@ export class Threads {
     const newTurn = turn && turn !== thread.turn;
     if (turn !== thread.turn) { delete thread.asks; this.claims.delete(id); }
     if (newTurn) {
+      delete thread.blank;
       thread.turnAt = this.now();
       thread.work = thread.work?.filter(item => item.kind !== 'command' || item.endedAt === undefined);
     }

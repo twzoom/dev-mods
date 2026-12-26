@@ -67,7 +67,8 @@ export function workItems({ repos, sessions = [], inbox = [] }: { repos: Repo[];
   }
   const bySession = new Map<Session, WorkItem>();
   for (const session of sessions) {
-    const title = branchTitle(session.branch) ?? branchTitle(session.closedPr?.branch) ?? session.name ?? 'Agent session';
+    // Without an issue the branch of the main checkout says nothing about the session.
+    const title = (session.issue ? undefined : session.title) ?? branchTitle(session.branch) ?? branchTitle(session.closedPr?.branch) ?? session.title ?? session.name ?? 'Agent session';
     const item = session.repo && session.issue ? forIssue(session.repo, session.issue, title)
       : add(sessionKey(session), { repo: byFolder.get(session.repo ?? ''),
         place: session.repo ?? session.folder ?? 'Unknown folder', title });

@@ -151,6 +151,10 @@ export type Session = {
   host: SessionHost; id: string; state: SessionState; group: SessionGroup; last: string; at: number;
   repo?: string; issue?: number; branch?: string; worktree?: string; folder?: string;
   notification?: string; name?: string;
+  /** Only of a session started here without an issue: the start of its prompt. */
+  title?: string;
+  /** Started without a prompt, and nothing was said in it yet. */
+  blank?: true;
   phase?: SessionPhase; mockupsUrl?: string; resume?: boolean;
   /** The open pull request of its issue, whenever it has one. */
   pr?: number;

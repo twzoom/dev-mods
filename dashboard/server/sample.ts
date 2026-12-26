@@ -228,6 +228,7 @@ const sampleBoard = (width: number) => `<svg xmlns="http://www.w3.org/2000/svg" 
 /** Sample mode starts, opens and stops nothing. */
 export const sampleAgents: AgentRequests = {
   start: async () => ({ status: 200, body: { message: 'Sample data: nothing started' } }),
+  startSession: async () => ({ status: 200, body: { message: 'Sample data: nothing started' } }),
   act: async () => ({ status: 200, body: { message: 'Sample data: nothing opened or stopped' } }),
   answer: async () => ({ status: 200, body: { message: 'Sample data: nothing answered' } }),
   reply: async () => ({ status: 200, body: { message: 'Sample data: nothing sent' } }),
@@ -318,6 +319,12 @@ export function sampleSessions(now = Date.now()): Session[] {
       limited: false, actions: ['terminal'] },
     { host: 'claude', id: 'sample-10', state: 'finished', group: 'completed', phase: 'done', last: 'finished', at: ago(60),
       repo: 'garden', issue: 2, limited: false, actions: ['terminal', 'stop'] },
+    // Both were started without an issue, the second one without a prompt.
+    { host: 'claude', id: 'sample-14', state: 'finished', group: 'review', phase: 'idle', last: 'finished', at: ago(6), name: 'atlas: The legend covers small islands. Turn this into an issue.',
+      title: 'The legend covers small islands. Turn this into an issue.', repo: 'atlas', branch: 'main', limited: false, actions: ['terminal', 'stop', 'transcript'],
+      replies: true, message: 'I filed your feedback as #19 and left it in the backlog.', waits: { state: 'none', since: ago(6) }, idleSince: ago(6) },
+    { host: 'codex', id: 'sample-15', state: 'finished', group: 'review', phase: 'idle', last: 'finished', at: ago(1), name: 'garden: New session',
+      title: 'New session', blank: true, repo: 'garden', branch: 'main', limited: false, actions: ['stop'], replies: true },
     // Its turn is over, but two of its subagents are not. One has gone quiet.
     { host: 'claude', id: 'sample-13', state: 'working', group: 'working', last: 'finished', at: ago(21), name: 'atlas-18',
       repo: 'atlas', issue: 18, worktree: '18', branch: 'issue/18-legend-for-the-map', limited: false, actions: ['terminal', 'stop', 'transcript'], replies: true,

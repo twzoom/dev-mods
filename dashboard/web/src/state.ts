@@ -205,6 +205,12 @@ export type StartRequest = { folder: string; number: number; action: StartAction
 export const startAgent = (token: string, request: StartRequest) =>
   post<StartResult>(token, '/api/start', request, `Could not start #${request.number}`);
 
+/** A session without an issue. The server passes the prompt on as it is. */
+export type SessionStart = { folder: string; host: SessionHost; prompt: string; share?: string };
+
+export const startSession = (token: string, request: SessionStart) =>
+  post<StartResult>(token, '/api/session-start', request, 'Could not start the session');
+
 export const actOn = (token: string, session: Session, action: SessionAction) =>
   post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action }, 'Could not reach that agent')
     .then(data => data.message);

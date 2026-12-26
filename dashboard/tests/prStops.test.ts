@@ -45,7 +45,7 @@ test('stops the issue\'s agent when its pull request closes without a merge', as
 test('does not stop a session a terminal took over or the dashboard did not start', async () => {
   const sessions = [row({ id: 'a', terminal: true }), row({ id: 'b', limited: true, host: 'codex' }),
     row({ id: 'c', name: 'something else' }), row({ id: 'd' }), row({ id: 'e', actions: ['terminal'] }),
-    row({ id: 'f', phase: 'done', closedPr: undefined })];
+    row({ id: 'f', phase: 'done', closedPr: undefined }), row({ id: 'g', host: 'codex', title: 'Tidy up' })];
   const { stops, stopped, lines } = setup(sessions, { attached: ['d'] });
   await stops.scan([repo], sessions);
   assert.deepEqual([stopped, lines], [[], []]);

@@ -165,6 +165,9 @@ export class Refresh {
   /** A session as the last scan listed it. */
   knownSession(...args: Parameters<Sessions['row']>) { return this.sessions?.row(...args); }
 
+  /** The repository in a folder, as the last scan found it. */
+  repo(folder: string) { return this.locals.get(folder)?.repo; }
+
   recordedSessions() { return this.sessions?.recorded() ?? []; }
 
   /** An agent was started or stopped, which `claude agents` shows before any hook does. */

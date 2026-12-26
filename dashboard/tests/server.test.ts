@@ -670,8 +670,30 @@ test('answers, replies and mockup decisions are checked, passed on and shown at 
   assert.equal((await post('/api/mockup-image', picture)).body.type, 'image/svg+xml');
 });
 
+test('session starts are checked, and the prompt goes on as it was typed', async t => {
+  const web = await fixture(t);
+  const samples = sampleSnapshot(Date.now());
+  const asked: unknown[] = [];
+  const app = await serve({ web, port: 0, repos: async () => sampleRepos, scanInterval: 3_600_000, snapshot: async () => ({ repos: samples }),
+    agents: { ...sampleAgents, startSession: async ({ repo, ...rest }) => { asked.push([repo.folder, rest]); return { status: 200, body: { message: 'Done' } }; } } });
+  t.after(() => app.close());
+  const post = (body: object, token = app.token) => fetch(`http://127.0.0.1:${app.port}/api/session-start`, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Dashboard-Token': token }, body: JSON.stringify(body) }).then(response => response.status);
+  const good = { folder: 'garden', host: 'claude' };
+  assert.equal(await post(good, ''), 403);
+  for (const bad of [{ host: 'agy' }, { folder: 1 }, { prompt: 5 }, { prompt: null }, { prompt: 'x'.repeat(8001) }, { prompt: 'a\0' }, { share: '..' }]) {
+    assert.equal(await post({ ...good, ...bad }), 400, JSON.stringify(bad).slice(0, 50));
+  }
+  assert.equal(await post({ ...good, folder: 'none' }), 404);
+  assert.deepEqual(asked, []);
+  for (const more of [{}, { prompt: ' \n' }, { prompt: ' -a\r\n"b" \n', host: 'codex' }]) assert.equal(await post({ ...good, ...more }), 200);
+  assert.deepEqual(asked, [['garden', { host: 'claude', prompt: '' }], ['garden', { host: 'claude', prompt: '' }],
+    ['garden', { host: 'codex', prompt: ' -a\r\n"b" \n' }]]);
+});
+
 test('sample mode starts nothing', async () => {
   const [, garden] = sampleSnapshot(Date.now());
+  assert.deepEqual(await sampleAgents.startSession({ repo: garden, host: 'claude', prompt: 'x' }), { status: 200, body: { message: 'Sample data: nothing started' } });
   assert.deepEqual(await sampleAgents.start({ repo: garden, action: 'work', host: 'claude', issue: garden.issues![0] }),
     { status: 200, body: { message: 'Sample data: nothing started' } });
 });

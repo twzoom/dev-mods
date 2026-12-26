@@ -805,3 +805,51 @@ test('a process that is lost and restarted by its service stalls the agent', asy
   await write(path, [hook('working', 100_000), hook('started', 90_000, { source: 'resume' })]);
   assert.deepEqual([(await row()).state, (await row()).phase, (await row()).waits?.state], ['finished', 'idle', 'none']);
 });
+
+test('a session without an issue has a title and never an issue of the main checkout', async t => {
+  const { directory, sessions, places, root, open } = await setup(t);
+  const cwd = join(root, 'garden');
+  const now = Date.now();
+  const status = { one: 'idle' };
+  const path = join(sessions, 'claude-one.jsonl');
+  const write = (event: string, ago: number, more = {}) => appendFile(path, JSON.stringify({ v: 1, event, session: 'one', cwd, time: now - ago, ...more }) + '\n');
+  let name = 'garden: New session';
+  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', now - 100_000]]),
+    rows: [{ id: 'one', short: 'aaaaaaaa', status: status.one, cwd, name }] }) };
+  const list = new Sessions(directory, () => {}, () => now, agents as never);
+  open.push(list);
+  const row = async () => (await list.list(places))[0];
+  await write('started', 200_000, { source: 'startup' });
+  const blank = await row();
+  // `garden` has the branch of issue 4 checked out.
+  assert.deepEqual([blank.title, blank.blank, blank.issue, blank.state, blank.replies], ['New session', true, undefined, 'finished', true]);
+  // Nothing waits for its cache, and it launched nothing.
+  assert.deepEqual([blank.idleSince, blank.waits, blank.actions], [undefined, undefined, ['terminal', 'stop']]);
+  name = 'garden: 4';
+  await write('working', 90_000);
+  await write('finished', 80_000);
+  const used = await row();
+  assert.deepEqual([used.title, used.blank, used.issue, used.phase, used.idleSince], ['4', undefined, undefined, 'idle', now - 80_000]);
+  name = 'garden-7';
+  assert.deepEqual([(await row()).title, (await row()).issue], [undefined, 7]);
+});
+
+test('an empty session leaves no row once it is over', async t => {
+  const { directory, sessions, places, root, open } = await setup(t);
+  const line = (host: string, id: string, event: string, more = {}) => appendFile(join(sessions, `${host}-${id}.jsonl`),
+    JSON.stringify({ v: 1, event, session: id, cwd: join(root, 'atlas'), time: Date.now(), name: 'atlas: New session', ...more }) + '\n');
+  await line('claude', 'one', 'started', { source: 'startup' });
+  await line('claude', 'one', 'ended');
+  // Codex can't go on with a thread that never had a turn.
+  await line('codex', 'two', 'started');
+  await line('codex', 'three', 'started');
+  await line('codex', 'three', 'working');
+  await line('codex', 'three', 'ended');
+  const agents = { update: async () => {}, current: () => undefined };
+  const list = new Sessions(directory, () => {}, Date.now, agents as never);
+  open.push(list);
+  assert.deepEqual((await list.list(places)).map(row => row.id), ['three']);
+  const thread = { id: 'two', name: 'atlas: New session', cwd: join(root, 'atlas'), state: 'finished' as const, at: 5, blank: true as const };
+  const [live] = merge([], undefined, places, 10, [thread]);
+  assert.deepEqual([live.blank, live.replies, live.actions], [true, true, ['stop']]);
+});

@@ -340,6 +340,20 @@ export async function serve(options: {
       context: context as string | undefined, ...files !== undefined && { share: files as string } });
     answer(response, reply.status, reply.body);
   }
+  /** The prompt goes on exactly as it was typed. */
+  async function startSession(request: IncomingMessage, response: ServerResponse) {
+    const { folder, prompt = '', share: files, ...body } = await readJson(request, 64 * 1024) ?? {};
+    const host = hosts.find(item => item === body.host);
+    const typed = typeof prompt === 'string' && prompt.trim() === '' ? '' : prompt;
+    if (typeof folder !== 'string' || !host || !(typed === '' || words(typed)) || (files !== undefined && !isShare(files))) {
+      response.writeHead(400).end(); return;
+    }
+    const repo = state.repos.find(item => item.folder === folder);
+    if (!repo || !options.agents) { response.writeHead(404).end(); return; }
+    const reply = await options.agents.startSession({ repo, host, prompt: typed, ...files !== undefined && { share: files } });
+    answer(response, reply.status, reply.body);
+    void scan();
+  }
   async function act(request: IncomingMessage, response: ServerResponse) {
     const { id, ...body } = await readJson(request) ?? {};
     const host = hosts.find(item => item === body.host);
@@ -607,6 +621,7 @@ export async function serve(options: {
       if (request.method === 'POST' && pathname === '/api/cleanup') { await cleanup(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/update') { await update(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/start') { await guarded(start, request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/session-start') { await guarded(startSession, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/agent') { await guarded(act, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/answer') { await guarded(answerAsk, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/reply') { await guarded(reply, request, response); return; }

@@ -397,7 +397,7 @@ main:has(.solar) { background: var(--solar-page); }
   .planet-label { font-size: var(--font-secondary); }
   .satellite canvas { transform: none; }
 }
-.planet-panel { flex: 1 1 270px; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
+.planet-panel { flex: 1 1 270px; min-width: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .planet-panel p { margin: 0; }
 .planet-panel h2 { font-family: var(--pixel-font); font-size: var(--font-title); font-weight: 700; color: var(--text); overflow-wrap: anywhere; }
 .planet-panel h2 a { color: inherit; text-decoration: none; }

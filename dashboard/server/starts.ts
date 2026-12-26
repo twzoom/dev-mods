@@ -9,6 +9,7 @@ import { coding, DEFAULTS, fillTemplate, isPluginOff, ownOptions, session as lau
   type Runner, type SessionThread } from '../../plugins/gh-status/hooks/gh.ts';
 import { findExecutable, type System } from './agents.ts';
 import { folderCommand, open, terminalCommand, windowsTerminal, type Open } from './terminal.ts';
+import { wordless } from './names.ts';
 import type { Target } from './sessions.ts';
 import { Refused } from './git.ts';
 import { hasWork } from '../waits.ts';
@@ -118,8 +119,8 @@ export class Agents implements AgentRequests {
   /** Whether this run opened the session in a terminal. */
   inTerminal(host: SessionHost, id: string) { return host === 'claude' && this.attached.has(id); }
 
-  /** The Codex agents being started, which a stop of the dashboard would end. */
-  pending() { return [...this.starting.values()].filter(name => name !== undefined); }
+  /** The Codex agents being started, which a stop of the dashboard would end. The console shows them. */
+  pending() { return [...this.starting.values()].filter(name => name !== undefined).map(name => wordless(name)); }
 
   /** Whether an agent is being started on the issue, or was so recently that it may not be listed yet. */
   startingOn(folder: string, number: number) {

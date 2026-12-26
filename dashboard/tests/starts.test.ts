@@ -46,7 +46,7 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
       handOver: async ({ id }) => { log.push(`hand over ${id}`); },
       dismiss: async ({ id }) => { log.push(`dismiss ${id}`); },
       answer: async (...args) => { log.push(`codex ${JSON.stringify(args.filter(Boolean))}`); },
-      reply: async (id, text) => { log.push(`reply ${id} ${text}`); } },
+      reply: async (id, text) => { log.push(`reply ${id} ${text}`); log.push(`pending ${agents.pending()}`); } },
     answerClaude: async (...args) => {
       if (fail === 'answer') throw new Refused('That was already answered');
       log.push(`claude ${JSON.stringify(args.filter(Boolean))}`);
@@ -486,4 +486,12 @@ test('the first message to an empty session starts a new one and stops the empty
     assert.equal((await failing.agents.reply(host, 'one', 5, 'Prune')).status, 502);
     assert.ok(failing.calls.length === 1 && !failing.log.some(line => line.startsWith('stop')));
   }
+});
+
+test('the console never shows the start of a prompt while a reply is sent', async t => {
+  const titled = { host: 'codex', id: 'one', state: 'finished', group: 'review', last: 'finished', at: 5, repo: 'grove', name: 'orchard: Token abc123 fails',
+    title: 'Token abc123 fails', replies: true, limited: false } as Session;
+  const { agents, log } = await setup(t, { sessions: [titled] });
+  assert.equal((await agents.reply('codex', 'one', 5, 'Go on')).status, 200);
+  assert.ok(log.includes('pending orchard: Codex session'), log.join());
 });

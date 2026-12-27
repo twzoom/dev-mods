@@ -156,6 +156,7 @@ a.button.primary.small { background: var(--accent); border-color: var(--accent);
 .limits-line:hover strong { text-decoration: underline; }
 .limits-tool > .tool { min-width: 48px; }
 .limits-tool { display: flex; flex-wrap: wrap; gap: 0 14px; overflow-wrap: anywhere; }
+.start-limits { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; font-size: var(--font-secondary); overflow-wrap: anywhere; }
 .labeled { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .toolbar input[type='search'] { flex: 0 1 280px; }
 .calm { margin: 0 0 16px; color: var(--text-muted); }

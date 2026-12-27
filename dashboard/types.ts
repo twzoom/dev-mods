@@ -71,9 +71,12 @@ export type BatchIssue = {
   deferred?: number;
   state: 'waiting' | 'starting' | 'started' | 'failed' | 'merged' | 'closed'; at?: number; pr?: number; error?: string;
 };
-/** One repository's batch as its file holds it. `repo` is `host/owner/name`. */
+/**
+ * One repository's batch as its file holds it. `repo` is `host/owner/name`. With `auto` each issue gets the CLI that Auto picks at
+ * its start, and `host` is the owner's last manual choice, which settles a near tie.
+ */
 export type Batch = {
-  v: 1; id: string; repo: string; folder: string; host: SessionHost; at: number; stopped?: number; finished?: number;
+  v: 1; id: string; repo: string; folder: string; host: SessionHost; auto?: true; at: number; stopped?: number; finished?: number;
   issues: BatchIssue[];
 };
 /** Why a batch issue needs the owner. `elsewhere`: another Inbox item already asks it. */
@@ -81,7 +84,9 @@ export type BatchAsk = { kind: 'agent' | 'stopped' | 'pr' | 'failed' | 'closed';
 export type BatchResolution = { id: string; affected: number[] } & ({ stop: true } | { defer: number });
 /** An issue's column: 0 waits for nothing, any other is one after the last it waits for. */
 export type BatchIssueView = BatchIssue & {
-  lane: number; status: 'waiting' | 'running' | 'asks' | 'done'; reason: string; ask?: BatchAsk; hold?: LimitHold;
+  lane: number; status: 'waiting' | 'running' | 'asks' | 'done'; reason: string; ask?: BatchAsk;
+  /** The usage limit it waits for, and whose it is. */
+  hold?: LimitHold; holder?: SessionHost;
 };
 export type BatchView = Omit<Batch, 'v' | 'repo' | 'issues'> & { issues: BatchIssueView[]; error?: string };
 /**
@@ -302,6 +307,15 @@ export type ToolLimits = {
   windows: LimitWindow[]; message?: string;
 };
 export type StartLimits = { fiveHourStartBelow: number; weeklyStartBelow: number };
+/** What a CLI has left for Auto. `left` is missing without a recent reading; `soon` are windows that count as full because they reset soon. */
+export type Room = { host: SessionHost; left?: number; resetsAt?: number; soon?: LimitWindow[] };
+/**
+ * The CLI that Auto starts. `why`: it is the `only` one on, no limits are known (`unknown`), only its limits are `known`,
+ * a `near` tie kept the owner's choice, or it has the `most` room. `low`: every CLI is almost used up, with the first to reset.
+ */
+export type AutoPick = {
+  host: SessionHost; why: 'only' | 'unknown' | 'known' | 'near' | 'most'; rooms: Room[]; low?: { host?: SessionHost; resetsAt?: number };
+};
 export type LimitHold = { label: string; used: number; threshold: number; resetsAt?: number; readAt: number };
 export type Tokens = { input: number; output: number };
 /** `issue` is `?` for sessions that name none. */

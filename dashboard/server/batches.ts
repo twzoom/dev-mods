@@ -6,10 +6,11 @@ import { fixOf, isFixing, isFor, issuePr } from '../ci.ts';
 import { conflictFixOf, isConflicting, isResolving } from '../conflict.ts';
 import { isManual } from '../queue.ts';
 import { affected } from '../batch.ts';
+import { pickForBatch } from '../auto.ts';
 import { limitWait, startLimits, usageForStart } from '../startLimits.ts';
 import type { Settings } from './settings.ts';
 import type { UsageReader } from './usage.ts';
-import type { Batch, BatchIssue, BatchIssueView, BatchPlan, BatchResolution, BatchView, Repo, RepoSnapshot, Session, SessionHost } from '../types.ts';
+import type { Batch, BatchIssue, BatchIssueView, BatchPlan, BatchResolution, BatchView, LimitHold, Repo, RepoSnapshot, Session, SessionHost } from '../types.ts';
 import { replaceFile } from './atomic.ts';
 import { lanes, order, type Link, type Picked } from './batchOrder.ts';
 import { readLinks } from './links.ts';
@@ -21,6 +22,7 @@ import type { AgentRequests } from './starts.ts';
 const SETTLE = 2 * 60_000;
 const RETRY = 30_000;
 const names = { claude: 'Claude', codex: 'Codex' } as const;
+const HOSTS: SessionHost[] = ['claude', 'codex'];
 const states = ['waiting', 'starting', 'started', 'failed', 'merged', 'closed'];
 const reasons = ['link', 'part', 'files'];
 /** What a pull request gets over without the owner. */
@@ -65,7 +67,7 @@ function parse(text: string, key: string): Batch {
   const batch = JSON.parse(text);
   const before = new Set<number>();
   const valid = batch?.v === 1 && batch.repo === key && [batch.id, batch.folder].every(item => typeof item === 'string')
-    && Object.hasOwn(names, batch.host) && isCount(batch.at) && [batch.stopped, batch.finished].every(at => at === undefined || isCount(at))
+    && Object.hasOwn(names, batch.host) && (batch.auto === undefined || batch.auto === true) && isCount(batch.at) && [batch.stopped, batch.finished].every(at => at === undefined || isCount(at))
     && Array.isArray(batch.issues) && batch.issues.length > 0 && batch.issues.every((issue: BatchIssue) => {
       const good = isCount(issue?.number) && !before.has(issue.number) && typeof issue.title === 'string' && states.includes(issue.state)
         && [issue.at, issue.pr, issue.deferred].every(value => value === undefined || isCount(value))
@@ -184,14 +186,15 @@ export class Batches {
       ...atOnce !== undefined && { atOnce, free: Math.max(0, atOnce - active) } };
   }
 
-  async start(repo: Repo, numbers: number[], host: SessionHost) {
+  /** With `auto`, `host` only settles near ties. */
+  async start(repo: Repo, numbers: number[], host: SessionHost, auto?: true) {
     const entry = await this.entry(repo);
     const refuse = () => {
       if (this.closed) throw new Refused('The dashboard is closing');
       if (entry.error) throw new Refused(entry.error);
       if (entry.batch && !entry.batch.finished && !entry.batch.stopped) throw new Refused(`A batch is already running in ${repo.folder}. Stop it first`);
       if (entry.launching) throw new Refused(`#${entry.launching} is still being started. Try again in a moment`);
-      const reason = this.source.unavailable(host);
+      const reason = this.off({ host, auto });
       if (reason) throw new Refused(reason);
     };
     refuse();
@@ -200,7 +203,7 @@ export class Batches {
     try {
       const { issues } = await this.order(repo, numbers);
       refuse();
-      const batch: Batch = { v: 1, id: randomUUID(), repo: slug(repo), folder: repo.folder, host, at: this.now(), issues };
+      const batch: Batch = { v: 1, id: randomUUID(), repo: slug(repo), folder: repo.folder, host, ...auto && { auto }, at: this.now(), issues };
       try { await this.save(entry, batch); }
       catch { throw new Refused('The batch could not be saved, so nothing starts'); }
       entry.boot = this.now();
@@ -402,7 +405,7 @@ export class Batches {
   }
 
   /** Whether the Claude agents are known. Any of them may already work on an issue, also on one of a Codex batch. */
-  private listed(batch: Batch, read: boolean) { return read || (batch.host !== 'claude' && !this.source.claudeOn()); }
+  private listed(batch: Batch, read: boolean) { return read || ((batch.auto || batch.host !== 'claude') && !this.source.claudeOn()); }
 
   /** Why nothing may start in this repository now. */
   private held(entry: Entry, batch: Batch, repo: RepoSnapshot, atOnce: { limit?: number } | undefined, active: number) {
@@ -411,11 +414,32 @@ export class Batches {
     if (this.source.github.pausedUntil(repo.host)) return 'waits for the GitHub limit to reset';
     if (!atOnce) return 'waits, as settings.json is not valid';
     if (atOnce.limit !== undefined && active >= atOnce.limit) return `waits for a free place, with ${atOnce.limit} at once`;
-    return this.source.unavailable(batch.host);
+    return this.off(batch);
+  }
+
+  /** Why no CLI of this batch can start an agent now. Auto needs only one of them. */
+  private off({ host, auto }: Pick<Batch, 'host' | 'auto'>) {
+    if (!auto) return this.source.unavailable(host);
+    const reasons = HOSTS.map(item => this.source.unavailable(item));
+    return reasons.every(reason => reason !== undefined) ? reasons[HOSTS.indexOf(host)] : undefined;
+  }
+
+  /** The CLI for the next start of this batch, and why it has to wait. */
+  private next(batch: Batch): { host: SessionHost; wait?: ReturnType<Batches['usageWait']> } {
+    const { host: preferred, auto } = batch;
+    if (!auto) return { host: preferred, wait: this.usageWait(preferred) };
+    const hosts = HOSTS.filter(item => !this.source.unavailable(item));
+    // A pick needs the first reading of every CLI.
+    for (const host of hosts) {
+      const wait = this.usageWait(host);
+      if (wait && !wait.hold) return { host, wait };
+    }
+    const host = pickForBatch({ limits: this.source.usage.current(), hosts, preferred, now: this.now() }, this.limits)?.host;
+    return host ? { host, wait: this.usageWait(host) } : { host: preferred, wait: { reason: this.off(batch) ?? 'starts next' } };
   }
 
   /** Why no agent should start on this tool now, going by its usage. */
-  usageWait(host: SessionHost) {
+  usageWait(host: SessionHost): { hold?: LimitHold; reason: string } | undefined {
     const { usage } = this.source;
     const tool = usage.current().find(item => item.id === host);
     const { hold, reading } = usageForStart(tool, this.limits, this.now(), usage.reading(host));
@@ -431,9 +455,9 @@ export class Batches {
       && repo.issues?.some(item => item.number === issue.number)).map(issue => issue.number).sort((a, b) => a - b);
     if (!due.length) return;
     const held = this.held(entry, batch, repo, atOnce, active);
-    const wait = !held && this.usageWait(batch.host);
+    const { host: holder, wait } = held ? { host: batch.host } : this.next(batch);
     if (wait) {
-      entry.views = entry.views?.map(view => due.includes(view.number) ? { ...view, ...wait } : view);
+      entry.views = entry.views?.map(view => due.includes(view.number) ? { ...view, ...wait, ...wait.hold && { holder } } : view);
       return;
     }
     // A launch asks for the list again, so an old answer holds nothing back.
@@ -456,13 +480,14 @@ export class Batches {
     if (this.agents(look.sessions.filter(session => session.repo !== undefined && folder.has(session.repo)), number).length) return;
     const allowed = () => !this.closed && entry.batch?.id === batch.id && !entry.batch.stopped && !entry.batch.finished
       && !entry.batch.issues.find(issue => issue.number === number)?.deferred;
-    if (!allowed() || this.usageWait(batch.host)) return;
+    if (!allowed() || this.next(batch).wait) return;
     const waiting = { state: 'waiting' as const, at: undefined };
     try { await this.change(entry, batch.id, number, { state: 'starting', at: this.now(), error: undefined }); }
     catch { await this.change(entry, batch.id, number, waiting).catch(() => {}); return; }
-    if (!allowed() || this.usageWait(batch.host)) { await this.change(entry, batch.id, number, waiting); return; }
+    const { host, wait } = this.next(batch);
+    if (!allowed() || wait) { await this.change(entry, batch.id, number, waiting); return; }
     const issue = repo.issues!.find(item => item.number === number)!;
-    const reply = await this.source.start({ repo, issue, action: issue.inWork ? 'resume' : 'work', host: batch.host })
+    const reply = await this.source.start({ repo, issue, action: issue.inWork ? 'resume' : 'work', host })
       .catch(error => ({ status: 500, body: { message: (error as Error).message } }));
     if (reply.status === 200) await this.change(entry, batch.id, number, { state: 'started', at: this.now() });
     // A start that gave no answer may still happen, so it is never repeated.

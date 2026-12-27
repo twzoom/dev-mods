@@ -533,10 +533,12 @@ test('a saved batch waits through an update, its first high reading and the rese
   const usage = new UsageReader({ updates, now: () => world.now, context: {} as UsageOptions['context'],
     adapters: [{ id: 'claude', name: 'Claude', limits: async () => windows }] as UsageOptions['adapters'] });
   source.usage = usage;
-  await usage.refresh();
+  usage.refresh();
+  await usage.idle();
   assert.equal((await scan()).batch!.issues[0].reason, 'Reading Claude limits');
   updates.busy = false;
-  await usage.refresh();
+  usage.refresh();
+  await usage.idle();
   assert.equal((await scan()).batch!.issues[0].hold?.used, 95);
   assert.deepEqual(world.launched, []);
   later(MINUTE);
@@ -563,6 +565,63 @@ test('waits for a pending read, then allows missing numbers and rechecks machine
   source.settings = async () => ({ limits: { weeklyStartBelow: 100 } });
   await scan();
   assert.deepEqual(world.launched, ['work 1 claude', 'work 2 claude']);
+});
+
+/** Limits of both CLIs, read now. */
+const both = (claude: number, codex: number, now: number, resetsAt = now + 300 * MINUTE): ToolLimits[] => (['claude', 'codex'] as const).map(id => ({
+  id, name: id, state: 'ok', windows: [{ id: 'w', label: '5-hour', minutes: 300, remaining: id === 'claude' ? claude : codex, readAt: now, resetsAt }] }));
+
+test('an Auto batch picks the CLI for each issue, also after a restart', async t => {
+  const { world, batches, scan, source, stored, restart } = await setup(t, { 1: '', 2: '', 3: '' });
+  let limits = both(80, 40, world.now);
+  source.usage.current = () => limits;
+  await batches().start(repo, [1, 2, 3], 'codex', true);
+  await scan();
+  // What changes while the sessions are listed counts too.
+  const { look } = source;
+  source.look = () => { limits = both(30, 60, world.now); return look(); };
+  await scan();
+  source.look = look;
+  await restart();
+  // A near tie goes to the last manual choice.
+  limits = both(64, 60, world.now);
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 claude', 'work 2 codex', 'work 3 codex']);
+  const batch = await stored();
+  assert.deepEqual([batch.auto, batch.host], [true, 'codex']);
+});
+
+test('an Auto batch waits only when every CLI is over its threshold', async t => {
+  const { world, batches, scan, source } = await setup(t, { 1: '', 2: '' });
+  const weekly = (limits: ToolLimits[]) => limits.map(tool => tool.id === 'codex'
+    ? { ...tool, windows: tool.windows.map(item => ({ ...item, label: 'Weekly', minutes: 10080 })) } : tool);
+  // Claude has more room, but its 5-hour threshold holds it; Codex may start.
+  source.usage.current = () => weekly(both(18, 12, world.now));
+  await batches().start(repo, [1, 2], 'claude', true);
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 codex']);
+  source.usage.current = () => weekly(both(3, 9, world.now));
+  const held = await scan();
+  assert.equal(held.batch!.issues[1].holder, 'codex');
+  assert.match(inboxItems({ repos: [held] })[0].title, /^Codex Weekly 91% used/);
+  assert.deepEqual(world.launched, ['work 1 codex']);
+});
+
+test('an Auto batch starts the CLI that is on and waits while none is', async t => {
+  const { world, batches, scan, source, reason } = await setup(t, { 1: '' });
+  const off = new Set(['claude', 'codex']);
+  source.unavailable = host => off.has(host) ? `${host} is off` : undefined;
+  await assert.rejects(batches().start(repo, [1], 'claude', true), refused('claude is off'));
+  off.clear();
+  await batches().start(repo, [1], 'claude', true);
+  off.add('claude').add('codex');
+  assert.equal(await reason(1), 'claude is off');
+  off.delete('codex');
+  source.usage.reading = host => host === 'codex';
+  assert.equal(await reason(1), 'Reading Codex limits');
+  source.usage.reading = () => false;
+  await scan();
+  assert.deepEqual(world.launched, ['work 1 codex']);
 });
 
 test('the cap counts every batch', async t => {

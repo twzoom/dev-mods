@@ -195,6 +195,12 @@ being resolved, for at most an hour. It also waits for the usage limits that hol
 Leave sandbox settings and approval decisions to Codex and the owner. The dashboard only passes on what the owner clicks: it never
 answers by itself, offers no "always allow" and shows a call in full or not at all.
 
+`auto.ts` is the one rule behind Auto, for the page and the batches: the CLI with the highest of the lowest percents left, where a window that
+resets within 30 minutes counts as full, within 5 points the owner's last manual choice stays, and a reading older than 15 minutes counts as
+unknown and loses to a known one. It is plain code: no agent or model decides. The browser keeps `dashboard.agentAuto` beside
+`dashboard.agent`, the last manual choice. The page sends the CLI it named on the button. The automatic CI and conflict fixes ignore Auto
+and stay with the CLI that worked the issue. Antigravity joins once it can start agents.
+
 ## Live transcripts
 
 `server/transcript.ts` turns a line of either CLI's transcript into what the page shows and follows the end of the file; it only reads, so it
@@ -397,6 +403,8 @@ and count toward completion without counting as merged. Other jobs and independe
 
 `startLimits.ts` compares Usage windows with the machine thresholds. Before reserving a place and immediately before
 launch, check the batch tool only. Wait for pending readings and for all windows above their thresholds to clear.
+A batch started with Auto (`"auto": true` in `/api/batch` and the batch file, where `host` settles near ties) picks for each issue right before
+its launch, among the CLIs under their thresholds first (`pickForBatch`). It waits for a known CLI rather than start one with unknown limits, and needs only one CLI that is on.
 An expired reading counts as reset. A tool with no numbers can start. The next scan rechecks the wait, including
 after a restart. Only the live view and Inbox carry the reason. Individual starts show usage and warn without blocking.
 
@@ -421,8 +429,9 @@ plugins, read its limits). Adding a CLI is one adapter there, its `ToolId` in `t
 `setup/update.py`. `server/codex.ts` is the only `codex app-server` client; reuse it through the Codex adapter.
 
 `server/usage.ts` asks each enabled CLI's adapter for its limits, as windows of percent left (`server/limits.ts`
-turns each CLI's report into them): Claude's from `~/.dev-mods/limits.json`, which `setup/statusline.py` writes, on
-every scan, the others every 5 minutes. It reads nothing while an update runs. `current()` is the in-process view. Home and Usage show the same bars (`web/src/Usage.tsx`), and the solar view its own.
+turns each CLI's report into them), every 5 minutes. It reads nothing while an update runs. Claude answers the Agent SDK's `get_usage`
+request, sent to `claude -p` without a prompt or any settings: no tokens, hooks or transcript. The request is experimental, so when it
+fails or reports nothing, `~/.dev-mods/limits.json`, which `setup/statusline.py` writes, stands in. Never read Claude's login token for this. `current()` is the in-process view. Home and Usage show the same bars (`web/src/Usage.tsx`), and the solar view its own.
 Every 15 minutes it also counts each repo's tokens per issue over the last 7 days, running this checkout's
 `plugins/py-flow/scripts/usage.py --json` in the repo, once per host.
 

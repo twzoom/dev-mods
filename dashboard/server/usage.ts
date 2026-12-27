@@ -49,6 +49,8 @@ export type UsageOptions = {
   now?: () => number;
 };
 
+const newest = (windows: LimitWindow[]) => Math.max(0, ...windows.map(({ readAt }) => readAt));
+
 type Reading = { windows: LimitWindow[]; message?: string; at: number };
 
 export class UsageReader {
@@ -63,30 +65,27 @@ export class UsageReader {
 
   constructor(options: UsageOptions) { this.options = options; this.now = options.now ?? Date.now; }
 
-  /** Starts the reads that are due. Claude's limits are a local file, so they are read every time. */
-  async refresh() {
+  /** Starts the reads that are due, and waits for none: a CLI can take a while to answer. */
+  refresh() {
     const { adapters, updates } = this.options;
     // An update replaces executables, and reading a limit would start one again.
     if (this.closed || updates.busy) return;
-    const local: Promise<void>[] = [];
     for (const adapter of adapters) {
       const tool = updates.tool(adapter.id);
       if (!adapter.limits || !tool?.on || !tool.found || this.pending.has(adapter.id)) continue;
-      const file = adapter.id === 'claude';
       const last = this.readings.get(adapter.id);
-      if (!file && last && this.now() - last.at < ASK) continue;
-      const read = this.read(adapter, tool.found).finally(() => this.pending.delete(adapter.id));
-      this.pending.set(adapter.id, read);
-      // A CLI can take a while to answer, so only the file is waited for.
-      if (file) local.push(read);
+      if (last && this.now() - last.at < ASK) continue;
+      this.pending.set(adapter.id, this.read(adapter, tool.found).finally(() => this.pending.delete(adapter.id)));
     }
-    await Promise.all(local);
   }
 
   private async read(adapter: Adapter, found: Found) {
     try {
       const windows = await adapter.limits!(found, this.options.context);
-      this.readings.set(adapter.id, { windows, at: this.now() });
+      const last = this.readings.get(adapter.id)?.windows ?? [];
+      // What stands in for a failed read can be older than the reading before it.
+      const older = windows.length > 0 && newest(windows) < newest(last);
+      this.readings.set(adapter.id, { windows: older ? last : windows, at: this.now() });
     } catch (error) {
       const message = (error as Error).message.split(/\r?\n/)[0].slice(0, 200);
       this.readings.set(adapter.id, { windows: this.readings.get(adapter.id)?.windows ?? [], message, at: this.now() });
@@ -165,7 +164,7 @@ export class UsageReader {
   }
 
   async state(repos: Folder[] = []): Promise<UsageState> {
-    await this.refresh();
+    this.refresh();
     void this.count(repos).catch(error => console.error('Dashboard tokens:', (error as Error).message));
     return { limits: this.current(), reading: HOSTS.filter(host => this.reading(host)), tokens: this.tokens, tokensAt: this.tokensAt };
   }

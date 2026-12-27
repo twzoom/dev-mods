@@ -5,9 +5,10 @@ import { TextBox } from './Dictate';
 import { useDictating } from './dictation';
 import { DropBox } from './DropBox';
 import { boxes, useFiles } from './files';
-import { hostNames, savedHost } from './host';
+import { chooseHost, hostNames, savedAuto, savedHost } from './host';
+import { StartLimits } from './Limits';
 import { Modal } from './Modal';
-import type { Repo, SessionHost, SessionStart, StartResult } from './state';
+import type { Repo, SessionHost, SessionStart, StartResult, UsageState } from './state';
 import { Toast } from './Toast';
 
 export type StartSession = (request: SessionStart) => Promise<StartResult>;
@@ -15,11 +16,12 @@ export type StartSession = (request: SessionStart) => Promise<StartResult>;
 const keyOf = (folder: string) => `new-session:${folder}`;
 
 /** Asks for the repo first unless the page is one's own, then for the prompt. */
-export function NewSession({ repos, folder, hosts, busy, failure, onPick, onStart, onClose }: {
+export function NewSession({ repos, folder, hosts, usage, now = Date.now(), busy, failure, onPick, onStart, onClose }: {
+  usage?: UsageState; now?: number;
   repos: Repo[]; folder?: string; hosts: SessionHost[]; busy: boolean; failure: string;
   onPick: (folder: string) => void; onStart: (request: SessionStart) => Promise<boolean>; onClose: () => void;
 }) {
-  if (folder !== undefined) return <Prompt key={folder} folder={folder} hosts={hosts} busy={busy} failure={failure} onStart={onStart} onClose={onClose} />;
+  if (folder !== undefined) return <Prompt key={folder} folder={folder} hosts={hosts} usage={usage} now={now} busy={busy} failure={failure} onStart={onStart} onClose={onClose} />;
   return <Modal narrow label="Start a session in which repo?" onCancel={onClose}>
     {repos.length ? <ul className="files">{repos.map(repo => <li key={repo.folder}><div className="line"><span className="path">{repo.folder}</span>
       <button type="button" className="small" aria-label={`Choose ${repo.folder}`} onClick={() => onPick(repo.folder)}>Choose</button></div></li>)}</ul>
@@ -28,12 +30,13 @@ export function NewSession({ repos, folder, hosts, busy, failure, onPick, onStar
   </Modal>;
 }
 
-function Prompt({ folder, hosts, busy, failure, onStart, onClose }: {
-  folder: string; hosts: SessionHost[]; busy: boolean; failure: string; onStart: (request: SessionStart) => Promise<boolean>; onClose: () => void;
+function Prompt({ folder, hosts, usage, now, busy, failure, onStart, onClose }: {
+  usage?: UsageState; now: number; folder: string; hosts: SessionHost[]; busy: boolean; failure: string; onStart: (request: SessionStart) => Promise<boolean>; onClose: () => void;
 }) {
   const key = keyOf(folder);
   const [prompt, setPrompt, clear] = useDraft(key, '');
-  const [chosen, setChosen] = useState(savedHost);
+  // Auto's pick is where the choice starts, and it stays while the owner types.
+  const [chosen, setChosen] = useState(() => chooseHost({ auto: savedAuto(), preferred: savedHost(), hosts, usage, now }).host);
   const files = useFiles(key);
   const latest = useRef(prompt);
   latest.current = prompt;
@@ -42,6 +45,7 @@ function Prompt({ folder, hosts, busy, failure, onStart, onClose }: {
   return <Modal label={`New session in ${folder}`} className="session" onCancel={onClose}>
     {hosts.length > 1 && <fieldset className="switch" aria-label="Agent for this session">{hosts.map(id => <label key={id}>
       <input type="radio" name="session-agent" checked={host === id} onChange={() => setChosen(id)} />{hostNames[id]}</label>)}</fieldset>}
+    <StartLimits usage={usage} hosts={hosts} now={now} />
     <TextBox id={key} rows={6} value={prompt} maxLength={WORDS} label="Prompt" onText={setPrompt}
       placeholder="Ask, hand over a chore, or describe feedback to turn into an issue (optional)" />
     <DropBox id={key} label="New session" />
@@ -55,7 +59,7 @@ function Prompt({ folder, hosts, busy, failure, onStart, onClose }: {
 }
 
 /** The dialog and its start, which goes on when the dialog is closed. */
-export function useNewSession(repos: Repo[], hosts: SessionHost[], start: StartSession) {
+export function useNewSession(repos: Repo[], hosts: SessionHost[], start: StartSession, usage?: UsageState, now?: number) {
   const [open, setOpen] = useState<{ folder?: string }>();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
@@ -80,7 +84,7 @@ export function useNewSession(repos: Repo[], hosts: SessionHost[], start: StartS
   }
 
   const view = <>
-    {open && <NewSession repos={repos} folder={open.folder} hosts={hosts} busy={busy} failure={failure} onPick={folder => setOpen({ folder })}
+    {open && <NewSession repos={repos} folder={open.folder} hosts={hosts} usage={usage} now={now} busy={busy} failure={failure} onPick={folder => setOpen({ folder })}
       onStart={run} onClose={() => { setOpen(undefined); setFailure(''); }} />}
     {!open && <Toast note={note} failure={failure} />}
   </>;

@@ -44,7 +44,7 @@ export function Standing({ repo, sessions, work, usage, now }: {
       {next?.issue ? <ul className="rows"><li>
         <div><a href={next.issue.url} target="_blank" rel="noreferrer">{taskName(next.issue)}</a></div>
         <div className="secondary">{next.why}</div>
-        <div><StartButton repo={repo} issue={next.issue} work={work} box={issueKey(repo.folder, next.issue.number)} />
+        <div><StartButton repo={repo} issue={next.issue} work={work} now={now} box={issueKey(repo.folder, next.issue.number)} />
           <StartUsage usage={usage} host={work.host} now={now} /></div>
       </li></ul> : <p className="empty">{next?.why ?? '—'}</p>}
     </section>

@@ -264,8 +264,8 @@ export async function launch(args: string[], options: Options = defaults) {
         batch: async (repo, request) => {
           if (!live?.batches) throw new Refused('Batches are off');
           if (!request || 'id' in request) return live.batches.stop(repo, request);
-          const { numbers, host, preview } = request;
-          return preview ? live.batches.preview(repo, numbers) : live.batches.start(repo, numbers, host);
+          const { numbers, host, auto, preview } = request;
+          return preview ? live.batches.preview(repo, numbers) : live.batches.start(repo, numbers, host, auto);
         },
         search: (repo, query) => refresh!.search(repo, query),
         changes: repo => refresh!.changes(repo),

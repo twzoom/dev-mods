@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Adapter, Context, Found } from '../server/agents.ts';
-import { agyLimits, claudeLimits, codexLimits, windowLabel } from '../server/limits.ts';
+import { adapters, type Adapter, type Context, type Found, type Result } from '../server/agents.ts';
+import { agyLimits, claudeLimits, claudeUsage, codexLimits, windowLabel } from '../server/limits.ts';
 import { tokenReader, UsageReader } from '../server/usage.ts';
 import { startLimits, usageForStart } from '../startLimits.ts';
 import type { LimitWindow, ToolId } from '../types.ts';
@@ -31,6 +31,53 @@ test('claude limits from the file', async t => {
   ]);
   await writeFile(file, '{}', 'utf8');
   await assert.rejects(claudeLimits(file), /Unexpected limits.json/);
+});
+
+const answer = (response: object, subtype = 'success') =>
+  JSON.stringify({ type: 'control_response', response: { subtype, request_id: 'limits', response } }) + '\n';
+const plan = { rate_limits_available: true, rate_limits: { five_hour: { utilization: 3, utilization_precise: 2.3, resets_at: '2026-12-19T14:30:00+00:00' },
+  seven_day: { utilization: 61, resets_at: null }, seven_day_opus: null } };
+
+test('claude limits from the answer of the CLI', () => {
+  assert.deepEqual(claudeUsage('not json\n{"type":"system"}\n' + answer(plan), NOW), [
+    { id: 'five_hour', label: '5-hour', minutes: 300, remaining: 97.7, resetsAt: Date.parse('2026-12-19T14:30:00Z'), readAt: NOW },
+    { id: 'seven_day', label: 'Weekly', minutes: 10080, remaining: 39, readAt: NOW },
+  ]);
+  assert.deepEqual(claudeUsage(answer({ rate_limits_available: false, rate_limits: null }), NOW), []);
+  for (const output of ['', answer({}, 'error'), answer({ rate_limits_available: true, rate_limits: null })]) {
+    assert.throws(() => claudeUsage(output, NOW), /did not report its limits/);
+  }
+});
+
+test('asks claude without a prompt and falls back to the status line', async t => {
+  const directory = await temporary(t);
+  const claude = adapters('.', () => { throw new Error('no app-server'); }, directory).find(adapter => adapter.id === 'claude')!;
+  const calls: { command: string[]; input?: string }[] = [];
+  const read = (result: Partial<Result>) => claude.limits!(found, { run: async (command, _env, input) => {
+    calls.push({ command, input });
+    return { stdout: '', stderr: '', exitCode: 0, ...result };
+  } } as Context);
+  assert.deepEqual((await read({ stdout: answer(plan) })).map(item => item.remaining), [97.7, 39]);
+  assert.deepEqual(JSON.parse(calls[0].input!).request, { subtype: 'get_usage', skip_behaviors: true });
+  // No settings, so no hook of the owner runs, and no transcript is kept.
+  for (const flag of ['--setting-sources=', '--no-session-persistence', '--strict-mcp-config']) assert.ok(calls[0].command.includes(flag));
+  await assert.rejects(read({ exitCode: 1 }), /claude exited 1/);
+  assert.deepEqual(await read({ stdout: answer({ rate_limits_available: false }) }), []);
+  const told = t.mock.method(console, 'error', () => {});
+  await writeFile(join(directory, 'limits.json'), JSON.stringify({ v: 1, at: 100, five_hour: { used_percentage: 40, resets_at: 200 } }), 'utf8');
+  for (const result of [{ exitCode: 1 }, { exitCode: 1 }, { stdout: answer({ rate_limits_available: false }) }]) {
+    assert.deepEqual((await read(result)).map(item => [item.remaining, item.readAt]), [[60, 100_000]]);
+  }
+  assert.deepEqual(told.mock.calls.map(call => call.arguments), [['Dashboard limits:', 'claude exited 1 when asked for its limits']]);
+  assert.equal((await read({ stdout: answer(plan) }))[0].remaining, 97.7);
+});
+
+test('an older reading never replaces a newer one', async () => {
+  const { state, read } = reader();
+  await read();
+  state.readAt = NOW - 60_000;
+  state.now += 5 * 60_000;
+  assert.equal((await read())[0].windows[0].readAt, NOW);
 });
 
 test('codex limits by bucket', () => {
@@ -83,12 +130,12 @@ test('labels any window length', () => {
 });
 
 function reader() {
-  const state = { now: NOW, busy: false, fail: '', empty: false, calls: [] as string[] };
+  const state = { now: NOW, readAt: NOW, busy: false, fail: '', empty: false, calls: [] as string[] };
   const window: LimitWindow = { id: 'w', label: 'Weekly', remaining: 40, resetsAt: NOW + 60_000, readAt: NOW };
   const adapter = (id: ToolId) => ({ id, name: id, limits: async () => {
     state.calls.push(id);
     if (state.fail) throw new Error(state.fail);
-    return state.empty ? [] : [window];
+    return state.empty ? [] : [{ ...window, readAt: state.readAt }];
   } }) as unknown as Adapter;
   const tools: Partial<Record<ToolId, { found?: Found; on: boolean }>> = {
     claude: { found, on: true }, codex: { found, on: true }, antigravity: { on: false },
@@ -97,7 +144,7 @@ function reader() {
     adapters: (['claude', 'codex', 'antigravity'] as ToolId[]).map(adapter), context,
     updates: { get busy() { return state.busy; }, tool: id => tools[id] }, now: () => state.now,
   });
-  const read = async () => { await usage.refresh(); await usage.idle(); return usage.current(); };
+  const read = async () => { usage.refresh(); await usage.idle(); return usage.current(); };
   return { state, tools, usage, read };
 }
 
@@ -128,8 +175,8 @@ test('waits for updates', async () => {
   state.busy = false;
   await read();
   await read();
-  // Claude's file is read every time; a CLI only every five minutes.
-  assert.deepEqual(state.calls, ['claude', 'codex', 'claude']);
+  // Each CLI is asked only every five minutes.
+  assert.deepEqual(state.calls, ['claude', 'codex']);
 });
 
 test('keeps the last reading on error', async () => {

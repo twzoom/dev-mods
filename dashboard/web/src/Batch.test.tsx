@@ -20,7 +20,7 @@ const section = (more: object, sessions: Session[] = []) => text(<BatchSection r
   hash="#secret" onGo={() => {}} onStop={() => {}} onStart={() => {}} />);
 
 /** Runs the step while rendering, so no DOM is needed, and returns what the hook then shows. */
-function use(step: (batch: ReturnType<typeof useBatch>) => void, more: { actions?: Partial<BatchActions>; repo?: Repo; picking?: boolean } = {}) {
+function use(step: (batch: ReturnType<typeof useBatch>) => void, more: { actions?: Partial<BatchActions>; repo?: Repo; picking?: boolean; auto?: boolean } = {}) {
   let done = false;
   const spies = { onPick: vi.fn(), onNote: vi.fn(), onFailure: vi.fn() };
   let shown: ReturnType<typeof useBatch> | undefined;
@@ -57,6 +57,25 @@ it('orders with the chosen agent before it starts, and reports a failure', async
   await failed.shown.start([1]);
   expect(failed.onFailure).toHaveBeenLastCalledWith('The batch could not be saved');
   expect(failed.onPick).not.toHaveBeenCalled();
+});
+
+const room = (id: 'claude' | 'codex', remaining: number, minutes = 300) => ({ id, name: id, state: 'ok' as const,
+  windows: [{ id: 'w', label: 'Weekly', minutes, remaining, readAt: 0 }] });
+
+it('with Auto, sends it along and names the pick', async () => {
+  const startBatch = vi.fn(async () => 'Batch started');
+  const { shown } = use(() => {}, { actions: { startBatch }, auto: true });
+  await shown.start([1]);
+  expect(startBatch).toHaveBeenCalledExactlyOnceWith('garden', [1], 'codex', true);
+  const usage = { tokens: [], limits: [room('claude', 70), room('codex', 40)] };
+  const page = text(<PlanView plan={plan} repo={repo} sessions={[session]} host="codex" auto hosts={['claude', 'codex']} usage={usage} now={1} busy={false}
+    onStart={() => {}} onAdd={() => {}} onClose={() => {}} />);
+  expect(page).toContain('Auto picks the agent at each start, now Claude: most room (Claude 70%, Codex 40% left). Agents run in the background');
+  const failed = { ...batch, host: 'codex' as const, auto: true as const, issues: [card(3, { state: 'failed', status: 'asks', reason: 'did not start', ask: { kind: 'failed', since: 0 } })] };
+  expect(text(<BatchSection repo={{ ...repo, batch: failed }} sessions={[]} usage={usage} hosts={['claude', 'codex']} now={1} busy={false} hash="" onGo={() => {}} onStop={() => {}} onStart={() => {}} />))
+    .toContain('Start a background Claude agent on #3. This uses tokens. Auto: most room (Claude 70%, Codex 40% left).">Start · Claude…</button>');
+  expect(section({ batch: { ...failed, issues: [card(1, { ...waiting, status: 'waiting', holder: 'claude', hold: { label: 'Weekly', used: 95, threshold: 90, readAt: 0 } })] } }))
+    .toContain('Claude Weekly 95% used');
 });
 
 it('shows what starts now, what waits and why', () => {

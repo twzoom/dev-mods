@@ -4,12 +4,12 @@ import { existsSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { AppServer, daemonSocket, type Child } from './codex.ts';
-import { agyLimits, claudeLimits, codexLimits } from './limits.ts';
+import { agyLimits, claudeLimits, claudeUsage, codexLimits, USAGE_REQUEST } from './limits.ts';
 import type { InstallMethod, LimitWindow, SessionHost, ToolId } from '../types.ts';
 
 export type Result = { stdout: string; stderr: string; exitCode: number };
-/** `env` adds to the runner's own environment. */
-export type Run = (command: string[], env?: Record<string, string>) => Promise<Result>;
+/** `env` adds to the runner's own environment, and `input` is all that the command reads. */
+export type Run = (command: string[], env?: Record<string, string>, input?: string) => Promise<Result>;
 export type System = {
   platform: string; env: Record<string, string | undefined>;
   exists: (path: string) => boolean; realpath: (path: string) => string;
@@ -150,7 +150,7 @@ export const agentEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
     !(name === 'TERM' && value === 'dumb') &&
     !/^(CLAUDE_CODE_|CLAUDE_PROJECT_|CODEX_(THREAD|SESSION|TOOL))|^(CLAUDECODE|CLAUDE_EFFORT|GH_REPO)$/.test(name)));
 
-export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => (command, env) => new Promise(resolve => {
+export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => (command, env, input) => new Promise(resolve => {
   const { file, args, verbatim } = commandLine(command);
   const child = execFile(file, args, {
     cwd, timeout, env: { ...childEnv(), ...env }, windowsHide: true, maxBuffer: 8 * 1024 * 1024, windowsVerbatimArguments: verbatim,
@@ -159,7 +159,9 @@ export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => (comman
     const detail = error?.killed ? 'timed out' : stderr || (typeof error?.code === 'string' ? error.message : '');
     resolve({ stdout: String(stdout), stderr: String(detail), exitCode: code });
   });
-  child.stdin?.end();
+  // A command that ends without reading its input is no failure of the dashboard.
+  child.stdin?.on('error', () => {});
+  child.stdin?.end(input);
 });
 
 const spawnAppServer = (cwd: string) => (path: string): Child => {
@@ -188,6 +190,25 @@ const connectDaemon = (cwd: string) => async (path: string) => {
     detached: process.platform !== 'win32',
   }));
 };
+
+/** No prompt, so no tokens; no settings, so no hooks or plugins; and nothing is kept of it. */
+const ASK_CLAUDE = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+  '--no-session-persistence', '--strict-mcp-config', '--tools=', '--setting-sources='];
+
+/** Claude's limits from the CLI itself. The request is experimental, so what the status line last saved in `file` stands in for it. */
+async function readClaude(found: Found, { run }: Context, file: string, tell: (problem: string) => void): Promise<LimitWindow[]> {
+  let problem: Error | undefined;
+  try {
+    const result = await run([found.path, ...ASK_CLAUDE], undefined, USAGE_REQUEST);
+    if (result.exitCode) throw new Error(`claude exited ${result.exitCode} when asked for its limits`);
+    const windows = claudeUsage(result.stdout, Date.now());
+    if (windows.length) return windows;
+  } catch (error) { problem = error as Error; }
+  const saved = await claudeLimits(file);
+  if (!saved.length && problem) throw problem;
+  tell(problem?.message ?? '');
+  return saved;
+}
 
 export type CodexAdapter = Adapter & { appServer: (found: Pick<Found, 'path'>) => AppServer; close: () => Promise<void> };
 
@@ -220,12 +241,18 @@ export function codexAdapter(start: StartServer = spawnAppServer(process.cwd()))
 /** `directory` holds what the status line saves. */
 export function adapters(cwd: string, start: StartServer = connectDaemon(cwd),
   directory = join(homedir(), '.dev-mods')): Adapter[] {
+  let told = '';
+  /** The saved reading hides why the CLI gave none. Each reason is told once. */
+  const tell = (problem: string) => {
+    if (problem && problem !== told) console.error('Dashboard limits:', problem);
+    told = problem;
+  };
   return [
     {
       id: 'claude', name: 'Claude Code', command: 'claude', host: 'claude',
       installedPlugins: { args: ['plugin', 'list', '--json'], parse: output => versions(JSON.parse(output), 'id') },
       update: async (found, { run }) => { await step(run, [found.path, 'update']); },
-      limits: () => claudeLimits(join(directory, 'limits.json')),
+      limits: (found, context) => readClaude(found, context, join(directory, 'limits.json'), tell),
     },
     codexAdapter(start),
     {

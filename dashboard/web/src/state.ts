@@ -2,7 +2,7 @@ import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, Cle
   ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue } from '../../types';
 import { VOICE } from '../../voice';
 import type { Planets } from '../../planets';
-export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, UpdateRecord, VoiceState, Budgets, InboxItem, MergeResult,
+export type { AutoPick, BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, UpdateRecord, VoiceState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue, InboxKind, MergePr as Pr } from '../../types';
 export type { AgentAsk, AgentWork, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups, TranscriptEntry, TranscriptPart } from '../../types';
 export type { Pairing, RemoteDevice, RemoteState } from '../../types';
@@ -182,8 +182,8 @@ export const batchPlan = (token: string, folder: string, numbers: number[], host
   post<BatchPlan | BatchRefusal>(token, '/api/batch', { folder, numbers, host, preview: true }, 'Could not order the issues',
     data => 'message' in data);
 
-export const startBatch = (token: string, folder: string, numbers: number[], host: SessionHost) =>
-  post<{ message: string }>(token, '/api/batch', { folder, numbers, host }, 'Could not start the batch').then(data => data.message);
+export const startBatch = (token: string, folder: string, numbers: number[], host: SessionHost, auto?: true) =>
+  post<{ message: string }>(token, '/api/batch', { folder, numbers, host, auto }, 'Could not start the batch').then(data => data.message);
 
 export const resolveBatch = (token: string, folder: string, request: import('../../types').BatchResolution) =>
   post<{ message: string }>(token, '/api/batch', { folder, ...request }, 'Could not update the batch').then(data => data.message);

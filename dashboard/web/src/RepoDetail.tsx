@@ -5,6 +5,7 @@ import { ChangesSection, type ChangeActions } from './Changes';
 import { BatchSection, useBatch, type BatchActions } from './Batch';
 import { CleanupDialog, type CleanupActions } from './Cleanup';
 import { Header, type Status } from './Header';
+import { StartLimits } from './Limits';
 import { Menu } from './Menu';
 import { SetupPane } from './Setup';
 import { Standing } from './Standing';
@@ -44,7 +45,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
   /** What the screen before this one did. */
   said?: string;
 }) {
-  const work = useWork([repo], hosts, { ...actions, act }, sessions, usage);
+  const work = useWork([repo], hosts, { ...actions, act }, sessions, usage, status.now);
   const { setNote, setFailure } = work;
   const [recent, setRecent] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
@@ -54,7 +55,7 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
   const [searchFailure, setSearchFailure] = useState('');
   const [cleaning, setCleaning] = useState(false);
   const ready = useMergeReady(repo, actions, setNote, setFailure);
-  const batch = useBatch({ repo, sessions, host: work.host, usage, now: status.now, actions, picking, onPick, onNote: setNote, onFailure: setFailure });
+  const batch = useBatch({ repo, sessions, host: work.manual, auto: Boolean(work.pick), hosts, usage, now: status.now, actions, picking, onPick, onNote: setNote, onFailure: setFailure });
   const sort = (section: string) => () => setRecent(current => ({ ...current, [section]: !current[section] }));
 
   const counts = [repo.ahead && `↑${repo.ahead}`, repo.behind && `↓${repo.behind}`, repo.dirty && `~${repo.dirty}`];
@@ -117,10 +118,11 @@ export function RepoDetail({ repo, status, actions, act = noAct, pane = false, o
       <AgentSwitch work={work} />
       {tools}
     </Header>
+    <StartLimits usage={usage} hosts={hosts} now={status.now} />
     <div className={pane ? 'split' : undefined}><div>
     <Standing repo={repo} sessions={sessions} work={work} usage={usage} now={status.now} />
-    <BatchSection repo={repo} sessions={sessions} usage={usage} now={status.now} busy={batch.busy || work.busy} hash={hash} onGo={onGo} onStop={() => work.resolveBatch(repo)}
-      onStart={issue => work.start(repo, issue, issue.inWork ? 'resume' : 'work', repo.batch!.host)} />
+    <BatchSection repo={repo} sessions={sessions} usage={usage} hosts={hosts} now={status.now} busy={batch.busy || work.busy} hash={hash} onGo={onGo} onStop={() => work.resolveBatch(repo)}
+      onStart={(issue, host) => work.start(repo, issue, issue.inWork ? 'resume' : 'work', host)} />
     <ChangesSection repo={repo} actions={actions} onNote={setNote} onFailure={setFailure} />
     {repo.fetchedAt === undefined ? <p className="empty">Waiting for GitHub…</p> : <>
       <Section title="Pull requests" count={prs.length} empty="none open" recent={recent.prs} onSort={sort('prs')} control={ready.control}>

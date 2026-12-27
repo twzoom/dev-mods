@@ -73,7 +73,7 @@ it('with Auto, sends it along and names the pick', async () => {
   expect(page).toContain('Auto picks the agent at each start, now Claude: most room (Claude 70%, Codex 40% left). Agents run in the background');
   const failed = { ...batch, host: 'codex' as const, auto: true as const, issues: [card(3, { state: 'failed', status: 'asks', reason: 'did not start', ask: { kind: 'failed', since: 0 } })] };
   expect(text(<BatchSection repo={{ ...repo, batch: failed }} sessions={[]} usage={usage} hosts={['claude', 'codex']} now={1} busy={false} hash="" onGo={() => {}} onStop={() => {}} onStart={() => {}} />))
-    .toContain('Start a background Claude agent on #3');
+    .toContain('Start a background Claude agent on #3. This uses tokens. Auto: most room (Claude 70%, Codex 40% left).">Start · Claude…</button>');
   expect(section({ batch: { ...failed, issues: [card(1, { ...waiting, status: 'waiting', holder: 'claude', hold: { label: 'Weekly', used: 95, threshold: 90, readAt: 0 } })] } }))
     .toContain('Claude Weekly 95% used');
 });

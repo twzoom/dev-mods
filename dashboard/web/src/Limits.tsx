@@ -36,7 +36,7 @@ export function autoText({ host, why, rooms, low }: AutoPick, now: number) {
   if (why === 'known') return `only ${hostNames[host]}'s limits are known`;
   const left = rooms.flatMap(room => room.left === undefined ? [] : [`${hostNames[room.host]} ${room.left}%`]).join(', ');
   const soon = rooms.find(room => room.host === host)?.soon?.[0];
-  return `${why === 'near' ? 'about the same room, so your last choice' : why === 'only' ? 'the only one that can start now' : 'most room'} (${left} left)`
+  return `${why === 'near' ? 'about the same room, so your last choice' : why === 'only' ? 'the only one that can start now' : 'most room'}${left && ` (${left} left)`}`
     + (soon ? `; its ${soon.label} limit resets at ${resetTime(soon.resetsAt!, now)}` : '');
 }
 

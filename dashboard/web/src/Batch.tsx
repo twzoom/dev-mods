@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { pickForBatch } from '../../auto';
 import { limitDetail, limitWait, startLimits } from '../../startLimits';
-import { autoText, startReading, StartUsage } from './Limits';
+import { autoLabel, autoText, autoTitle, startReading, StartUsage } from './Limits';
 import { ago, liveAgent } from './sessions';
 import { follow } from './follow';
 import { hostNames } from './host';
@@ -179,7 +179,8 @@ export function BatchSection({ repo, sessions, usage, hosts = [], now, busy, has
   if (batchError) return <section className="section"><div className="section-head"><h2>Batch</h2></div><p className="empty failing">{batchError}</p></section>;
   if (!batch) return null;
   const over = Boolean(batch.stopped || batch.finished);
-  const host = (batch.auto && autoPick(batch.host, hosts, usage, now)?.host) || batch.host;
+  const pick = batch.auto ? autoPick(batch.host, hosts, usage, now) : undefined;
+  const host = pick?.host ?? batch.host;
 
   function card(issue: BatchIssueView) {
     if (issue.deferred) return <Card key={issue.number} issue={issue} color="muted" status="Deferred for this batch" />;
@@ -197,7 +198,7 @@ export function BatchSection({ repo, sessions, usage, hosts = [], now, busy, has
       : open && (issue.ask?.kind === 'failed' || issue.ask?.kind === 'stopped') ? <>
         <StartUsage host={host} usage={usage} now={now} />
         <button type="button" className="small" disabled={busy}
-          onClick={() => onStart(open, host)} title={`Start a background ${hostNames[host]} agent on #${number}. This uses tokens.`}>Start…</button></>
+          onClick={() => onStart(open, host)} title={`Start a background ${hostNames[host]} agent on #${number}. This uses tokens.${autoTitle(pick, now)}`}>Start{autoLabel(pick)}…</button></>
         : status !== 'done' && prLink;
     return <Card key={number} issue={issue} color={state === 'failed' ? 'failing' : colors[status]} action={action}
       status={<>{mark}{text}{status === 'done' && prLink && <> · {prLink}</>}</>}

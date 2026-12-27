@@ -139,9 +139,9 @@ export function WorkRow({ item, now, work, pick, onHome = false, suggested = fal
   const waiting = pick || !issue ? [] : marks.flatMap(({ pr, waiting }) => waiting ? [{ pr, waiting }] : []);
   // The agent learns of the review instead of an ordinary Resume.
   const next = waiting.length && repo && issue ? nextFor(item.sessions, repo.folder, issue.number) : undefined;
+  // An agent that worked on it before goes on, so Auto picks only without one.
+  const own = !next ? undefined : 'session' in next ? next.session.host : next.kind === 'start' && next.host && work.hosts.includes(next.host) ? next.host : undefined;
   if (next?.kind === 'reply' || next?.kind === 'start') {
-    // An agent that worked on it before goes on, so Auto picks only without one.
-    const own = 'session' in next ? next.session.host : next.host && work.hosts.includes(next.host) ? next.host : undefined;
     const name = hostNames[own ?? work.host];
     const pick = own ? undefined : work.pick;
     for (const { pr } of waiting) buttons.push(<button key={`resume-${pr}`} type="button" className={main() ? 'primary small' : 'small'} disabled={work.busy}
@@ -231,7 +231,7 @@ export function WorkRow({ item, now, work, pick, onHome = false, suggested = fal
         {ask?.action.type === 'conflict' && !ask.action.issues.length &&
           <span className="secondary">Git found a conflict in a trial merge. No open issue is linked to these branches.</span>}
         {issue && <span className="tag" title="Model tier">{tierText(issue)}</span>}
-        {(startable || next?.kind === 'start') && <StartUsage usage={work.usage} host={work.host} now={now} />}
+        {(startable || next?.kind === 'start') && <StartUsage usage={work.usage} host={own ?? work.host} now={now} />}
         {mergeFirst(tags).map(tag => <span key={tag} className="tag">{tag}</span>)}
         {prs.some(pr => pr.branch === repo?.branch) && <span className="tag">checked out</span>}
         {issue?.milestone && <span className="muted">⚑ {issue.milestone}</span>}

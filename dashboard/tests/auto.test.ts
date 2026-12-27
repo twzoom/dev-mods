@@ -23,6 +23,8 @@ test('within 5 points the last manual choice stays', () => {
     assert.deepEqual(result([window(60)], [window(55)], preferred), [preferred, 'near']);
     assert.deepEqual(result([window(60)], [window(54)], preferred), ['claude', 'most']);
   }
+  // Exactly 5 points, which floating point makes a little more.
+  assert.deepEqual(result([window(8.3)], [window(3.3)], 'codex'), ['codex', 'near']);
 });
 
 test('a window that resets within 30 minutes counts as full', () => {
@@ -55,6 +57,7 @@ test('with every CLI low it still picks the best and names the first reset', () 
 
 test('only a CLI that can start agents is picked', () => {
   assert.deepEqual(result([window(1)], [window(90)], 'codex', ['claude']), ['claude', 'only']);
+  assert.deepEqual(result([], [window(90)], 'codex', ['claude']), ['claude', 'only']);
   assert.equal(pick([window(1)], [window(90)], 'claude', []), undefined);
 });
 
@@ -64,4 +67,14 @@ test('a batch prefers a CLI under its threshold', () => {
   assert.equal(pickHost(choice)?.host, 'claude');
   assert.equal(pickForBatch(choice, { fiveHourStartBelow: 80, weeklyStartBelow: 90 })?.host, 'codex');
   assert.equal(pickForBatch(choice, { fiveHourStartBelow: 80, weeklyStartBelow: 80 })?.host, 'claude');
+});
+
+test('a batch waits for a known CLI rather than start one it can not read', () => {
+  const thresholds = { fiveHourStartBelow: 80, weeklyStartBelow: 90 };
+  for (const claude of [[], [window(90, { readAt: NOW - 60 * MINUTE })]]) {
+    const choice = { limits: [tool('claude', claude), tool('codex', [window(15)])], hosts: ['claude', 'codex'] as SessionHost[], preferred: 'claude' as const, now: NOW };
+    assert.equal(pickForBatch(choice, thresholds)?.host, 'codex');
+  }
+  const none = { limits: [], hosts: ['claude', 'codex'] as SessionHost[], preferred: 'codex' as const, now: NOW };
+  assert.deepEqual([pickForBatch(none, thresholds)?.host, pickForBatch(none, thresholds)?.why], ['codex', 'unknown']);
 });

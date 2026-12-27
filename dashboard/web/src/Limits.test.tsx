@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { hostNames, savedAuto, savedHost } from './host';
 import { autoText, resetTime, StartLimits } from './Limits';
 import { RepoDetail, type RepoActions } from './RepoDetail';
-import type { Repo, SessionHost, UsageState } from './state';
+import type { Repo, Session, SessionHost, UsageState } from './state';
 import { AgentSwitch, useWork, type WorkActions } from './useWork';
 
 const NOW = 1_800_000_000_000;
@@ -54,12 +54,29 @@ it('Auto names the CLI on Start and Resume with the reason', () => {
   expect(screen()).toContain('>Start</button>');
 });
 
+it('a review goes back to the CLI that worked on it, with its usage and without Auto', () => {
+  storage({ 'dashboard.agentAuto': 'on' });
+  const pr = { number: 7, title: 'Change', branch: 'issue/2-x', base: 'main', url: '', head: 'h', author: 'me', review: '', checks: 'pass' as const, isDraft: false,
+    conflicts: false, behind: false, mergeState: 'CLEAN', closes: [], labels: [], merge: { state: 'waiting' as const, reasons: [] } };
+  const marks = [{ pr: 7, comments: 0, waiting: { reviews: [1], comments: 1, url: '' } }] as unknown as Repo['reviews'];
+  const page = (sessions: Session[]) => text(<RepoDetail repo={{ ...repo, issues: [issue(2, true)], prs: [pr], reviews: marks }} actions={{} as RepoActions}
+    status={{ now: NOW, error: '' }} hosts={hosts} usage={usage} sessions={sessions} />);
+  const mine = page([{ host: 'claude', id: 'a', state: 'ended', group: 'completed', last: 'working', at: NOW, repo: 'garden', issue: 2, limited: false }]);
+  expect(mine).toContain('Resumes #2 with a background Claude agent and points it at your review. This uses tokens."');
+  expect(mine).toContain('>Resume</button>');
+  expect(mine).toContain('Claude 5-hour 92% used');
+  const free = page([]);
+  expect(free).toContain('>Resume · Codex</button>');
+  expect(free).toContain('Codex 5-hour 15% used');
+});
+
 it('says why for every kind of pick', () => {
   const rooms = [{ host: 'claude' as const, left: 60 }, { host: 'codex' as const, left: 100, soon: [window('5-hour', 2, 0.25)] }];
   expect(autoText({ host: 'codex', why: 'most', rooms }, NOW)).toBe(`most room (Claude 60%, Codex 100% left); its 5-hour limit resets at ${resetTime(NOW + HOUR / 4, NOW)}`);
   expect(autoText({ host: 'claude', why: 'near', rooms }, NOW)).toMatch(/^about the same room, so your last choice/);
   expect(autoText({ host: 'claude', why: 'known', rooms }, NOW)).toBe('only Claude\'s limits are known');
   expect(autoText({ host: 'claude', why: 'unknown', rooms }, NOW)).toBe('no recent limits, so your last choice');
+  expect(autoText({ host: 'claude', why: 'only', rooms: [{ host: 'claude' }] }, NOW)).toBe('the only one that can start now');
   expect(autoText({ host: 'claude', why: 'most', rooms, low: {} }, NOW)).toBe('both low');
 });
 

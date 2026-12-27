@@ -63,10 +63,12 @@ test('asks claude without a prompt and falls back to the status line', async t =
   for (const flag of ['--setting-sources=', '--no-session-persistence', '--strict-mcp-config']) assert.ok(calls[0].command.includes(flag));
   await assert.rejects(read({ exitCode: 1 }), /claude exited 1/);
   assert.deepEqual(await read({ stdout: answer({ rate_limits_available: false }) }), []);
+  const told = t.mock.method(console, 'error', () => {});
   await writeFile(join(directory, 'limits.json'), JSON.stringify({ v: 1, at: 100, five_hour: { used_percentage: 40, resets_at: 200 } }), 'utf8');
-  for (const result of [{ exitCode: 1 }, { stdout: answer({ rate_limits_available: false }) }]) {
+  for (const result of [{ exitCode: 1 }, { exitCode: 1 }, { stdout: answer({ rate_limits_available: false }) }]) {
     assert.deepEqual((await read(result)).map(item => [item.remaining, item.readAt]), [[60, 100_000]]);
   }
+  assert.deepEqual(told.mock.calls.map(call => call.arguments), [['Dashboard limits:', 'claude exited 1 when asked for its limits']]);
   assert.equal((await read({ stdout: answer(plan) }))[0].remaining, 97.7);
 });
 

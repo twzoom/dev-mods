@@ -315,7 +315,8 @@ prompt as its title. Without a prompt it is titled "New session" with the status
 your first message." and has Send instead of Reply and Continue. After a turn it is under Paused, as other sessions without an issue.
 
 Rows with Start or Resume show the chosen tool’s percent used. Above a machine threshold the text turns asking pink
-and names the threshold. The start still takes one click. A batch card’s individual Start uses the batch tool.
+and names the threshold. The start still takes one click. A batch card’s individual Start uses the batch tool,
+or in a batch with Auto the one that Auto picks now, which the button names.
 
 The repo screen and the New session dialog list what each CLI has left, one line per CLI with its name in its tool color:
 "Claude 5-hour 8% left, resets 4:40 PM · weekly 70% left". Only a window under 25% names its reset; the hover title has all of them.

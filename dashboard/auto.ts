@@ -14,10 +14,13 @@ const LOW = 10;
 const full = ({ resetsAt, resetSinceReading }: LimitWindow, now: number) =>
   resetSinceReading === true || (resetsAt !== undefined && resetsAt <= now + SOON);
 
+const isKnown = (tool: ToolLimits | undefined, now: number) =>
+  Boolean(tool?.windows.length) && tool!.windows.every(({ readAt }) => now - readAt <= STALE);
+
 /** The lowest percent left across a CLI's windows. Without a recent reading there is no `left`. */
 function roomOf(host: SessionHost, tool: ToolLimits | undefined, now: number): Room {
-  const windows = tool?.windows ?? [];
-  if (!windows.length || windows.some(({ readAt }) => now - readAt > STALE)) return { host };
+  if (!tool || !isKnown(tool, now)) return { host };
+  const { windows } = tool;
   const left = (item: LimitWindow) => full(item, now) ? 100 : item.remaining;
   const window = windows.reduce((lowest, item) => left(item) < left(lowest) ? item : lowest);
   // Only a reset that is still to come explains a pick.
@@ -37,9 +40,10 @@ export function pickHost({ limits, hosts, preferred, now }: Choice): AutoPick | 
   if (!hosts.length) return;
   const rooms = hosts.map(host => roomOf(host, limits.find(tool => tool.id === host), now));
   const known = rooms.filter((room): room is Room & { left: number } => room.left !== undefined);
-  if (!known.length) return { host: hosts.includes(preferred) ? preferred : hosts[0], why: 'unknown', rooms };
+  if (!known.length && hosts.length > 1) return { host: hosts.includes(preferred) ? preferred : hosts[0], why: 'unknown', rooms };
+  if (!known.length) return { host: hosts[0], why: 'only', rooms };
   const best = known.reduce((most, room) => room.left > most.left ? room : most);
-  const near = known.filter(room => best.left - room.left <= NEAR);
+  const near = known.filter(room => Math.round((best.left - room.left) * 10) <= NEAR * 10);
   const kept = near.length > 1 ? near.find(room => room.host === preferred) : undefined;
   const pick: AutoPick = { host: (kept ?? best).host, rooms,
     why: hosts.length === 1 ? 'only' : known.length === 1 ? 'known' : kept ? 'near' : 'most' };
@@ -50,9 +54,15 @@ export function pickHost({ limits, hosts, preferred, now }: Choice): AutoPick | 
   return pick;
 }
 
-/** The same rule for a batch, which holds a CLI over its threshold: one that may start now goes before one that has to wait. */
+/**
+ * The same rule for a batch, which holds a CLI over its threshold: one that may start now goes before one that has to wait.
+ * A CLI with unknown limits still counts only when none is known.
+ */
 export function pickForBatch(choice: Choice, thresholds: StartLimits) {
-  const free = choice.hosts.filter(host =>
-    !usageForStart(choice.limits.find(tool => tool.id === host), thresholds, choice.now).hold);
-  return pickHost({ ...choice, hosts: free.length ? free : choice.hosts });
+  const { limits, now } = choice;
+  const toolOf = (host: SessionHost) => limits.find(tool => tool.id === host);
+  const known = choice.hosts.filter(host => isKnown(toolOf(host), now));
+  const hosts = known.length ? known : choice.hosts;
+  const free = hosts.filter(host => !usageForStart(toolOf(host), thresholds, now).hold);
+  return pickHost({ ...choice, hosts: free.length ? free : hosts });
 }

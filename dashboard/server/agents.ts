@@ -196,7 +196,7 @@ const ASK_CLAUDE = ['-p', '--input-format', 'stream-json', '--output-format', 's
   '--no-session-persistence', '--strict-mcp-config', '--tools=', '--setting-sources='];
 
 /** Claude's limits from the CLI itself. The request is experimental, so what the status line last saved in `file` stands in for it. */
-async function readClaude(found: Found, { run }: Context, file: string): Promise<LimitWindow[]> {
+async function readClaude(found: Found, { run }: Context, file: string, tell: (problem: string) => void): Promise<LimitWindow[]> {
   let problem: Error | undefined;
   try {
     const result = await run([found.path, ...ASK_CLAUDE], undefined, USAGE_REQUEST);
@@ -206,6 +206,7 @@ async function readClaude(found: Found, { run }: Context, file: string): Promise
   } catch (error) { problem = error as Error; }
   const saved = await claudeLimits(file);
   if (!saved.length && problem) throw problem;
+  tell(problem?.message ?? '');
   return saved;
 }
 
@@ -240,12 +241,18 @@ export function codexAdapter(start: StartServer = spawnAppServer(process.cwd()))
 /** `directory` holds what the status line saves. */
 export function adapters(cwd: string, start: StartServer = connectDaemon(cwd),
   directory = join(homedir(), '.dev-mods')): Adapter[] {
+  let told = '';
+  /** The saved reading hides why the CLI gave none. Each reason is told once. */
+  const tell = (problem: string) => {
+    if (problem && problem !== told) console.error('Dashboard limits:', problem);
+    told = problem;
+  };
   return [
     {
       id: 'claude', name: 'Claude Code', command: 'claude', host: 'claude',
       installedPlugins: { args: ['plugin', 'list', '--json'], parse: output => versions(JSON.parse(output), 'id') },
       update: async (found, { run }) => { await step(run, [found.path, 'update']); },
-      limits: (found, context) => readClaude(found, context, join(directory, 'limits.json')),
+      limits: (found, context) => readClaude(found, context, join(directory, 'limits.json'), tell),
     },
     codexAdapter(start),
     {

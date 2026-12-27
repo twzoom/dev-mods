@@ -653,3 +653,21 @@ test('the start of a prompt stays out of the files, and Codex gives it back', as
   assert.equal((await first.lines('one')).at(-1).event, 'ended');
   await rm(first.directory, { recursive: true, force: true });
 });
+
+test('leaving for the next dashboard stops no agent, also one that is being started', async t => {
+  const { threads, sent, line, directory, clean } = await setup();
+  t.after(clean);
+  const starting = threads.start(agent);
+  await threads.leave();
+  const id = await starting;
+  assert.ok(sent.some(([method]) => method === 'turn/start'));
+  assert.ok(!sent.some(([method]) => ['turn/interrupt', 'thread/unsubscribe'].includes(method)));
+  assert.equal((await line(id)).event, 'working');
+  await assert.rejects(threads.start(agent), /stopping/);
+  // The next one finds it where it was.
+  const next = fake({ loaded: [id] });
+  const after = new Threads(async () => next.server, directory, () => 6000, 20);
+  await after.recover([{ host: 'codex', event: 'working', at: 1, id, cwd: agent.cwd, name: agent.name }]);
+  assert.deepEqual(after.list().map(row => [row.id, row.turn]), [[id, 'continuing']]);
+  await after.leave();
+});

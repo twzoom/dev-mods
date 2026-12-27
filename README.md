@@ -51,7 +51,8 @@ the hooks of the enabled, installed versions of `agent-events` and `py-flow` fro
 disabled hooks and leaves other plugins alone. Antigravity has no marketplace of its own,
 so this runs `agy plugin import claude`, which also copies your other user-level Claude plugins into it.
 `--tool claude`, `codex` or `antigravity` limits the run. The dashboard runs the same update daily and updates the
-CLIs themselves.
+CLIs themselves. Its Update all button also pulls this checkout
+and restarts the dashboard with what it got.
 `just update --dry-run` previews commands without running either CLI, so Claude plugin
 names and scopes appear as placeholders. Run `just` to list recipes. For example,
 `just bootstrap --shared` runs the shared setup check.
@@ -223,12 +224,12 @@ pair can open it. The computer has to be on with the dashboard running.
        just dash --tailscale
 
    To turn it on at every start, add `"remote": "tailscale"` to `~/.dev-mods/settings.json` and restart the dashboard.
-5. Open **Tools** in the dashboard. Under **Phone access** it says "On at https://…". If it shows **Allow HTTPS** instead, open that
+5. Open **Update** in the dashboard. Under **Phone access** it says "On at https://…". If it shows **Allow HTTPS** instead, open that
    link, approve it and wait a minute.
 
 **Pair the phone**
 
-6. Choose **Pair a phone** under **Tools** on the computer.
+6. Choose **Pair a phone** under **Update** on the computer.
 7. Scan the QR code with the phone's camera and tap **Pair this phone**. The code works once, for 10 minutes.
 8. Optional: add the page to the home screen with the browser's share menu or menu. It then opens full screen like an app.
 

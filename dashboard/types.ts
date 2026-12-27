@@ -264,7 +264,7 @@ export type ToolId = 'claude' | 'codex' | 'antigravity';
 export type InstallMethod = 'native' | 'npm' | 'homebrew' | 'winget' | 'standalone' | 'unknown';
 /** One line of `updates.jsonl`: one CLI in one run. */
 export type UpdateRecord = {
-  v: 1; at: number; trigger: 'daily' | 'manual'; tool: ToolId; ok: boolean;
+  v: 1; at: number; trigger: 'daily' | 'manual'; tool: ToolId | 'dev-mods'; ok: boolean;
   /** Part of a run of every CLI, which the daily schedule counts from. */
   full?: boolean; before?: string; after?: string; error?: string; skipped?: string;
 };
@@ -276,7 +276,13 @@ export type ToolRow = {
   plugins: { state: PluginState; detail?: string };
 };
 export type ToolsState = {
-  rows: ToolRow[]; running?: { current?: ToolId; pending: ToolId[] }; nextRun?: number; error?: string;
+  rows: ToolRow[]; nextRun?: number; error?: string;
+  /** `step` is what runs when no CLI is `current`. */
+  running?: { current?: ToolId; pending: ToolId[]; step?: 'pull' | 'plugins' | 'build' };
+  /** The dashboard's own checkout, which Update all pulls. The versions are commits. */
+  own?: { last?: UpdateRecord };
+  /** The dashboard is about to be replaced by the updated one, as soon as what it `waits` for is done. */
+  restart?: { since: number; waits?: string };
 };
 /** One usage limit of a tool; a tool may report any number of them. */
 export type LimitWindow = {

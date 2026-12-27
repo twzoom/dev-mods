@@ -77,7 +77,7 @@ They default to 80 and 90 respectively. Set either to 100 to disable that check.
 The optional `voice` settings are `model` for the whisper.cpp model file and `whisper` for the `whisper-cli` to use instead of the one on `PATH`.
 Both are absolute paths, read again on every scan and transcription. `remote` is `tailscale` or left out (see Phone access).
 Never store long-lived credentials; of a paired phone's token only the SHA-256 hash is kept. GitHub access goes through gh auth per host.
-The per-start token belongs only in the owner-only lock, the opened URL fragment and the answer to a paired phone's `/api/session`. API requests
+The token of a `just dash` belongs only in the owner-only lock, the pipe to its supervisor, the opened URL fragment and the answer to a paired phone's `/api/session`. API requests
 carry the token in a header. Bind to loopback, validate Host and send no CORS headers.
 Verify the lock's process start time and challenge response before reopening a running instance.
 
@@ -278,8 +278,22 @@ it. `voice.ts` holds the limits of both. Text boxes of several lines are `TextBo
   page's own WAV layout is accepted, so that no other format reaches the parsers of `whisper-cli`.
 - The page closing the request stops `whisper-cli`. The page has one dictation at a time, outside React, and it ends with its box.
 - What sends a box is off while `useDictating` says that words are on their way.
-- The dashboard installs neither `whisper-cli` nor a model. Tools says how, for the machine that the dashboard runs on.
+- The dashboard installs neither `whisper-cli` nor a model. Update says how, for the machine that the dashboard runs on.
 - Browsers offer the microphone on HTTPS and localhost only.
+
+## Updating itself
+
+Update all (`/api/update` without `tool`) also pulls dev-mods and replaces the running dashboard. The daily run and the update of one CLI do neither.
+
+- `just dash` runs `server/supervisor.ts`, which keeps the terminal and forks the dashboard. A sample runs without it.
+- The supervisor stays as old as the terminal, so never change its messages: `{ handoff? }` down, `{ next }` up. A change to the supervisor
+  itself counts only after `just dash` is started again.
+- The port, the token and whether phone access is on go from one dashboard to the next over that pipe, never in a file, an argument or the environment.
+- `git pull --ff-only` runs on main only. When it or the build fails, the CLIs and plugins are updated all the same and the old dashboard goes on.
+  The page is built before the old dashboard stops. The result is a line with `"tool": "dev-mods"` in `updates.jsonl`.
+- `Threads.leave()` lets go of the Codex agents without stopping them, and the next dashboard rejoins them. Only a real stop calls `close()`.
+- What lives in memory only and must not be cut off, such as a Merge ready run, belongs in `waits` in `start.ts`.
+- `state.page` is the fingerprint of the page's build. A page that sees another one reloads.
 
 ## Phone access
 

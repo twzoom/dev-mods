@@ -161,7 +161,7 @@ test('failures name their reason and can be tried again; a success can not', asy
   assert.deepEqual(await failed.start(), reply);
   assert.deepEqual(await failed.start(), reply);
   const old = await setup(t, { fail: 'pr_flow.py: error: unrecognized arguments: --background' });
-  assert.match((await old.start()).body.message, /Update py-flow from Tools/);
+  assert.match((await old.start()).body.message, /Update py-flow under Update/);
   const { start, clock } = await setup(t);
   assert.deepEqual((await Promise.all([start(), start()])).map(item => item.status), [200, 409]);
   assert.equal((await start()).status, 409);
@@ -465,7 +465,7 @@ test('a session that did not start says why', async t => {
   const { agents } = await setup(t, { fail: 'session' });
   const old = await agents.startSession({ repo, host: 'claude', prompt: 'x' });
   assert.equal(old.status, 502);
-  assert.match(old.body.message, /Update py-flow from Tools: starting agents here needs version 0\.36/);
+  assert.match(old.body.message, /Update py-flow under Update: starting agents here needs version 0\.36/);
   const slow = await setup(t, { fail: 'session', killed: true });
   const late = await slow.agents.startSession({ repo, host: 'claude', prompt: 'x' });
   assert.deepEqual([late.status, late.body.maybe], [502, true]);

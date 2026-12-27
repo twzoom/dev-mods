@@ -49,9 +49,9 @@ it('never mixes up a pull request and an issue with the same number', () => {
 it('keeps every session and Inbox item, whatever it belongs to', () => {
   const items = workItems({ repos: [repo({ issues: [] })], sessions: [session('a', { repo: undefined, folder: 'notes' }),
     session('b', { issue: 12, branch: 'issue/12-map-export' }), session('c', { repo: 'gone', issue: 4 })],
-    inbox: [ask('ci-failing', 'x'), ask('update-failed', 'u', { repo: undefined, place: 'Tools' }), ask('merge-stopped', 'm', { number: 99 })] });
+    inbox: [ask('ci-failing', 'x'), ask('update-failed', 'u', { repo: undefined, place: 'Update' }), ask('merge-stopped', 'm', { number: 99 })] });
   expect(items.map(item => [item.place, item.title, item.stage])).toEqual([['notes', 'Agent session', 'working'],
-    ['atlas', 'Map export', 'working'], ['gone', 'Agent session', 'working'], ['atlas', 'Asks', 'needs'], ['Tools', 'Asks', 'needs'], ['atlas', 'Asks', 'needs']]);
+    ['atlas', 'Map export', 'working'], ['gone', 'Agent session', 'working'], ['atlas', 'Asks', 'needs'], ['Update', 'Asks', 'needs'], ['atlas', 'Asks', 'needs']]);
 });
 
 it('puts each row in one stage', () => {

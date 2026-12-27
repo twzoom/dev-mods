@@ -25,7 +25,7 @@ import { WORDS } from '../words.ts';
 import { isStyle, pickPlanet, type Planets } from '../planets.ts';
 
 type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState };
-export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView; planets: Planets; remote?: RemoteState };
+export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView; planets: Planets; remote?: RemoteState; page?: string };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
@@ -110,6 +110,10 @@ const SCREEN = /^\/(?!\/)[\w.~/?=&%-]{0,199}$/;
 
 export async function serve(options: {
   port: number; fixed?: boolean; preview?: boolean; web: string;
+  /** From the dashboard before this one, whose open pages have it. */
+  token?: string;
+  /** Tells the build of the page from another one, so that an open page knows when it is old. */
+  page?: string;
   sample: boolean; repos: () => Promise<Repo[]>; scanInterval?: number;
   snapshot?: (repos: Repo[]) => Promise<Snapshot>;
   homeView?: HomeView; setHomeView?: (view: HomeView) => Promise<void>;
@@ -126,7 +130,7 @@ export async function serve(options: {
   /** Phone access. Only `Remote` itself opens the second listener; a sample shows made-up phones. */
   remote?: RemoteRequests & Partial<Pick<Remote, 'attach' | 'admit'>>;
 }) {
-  const token = randomBytes(32).toString('hex');
+  const token = options.token ?? randomBytes(32).toString('hex');
   const readSnapshot = async (): Promise<Snapshot & { inbox: InboxItem[] }> => {
     const repos = await options.repos();
     const snapshot = options.snapshot ? await options.snapshot(repos) : { repos };
@@ -134,7 +138,7 @@ export async function serve(options: {
   };
   let state: State = {
     sample: options.sample, ...await readSnapshot(), updated: Date.now(), error: '',
-    homeView: options.homeView ?? 'list', planets: options.planets ?? {},
+    homeView: options.homeView ?? 'list', planets: options.planets ?? {}, page: options.page,
   };
   const clients = new Set<ServerResponse>();
   const shown = (): State => options.remote ? { ...state, remote: options.remote.state() } : state;
@@ -719,6 +723,10 @@ export async function serve(options: {
     port: (server.address() as { port: number }).port, token,
     get subscribers() { return clients.size; },
     get followers() { return followed.size; },
+    /** A merge, commit, push or clean up is under way. */
+    get writing() { return merging.size + writing.size > 0; },
+    /** Reads the state again, so that the pages know what comes next. */
+    scan,
     close: async () => {
       closed = true;
       clearInterval(timer);

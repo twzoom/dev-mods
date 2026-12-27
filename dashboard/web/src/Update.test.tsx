@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
+import { expected, holdsWork } from './restart';
 import type { State, ToolsState, VoiceState } from './state';
 
 const run = { v: 1 as const, at: 1000, trigger: 'daily' as const };
@@ -20,7 +21,7 @@ const buttons = (page: string) => [...page.matchAll(/<button[^>]*aria-label="Upd
 
 it('shows the section, each row and its button', () => {
   const page = render(tools);
-  for (const text of ['<h1>Tools</h1>', '2 CLIs · 1 failed · next daily run in 2 h', 'Agent CLIs', 'Update all',
+  for (const text of ['<h1>Update</h1>', '2 CLIs · 1 failed · next daily run in 2 h', 'Agent CLIs', 'Update all',
     'Updated 1.0.0 → 2.0.0', 'Plugins match main', 'Failed 0s ago: offline', 'Plugins differ: py-flow 1, main has 2',
     'WinGet', 'not found', 'Not installed']) expect(page).toContain(text);
   expect(buttons(page)).toEqual([['Claude Code', false], ['Codex CLI', false], ['Antigravity CLI', true]]);
@@ -60,4 +61,27 @@ it('says what dictation still needs, for the machine the dashboard runs on', () 
   expect(wrong).not.toContain('brew');
   expect(voice({ ...none, error: 'Invalid settings.json key: voice' })).toContain('Invalid settings.json key: voice');
   expect(render(tools)).not.toContain('Dictation');
+});
+
+it('shows the dashboard itself and each step of Update all', () => {
+  const own = { last: { ...run, tool: 'dev-mods' as const, ok: true, before: 'aaaaaaa', after: 'bbbbbbb' } };
+  const idle = render({ ...tools, own });
+  for (const text of ['<h2>Dashboard</h2>', 'Updated aaaaaaa → bbbbbbb', 'pulls dev-mods']) expect(idle).toContain(text);
+  expect(render(tools)).not.toContain('<h2>Dashboard</h2>');
+  expect(render({ ...tools, own: { last: { ...own.last, ok: false, error: 'git pull: no' } } })).toContain('✗ Failed 0s ago: git pull: no');
+  for (const [step, text] of [['pull', 'Pulling dev-mods…'], ['plugins', 'Updating the plugins…'], ['build', 'Building the dashboard…']] as const) {
+    expect(render({ ...tools, own, running: { pending: [], step } })).toContain(text);
+  }
+  const waiting = render({ ...tools, own, restart: { since: 1000, waits: 'Merge ready in atlas' } });
+  expect(waiting).toContain('The dashboard restarts after Merge ready in atlas');
+  expect(buttons(waiting).every(([, disabled]) => disabled)).toBe(true);
+  expect(render({ ...tools, own, restart: { since: 1000 } })).toContain('Restarting the dashboard…');
+});
+
+it('a lost connection is no error during a restart, and a reload keeps what is being typed', () => {
+  expect([expected(undefined, 0), expected({ since: 0 }, 1000), expected({ since: 0 }, 180_000), expected({ since: 0, waits: 'x' }, 1000)])
+    .toEqual([false, true, false, false]);
+  const page = (found: boolean, values: string[]) => ({ querySelector: () => found ? {} : null,
+    querySelectorAll: () => values.map(value => ({ value })) }) as unknown as Document;
+  expect([page(false, []), page(false, [' ']), page(false, ['word']), page(true, [])].map(holdsWork)).toEqual([false, false, true, true]);
 });

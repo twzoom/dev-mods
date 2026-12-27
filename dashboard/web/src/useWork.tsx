@@ -45,7 +45,7 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
   }
 
   const fix: Fix = (action, number) => {
-    if (!hosts.length) { setFailure('Enable Claude or Codex in Tools first.'); return; }
+    if (!hosts.length) { setFailure('Enable Claude or Codex under Update first.'); return; }
     const context = conflictContext(action);
     launch.start({ action: 'resume', folder: action.folder, host, number, context },
       `Resume #${number} in ${action.folder} with ${hostNames[host]}? This uses tokens. ${context}`, 'Fix conflict');

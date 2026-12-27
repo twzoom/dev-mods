@@ -127,7 +127,7 @@ export class ConflictFixer {
     const refused = this.refused.get(this.key(repo, pr));
     if (refused?.head === pr.head) return { stage: 'failed', reason: refused.reason };
     if (starts.filter(start => start.pr === pr.number).length >= attempts) return { stage: 'out' };
-    if (!this.enabled(settings).length) return { stage: 'failed', reason: 'Enable Claude or Codex in Tools first' };
+    if (!this.enabled(settings).length) return { stage: 'failed', reason: 'Enable Claude or Codex under Update first' };
   }
 
   private enabled({ agents }: Settings) {

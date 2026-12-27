@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
+import { setTimeout } from 'node:timers/promises';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cacheSettings, loadSettings, savePlanet, saveSettings } from './settings.ts';
 import { cacheStep } from './cache.ts';
@@ -13,7 +14,8 @@ import { serve } from './http.ts';
 import { acquire } from './lock.ts';
 import { build } from './build.ts';
 import { Refresh, setupReader } from './refresh.ts';
-import { Refused } from './git.ts';
+import { pull, Refused } from './git.ts';
+import { handOver, supervise, taken, type Handoff } from './supervisor.ts';
 import { adapters, detect, liveSystem, updateRunner, type CodexAdapter } from './agents.ts';
 import { Agents, type AgentRequests } from './starts.ts';
 import { Threads } from './threads.ts';
@@ -103,7 +105,7 @@ function liveTools(refresh: Refresh, root: string): Live {
   const unavailable = (host: SessionHost) => {
     const name = { claude: 'Claude', codex: 'Codex' }[host];
     if (updates.updating(host)) return `${name} is being updated`;
-    return updates.state().rows.find(row => row.id === host)?.state === 'on' ? undefined : `${name} is off or was not found yet. See Tools`;
+    return updates.state().rows.find(row => row.id === host)?.state === 'on' ? undefined : `${name} is off or was not found yet. See Update`;
   };
   const reviews = new Reviews({ github: refresh.github, store: new ReviewFiles(directory), agents, look: () => refresh.look(), claudeOn, unavailable });
   const batches = new Batches(directory, {
@@ -133,7 +135,7 @@ async function turnOn(port: number, token: string): Promise<string> {
     // One from before remote mode does not know the address.
     if (response.status === 404) return 'The running dashboard can\'t turn phone access on. Stop it and start it again with --tailscale.';
     return (await response.json() as { message: string }).message;
-  } catch { return 'The running dashboard did not say whether phone access is on. See Tools.'; }
+  } catch { return 'The running dashboard did not say whether phone access is on. See Update.'; }
 }
 
 const ASK_AGAIN = 10_000;
@@ -151,15 +153,22 @@ export function interrupter(running: () => string[], stop: () => unknown, say: (
 }
 
 type Options = {
-  checkout: string; directory: string; browser: (port: number, token: string) => void; build: typeof build;
+  checkout: string; directory: string; browser: (port: number, token: string) => void; build: (web: string, directory: string) => Promise<string | void>;
   tools?: (refresh: Refresh, root: string) => Live;
   /** What publishes the dashboard for paired phones. Only the command line runs Tailscale. */
   tunnel?: (directory: string) => Tunnel; say?: (line: string) => void;
+  /** What the dashboard before this one left. */
+  handoff?: Handoff;
+  /** Starts the next dashboard once this one is closed. Without it, Update all updates the CLIs and their plugins only. */
+  next?: (handoff: Handoff) => Promise<void>;
 };
 
-export async function launch(args: string[], options: Options = {
+const defaults: Options = {
   checkout, directory, browser, build, tools: liveTools, tunnel: folder => new Tailscale({ directory: folder, system: liveSystem() }),
-}) {
+};
+
+export async function launch(args: string[], options: Options = defaults) {
+  const { handoff } = options;
   const say = options.say ?? console.log;
   const web = join(options.checkout, 'dashboard', 'web');
   const sample = args.includes('--sample');
@@ -193,7 +202,7 @@ export async function launch(args: string[], options: Options = {
     const samples = sampleSnapshot(sampleAt).map(repo => ({ ...repo, ...baseline
       ? { setup: sampleSetup(repo, baseline) } : { setupError: 'py-flow templates not found' } }));
     const samplePauses = { 'github.com': Date.now() + 15 * 60_000 };
-    await options.build(web, options.directory);
+    const page = await options.build(web, options.directory) ?? undefined;
     const settings = sample ? undefined : await loadSettings(options.directory, options.checkout);
     const markCaches = settings && cacheStep(
       async () => cacheSettings(await loadSettings(options.directory, options.checkout)), cacheSettings(settings),
@@ -217,7 +226,7 @@ export async function launch(args: string[], options: Options = {
     const sampled = sampleReviews(Date.now());
     const own = live?.reviews;
     const running = await serve({
-      port, fixed: preview, preview, web: join(web, 'dist'), sample,
+      port: handoff?.port ?? port, token: handoff?.token, page, fixed: preview, preview, web: join(web, 'dist'), sample,
       repos: () => settings ? discover(settings) : Promise.resolve(sampleRepos),
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
@@ -295,10 +304,10 @@ export async function launch(args: string[], options: Options = {
       await running.close();
       throw error;
     }
-    if (tailscale || settings?.remote === 'tailscale') remote?.start();
-    updates?.start().catch(error => console.error('Dashboard updates:', (error as Error).message));
+    if (tailscale || settings?.remote === 'tailscale' || handoff?.remote) remote?.start();
     let stopping = false;
-    const stop = async () => {
+    /** `leave`: Codex agents go on for the next dashboard, as Claude's always do. */
+    const stop = async (leave = false) => {
       if (stopping) return;
       stopping = true;
       // First, so that no phone reaches a dashboard that is stopping.
@@ -307,15 +316,37 @@ export async function launch(args: string[], options: Options = {
       await Promise.all([live?.mergeReady?.close(), live?.keeper?.close(), live?.batches?.close()]);
       // No new limit read may open the app-server again once the agents are stopped.
       await usage?.close();
-      await live?.threads?.close();
+      await (leave ? live?.threads?.leave() : live?.threads?.close());
       await updates?.close();
       live?.shares?.close();
       refresh?.close();
       await running.close();
       await lock?.release?.();
     };
-    if (!preview) options.browser(running.port, running.token);
-    return { ...running, close: stop,
+    const { next } = options;
+    if (updates && next) updates.own = {
+      pull: () => pull(options.checkout, basename(options.checkout)),
+      build: () => options.build(web, options.directory),
+      waits: () => {
+        const merging = live?.mergeReady?.running() ?? [];
+        const starting = live?.agents?.pending?.() ?? [];
+        return merging.length ? `Merge ready in ${merging.join(', ')}` : starting.length ? `the start of ${starting.join(', ')}`
+          : running.writing ? 'a merge, commit or push' : live?.voice?.busy ? 'a dictation' : undefined;
+      },
+      restart: async () => {
+        // The pages should know why they lose the connection. A slow read must not hold it up.
+        await Promise.race([running.scan(), setTimeout(5000, undefined, { ref: false })]);
+        const left = { port: running.port, token: running.token, remote: (remote?.state().mode ?? 'off') !== 'off' };
+        if (stopping) return;
+        await stop(true);
+        await next(left);
+      },
+    };
+    updates?.start().catch(error => console.error('Dashboard updates:', (error as Error).message));
+    // The pages of the dashboard before this one are still open.
+    if (!preview && running.port !== handoff?.port) options.browser(running.port, running.token);
+    // A signal's name must not count as `leave`.
+    return { ...running, close: () => stop(),
       agents: () => [...new Set([...live?.threads?.running().map(thread => wordless(thread.name)) ?? [], ...live?.agents?.pending?.() ?? []])] };
   } catch (error) {
     await usage?.close();
@@ -327,16 +358,32 @@ export async function launch(args: string[], options: Options = {
   }
 }
 
-if (import.meta.main) {
-  launch(process.argv.slice(2)).then(running => {
+/** `next` is there when a supervisor can start another dashboard. */
+async function run(args: string[], options: Options = defaults) {
+  try {
+    const running = await launch(args, options);
     if (!running) return;
     process.on('SIGINT', interrupter(running.agents, running.close, text => console.log(text)));
     process.on('SIGTERM', running.close);
     // The terminal window was closed.
     process.on('SIGHUP', running.close);
+    if (options.next) {
+      // The supervisor is gone or was told to stop. Listening must not keep a stopped dashboard alive.
+      process.on('disconnect', running.close);
+      process.channel?.unref();
+      if (!process.connected) await running.close();
+    }
     console.log(`Dashboard listening on http://127.0.0.1:${running.port}`);
-  }).catch(error => {
+  } catch (error) {
     console.error((error as Error).message);
     process.exitCode = 1;
-  });
+  }
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  if (process.send) await run(args, { ...defaults, handoff: await taken(), next: handOver });
+  // A preview has nothing to update, and whoever starts one stops that process.
+  else if (args.includes('--sample')) await run(args);
+  else process.exitCode = await supervise(fileURLToPath(import.meta.url), args);
 }

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { changes, commit, isSecret, push, Refused } from '../server/git.ts';
+import { changes, commit, isSecret, pull, push, Refused } from '../server/git.ts';
 import { identify, repository, run } from './repository.ts';
 
 const head = (path: string, ref = 'HEAD') => run(path, 'rev-parse', ref).trim();
@@ -143,4 +143,29 @@ test('shows the remote\'s reason', async t => {
     { ok: true, message: 'Pushed 1 commit to origin/main' });
   assert.equal(head(remote, 'main'), head(path));
   assert.equal(await readFile(join(path, 'a.txt'), 'utf8'), 'a.txt\n');
+});
+
+test('pull only moves main forward and keeps local changes', async t => {
+  const { root, remote, path } = await repository(t);
+  const other = join(root, 'other');
+  run(root, 'clone', '-q', '-c', 'core.autocrlf=false', remote, other);
+  await identify(other);
+  const publish = async (text: string) => {
+    await writeFile(join(other, 'a.txt'), text);
+    run(other, 'commit', '-qam', text);
+    run(other, 'push', '-q');
+  };
+  const before = head(path);
+  await publish('new');
+  await writeFile(join(path, 'half.txt'), 'mine');
+  assert.deepEqual(await pull(path, 'checkout'), { before: before.slice(0, 7), after: head(other).slice(0, 7) });
+  assert.deepEqual([await readFile(join(path, 'a.txt'), 'utf8'), await readFile(join(path, 'half.txt'), 'utf8')], ['new', 'mine']);
+  // A local commit beside a new one on origin is never merged or rebased.
+  await publish('newer');
+  run(path, 'commit', '-qam', 'local');
+  const local = head(path);
+  await assert.rejects(pull(path, 'checkout'), Refused);
+  assert.equal(head(path), local);
+  run(path, 'checkout', '-q', '-b', 'topic');
+  await assert.rejects(pull(path, 'checkout'), /checkout is on topic, not main/);
 });

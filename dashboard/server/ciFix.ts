@@ -134,7 +134,7 @@ export class CiFixer {
     if (held) return fix('held');
     const enabled = (id: SessionHost) => (settings.agents[id] as { enabled?: boolean } | undefined)?.enabled === true;
     const host = onIssue[0]?.host ?? (['claude', 'codex'] as const).find(enabled);
-    if (!host) return fix('failed', { reason: 'Enable Claude or Codex in Tools first' });
+    if (!host) return fix('failed', { reason: 'Enable Claude or Codex under Update first' });
     if (!known || known.fetchedAt !== repo.fetchedAt) this.read(repo, key, head);
     if (!runs) return fix('checking');
     if (runs.unfinished) return fix('pending');

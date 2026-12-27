@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, stat, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ciSettings, conflictSettings, defaults, loadSettings, savePlanet, saveSettings } from '../server/settings.ts';
@@ -20,6 +20,9 @@ import { request } from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { setTimeout } from 'node:timers/promises';
 import { interrupter, launch } from '../server/start.ts';
+import type { Handoff } from '../server/supervisor.ts';
+import { Updates } from '../server/updates.ts';
+import { liveSystem } from '../server/agents.ts';
 
 async function fixture(t: { after: (callback: () => Promise<void>) => void }) {
   const path = await mkdtemp(join(tmpdir(), 'dashboard-'));
@@ -222,6 +225,19 @@ test('one lock is published to concurrent launchers and dead owners are replaced
   }
 });
 
+test('the lock is published while another program reads it', async t => {
+  const directory = join(await fixture(t), 'data');
+  const lock = await acquire(directory);
+  // Windows refuses to replace a file that is open.
+  const reader = await open(join(directory, 'dashboard.lock'));
+  const published = lock.publish!(4180, 'token');
+  await setTimeout(1200);
+  await reader.close();
+  await published;
+  assert.equal(JSON.parse(await readFile(join(directory, 'dashboard.lock'), 'utf8')).port, 4180);
+  await lock.release!();
+});
+
 test('launcher reuses before building and previews leave live state alone', async t => {
   const checkout = await fixture(t);
   const directory = join(checkout, 'data');
@@ -273,7 +289,7 @@ test('--tailscale turns remote mode on, also in a dashboard that runs, and stopp
     tunnel: () => ({ name: async () => 'desk.tail1234.ts.net',
       open: async () => { log.push('route'); return { ended: new Promise<void>(done => { end = done; }) }; },
       close: async () => { end(); } }) };
-  const on = 'Phone access is on at https://desk.tail1234.ts.net/. Pair a phone under Tools.';
+  const on = 'Phone access is on at https://desk.tail1234.ts.net/. Pair a phone under Update.';
   for (const args of [['--sample', '--tailscale'], ['--sample', '--port', '4999', '--tailscale']]) await assert.rejects(launch(args, options), /--tailscale does not go with/);
   const app = await launch([], options);
   assert.ok(app);
@@ -344,8 +360,14 @@ test('build cache detects changes, deletions, missing output and failures', asyn
   await build(web, data, run);
   assert.equal(calls.length, 6);
   await rm(join(web, 'dist', 'index.html'));
-  await build(web, data, run);
+  const page = await build(web, data, run);
   assert.equal(calls.length, 8);
+  // The page imports files that stand beside its folder.
+  await writeFile(join(root, 'words.ts'), 'export {}', 'utf8');
+  const next = await build(web, data, run);
+  assert.equal(calls.length, 10);
+  assert.notEqual(next, page);
+  assert.equal(await build(web, data, run), next);
 });
 
 test('scan errors and refresh time are streamed', async t => {
@@ -1144,4 +1166,43 @@ test('sample reviews post nothing', async () => {
   assert.equal((await reviews.open(garden, 8)).viewed.length, 2);
   assert.equal((await reviews.state(atlas))[0].waiting!.comments, 3);
   await assert.rejects(reviews.open(garden, 10), /Sample data/);
+});
+
+test('the next dashboard keeps the port, token and phone access of the one before, and opens no second page', async t => {
+  const checkout = await fixture(t);
+  const directory = join(checkout, 'data');
+  const log: string[] = [];
+  let end = () => {};
+  const left: Handoff[] = [];
+  let updates: Updates | undefined;
+  const options = { checkout, directory, build: async () => 'first', browser: () => { log.push('browser'); }, say: () => {},
+    tunnel: () => ({ name: async () => 'desk.tail1234.ts.net',
+      open: async () => { log.push('route'); return { ended: new Promise<void>(done => { end = done; }) }; },
+      close: async () => { end(); } }),
+    next: async (handoff: Handoff) => { left.push(handoff); },
+    tools: () => {
+      updates = new Updates({ directory, checkout, adapters: [], context: { run: async () => ({ stdout: '', stderr: '', exitCode: 1 }), system: liveSystem() },
+        working: () => false, plugins: async () => ({}), published: async () => ({}) });
+      return { updates } as never;
+    } };
+  const read = async ({ port, token }: { port: number; token: string }) =>
+    await (await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { 'X-Dashboard-Token': token } })).json() as State;
+  const app = await launch(['--tailscale'], options);
+  assert.ok(app);
+  t.after(() => app.close().catch(() => {}));
+  assert.equal((await read(app)).page, 'first');
+  for (let tries = 0; !log.includes('route') && tries < 100; tries++) await setTimeout(10);
+  await updates!.own!.restart();
+  assert.deepEqual(left, [{ port: app.port, token: app.token, remote: true }]);
+  await assert.rejects(fetch(`http://127.0.0.1:${app.port}/`));
+  await assert.rejects(stat(join(directory, 'dashboard.lock')), { code: 'ENOENT' });
+
+  log.length = 0;
+  const next = await launch([], { ...options, build: async () => 'second', handoff: left[0] });
+  assert.ok(next);
+  t.after(() => next.close().catch(() => {}));
+  assert.deepEqual([next.port, next.token, (await read(app)).page], [app.port, app.token, 'second']);
+  for (let tries = 0; !log.includes('route') && tries < 100; tries++) await setTimeout(10);
+  assert.deepEqual(log, ['route']);
+  await next.close();
 });

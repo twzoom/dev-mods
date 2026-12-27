@@ -22,12 +22,12 @@ const state: State = { sample: true, repos: [repo], updated: 1000, error: '', ho
 const render = (next: State, route: Route) =>
   renderToStaticMarkup(<Dashboard state={next} route={route} error="" now={121000} hash="#secret" />).replaceAll('<!-- -->', '');
 
-it('a failed update links to Tools', () => {
-  const failed: InboxItem = { id: 'u', kind: 'update-failed', place: 'Tools', title: 'Codex CLI update failed: offline',
+it('a failed update links to Update', () => {
+  const failed: InboxItem = { id: 'u', kind: 'update-failed', place: 'Update', title: 'Codex CLI update failed: offline',
     since: 1000, action: { type: 'tools' } };
   const page = render({ ...state, inbox: [failed] }, 'list');
   expect(page).toContain('<span class="status failing">Update failed</span>');
-  expect(page).toContain('href="/tools#secret">Open Tools');
+  expect(page).toContain('href="/tools#secret">Open Update');
 });
 
 it('a stopped Merge ready run opens its repo', () => {

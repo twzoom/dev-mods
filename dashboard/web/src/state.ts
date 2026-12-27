@@ -2,7 +2,7 @@ import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, Cle
   ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue } from '../../types';
 import { VOICE } from '../../voice';
 import type { Planets } from '../../planets';
-export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, VoiceState, Budgets, InboxItem, MergeResult,
+export type { BatchIssue, BatchIssueView, BatchPlan, ActivityLine, IssueTokens, LimitWindow, RepoTokens, ToolLimits, UsageState, ToolRow, ToolsState, UpdateRecord, VoiceState, Budgets, InboxItem, MergeResult,
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue, InboxKind, MergePr as Pr } from '../../types';
 export type { AgentAsk, AgentWork, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups, TranscriptEntry, TranscriptPart } from '../../types';
 export type { Pairing, RemoteDevice, RemoteState } from '../../types';
@@ -10,7 +10,9 @@ export type { ReviewChange, ReviewDraft, ReviewFile, ReviewMark, ReviewNote, Rev
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
-export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState; remote?: RemoteState };
+export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState; remote?: RemoteState;
+  /** Tells the page that the dashboard serves from an older or newer one. */
+  page?: string };
 
 /** `onAlive` hears of everything that arrives, a comment included. */
 export async function streamStates<T = State>(

@@ -92,7 +92,7 @@ export class Voice implements VoiceRequests {
     const wav = await readRecording(body);
     await this.swept;
     const { whisper, model } = await this.find();
-    if (!whisper || !model) throw new Refused('Dictation is not set up on this machine. See Tools.');
+    if (!whisper || !model) throw new Refused('Dictation is not set up on this machine. See Update.');
     if (this.running) throw new Refused('Another recording is being written down. Try again in a moment.');
     const running = this.running = new AbortController();
     const name = `${randomUUID()}.wav`;
@@ -123,6 +123,8 @@ export class Voice implements VoiceRequests {
       child.stdin?.end();
     });
   }
+
+  get busy() { return this.running !== undefined; }
 
   close() { this.running?.abort(); }
 }

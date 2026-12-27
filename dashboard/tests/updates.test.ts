@@ -31,7 +31,7 @@ async function fixture(t: Temporary, options: { directory?: string; start?: numb
   const machine = {
     now: options.start ?? 1000 * HOUR, versions: { claude: '1.0.0', agy: '2.0.0' } as Record<string, string>,
     next: { claude: '1.1.0' } as Record<string, string>, failing: '', busy: false,
-    plugins: [] as ToolId[][], calls: [] as string[],
+    plugins: [] as (ToolId[] | undefined)[], broken: {} as Partial<Record<ToolId, string>>, calls: [] as string[],
   };
   const run = async ([path, ...args]: string[]) => {
     const name = path.split('/').pop()!;
@@ -46,9 +46,9 @@ async function fixture(t: Temporary, options: { directory?: string; start?: numb
   const updates = new Updates({
     directory, checkout: directory, context: { run, system }, adapters: adapters(directory),
     working: host => machine.busy && host === 'claude',
-    plugins: async tools => { machine.plugins.push(tools); return {}; },
+    plugins: async tools => { machine.plugins.push(tools); return { ...machine.broken }; },
     published: async () => ({ 'py-flow': '0.2.0' }),
-    now: () => machine.now,
+    now: () => machine.now, poll: 5,
   });
   t.after(() => updates.close());
   const log = async () => (await readFile(join(directory, 'updates.jsonl'), 'utf8')).trim().split('\n')
@@ -133,7 +133,7 @@ test('failed run reaches the Inbox', async t => {
   machine.failing = 'claude';
   await updates.tick();
   const [item] = inboxItems({ repos: [], tools: updates.state() });
-  assert.deepEqual([item.kind, item.place, item.title], ['update-failed', 'Tools',
+  assert.deepEqual([item.kind, item.place, item.title], ['update-failed', 'Update',
     'Claude Code update failed: claude update exited 1: offline']);
   // A skip afterwards keeps the failure.
   machine.busy = true;
@@ -195,6 +195,8 @@ test('the plugin step names what failed per CLI', async () => {
   assert.deepEqual(await step(['claude', 'codex']), { codex: 'offline' });
   assert.deepEqual(commands[0].slice(0, 5), ['/bin/uv', 'run', '--no-project', '--python', '>=3.14']);
   assert.deepEqual(commands[0].slice(6), ['--tool', 'claude', '--tool', 'codex']);
+  assert.deepEqual(await step(), { codex: 'offline' });
+  assert.deepEqual(commands[1].slice(6), [], 'as `just update`');
 });
 
 test('reads the versions on main from the origin repository', async t => {
@@ -252,4 +254,75 @@ test('an update waits for a Codex agent that waits for the owner', async t => {
   listeners.get('turn/completed')!({ threadId: 'one', turn: { id: 'turn', status: 'completed' } });
   assert.equal(working('codex'), false);
   await threads.close();
+});
+
+/** The checkout and process of a dashboard, with what happened to them. */
+function owned(updates: Updates) {
+  const own = { steps: [] as string[], waits: undefined as string | undefined, refuses: '', broken: '' };
+  updates.own = {
+    pull: async () => { own.steps.push('pull'); if (own.refuses) throw new Error(own.refuses); return { before: 'aaaaaaa', after: 'bbbbbbb' }; },
+    build: async () => { own.steps.push('build'); if (own.broken) throw new Error(own.broken); },
+    waits: () => own.waits,
+    restart: async () => { own.steps.push('restart'); },
+  };
+  return own;
+}
+
+test('Update all pulls, updates every plugin, builds and then restarts', async t => {
+  const { machine, updates, log, enable } = await fixture(t);
+  await enable();
+  const own = owned(updates);
+  // Its CLI has to wait, but its plugins don't.
+  machine.busy = true;
+  await updates.run({ trigger: 'manual' });
+  assert.deepEqual([own.steps, machine.plugins], [['pull', 'build', 'restart'], [undefined]]);
+  const lines = await log();
+  assert.deepEqual(lines.map(line => [line.tool, line.ok, line.skipped]),
+    [['claude', false, 'a session is working'], ['antigravity', true, undefined], ['dev-mods', true, undefined]]);
+  assert.deepEqual([lines[2].before, lines[2].after], ['aaaaaaa', 'bbbbbbb']);
+  assert.equal(updates.state().own?.last?.after, 'bbbbbbb');
+});
+
+test('the daily run and the update of one CLI leave the checkout and the dashboard alone', async t => {
+  const { updates, enable } = await fixture(t);
+  await enable();
+  const own = owned(updates);
+  await updates.tick();
+  await updates.run({ tools: ['claude'], trigger: 'manual' });
+  assert.deepEqual(own.steps, []);
+});
+
+test('a pull or build that fails updates the rest, restarts nothing and reaches the Inbox', async t => {
+  const { machine, updates, log, enable } = await fixture(t);
+  await enable();
+  const own = owned(updates);
+  own.refuses = 'dev-mods is on topic, not main';
+  machine.broken = { claude: 'offline', codex: 'no market' };
+  await updates.run({ trigger: 'manual' });
+  assert.deepEqual([own.steps, machine.versions.claude], [['pull'], '1.1.0']);
+  assert.deepEqual((await log()).map(line => [line.tool, line.error]), [['claude', 'plugins: offline'], ['antigravity', undefined],
+    ['dev-mods', 'git pull: dev-mods is on topic, not main; plugins of codex: no market']]);
+  assert.ok(inboxItems({ repos: [], tools: updates.state() }).some(item => item.title.startsWith('dev-mods update failed: git pull')));
+  Object.assign(own, { refuses: '', broken: 'npm run build failed', steps: [] });
+  machine.broken = {};
+  await updates.run({ trigger: 'manual' });
+  assert.deepEqual(own.steps, ['pull', 'build']);
+  assert.equal(updates.state().own?.last?.error, 'npm run build failed, so the dashboard was not restarted');
+  own.broken = '';
+  await updates.run({ trigger: 'manual' });
+  assert.deepEqual([own.steps.at(-1), inboxItems({ repos: [], tools: updates.state() })], ['restart', []]);
+});
+
+test('a restart waits for what it would cut off, and nothing else starts meanwhile', async t => {
+  const { updates, enable } = await fixture(t);
+  await enable();
+  const own = owned(updates);
+  own.waits = 'Merge ready in atlas';
+  const running = updates.run({ trigger: 'manual' });
+  while (!updates.state().restart) await new Promise(done => setTimeout(done, 5));
+  assert.equal(updates.state().restart?.waits, 'Merge ready in atlas');
+  assert.deepEqual([updates.busy, (await updates.request()).status, own.steps], [false, 409, ['pull', 'build']]);
+  own.waits = undefined;
+  await running;
+  assert.equal(own.steps.at(-1), 'restart');
 });

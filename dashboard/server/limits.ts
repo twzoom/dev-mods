@@ -38,6 +38,32 @@ export async function claudeLimits(file: string): Promise<LimitWindow[]> {
   });
 }
 
+/** Asks `claude` for its plan limits and leaves out its scan of all transcripts. */
+export const USAGE_REQUEST = JSON.stringify({ type: 'control_request', request_id: 'limits',
+  request: { subtype: 'get_usage', skip_behaviors: true } }) + '\n';
+
+type ClaudeWindow = { utilization?: number; utilization_precise?: number | null; resets_at?: string | null } | null;
+
+/** The answer to `USAGE_REQUEST` among the lines that `claude` prints; nothing when the account has no plan limits. */
+export function claudeUsage(output: string, now: number): LimitWindow[] {
+  for (const line of output.split(/\r?\n/)) {
+    let message;
+    try { message = JSON.parse(line); } catch { continue; }
+    if (message?.type !== 'control_response' || message.response?.request_id !== 'limits') continue;
+    if (message.response.subtype !== 'success') break;
+    const { rate_limits_available: available, rate_limits: limits } = message.response.response ?? {};
+    if (available === false) return [];
+    const windows = Object.entries(CLAUDE).flatMap(([key, minutes]) => {
+      const item = limits?.[key] as ClaudeWindow | undefined;
+      const used = isNumber(item?.utilization_precise) ? item.utilization_precise : item?.utilization;
+      return isNumber(used) ? [window(key, windowLabel(minutes), minutes, 100 - used, Date.parse(item?.resets_at ?? ''), now)] : [];
+    });
+    if (windows.length) return windows;
+    break;
+  }
+  throw new Error('claude did not report its limits');
+}
+
 type CodexWindow = { usedPercent?: number; windowDurationMins?: number | null; resetsAt?: number | null } | null;
 type Snapshot = { limitId?: string | null; limitName?: string | null; primary?: CodexWindow; secondary?: CodexWindow };
 

@@ -41,7 +41,7 @@ it('offers batch controls alongside other requests, previews the scope and confi
     let shown: Work | undefined;
     const resolveBatch = vi.fn(async () => 'done');
     function Harness() {
-      const work = useWork([current], [], { resolveBatch, act: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+      const work = useWork([current], [], { resolveBatch, dismiss: vi.fn(), act: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
       if (!shown) work.resolveBatch(current, defer);
       shown = work;
       return work.dialog;
@@ -87,7 +87,7 @@ it('a filter opens what is folded, and the name of a repo shows all of it', () =
   const current: Repo = { ...repo, issues: [issue(1), issue(2, { title: 'Draw the coast' }), issue(3)] };
   const card = (text: string) => {
     function Harness() {
-      const work = useWork([current], ['claude'], { act: vi.fn(), start: vi.fn(), merge: vi.fn(), resolveBatch: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+      const work = useWork([current], ['claude'], { act: vi.fn(), start: vi.fn(), merge: vi.fn(), resolveBatch: vi.fn(), dismiss: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
       return <RepoCard repo={current} items={workItems({ repos: [current] })} sessions={[]} work={work} actions={{ mergeReady: vi.fn(), stopMergeReady: vi.fn() }}
         now={0} text={text} hash="" onGo={vi.fn()} onSession={vi.fn()} />;
     }
@@ -164,7 +164,7 @@ it('Stop, Merge and Resume for a conflict ask on a phone as they do on the compu
     (work: Work) => work.fix({ type: 'conflict', folder: 'atlas', conflict: { branches: ['issue/4-x', 'issue/5-y'], files: ['a.py'], since: 0 }, issues: [4] }, 4)]) {
     let shown: Work | undefined;
     function Harness() {
-      const work = useWork([current], ['claude'], { act, merge, start, resolveBatch: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+      const work = useWork([current], ['claude'], { act, merge, start, resolveBatch: vi.fn(), dismiss: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
       if (!shown) step(work);
       shown = work;
       return work.dialog;
@@ -253,7 +253,7 @@ it('stops an agent only after the owner confirms', () => {
   let clicked = false;
   let running: Session['work'] = [];
   function Harness() {
-    shown = useWork([repo], ['claude'], { act, resolveBatch: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+    shown = useWork([repo], ['claude'], { act, resolveBatch: vi.fn(), dismiss: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
     if (!clicked) { clicked = true; shown.act(session('a', 'working', { issue: 7, work: running }), 'stop'); }
     return shown.dialog ?? null;
   }
@@ -296,7 +296,7 @@ it('warns on individual starts without replacing the file overlap check or addin
   expect(actions(page)).toEqual([['Start']]);
   const start = vi.fn(async () => ({ message: 'Started' }));
   function Harness({ overlap }: { overlap: boolean }) {
-    const work = useWork([repo], ['claude'], { start, merge: vi.fn(), resolveBatch: vi.fn(), act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions }, [], usage);
+    const work = useWork([repo], ['claude'], { start, merge: vi.fn(), resolveBatch: vi.fn(), dismiss: vi.fn(), act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions }, [], usage);
     if (!work.busy && !work.dialog) work.start(repo, issue(1, overlap ? { overlaps: [{ path: 'map.py', branches: ['one'] }] } : {}), 'work');
     return work.dialog ?? null;
   }

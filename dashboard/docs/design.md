@@ -412,7 +412,7 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 | merge-stopped | A Merge ready run stopped early | Its PR closes or gets a new commit, or a new run starts | Yes |
 | batch | A batch issue needs the owner, unless another kind asks already and no other issue waits for it; or the batch file can't be read | The issue moves on, or the batch stops | Yes |
 | batch-limit | One notice per batch names the waiting issues, tool, window, usage, threshold and reset time | The wait ends or the batch stops | No |
-| agent-cache | A waiting agent's prompt cache is about to expire or has expired | The agent takes a turn or stops | No, a warning |
+| agent-cache | A waiting agent's prompt cache is about to expire or has expired | The agent takes a turn or stops, or Dismiss warning, which lasts until its next turn | No, a warning |
 | conflict | An open PR conflicts with its base | The conflict is resolved or the PR closes | Yes, unless its agent resolves it or waits for its turn |
 
 When CI fails on the head of an issue's open PR, the dashboard resumes that issue's agent by itself: once per head and,

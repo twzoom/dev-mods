@@ -23,7 +23,7 @@ import { Transcript, type FollowTranscript } from './Transcript';
 import { Usage } from './Usage';
 import type { Act } from './useWork';
 import { workItems } from './work';
-import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, followTranscript, merge, mergeReady, mockupImage, mockups, openReview, pairPhone, push, removePhone, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startSession, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, dismissItem, followTranscript, merge, mergeReady, mockupImage, mockups, openReview, pairPhone, push, removePhone, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startSession, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
@@ -32,6 +32,7 @@ const noActions: RepoActions = {
   batchPlan: () => Promise.reject(new Error('Could not order the issues')),
   startBatch: () => Promise.reject(new Error('Could not start the batch')),
   resolveBatch: () => Promise.reject(new Error('Could not update the batch')),
+  dismiss: () => Promise.reject(new Error('Could not dismiss the warning')),
   search: () => Promise.reject(new Error('Could not search issues')),
   start: ({ number }) => Promise.reject(new Error(`Could not start #${number}`)),
   changes: () => Promise.reject(new Error('Could not read the changes')),
@@ -326,6 +327,7 @@ export function App() {
         batchPlan: (name, numbers, host) => batchPlan(token(), name, numbers, host),
         startBatch: (name, numbers, host) => startBatch(token(), name, numbers, host),
         resolveBatch: (name, request) => resolveBatch(token(), name, request),
+        dismiss: id => dismissItem(token(), id),
         search: (name, query) => search(token(), name, query),
         start: request => startAgent(token(), request),
         changes: name => changes(token(), name),

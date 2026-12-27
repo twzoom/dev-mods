@@ -76,7 +76,7 @@ function click(merge: Merge, prs: Pr[]) {
   let clicked = false;
   let shown: Work | undefined;
   function Harness() {
-    shown = useWork([{ ...repo, folder: 'garden', prs }], [], { merge, resolveBatch: vi.fn(), start: vi.fn(), act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+    shown = useWork([{ ...repo, folder: 'garden', prs }], [], { merge, resolveBatch: vi.fn(), dismiss: vi.fn(), start: vi.fn(), act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
     if (!clicked) {
       clicked = true;
       shown.ask({ folder: 'garden', number: 8, head: 'x' });
@@ -136,7 +136,7 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   let clicked = false;
   let shown: Work | undefined;
   function Harness() {
-    shown = useWork([repo], ['codex'], { resolveBatch: vi.fn(), merge: vi.fn(), start, act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+    shown = useWork([repo], ['codex'], { resolveBatch: vi.fn(), dismiss: vi.fn(), merge: vi.fn(), start, act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
     if (!clicked) { clicked = true; shown.fix(action, 3); }
     return shown.dialog ?? null;
   }
@@ -206,4 +206,13 @@ it('a cache warning says when, and offers the terminal first and Stop in the men
     repo: 'atlas', number: 1, title: "Claude's cache expires at 14:32", action: { type: 'agents' } }] }, 'list');
   for (const text of ['Cache running out</span>', 'cache expires at 14:32',
     '<button type="button" class="primary small">Open terminal</button>', 'Stop…</button>']) expect(page).toContain(text);
+});
+
+it('a cache warning can be dismissed, also for an agent that only has a transcript', () => {
+  const session: Session = { host: 'claude', id: 'c', state: 'finished', group: 'review', last: 'finished', at: 0, idleSince: 0,
+    repo: 'atlas', limited: false, actions: ['transcript'] };
+  const warned = { ...state, sessions: [session], inbox: [{ id: 'agent-cache:claude:c:0', kind: 'agent-cache' as const, since: 0,
+    repo: 'atlas', title: "Claude's cache has expired", action: { type: 'agents' as const } }] };
+  expect(render(warned, 'list')).toContain('>Dismiss warning</button>');
+  expect(render({ ...warned, inbox: [] }, 'list')).not.toContain('Dismiss warning');
 });

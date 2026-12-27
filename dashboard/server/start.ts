@@ -6,6 +6,7 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cacheSettings, loadSettings, savePlanet, saveSettings } from './settings.ts';
 import { cacheStep } from './cache.ts';
+import { Dismissed } from './dismissed.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
   sampleAgents, sampleBatch, sampleRemote, sampleSetup, sampleShares, sampleTools, sampleTranscripts, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
@@ -223,6 +224,8 @@ export async function launch(args: string[], options: Options = defaults) {
       if (!live?.mockups) throw new Refused('Agents are off');
       return live.mockups;
     };
+    const dismissed = new Dismissed(sample ? undefined : options.directory);
+    await dismissed.load();
     const sampled = sampleReviews(Date.now());
     const own = live?.reviews;
     const running = await serve({
@@ -246,7 +249,7 @@ export async function launch(args: string[], options: Options = defaults) {
         return { ...state, repos: scanned ?? found, sessions, tools: updates?.state(), voice: await live?.voice?.state(),
           usage: readings && { ...readings, startLimits: live?.batches?.limits } };
       } : async () => {
-        const [usage, sessions] = [sampleUsage(), sampleSessions()];
+        const [usage, sessions] = [sampleUsage(), sampleSessions(sampleAt)];
         const repos = await Promise.all(samples.map(async repo => ({ ...repo, reviews: await sampled.state(repo, sessions),
           ...repo.batch && { batch: sampleBatch(sampleAt, usage) } })));
         return { repos, budgets: sampleBudgets, pauses: samplePauses, sessions, tools: sampleTools(), usage, voice: sampleVoiceState };
@@ -275,6 +278,7 @@ export async function launch(args: string[], options: Options = defaults) {
         reviewMockups: (repo, number, request) => refresh!.action(repo, () => mockups().review(repo, number, request)),
       } : sampleActions,
       agents: sample ? sampleAgents : live?.agents,
+      dismissed,
       shares: sample ? sampleShares : live?.shares,
       reviews: sample ? sampled : own && {
         open: (...request) => own.open(...request), change: (...request) => own.change(...request), resume: (...request) => own.resume(...request),

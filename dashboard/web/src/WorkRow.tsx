@@ -163,6 +163,10 @@ export function WorkRow({ item, now, work, pick, onHome = false, suggested = fal
   }
   if (ask) buttons.push(...askButtons(ask));
   if (terminal && !asking) buttons.push(terminal);
+  // Not every agent can be reached from here, and its owner may be done with it.
+  const warnings = asks.filter(entry => entry.kind === 'agent-cache').map(entry => entry.id);
+  if (warnings.length) buttons.push(<button key="dismiss-cache" type="button" className="small" disabled={work.busy}
+    title="Changes nothing about the agent. It warns again after another turn" onClick={() => work.dismissWarnings(warnings)}>Dismiss warning</button>);
   const startable = issue && repo && !pick && !hasAgent(item) && !next;
   if (startable) {
     buttons.push(<StartButton key="start" repo={repo} issue={issue} work={work} box={row} resume={issue.inWork || prs.length > 0} primary={main()} />);

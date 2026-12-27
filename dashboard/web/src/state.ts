@@ -217,6 +217,10 @@ export const actOn = (token: string, session: Session, action: SessionAction) =>
   post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action }, 'Could not reach that agent')
     .then(data => data.message);
 
+/** Hides an Inbox item. Only a cache warning can be dismissed. */
+export const dismissItem = (token: string, id: string) =>
+  post<{ message: string }>(token, '/api/inbox-dismiss', { id }, 'Could not dismiss the warning').then(data => data.message);
+
 export const answerAgent = (token: string, { host, id }: Session, ask: AgentAsk, answer: AskAnswer) =>
   post<{ message: string }>(token, '/api/answer', { host, id, ask: ask.id, ...answer }, 'Could not send the answer').then(data => data.message);
 

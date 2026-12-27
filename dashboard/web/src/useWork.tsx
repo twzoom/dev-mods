@@ -21,7 +21,9 @@ export type TalkActions = MockupActions & {
   reply: (session: Session, text: string, ends?: true, share?: string) => Promise<string>;
 };
 export type WorkActions = { start: Launch; merge: Merge; act: Act; talk: TalkActions; reviews: ReviewActions;
-  resolveBatch: (folder: string, request: BatchResolution) => Promise<string> };
+  resolveBatch: (folder: string, request: BatchResolution) => Promise<string>;
+  /** Hides an Inbox item by its ID. */
+  dismiss: (id: string) => Promise<string> };
 
 /** Everything a row can do: start, resume, merge, fix a conflict, and reach or answer an agent. Reports through one note and failure. */
 export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkActions, sessions: Session[] = [], usage?: UsageState) {
@@ -115,6 +117,8 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
     resumeReview: (folder: string, pr: number) => void run(() => actions.reviews.resume(folder, pr, host)),
     dismissReview: (folder: string, pr: number, reviews: number[]) =>
       void run(() => actions.reviews.change(folder, pr, { type: 'dismiss', reviews }).then(() => `The review on PR #${pr} no longer waits for the agent`)),
+    /** Hides these cache warnings of one row. */
+    dismissWarnings: (ids: string[]) => void run(() => Promise.all(ids.map(actions.dismiss)).then(([said]) => said)),
     review: (folder: string, number: number, session: Session) => setReviewing({ folder, number, session }),
     merging: merger.merging || launch.busy, busy: merger.merging || launch.busy || acting,
     note, setNote, failure, setFailure, dialog,

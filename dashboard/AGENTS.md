@@ -32,6 +32,7 @@ with the balanced tier when the issue has no clear model label.
 It starts a session without an issue. One at a time per repository; a second one meanwhile is a 409.
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
 `dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
+`/api/inbox-dismiss` takes the `id` of a cache warning in `state.inbox` and hides it on every page until the agent's next turn; one that is gone is a 409.
 `/api/answer` takes `host`, `id`, the `ask` it answers and either `answers` (per question ID the picked labels and own words, with an optional `shares`: per question ID the ID of dropped files) or
 `allow` with an optional `reason` for a denial. `/api/reply` takes `host`, `id`, `text`, `at`, the session's time as the page
 shows it, and `ends: true` when the owner knows that this ends work the agent still runs; without it that is a 409. An optional `share` allows an empty `text`. `/api/mockups` (`folder`, `number`), `/api/mockup-image` (also `comment`, `index`) and `/api/mockup-review` (also `comment`,
@@ -57,7 +58,7 @@ a phone. `/api/pair` and `/api/session` exist for phones only (see Phone access)
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
 `state.inbox` lists what needs the owner. `server/inbox.ts` derives it from each scan with one producer per kind;
-nothing is stored. A new kind adds a producer, its `InboxKind` in `types.ts` and its status in `web/src/WorkRow.tsx`.
+only the IDs of dismissed items are stored (`server/dismissed.ts`). A new kind adds a producer, its `InboxKind` in `types.ts` and its status in `web/src/WorkRow.tsx`.
 
 `web/src/work.ts` joins issues, sessions, pull requests and Inbox items into the rows of Home and the repo screens, and gives each
 one stage. Every session and Inbox item must end up on a row. `RepoCard.tsx` is a repo on Home; what belongs to none is under Elsewhere. `web/src/useWork.tsx` holds what a row can do, `Answer.tsx` the forms
@@ -82,7 +83,7 @@ carry the token in a header. Bind to loopback, validate Host and send no CORS he
 Verify the lock's process start time and challenge response before reopening a running instance.
 
 Put each kind of persistent data in its own subfolder, such as `activity/`, `events/pr-flow/`,
-`events/sessions/`, `asks/`, `ci/`, `batches/`, `reviews/`, `shares/`, `voice/`, `remote/` and `builds/`. Only `settings.json`, `dashboard.lock`, `devices.json`,
+`events/sessions/`, `asks/`, `dismissed/`, `ci/`, `batches/`, `reviews/`, `shares/`, `voice/`, `remote/` and `builds/`. Only `settings.json`, `dashboard.lock`, `devices.json`,
 `limits.json` and `updates.jsonl` sit at the top of the folder. Every JSON line includes `"v": 1`.
 Use UTF-8 and node:path for filesystem operations.
 

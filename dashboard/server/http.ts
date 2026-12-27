@@ -9,6 +9,7 @@ import type { AgentRequests } from './starts.ts';
 import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, ReviewChange, Session, SessionAction,
   SessionHost, RemoteState, StartAction, ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
+import { Dismissed } from './dismissed.ts';
 import { inboxItems } from './inbox.ts';
 import { Outdated } from './mockups.ts';
 import type { Reviews } from './reviews.ts';
@@ -122,6 +123,8 @@ export async function serve(options: {
   actions?: Actions;
   update?: (tool?: string) => Promise<{ status: number; message: string }>;
   agents?: AgentRequests;
+  /** Without it a dismissal stays in memory. */
+  dismissed?: Dismissed;
   shares?: ShareRequests;
   reviews?: ReviewRequests;
   /** `followInterval`: how often an open transcript is looked at. */
@@ -131,6 +134,7 @@ export async function serve(options: {
   remote?: RemoteRequests & Partial<Pick<Remote, 'attach' | 'admit'>>;
 }) {
   const token = options.token ?? randomBytes(32).toString('hex');
+  const dismissed = options.dismissed ?? new Dismissed();
   const readSnapshot = async (): Promise<Snapshot & { inbox: InboxItem[] }> => {
     const repos = await options.repos();
     const snapshot = options.snapshot ? await options.snapshot(repos) : { repos };
@@ -141,7 +145,8 @@ export async function serve(options: {
     homeView: options.homeView ?? 'list', planets: options.planets ?? {}, page: options.page,
   };
   const clients = new Set<ServerResponse>();
-  const shown = (): State => options.remote ? { ...state, remote: options.remote.state() } : state;
+  const shown = (): State => ({ ...state, inbox: state.inbox.filter(item => !dismissed.has(item.id)),
+    ...options.remote && { remote: options.remote.state() } });
   const behind = new Set<ServerResponse>();
   const send = (response: ServerResponse) => {
     // A phone without a signal reads nothing. It gets the newest state later instead of all it missed.
@@ -366,6 +371,21 @@ export async function serve(options: {
     if (!options.agents) { response.writeHead(404).end(); return; }
     const reply = await options.agents.act(host, id, action);
     answer(response, reply.status, reply.body);
+  }
+  /** Only a cache warning can go without anything being done about it. The agent's next turn makes a new one, with another ID. */
+  async function dismiss(request: IncomingMessage, response: ServerResponse) {
+    const id = (await readJson(request))?.id;
+    if (typeof id !== 'string') { response.writeHead(400).end(); return; }
+    if (!state.inbox.some(item => item.id === id && item.kind === 'agent-cache')) {
+      answer(response, 409, { message: 'That warning is gone already' }); return;
+    }
+    try { await dismissed.add(id); }
+    catch (error) {
+      console.error('Dashboard dismissed items:', (error as Error).message);
+      answer(response, 500, { message: 'The warning could not be dismissed' }); return;
+    }
+    broadcast();
+    answer(response, 200, { message: 'Dismissed the cache warning' });
   }
   /** An answer to what an agent waits for: per question the picked labels and own words, or a decision with an optional reason. */
   async function answerAsk(request: IncomingMessage, response: ServerResponse) {
@@ -627,6 +647,7 @@ export async function serve(options: {
       if (request.method === 'POST' && pathname === '/api/start') { await guarded(start, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/session-start') { await guarded(startSession, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/agent') { await guarded(act, request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/inbox-dismiss') { await dismiss(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/answer') { await guarded(answerAsk, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/reply') { await guarded(reply, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/share') { await share(request, response); return; }

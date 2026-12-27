@@ -7,6 +7,7 @@ import { ciSettings, conflictSettings, defaults, loadSettings, savePlanet, saveS
 import { wordless } from '../server/names.ts';
 import { discover, parseRepo } from '../server/repos.ts';
 import { sampleRepos, sampleSnapshot, sampleActions, sampleAgents, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
+import { Dismissed } from '../server/dismissed.ts';
 import { inboxItems } from '../server/inbox.ts';
 import { loadBaseline } from '../server/setup.ts';
 import { fileURLToPath } from 'node:url';
@@ -1205,4 +1206,61 @@ test('the next dashboard keeps the port, token and phone access of the one befor
   for (let tries = 0; !log.includes('route') && tries < 100; tries++) await setTimeout(10);
   assert.deepEqual(log, ['route']);
   await next.close();
+});
+
+test('a dismissed cache warning stays away, also after a restart, until the agent took another turn', async t => {
+  const web = await fixture(t);
+  let idleSince = 1;
+  const row = () => ({ host: 'claude', id: 'one', state: 'finished', group: 'review', last: 'finished', at: idleSince, idleSince,
+    repo: 'garden', limited: false, actions: ['transcript'], cache: { expiresAt: 3, warnedAt: 2, expired: true } }) as const;
+  const waiting = { ...row(), id: 'two', state: 'waiting', group: 'needs-input', cache: undefined } as const;
+  const run = async () => {
+    const dismissed = new Dismissed(web);
+    await dismissed.load();
+    const app = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed,
+      snapshot: async () => ({ repos: sampleSnapshot(Date.now()).map(repo => ({ ...repo, prs: [], issues: [], batch: undefined })), sessions: [row(), waiting] }) });
+    t.after(app.close);
+    const headers = { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' };
+    const address = `http://127.0.0.1:${app.port}/api/`;
+    return {
+      close: app.close,
+      shown: async () => (await (await fetch(address + 'state', { headers })).json() as State).inbox.map(item => item.id).filter(id => id.startsWith('agent-')),
+      dismiss: async (id: unknown, more = {}) => (await fetch(address + 'inbox-dismiss', { method: 'POST', headers: { ...headers, ...more }, body: JSON.stringify({ id }) })).status,
+    };
+  };
+  const [cache, asks] = ['agent-cache:claude:one:1', 'agent-waiting:claude:two'];
+  const first = await run();
+  assert.deepEqual((await first.shown()).sort(), [cache, asks]);
+  assert.equal(await first.dismiss(cache, { 'X-Dashboard-Token': '' }), 403);
+  assert.equal(await first.dismiss(1), 400);
+  // Anything else still needs the owner.
+  assert.equal(await first.dismiss(asks), 409);
+  assert.equal(await first.dismiss('agent-cache:claude:one:0'), 409);
+  assert.equal(await first.dismiss(cache), 200);
+  assert.deepEqual(await first.shown(), [asks]);
+  await first.close();
+
+  const second = await run();
+  assert.deepEqual(await second.shown(), [asks]);
+  await second.close();
+  idleSince = 9;
+  assert.deepEqual((await (await run()).shown()).sort(), ['agent-cache:claude:one:9', asks]);
+});
+
+test('dismissals are dropped after a month, and a broken file only shows the items again', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dismissed-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let now = 0;
+  const items = new Dismissed(directory, () => now);
+  await items.load();
+  await Promise.all([items.add('a'), items.add('b')]);
+  assert.deepEqual([items.has('a'), items.has('b')], [true, true]);
+  now = 31 * 86_400_000;
+  await items.add('c');
+  assert.deepEqual([items.has('a'), items.has('c')], [false, true]);
+  await writeFile(join(directory, 'dismissed', 'inbox.json'), '{');
+  t.mock.method(console, 'error', () => {});
+  const next = new Dismissed(directory);
+  await next.load();
+  assert.equal(next.has('c'), false);
 });

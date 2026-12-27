@@ -282,7 +282,7 @@ export function App() {
     choose(view);
   }
 
-  const starting = useNewSession(state?.repos ?? [], state ? startable(state) : [], request => startSession(token(), request));
+  const starting = useNewSession(state?.repos ?? [], state ? startable(state) : [], request => startSession(token(), request), state?.usage, now);
   const mic = canRecord();
 
   const commands = buildCommands(state?.repos ?? [], {
@@ -325,7 +325,7 @@ export function App() {
         mergeReady: (name, prs) => mergeReady(token(), name, prs),
         stopMergeReady: name => stopMergeReady(token(), name),
         batchPlan: (name, numbers, host) => batchPlan(token(), name, numbers, host),
-        startBatch: (name, numbers, host) => startBatch(token(), name, numbers, host),
+        startBatch: (name, numbers, host, auto) => startBatch(token(), name, numbers, host, auto),
         resolveBatch: (name, request) => resolveBatch(token(), name, request),
         dismiss: id => dismissItem(token(), id),
         search: (name, query) => search(token(), name, query),

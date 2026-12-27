@@ -1,12 +1,13 @@
 import { useContext } from 'react';
+import { STALE } from '../../auto';
 import { follow } from './follow';
 import { Header, type Status } from './Header';
 import { ViewContext } from './phone';
 import { hostNames } from './host';
 import type { Budgets, IssueTokens, LimitWindow, RepoTokens, ToolLimits, ToolsState, UsageState } from './state';
 
-/** Claude's limits are only saved while a terminal session draws its status line, so a reading can be old. */
-export const OLD = 15 * 60_000;
+/** A CLI that can't be asked keeps its last reading, so one can be old. */
+export const OLD = STALE;
 export function age(ms: number) {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 60) return `${minutes}m`;

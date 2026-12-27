@@ -8,7 +8,7 @@ import { DropBox, dropsInto } from './DropBox';
 import { useFiles, useRowBox } from './files';
 import { follow } from './follow';
 import { hostNames } from './host';
-import { StartUsage } from './Limits';
+import { autoLabel, autoTitle, StartUsage } from './Limits';
 import { Menu } from './Menu';
 import { MergeButton } from './Merge';
 import { ViewContext } from './phone';
@@ -87,13 +87,13 @@ function WaitingReview({ waiting, next }: { waiting: NonNullable<ReviewMark['wai
 export type Pick = { checked: boolean; onToggle: () => void };
 
 /** Starts an agent on an issue, or resumes it. `box` holds the files that go along. */
-export function StartButton({ repo, issue, work, box, resume = false, primary = false }: {
-  repo: Repo; issue: WorkIssue; work: Work; box: string; resume?: boolean; primary?: boolean;
+export function StartButton({ repo, issue, work, now, box, resume = false, primary = false }: {
+  repo: Repo; issue: WorkIssue; work: Work; now: number; box: string; resume?: boolean; primary?: boolean;
 }) {
   const files = useFiles(box);
   return <button type="button" className={primary ? 'primary small' : 'small'} disabled={work.busy || files.copying}
     onClick={() => work.start(repo, issue, resume ? 'resume' : 'work')}
-    title={files.copying ? 'Your files are still being copied' : `${resume ? 'Resume' : 'Start work on'} #${issue.number} with a background ${hostNames[work.host]} agent. This uses tokens.${files.items.length ? ' Your files go along.' : ''}`}>{resume ? 'Resume' : 'Start'}</button>;
+    title={files.copying ? 'Your files are still being copied' : `${resume ? 'Resume' : 'Start work on'} #${issue.number} with a background ${hostNames[work.host]} agent. This uses tokens.${files.items.length ? ' Your files go along.' : ''}${autoTitle(work.pick, now)}`}>{resume ? 'Resume' : 'Start'}{autoLabel(work.pick)}</button>;
 }
 
 /** One piece of work: where it stands, what it is, and what can be done with it next. */
@@ -140,10 +140,13 @@ export function WorkRow({ item, now, work, pick, onHome = false, suggested = fal
   // The agent learns of the review instead of an ordinary Resume.
   const next = waiting.length && repo && issue ? nextFor(item.sessions, repo.folder, issue.number) : undefined;
   if (next?.kind === 'reply' || next?.kind === 'start') {
-    const name = hostNames['session' in next ? next.session.host : next.host && work.hosts.includes(next.host) ? next.host : work.host];
+    // An agent that worked on it before goes on, so Auto picks only without one.
+    const own = 'session' in next ? next.session.host : next.host && work.hosts.includes(next.host) ? next.host : undefined;
+    const name = hostNames[own ?? work.host];
+    const pick = own ? undefined : work.pick;
     for (const { pr } of waiting) buttons.push(<button key={`resume-${pr}`} type="button" className={main() ? 'primary small' : 'small'} disabled={work.busy}
-      title={`${next.kind === 'reply' ? `Points ${name} at your review in the same session` : `Resumes #${issue!.number} with a background ${name} agent and points it at your review`}. This uses tokens.`}
-      onClick={() => work.resumeReview(repo!.folder, pr)}>{waiting.length > 1 ? `Resume for #${pr}` : 'Resume'}</button>);
+      title={`${next.kind === 'reply' ? `Points ${name} at your review in the same session` : `Resumes #${issue!.number} with a background ${name} agent and points it at your review`}. This uses tokens.${autoTitle(pick, now)}`}
+      onClick={() => work.resumeReview(repo!.folder, pr)}>{waiting.length > 1 ? `Resume for #${pr}` : 'Resume'}{autoLabel(pick)}</button>);
   }
   // Away from the computer the transcript stands where the terminal does.
   const reachable = sessions.find(session => session.actions?.includes(away ? 'transcript' : 'terminal'));
@@ -169,7 +172,7 @@ export function WorkRow({ item, now, work, pick, onHome = false, suggested = fal
     title="Changes nothing about the agent. It warns again after another turn" onClick={() => work.dismissWarnings(warnings)}>Dismiss warning</button>);
   const startable = issue && repo && !pick && !hasAgent(item) && !next;
   if (startable) {
-    buttons.push(<StartButton key="start" repo={repo} issue={issue} work={work} box={row} resume={issue.inWork || prs.length > 0} primary={main()} />);
+    buttons.push(<StartButton key="start" repo={repo} issue={issue} work={work} now={now} box={row} resume={issue.inWork || prs.length > 0} primary={main()} />);
   }
   // An open form brings a box of its own, and a question that takes only its options has none.
   const formed = answers.some(session => opened(session) && (session.asks?.length ? session.asks[0].kind === 'question' : session.replies));

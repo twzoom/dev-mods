@@ -111,7 +111,7 @@ From top to bottom, the list has:
 
 1. The bars of Usage, one column per CLI that is on, with two compact cards side by side. A reading older than 15 minutes adds "read 1h ago".
    A CLI without numbers says why. "Past usage" opens Usage.
-2. The "Start with" Claude and Codex switch when both are on, which is kept in that browser, and a filter on repo, title and number. A
+2. The "Start with" Claude, Codex and Auto switch when both are on, which is kept in that browser, and a filter on repo, title and number. A
    filter opens what is folded. The name of a repo shows all of that repo.
 3. Needs you: one button per row that needs the owner, with its repo, number and status. A click scrolls to the row and outlines it. When
    nothing does, it says "✓ Nothing needs you right now."
@@ -309,13 +309,21 @@ changes, listing the known paths and branches.
 
 New session on a repo's card or screen, in the solar view and in the command palette starts an agent without an issue, for a question, a chore or feedback
 that should become an issue. The solar view and the palette ask for the repo first. The dialog has the Claude and Codex switch when both are on,
-starting from the browser's choice without changing it, an optional prompt with dictation, a drop box, and a line that says that the CLI's
+starting from the browser's choice (or Auto's pick) without changing it, what each has left, an optional prompt with dictation, a drop box, and a line that says that the CLI's
 own default model is used. What was typed and dropped stays after a failure and when the dialog closes. The row has the start of the
 prompt as its title. Without a prompt it is titled "New session" with the status Ready, and its open reply box says "Claude is ready for
 your first message." and has Send instead of Reply and Continue. After a turn it is under Paused, as other sessions without an issue.
 
 Rows with Start or Resume show the chosen tool’s percent used. Above a machine threshold the text turns asking pink
 and names the threshold. The start still takes one click. A batch card’s individual Start uses the batch tool.
+
+The repo screen and the New session dialog list what each CLI has left, one line per CLI with its name in its tool color:
+"Claude 5-hour 8% left, resets 4:40 PM · weekly 70% left". Only a window under 25% names its reset; the hover title has all of them.
+A reading older than 15 minutes adds "read 1h ago".
+
+With Auto on, Start and Resume name the CLI they will start ("Start · Codex") and their hover title says why, such as
+"Auto: most room (Claude 8%, Codex 60% left)." When every CLI has under 10% left, the button adds "· low" and the title says
+"both low; Codex resets first at 4:40 PM".
 
 ## Batch
 
@@ -331,6 +339,7 @@ for them, and Add #N picks them too. A batch that can't run says why.
 For a tool over its usage threshold, the preview and the running batch show “Waiting for limit reset at <time>”
 on otherwise free issues. Each card names the window, percent used and threshold. An unknown reset time says so.
 The preview still offers Start batch. Waiting issues start automatically as the limits clear.
+With Auto on, the preview says that each start picks its agent, and which one it would be now.
 
 Defer… lists the stopped job and every job waiting on it. Stop batch… lists all remaining jobs. Both ask before
 changing the batch, keep issues open and leave running agents alone. Deferred work stays visible in batch history.
@@ -351,7 +360,7 @@ columns stack.
 
 ## Repo screen
 
-It starts with where the repo stands, side by side and below 720px stacked: Just finished, the last 3 tasks with their age, and Next up, one
+Under the header is what each CLI has left (see Starting agents). It starts with where the repo stands, side by side and below 720px stacked: Just finished, the last 3 tasks with their age, and Next up, one
 issue to do next with why it was picked and a Start button (see Next up).
 
 Then comes the work, by kind: a running batch, Changes on main, Pull requests, In work (without a pull request) and Not

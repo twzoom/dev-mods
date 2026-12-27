@@ -911,16 +911,17 @@ test('batch checks the request', async t => {
   const good = { folder: 'garden', numbers: [9], host: 'codex' };
   assert.equal((await post(good, '')).status, 403);
   for (const bad of [{ numbers: [] }, { numbers: [9, 9] }, { numbers: ['9'] }, { numbers: [0] }, { numbers: Array.from({ length: 51 }, (_, i) => i + 1) },
-    { numbers: undefined }, { host: 'agy' }, { preview: false }, { stop: true }, { stop: false }, { folder: 3 }]) {
+    { numbers: undefined }, { host: 'agy' }, { preview: false }, { stop: true }, { stop: false }, { folder: 3 }, { auto: false }, { auto: 'yes' }]) {
     assert.equal((await post({ ...good, ...bad })).status, 400, JSON.stringify(bad));
   }
   assert.equal((await post({ ...good, folder: 'none' })).status, 404);
   assert.deepEqual(asked, []);
   assert.deepEqual(await post(good), { status: 409, body: { message: 'These issues wait for each other' } });
   await post({ ...good, preview: true });
+  await post({ ...good, auto: true });
   assert.deepEqual(await post({ folder: 'garden', stop: true }), { status: 200, body: { message: 'stopped' } });
   assert.deepEqual(asked, [['garden', { numbers: [9], host: 'codex', preview: false }], ['garden', { numbers: [9], host: 'codex', preview: true }],
-    ['garden', undefined]]);
+    ['garden', { numbers: [9], host: 'codex', auto: true, preview: false }], ['garden', undefined]]);
   const resolve = { folder: 'garden', id: 'b', affected: [9, 10], defer: 9 };
   for (const bad of [{ id: '' }, { stop: true }, { defer: 10 }, { numbers: [9] }, { affected: [9, 9] }, { affected: [] }, { preview: true }]) {
     assert.equal((await post({ ...resolve, ...bad })).status, 400);

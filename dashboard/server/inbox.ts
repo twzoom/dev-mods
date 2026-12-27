@@ -131,7 +131,7 @@ const producers: ((input: Input) => InboxItem[])[] = [
     if (!hold) return [];
     const numbers = new Intl.ListFormat('en').format(waiting.map(issue => `#${issue.number}`));
     return [{ id: `batch-limit:${batch.id}`, kind: 'batch-limit' as const, repo: folder, since: Math.max(batch.at, hold.readAt),
-      title: `${hostName[batch.host]} ${limitDetail(hold)} · ${limitWait(hold)} for ${numbers}`, action: { type: 'repo' as const, folder } }];
+      title: `${hostName[waiting[0].holder ?? batch.host]} ${limitDetail(hold)} · ${limitWait(hold)} for ${numbers}`, action: { type: 'repo' as const, folder } }];
   }).map(item => [item.id, item] as const)).values()],
   // An issue that another item already asks for is named here only when others in the batch wait for it.
   ({ repos }) => [...new Map(repos.flatMap(({ folder, batch, batchError }) => {

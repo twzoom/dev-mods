@@ -421,12 +421,12 @@ export function sampleUsage(now = Date.now()): UsageState {
     limits: [
       { id: 'claude', name: 'Claude Code', state: 'ok', windows: [
         { id: 'five_hour', label: '5-hour', minutes: 300, remaining: 14, resetsAt: minutes(75), readAt: minutes(-3) },
-        { id: 'seven_day', label: 'Weekly', minutes: 10080, remaining: 71, resetsAt: minutes(3 * 1440), readAt: minutes(-95) },
+        { id: 'seven_day', label: 'Weekly', minutes: 10080, remaining: 71, resetsAt: minutes(3 * 1440), readAt: minutes(-3) },
       ] },
       { id: 'codex', name: 'Codex CLI', state: 'ok', windows: [
-        { id: 'codex-primary', label: '5-hour', minutes: 300, remaining: 100, resetsAt: minutes(-20), readAt: minutes(-95),
+        { id: 'codex-primary', label: '5-hour', minutes: 300, remaining: 100, resetsAt: minutes(-2), readAt: minutes(-3),
           resetSinceReading: true },
-        { id: 'codex-secondary', label: 'Weekly', minutes: 10080, remaining: 12, resetsAt: minutes(2 * 1440), readAt: minutes(-3) },
+        { id: 'codex-secondary', label: 'Weekly', minutes: 10080, remaining: 42, resetsAt: minutes(2 * 1440), readAt: minutes(-3) },
       ] },
       { id: 'antigravity', name: 'Antigravity CLI', state: 'missing', windows: [] },
     ],

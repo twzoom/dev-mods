@@ -5,7 +5,8 @@ import type { BatchResolution } from '../../types';
 import { Confirm } from './Confirm';
 import { boxes, boxOf } from './files';
 import { MockupDialog, type MockupActions } from './Mockups';
-import { hostNames, saveHost, savedHost } from './host';
+import { chooseHost, hostNames, saveAuto, savedAuto, saveHost, savedHost } from './host';
+import { autoTitle } from './Limits';
 import { endsText, stopText } from './sessions';
 import { useMerge, type Merge } from './Merge';
 import { conflictContext, useStart, workWarning, type Fix, type Launch } from './Start';
@@ -26,16 +27,17 @@ export type WorkActions = { start: Launch; merge: Merge; act: Act; talk: TalkAct
   dismiss: (id: string) => Promise<string> };
 
 /** Everything a row can do: start, resume, merge, fix a conflict, and reach or answer an agent. Reports through one note and failure. */
-export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkActions, sessions: Session[] = [], usage?: UsageState) {
+export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkActions, sessions: Session[] = [], usage?: UsageState, now = Date.now()) {
   const [note, setNote] = useState('');
   const [failure, setFailure] = useState('');
   const [preferred, setPreferred] = useState(savedHost);
+  const [auto, setAuto] = useState(savedAuto);
   const [acting, setActing] = useState(false);
   const [stopping, setStopping] = useState<Session>();
   const [resolution, setResolution] = useState<{ folder: string; request: BatchResolution; question: string }>();
   const [ending, setEnding] = useState<{ session: Session; decide: (confirmed: boolean) => void }>();
   const [reviewing, setReviewing] = useState<{ folder: string; number: number; session: Session }>();
-  const host = hosts.includes(preferred) ? preferred : hosts[0] ?? 'claude';
+  const { host, manual, pick } = chooseHost({ auto, preferred, hosts, usage, now });
   // What the row of the issue holds goes with a start. A conflict's fix names its files itself.
   const launch = useStart(request => request.context !== undefined ? actions.start(request)
     : boxes.send([boxOf(issueKey(request.folder, request.number), sessions.filter(({ repo, issue }) => repo === request.folder && issue === request.number))], ([share]) => actions.start(share ? { ...request, share } : request)), setNote, setFailure);
@@ -50,7 +52,7 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
     if (!hosts.length) { setFailure('Enable Claude or Codex under Update first.'); return; }
     const context = conflictContext(action);
     launch.start({ action: 'resume', folder: action.folder, host, number, context },
-      `Resume #${number} in ${action.folder} with ${hostNames[host]}? This uses tokens. ${context}`, 'Fix conflict');
+      `Resume #${number} in ${action.folder} with ${hostNames[host]}? This uses tokens.${autoTitle(pick, now)} ${context}`, 'Fix conflict');
   };
 
   function resolveBatch({ folder, batch }: Repo, defer?: number) {
@@ -103,7 +105,10 @@ export function useWork(repos: Repo[], hosts: SessionHost[], actions: WorkAction
     agent={sessions.find(({ host: tool, id }) => tool === reviewing.session.host && id === reviewing.session.id) ?? reviewing.session}
     onCancel={() => setReviewing(undefined)} onDone={message => { setReviewing(undefined); setFailure(''); setNote(message); }} />);
   return {
-    host, hosts, usage, setHost: (id: SessionHost) => { setPreferred(id); saveHost(id); },
+    /** `pick` is there while Auto chooses `host`; `manual` is the owner's last choice. */
+    host, manual, pick, hosts, usage,
+    setHost: (id: SessionHost) => { setPreferred(id); saveHost(id); setAuto(false); saveAuto(false); },
+    pickAuto: () => { setAuto(true); saveAuto(true); },
     start, fix, ask: merger.ask, resolveBatch,
     act: (session: Session, action: SessionAction) => { if (action === 'stop') setStopping(session); else void run(() => actions.act(session, action)); },
     /** `files` names the box of each question that has one. */
@@ -129,8 +134,10 @@ export type Work = ReturnType<typeof useWork>;
 /** The same choice as entries of a menu. */
 export function AgentChoice({ work }: { work: Work }) {
   if (work.hosts.length < 2) return null;
-  return <>{work.hosts.map(id => <button key={id} type="button" aria-pressed={work.host === id} onClick={() => work.setHost(id)}>
-    Start with {hostNames[id]}{work.host === id && ' ✓'}</button>)}</>;
+  const chosen = (id: SessionHost) => !work.pick && work.host === id;
+  return <>{work.hosts.map(id => <button key={id} type="button" aria-pressed={chosen(id)} onClick={() => work.setHost(id)}>
+    Start with {hostNames[id]}{chosen(id) && ' ✓'}</button>)}
+    <button type="button" aria-pressed={Boolean(work.pick)} onClick={work.pickAuto}>Start with Auto{work.pick && ' ✓'}</button></>;
 }
 
 /** Which CLI Start and Resume use. Hidden when there is no choice. */
@@ -138,6 +145,7 @@ export function AgentSwitch({ work }: { work: Work }) {
   if (work.hosts.length < 2) return null;
   return <div className="labeled"><span className="muted" aria-hidden="true">Start with</span>
     <fieldset className="switch" aria-label="Agent for Start and Resume">{work.hosts.map(id => <label key={id}>
-      <input type="radio" name="agent" checked={work.host === id} onChange={() => work.setHost(id)} />{hostNames[id]}</label>)}
+      <input type="radio" name="agent" checked={!work.pick && work.host === id} onChange={() => work.setHost(id)} />{hostNames[id]}</label>)}
+      <label title="Starts the one with the most room left"><input type="radio" name="agent" checked={Boolean(work.pick)} onChange={work.pickAuto} />Auto</label>
     </fieldset></div>;
 }

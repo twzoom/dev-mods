@@ -33,7 +33,7 @@ const types: Record<string, string> = {
   '.webmanifest': 'application/manifest+json',
 };
 
-export type BatchRequest = { numbers: number[]; host: SessionHost; preview: boolean } | BatchResolution;
+export type BatchRequest = { numbers: number[]; host: SessionHost; auto?: true; preview: boolean } | BatchResolution;
 
 export type Actions = {
   merge: (repo: RepoSnapshot, number: number, head: string) => Promise<MergeResult>;
@@ -243,7 +243,7 @@ export async function serve(options: {
       const action = stop === true && defer === undefined ? { stop: true as const }
         : stop === undefined && positive(defer) && Array.isArray(affected) && defer === affected[0] ? { defer } : undefined;
       if (!action || typeof folder !== 'string' || typeof id !== 'string' || !id || numbers !== undefined
-        || preview !== undefined || body.host !== undefined || !Array.isArray(affected) || !affected.length || affected.length > 50
+        || preview !== undefined || body.host !== undefined || body.auto !== undefined || !Array.isArray(affected) || !affected.length || affected.length > 50
         || new Set(affected).size !== affected.length || !affected.every(positive)) {
         response.writeHead(400).end(); return;
       }
@@ -253,8 +253,9 @@ export async function serve(options: {
     const host = hosts.find(item => item === body.host);
     const asked = Array.isArray(numbers) && numbers.length > 0 && numbers.length <= 50 && new Set(numbers).size === numbers.length
       && numbers.every(number => Number.isSafeInteger(number) && number > 0) && host && (preview === undefined || preview === true)
-      ? { numbers: numbers as number[], host, preview: preview === true } : undefined;
-    if (typeof folder !== 'string' || (stop === true ? numbers !== undefined || preview !== undefined : stop !== undefined || !asked)) {
+      && (body.auto === undefined || body.auto === true)
+      ? { numbers: numbers as number[], host, ...body.auto === true && { auto: true as const }, preview: preview === true } : undefined;
+    if (typeof folder !== 'string' || (stop === true ? numbers !== undefined || preview !== undefined || body.auto !== undefined : stop !== undefined || !asked)) {
       response.writeHead(400).end(); return;
     }
     await repository(response, folder, false, (repo, actions) => actions.batch(repo, asked));

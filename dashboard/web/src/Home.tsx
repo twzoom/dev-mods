@@ -28,7 +28,7 @@ export function Home({ repos, items, row, inbox = [], sessions = [], usage, tool
   const [text, setText] = useState('');
   const [filtering, setFiltering] = useState(false);
   const { narrow, away } = useContext(ViewContext);
-  const work = useWork(repos ?? [], hosts, actions, sessions, usage);
+  const work = useWork(repos ?? [], hosts, actions, sessions, usage, status.now);
   const working = items.filter(item => item.stage === 'working').length;
   const totals = repos && [`${repos.length} ${repos.length === 1 ? 'repo' : 'repos'}`, working > 0 && `agents work on ${working}`].filter(Boolean).join(' · ');
   const error = [status.error, notifications.problem].filter(Boolean).join(' · ');

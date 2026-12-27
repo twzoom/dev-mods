@@ -36,7 +36,7 @@ it('holds the start while one runs or no CLI is on, and shows a failure beside t
   expect(start(dialog({ folder: 'atlas', busy: true }))).toContain('disabled');
   const none = dialog({ folder: 'atlas', hosts: [] });
   expect(start(none)).toContain('disabled');
-  expect(none).toContain('Enable Claude or Codex in Tools first.');
+  expect(none).toContain('Enable Claude or Codex under Update first.');
   const failed = dialog({ folder: 'atlas', failure: 'Update py-flow' });
   expect(failed).toContain('role="alert">Update py-flow');
   expect(failed).toContain('<textarea');

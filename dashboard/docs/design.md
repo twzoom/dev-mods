@@ -56,7 +56,7 @@ Code is set 12px on 20px in Cascadia Mono, or the system's own code font.
 ## Shell
 
 Sidebar: product name, a "Search or run…" button with a Ctrl K hint, then Home (the number of rows that need the owner, in the
-accent, hidden at zero), Usage and Tools. The sidebar stays in
+accent, hidden at zero), Usage and Update. The sidebar stays in
 view while a page scrolls. Below 720px wide it stacks above the content, and on a phone it is a bar at the bottom.
 
 ## Phone
@@ -65,7 +65,7 @@ From the approved mockups for [#115](https://github.com/twzoom/dev-mods/issues/1
 largest phones are 440px wide. Text is 15px, secondary text 13px and what is typed 16px, below which iOS zooms in. Everything to tap
 is at least 44px high; only links inside a sentence are smaller. No screen scrolls sideways, only Needs you does.
 
-- The bar at the bottom is 58px high: Home with its count, Usage and Tools, each an icon and its name. It leaves room for the
+- The bar at the bottom is 58px high: Home with its count, Usage and Update, each an icon and its name. It leaves room for the
   phone's own line below it.
 - Beside a title stand search and a ⋯ menu with what the desktop has as buttons. Home adds a funnel, which shows the filter;
   closing it clears it. A repo and a transcript have ‹, as the home-screen app has no back button.
@@ -171,7 +171,7 @@ The next step is the first button, filled only when the row needs the owner:
 | CI failing | Open run, or Open PR without a run link |
 | Conflict | Fix conflict for a linked issue, otherwise compare on GitHub, inspect locally or Open PR |
 | Batch needs you | Start or Resume when available, Defer… for a stopped job, Stop batch… for the whole batch |
-| Update failed | Open Tools |
+| Update failed | Open Update |
 | Not started, Paused | Start, Resume |
 
 Conflicting branch tips that already merged appear under Already merged on the repo screen, with a link to the PR
@@ -254,7 +254,7 @@ no box and says that the files stay. Fix conflict, a batch and an automatic fix 
 ## Dictating
 
 A text box of several lines (a reply, the commit message, the comment on mockups, a review's comments and summary) has a small Dictate button with a microphone below it,
-when the machine has whisper-cli and a model and the browser can record. Otherwise the button is left out and Tools says what is missing.
+when the machine has whisper-cli and a model and the browser can record. Otherwise the button is left out and Update says what is missing.
 
 | Phase | Shown below the box |
 |---|---|
@@ -434,19 +434,24 @@ Once the conflict is the owner's (the fixes ran out, the fix ended without a new
 off, the PR comes from a fork, belongs to no single open issue or is labeled `ci:manual`), the row says why, in the failing color. It then names
 the affected files, and Fix conflict asks before resuming the issue's agent, naming the tool and the token cost.
 
-## Tools
+## Update
 
 From the approved mockups for [#103](https://github.com/twzoom/dev-mods/issues/103). The header has totals, the next
-daily run and a primary Update all button; while running it names the CLI being updated. The screen is a list of
-sections, first Agent CLIs: one row per CLI with its name in its tool color, version and install method, the last
+daily run and a primary Update all button; while running it names the step or the CLI being updated. The address stays `/tools`.
+
+Update all pulls dev-mods, updates the CLIs, runs the same plugin update as `just update`, builds the page and restarts the dashboard on
+the same address. Open pages reload once the new one answers, unless a text box, a dialog or files for an agent would be lost: then they do so
+later. The lost connection meanwhile is no error for two minutes. While Merge ready or an agent's start is under way the note says
+what the restart waits for. The screen is a list of sections, first Dashboard, with one row for dev-mods: its commit and the last result, or the
+step in the running color. Then come the Agent CLIs: one row per CLI with its name in its tool color, version and install method, the last
 result (✓ in the passing color, ✗ in the failing color, a skip or wait muted, Updating… in the running color),
 whether its plugins match main, and an Update button, disabled while running and for a CLI that is off or not
-installed. A failed update is an Inbox item with Open Tools.
+installed. A failed update is an Inbox item with Open Update.
 
-Dictation is the second section: whisper-cli and the model file, each ✓ Found, muted when it is not set up, or ✗ when the settings name
+Dictation is the third section: whisper-cli and the model file, each ✓ Found, muted when it is not set up, or ✗ when the settings name
 a file that is not there. Below stand the steps for what is missing, for the system the dashboard runs on.
 
-Phone access is the third section. Its first row says whether it is on: "✓ On at https://…" in the passing color, "Starting…" in the running
+Phone access is the fourth section. Its first row says whether it is on: "✓ On at https://…" in the passing color, "Starting…" in the running
 color, ✗ and one line in the failing color, with an Allow HTTPS link when Tailscale asks for it, or a muted "Off" with how to turn it on and what an HTTPS
 certificate makes public. Below it is one row per phone: its name, "Connected now" or its last use, and Remove, which asks first.
 
@@ -497,7 +502,7 @@ Single-key shortcuts show beside their actions. They are ignored while typing.
 | --- | --- |
 | Ctrl K (Cmd K on macOS) | Open or close the command palette |
 | Esc | Close the palette, else the Setup pane |
-| h, u, t | Home, Usage, Tools |
+| h, u, t | Home, Usage, Update |
 | l, s | List view, Solar system view (on Home) |
 
 ## Solar system

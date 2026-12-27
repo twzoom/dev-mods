@@ -436,6 +436,15 @@ export class Threads {
     else if (child.thread?.status?.type !== 'active') Object.assign(item, { endedAt: this.now(), result: 'unknown' });
   }
 
+  /** Lets go of the agents without stopping any: they go on in the daemon, and the next dashboard rejoins them. */
+  async leave() {
+    // One that is being started has no turn yet, so it would be lost.
+    while (this.starting.size) await Promise.allSettled([...this.starting]);
+    this.closed = true;
+    clearTimeout(this.retry);
+    await this.writing;
+  }
+
   /** Only stop work that has no terminal. Closing the client releases the other subscriptions. */
   async close() {
     this.closed = true;

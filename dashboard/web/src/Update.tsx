@@ -3,12 +3,13 @@ import { ago } from '../../../plugins/gh-status/hooks/gh';
 import { VoiceReady } from './Dictate';
 import { Header, type Status } from './Header';
 import { PhoneAccess, type PhoneActions } from './PhoneAccess';
-import type { RemoteState, ToolRow, ToolsState, VoiceState } from './state';
+import type { RemoteState, ToolRow, ToolsState, UpdateRecord, VoiceState } from './state';
 
 type Phones = { remote?: RemoteState; phone: boolean; phones: PhoneActions };
 type Props = Phones & { tools: ToolsState; voice?: VoiceState; now: number; onUpdate: (tool?: string) => void };
 /** A screen is a list of sections, so a later feature adds one here. */
 const sections: { id: string; title: string; render: (props: Props) => ReactNode }[] = [
+  { id: 'dashboard', title: 'Dashboard', render: props => <Own {...props} /> },
   { id: 'clis', title: 'Agent CLIs', render: props => <Clis {...props} /> },
   { id: 'voice', title: 'Dictation', render: ({ voice }) => voice && <Dictation voice={voice} /> },
   { id: 'phones', title: 'Phone access', render: ({ remote, now, phone, phones }) => remote && <PhoneAccess remote={remote} now={now} phone={phone} actions={phones} /> },
@@ -21,6 +22,13 @@ const installs: Record<string, string> = {
 
 const since = (at: number, now: number) => `${ago(new Date(at).toISOString(), now)} ago`;
 
+function outcome(run: UpdateRecord | undefined, now: number): [string, string] {
+  if (!run) return ['Not updated yet', 'details muted'];
+  const { before, after, at } = run;
+  if (!run.ok) return [`✗ Failed ${since(at, now)}: ${run.error}`, 'failing'];
+  return [before === after ? `✓ Up to date, checked ${since(at, now)}` : `✓ Updated ${before} → ${after}, ${since(at, now)}`, 'passing'];
+}
+
 function result(row: ToolRow, { tools, now }: Props): [string, string][] {
   if (row.state === 'missing') return [['Not installed', 'details muted']];
   if (row.state === 'off') return [['Turned off in settings', 'details muted']];
@@ -31,16 +39,33 @@ function result(row: ToolRow, { tools, now }: Props): [string, string][] {
     const retry = row.retryAt ? ` Retries in ${Math.max(1, Math.ceil((row.retryAt - now) / 60_000))} min.` : '';
     lines.push([`Skipped: ${row.last.skipped}.${retry}`, 'details muted']);
   }
-  if (row.failure) lines.push([`✗ Failed ${since(row.failure.at, now)}: ${row.failure.error}`, 'failing']);
-  else if (row.last?.ok) {
-    const { before, after, at } = row.last;
-    lines.push([before === after ? `✓ Up to date, checked ${since(at, now)}`
-      : `✓ Updated ${before} → ${after}, ${since(at, now)}`, 'passing']);
-  } else if (!row.last) lines.push(['Not updated yet', 'details muted']);
+  if (row.failure) lines.push(outcome(row.failure, now));
+  else if (!row.last || row.last.ok) lines.push(outcome(row.last, now));
   const { state, detail } = row.plugins;
   lines.push(state === 'match' ? ['✓ Plugins match main', 'passing']
     : state === 'differs' ? [`✗ Plugins differ: ${detail}`, 'failing'] : ['Plugins: unknown', 'details muted']);
   return lines;
+}
+
+/** What the update does now, apart from the CLI it names. */
+function progress({ rows, running, restart }: ToolsState): string | undefined {
+  if (restart) return restart.waits ? `The dashboard restarts after ${restart.waits}` : 'Restarting the dashboard…';
+  if (running?.current) return `Updating ${rows.find(row => row.id === running.current)?.name}…`;
+  return running?.step && { pull: 'Pulling dev-mods…', plugins: 'Updating the plugins…', build: 'Building the dashboard…' }[running.step];
+}
+
+/** The checkout that the dashboard runs from. */
+function Own({ tools, now }: Props) {
+  const { own, running, restart } = tools;
+  const [text, className] = restart || running?.step === 'pull' || running?.step === 'build' ? [progress(tools), 'running'] : outcome(own?.last, now);
+  return <>
+    <ul className="rows tools"><li>
+      <span className="name">dev-mods</span>
+      <span className="version">{own?.last?.after}</span>
+      <span className="result"><span className={className}>{text}</span></span>
+    </li></ul>
+    <p className="hint">Update all pulls dev-mods, updates the CLIs and their plugins, then restarts the dashboard. Agents keep working meanwhile.</p>
+  </>;
 }
 
 function Clis(props: Props) {
@@ -51,7 +76,7 @@ function Clis(props: Props) {
       <span className="details muted">{row.install && installs[row.install]}</span></span>
     <span className="result">{result(row, props).map(([text, className]) =>
       <span className={className} key={text}>{text}</span>)}</span>
-    <button type="button" aria-label={`Update ${row.name}`} disabled={row.state !== 'on' || Boolean(tools.running)}
+    <button type="button" aria-label={`Update ${row.name}`} disabled={row.state !== 'on' || Boolean(tools.running || tools.restart)}
       onClick={() => onUpdate(row.id)}>Update</button>
   </li>)}</ul>;
 }
@@ -98,28 +123,26 @@ function Dictation({ voice }: { voice: VoiceState }) {
   </>;
 }
 
-function totals({ rows, running, nextRun }: ToolsState, now: number) {
+function totals({ rows, running, restart, nextRun }: ToolsState, now: number) {
   const on = rows.filter(row => row.state === 'on');
   const failed = on.filter(row => row.failure).length;
   const hours = nextRun && Math.max(0, Math.round((nextRun - now) / 3600_000));
   return [`${on.length} ${on.length === 1 ? 'CLI' : 'CLIs'}`, failed && `${failed} failed`,
-    running ? 'updating' : hours !== undefined && `next daily run in ${hours} h`].filter(Boolean).join(' · ');
+    running || restart ? 'updating' : hours !== undefined && `next daily run in ${hours} h`].filter(Boolean).join(' · ');
 }
 
-export function Tools({ tools, voice, remote, phone, phones, status, note, onUpdate }: Phones & {
+export function Update({ tools, voice, remote, phone, phones, status, note, onUpdate }: Phones & {
   tools?: ToolsState; voice?: VoiceState; status: Status; note?: string; onUpdate: (tool?: string) => void;
 }) {
   const error = [status.error, tools?.error].filter(Boolean).join(' · ');
-  const current = tools?.running?.current;
-  const progress = current && `Updating ${tools.rows.find(row => row.id === current)?.name}…`;
   return <>
-    <Header title="Tools" totals={tools?.rows.length ? totals(tools, status.now) : undefined}
-      note={progress || note} status={{ ...status, error }}>
-      <button type="button" className="primary" disabled={!tools?.rows.length || Boolean(tools.running)}
+    <Header title="Update" totals={tools?.rows.length ? totals(tools, status.now) : undefined}
+      note={(tools && progress(tools)) || note} status={{ ...status, error }}>
+      <button type="button" className="primary" disabled={!tools?.rows.length || Boolean(tools.running || tools.restart)}
         onClick={() => onUpdate()}>Update all</button>
     </Header>
     {tools && (tools.rows.length
-      ? sections.filter(section => (section.id !== 'voice' || voice) && (section.id !== 'phones' || remote)).map(section => <section className="section" key={section.id} aria-label={section.title}>
+      ? sections.filter(section => (section.id !== 'dashboard' || tools.own) && (section.id !== 'voice' || voice) && (section.id !== 'phones' || remote)).map(section => <section className="section" key={section.id} aria-label={section.title}>
         <div className="section-head"><h2>{section.title}</h2></div>
         {section.render({ tools, voice, remote, phone, phones, now: status.now, onUpdate })}
       </section>)

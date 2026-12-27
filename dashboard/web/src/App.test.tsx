@@ -16,7 +16,7 @@ const render = (next?: State, route: Route = 'home', error = '') =>
 
 it('sidebar lists screens and only available counts', () => {
   const page = render(state);
-  for (const label of ['Home', 'Usage', 'Tools']) expect(page).toContain(`<span>${label}</span>`);
+  for (const label of ['Home', 'Usage', 'Update']) expect(page).toContain(`<span>${label}</span>`);
   expect(page).not.toContain('class="count');
   expect(page).toContain('Search or run… <kbd>Ctrl K</kbd>');
   expect(page).toContain('Sample data');
@@ -35,7 +35,7 @@ it('shell states and status line', () => {
     actionError="Could not save the home view" now={6000} hash="#secret" />);
   expect(both).toContain('Could not save the home view · root is gone');
   expect(both).toContain('href="/usage#secret"');
-  expect(render(state, 'tools')).toContain('<h1>Tools</h1>');
+  expect(render(state, 'tools')).toContain('<h1>Update</h1>');
   expect(render(state, 'notFound')).toContain('Not found');
 });
 

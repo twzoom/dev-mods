@@ -403,6 +403,7 @@ export function sampleTools(now = Date.now()): ToolsState {
     error: 'the update needs elevated rights; run `winget upgrade --id OpenAI.Codex` yourself' };
   return {
     nextRun: now + 22 * 3600_000,
+    own: { last: { v: 1, at: hours(26), trigger: 'manual', tool: 'dev-mods', full: true, ok: true, before: '4c1d9e2', after: '8a70b35' } },
     rows: [
       { id: 'claude', name: 'Claude Code', state: 'on', version: '2.4.0', install: 'native',
         last: { ...run, tool: 'claude', ok: true, before: '2.3.9', after: '2.4.0' }, plugins: { state: 'match' } },

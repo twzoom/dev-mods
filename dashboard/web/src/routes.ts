@@ -5,7 +5,7 @@ import { craftKinds } from './art';
 export const screens = [
   { id: 'home', label: 'Home', path: '/', key: 'h' },
   { id: 'usage', label: 'Usage', path: '/usage', key: 'u' },
-  { id: 'tools', label: 'Tools', path: '/tools', key: 't' },
+  { id: 'tools', label: 'Update', path: '/tools', key: 't' },
 ] as const;
 
 export type ScreenId = typeof screens[number]['id'];

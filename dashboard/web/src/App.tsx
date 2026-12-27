@@ -17,7 +17,8 @@ import { NARROW, savedView, storeView, useNarrow, ViewContext } from './phone';
 import { agentFrom, isHome, LIST, paneFrom, parseRoute, pickFrom, pullNumber, repoFolder, repoPath, rowFrom, rowPath, screens, sendFrom, solarFrom, type Route } from './routes';
 import { isPhone, renew, token } from './session';
 import { Sidebar } from './Sidebar';
-import { Tools } from './Tools';
+import { Update } from './Update';
+import { expected, holdsWork } from './restart';
 import { Transcript, type FollowTranscript } from './Transcript';
 import { Usage } from './Usage';
 import type { Act } from './useWork';
@@ -125,7 +126,7 @@ export function Dashboard({ state, error, actionError, route, now, view, folder,
           <a href={LIST + hash} onClick={event => follow(event, LIST + hash, onGo)}>Go home</a></p>}
       </>;
     }
-    if (route === 'tools') return <Tools tools={state?.tools} voice={state?.voice} remote={state?.remote} phone={phone} phones={phones} status={status} note={note} onUpdate={onUpdate} />;
+    if (route === 'tools') return <Update tools={state?.tools} voice={state?.voice} remote={state?.remote} phone={phone} phones={phones} status={status} note={note} onUpdate={onUpdate} />;
     if (route === 'usage') return <Usage usage={state?.usage} status={status} />;
     return <>
       <Header title={title} status={status} />
@@ -168,6 +169,7 @@ export function App() {
   const [notify, setNotify] = useState(savedChoice);
   const [notifyProblem, setNotifyProblem] = useState('');
   const seen = useRef<ReadonlySet<string>>(undefined);
+  const page = useRef<string>(undefined);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -221,6 +223,12 @@ export function App() {
     if (history.state?.inside) history.back();
     else go(address);
   }
+
+  // The dashboard was updated and serves a newer page. Looked at again with each state, so words that are being typed are kept.
+  useEffect(() => {
+    page.current ??= state?.page;
+    if (state?.page && state.page !== page.current && !holdsWork(document)) location.reload();
+  }, [state]);
 
   useEffect(() => {
     if (!state) return;
@@ -310,7 +318,7 @@ export function App() {
   });
 
   return <>
-    <Dashboard state={state} error={error} actionError={actionError} route={route} now={now} view={phone ? phoneView : pending} folder={folder} pane={pane}
+    <Dashboard state={state} error={expected(state?.tools?.restart, now) ? '' : error} actionError={actionError} route={route} now={now} view={phone ? phoneView : pending} folder={folder} pane={pane}
       actions={{
         merge: (name, number, head) => merge(token(), name, number, head),
         mergeReady: (name, prs) => mergeReady(token(), name, prs),

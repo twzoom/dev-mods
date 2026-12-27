@@ -200,7 +200,7 @@ test('picks the last host, else an enabled CLI', async t => {
   const none = await fixture(t);
   none.state.settings.agents = {};
   const fix = await settle(none);
-  assert.deepEqual([fix.stage, fix.reason, none.state.starts.length], ['failed', 'Enable Claude or Codex in Tools first', 0]);
+  assert.deepEqual([fix.stage, fix.reason, none.state.starts.length], ['failed', 'Enable Claude or Codex under Update first', 0]);
   function settle(made: Awaited<ReturnType<typeof fixture>>) { return made.settle(made.fixer()); }
 });
 

@@ -65,7 +65,7 @@ export const pairPage = `<!doctype html>
 <body>
 <main>
 <h1>Pair this phone</h1>
-<p>On the computer, open Tools in the dashboard and choose Pair a phone. The code works once, for 10 minutes.</p>
+<p>On the computer, open Update in the dashboard and choose Pair a phone. The code works once, for 10 minutes.</p>
 <form id="form">
 <label>Code <input id="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20"></label>
 <label>Name of this phone <input id="name" required maxlength="40" autocomplete="off"></label>

@@ -1,12 +1,19 @@
 /** The job that keeps the agent CLIs and their dev-mods plugins current while the dashboard is open. */
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { setTimeout } from 'node:timers/promises';
 import { compareVersions, detect, findExecutable, type Adapter, type Context, type Found, type Run, type System } from './agents.ts';
 import { gitDirectories, parseRepo } from './repos.ts';
 import { GitHub, liveGitHub } from './github.ts';
 import type { Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import { loadSettings, saveSettings, type Settings } from './settings.ts';
 import type { PluginState, ToolId, ToolRow, ToolsState, UpdateRecord } from '../types.ts';
+
+/** Adds what failed to a record. */
+function fail(record: UpdateRecord, problem: string) {
+  record.ok = false;
+  record.error = [record.error, problem].filter(Boolean).join('; ');
+}
 
 const HOUR = 60 * 60_000;
 const DAY = 24 * HOUR;
@@ -22,14 +29,15 @@ export async function fillAgents(directory: string, checkout: string, found: Too
 const enabled = (settings: Settings, id: ToolId) =>
   (settings.agents[id] as { enabled?: boolean } | undefined)?.enabled === true;
 
-/** Runs `setup/update.py` for the plugins of these CLIs; returns what failed, per CLI. */
+/** Runs `setup/update.py` for the plugins of these CLIs, or as `just update` does for every one on PATH; returns what failed, per CLI. */
 export function pluginStep(checkout: string, run: Run, system: System) {
-  return async (tools: ToolId[]): Promise<Partial<Record<ToolId, string>>> => {
+  return async (only?: ToolId[]): Promise<Partial<Record<ToolId, string>>> => {
+    const tools = only ?? ['claude', 'codex', 'antigravity'] as const;
     const uv = findExecutable('uv', system);
     const failed = (text: string) => Object.fromEntries(tools.map(id => [id, text]));
     if (!uv) return failed('uv was not found on PATH');
     const result = await run([uv, 'run', '--no-project', '--python', '>=3.14', join(checkout, 'setup', 'update.py'),
-      ...tools.flatMap(id => ['--tool', id])]);
+      ...(only ?? []).flatMap(id => ['--tool', id])]);
     if (!result.exitCode) return {};
     const lines = result.stderr.split(/\r?\n/);
     const errors = Object.fromEntries(tools.flatMap(id => {
@@ -74,11 +82,24 @@ export type UpdatesOptions = {
   /** The dashboard's data folder. */
   directory: string; checkout: string; adapters: Adapter[]; context: Context;
   working: (host: 'claude' | 'codex') => boolean;
-  plugins: (tools: ToolId[]) => Promise<Partial<Record<ToolId, string>>>;
+  /** Without `tools` for every CLI on PATH. */
+  plugins: (tools?: ToolId[]) => Promise<Partial<Record<ToolId, string>>>;
   published: () => Promise<Record<string, string>>;
   /** Resolves once nothing else is running a CLI. */
   idle?: () => Promise<void>;
   now?: () => number;
+  /** How often a restart looks whether it can go on. */
+  poll?: number;
+};
+
+/** The dashboard's own checkout and process, which Update all brings up to date as well. */
+export type Own = {
+  pull: () => Promise<{ before: string; after: string }>;
+  build: () => Promise<unknown>;
+  /** What a restart would cut off now. */
+  waits: () => string | undefined;
+  /** Replaces this process by one from the checkout as it is then. */
+  restart: () => Promise<void>;
 };
 
 type Seen = { found?: Found; installed?: Record<string, string> };
@@ -91,6 +112,9 @@ export class Updates {
   private readonly seen = new Map<ToolId, Seen>();
   private published?: Record<string, string>;
   private readonly retries = new Map<ToolId, number>();
+  /** Without it, Update all leaves the checkout alone and nothing restarts. */
+  own?: Own;
+  private restarting?: ToolsState['restart'];
   private running?: { current?: ToolId; pending: ToolId[] };
   private lastFull = 0;
   private lastRead = 0;
@@ -133,7 +157,7 @@ export class Updates {
     }
   }
 
-  private last(id: ToolId, ran = false) {
+  private last(id: UpdateRecord['tool'], ran = false) {
     return this.records.findLast(record => record.tool === id && !(ran && record.skipped));
   }
 
@@ -161,7 +185,7 @@ export class Updates {
 
   /** Runs the daily job when a day has passed, else the retries that are due. */
   async tick() {
-    if (this.running || this.reading || this.closed) return;
+    if (this.running || this.restarting || this.reading || this.closed) return;
     try {
       this.settings = await loadSettings(this.options.directory, this.options.checkout);
       if (this.now() - this.lastFull >= DAY) await this.run({ trigger: 'daily' });
@@ -178,12 +202,17 @@ export class Updates {
   }
 
   async run({ tools, trigger }: { tools?: ToolId[]; trigger: UpdateRecord['trigger'] }) {
-    if (this.running) return;
+    if (this.running || this.restarting) return;
     this.running = { pending: [] };
+    // Only the owner's Update all restarts the dashboard, never the daily run.
+    const own = tools || trigger !== 'manual' ? undefined : this.own;
+    let ready = false;
     try {
       // A read runs the CLIs, and Windows cannot replace a running executable.
       await this.reading;
       await this.options.idle?.();
+      // First, so that everything after it runs what main has now.
+      const pulled = own && await this.pull(own);
       this.settings = await loadSettings(this.options.directory, this.options.checkout);
       const targets = this.options.adapters.filter(adapter =>
         enabled(this.settings!, adapter.id) && (!tools || tools.includes(adapter.id)));
@@ -213,15 +242,27 @@ export class Updates {
         records.push({ ...base, before: before.version, after: after?.version, ok: !error, ...error && { error } });
         updated.push(adapter.id);
       }
-      this.running = { pending: [] };
-      if (updated.length) {
-        const failed = await this.options.plugins(updated);
+      this.running = { pending: [], step: 'plugins' };
+      if (updated.length || own) {
+        // A working session holds up the update of its CLI, but not the one of its plugins.
+        const failed = await this.options.plugins(own ? undefined : updated);
         for (const record of records) {
-          const problem = !record.skipped && failed[record.tool];
+          const problem = !record.skipped && failed[record.tool as ToolId];
           if (!problem) continue;
-          record.ok = false;
-          record.error = [record.error, `plugins: ${problem}`].filter(Boolean).join('; ');
+          fail(record, `plugins: ${problem}`);
+          delete failed[record.tool as ToolId];
         }
+        // What is left belongs to CLIs that were skipped or are off.
+        if (pulled) for (const [problem, rows] of Map.groupBy(Object.entries(failed), ([, text]) => text)) {
+          fail(pulled, `plugins of ${rows.map(([id]) => id).join(', ')}: ${problem}`);
+        }
+      }
+      if (own && pulled) {
+        this.running = { pending: [], step: 'build' };
+        // Built while this one still runs: a page that can't be built must not leave the owner without a dashboard.
+        if (pulled.after) await own.build().then(() => { ready = true; },
+          error => fail(pulled, `${(error as Error).message}, so the dashboard was not restarted`));
+        records.push(pulled);
       }
       if (records.length) {
         this.records.push(...records);
@@ -230,6 +271,28 @@ export class Updates {
       }
       await this.refresh();
     } finally { this.running = undefined; }
+    if (own && ready) await this.restart(own);
+  }
+
+  private async pull(own: Own): Promise<UpdateRecord> {
+    this.running = { pending: [], step: 'pull' };
+    const base = { v: 1 as const, at: this.now(), trigger: 'manual' as const, tool: 'dev-mods' as const, full: true };
+    try { return { ...base, ...await own.pull(), ok: true }; }
+    catch (error) { return { ...base, ok: false, error: `git pull: ${(error as Error).message}` }; }
+  }
+
+  /** Waits until a restart cuts nothing off, then hands over to the new dashboard. */
+  private async restart(own: Own) {
+    this.restarting = { since: this.now() };
+    try {
+      for (let waits = own.waits(); waits; waits = own.waits()) {
+        this.restarting = { since: this.now(), waits };
+        await setTimeout(this.options.poll ?? 1000);
+        if (this.closed) return;
+      }
+      this.restarting = { since: this.now() };
+      await own.restart();
+    } finally { this.restarting = undefined; }
   }
 
   /** Whether this CLI is being replaced right now. */
@@ -238,6 +301,7 @@ export class Updates {
   /** Starts a run the owner asked for, without waiting for it. */
   async request(tool?: string): Promise<{ status: 202 | 400 | 409; message: string }> {
     const busy = { status: 409 as const, message: 'An update is already running' };
+    if (this.restarting) return { status: 409, message: 'The dashboard is about to restart' };
     if (this.running) return busy;
     await this.reading;
     const settings = await loadSettings(this.options.directory, this.options.checkout);
@@ -277,7 +341,7 @@ export class Updates {
       };
     });
     return {
-      rows, running: this.running, error: this.error || undefined,
+      rows, running: this.running, ...this.own && { own: { last: this.last('dev-mods') } }, restart: this.restarting, error: this.error || undefined,
       nextRun: this.lastFull ? this.lastFull + DAY : undefined,
     };
   }

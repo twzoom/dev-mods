@@ -66,6 +66,9 @@ export class MergeReady {
     return run && { queue: run.queue.map(pr => pr.number), step: run.step, stopping: run.stopping };
   }
 
+  /** The folders with a run. Nothing saves a run, so a restart would lose it. */
+  running() { return [...this.runs.values()].map(run => run.repo.folder); }
+
   queued(key: string, number: number) { return this.runs.get(key)?.queue.some(pr => pr.number === number) ?? false; }
 
   private async work(key: string, run: Run) {

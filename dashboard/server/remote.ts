@@ -129,7 +129,7 @@ export class Remote implements RemoteRequests {
   }
 
   private line() {
-    return this.mode === 'on' ? `Phone access is on at https://${this.name}/. Pair a phone under Tools.` : `Phone access is not on. ${[this.problem ?? 'The dashboard is stopping', this.consent].filter(Boolean).join(' ')}`;
+    return this.mode === 'on' ? `Phone access is on at https://${this.name}/. Pair a phone under Update.` : `Phone access is not on. ${[this.problem ?? 'The dashboard is stopping', this.consent].filter(Boolean).join(' ')}`;
   }
 
   private show(mode: RemoteState['mode'], problem?: string, consent?: string) {

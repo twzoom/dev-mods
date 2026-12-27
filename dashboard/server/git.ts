@@ -183,6 +183,14 @@ export async function commit(path: string, folder: string, request: CommitReques
   }
 }
 
+/** Brings main to origin/main. It only moves forward, so local commits and changes stay, or refuse it. */
+export async function pull(path: string, folder: string): Promise<{ before: string; after: string }> {
+  const before = await mainHead(path, folder);
+  const pulled = await git(path, ['pull', '--ff-only'], WRITE);
+  if (pulled.code) throw new Refused(say(pulled.stderr) || 'git pull failed');
+  return { before: before.slice(0, 7), after: (await read(path, ['rev-parse', 'HEAD'])).slice(0, 7) };
+}
+
 export async function push(path: string, folder: string, request: { head: string }, timeout = 120_000): Promise<WriteResult> {
   const moved = 'main moved since this page showed it. Check it and push again.';
   if (await mainHead(path, folder) !== request.head) throw new Refused(moved);

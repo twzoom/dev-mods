@@ -113,7 +113,7 @@ function Panel({ repo, style, cracked, agents, item, now, hash, merger, onGo, on
       return <FixButtons primary action={action} fix={merger.fix} busy={merger.merging} />;
     if (action?.type === 'agents') return link('/agents', item?.kind === 'agent-resume' ? 'Resume agent' : 'Open agent', 'button primary');
     if (item?.kind === 'mockups') return link('/inbox', 'Review mockups', 'button primary');
-    if (action?.type === 'tools') return link('/tools', 'Open Tools', 'button primary');
+    if (action?.type === 'tools') return link('/tools', 'Open Update', 'button primary');
     if (action?.type === 'link') {
       return <a className="button primary" href={action.url} target="_blank" rel="noreferrer">Open run</a>;
     }

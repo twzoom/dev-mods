@@ -28,7 +28,7 @@ export function buildCommands(repos: Repo[], handlers: {
       id: `view:${view.id}`, label: `Switch to ${view.label} view`, group: 'Actions' as const, key: view.key,
       run: () => handlers.setView(view.id),
     })),
-    { id: 'update:all', label: 'Update all tools', group: 'Actions' as const, run: () => handlers.update() },
+    { id: 'update:all', label: 'Update all', group: 'Actions' as const, run: () => handlers.update() },
     ...tools.filter(tool => tool.state === 'on').map(tool => ({
       id: `update:${tool.id}`, label: `Update ${tool.name} now`, group: 'Actions' as const,
       run: () => handlers.update(tool.id),

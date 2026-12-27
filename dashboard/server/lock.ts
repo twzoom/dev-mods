@@ -1,8 +1,9 @@
 import { execFile, spawnSync } from 'node:child_process';
-import { mkdir, open, readFile, rename, unlink, link } from 'node:fs/promises';
+import { mkdir, open, readFile, unlink, link } from 'node:fs/promises';
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
+import { moveFile, whenFree } from './atomic.ts';
 
 type Lock = { pid: number; started?: string; port?: number; token?: string };
 
@@ -107,10 +108,11 @@ export async function acquire(directory: string) {
           const temporary = join(directory, `lock-${randomUUID()}.tmp`);
           try {
             await writePrivate(temporary, { ...owner, port, token });
-            await rename(temporary, file);
+            // A start that fails here in the middle of a restart would leave no dashboard.
+            await moveFile(temporary, file);
           } finally { await unlink(temporary).catch(() => {}); }
         },
-        release: async () => { await unlink(file); },
+        release: async () => { await whenFree(() => unlink(file)); },
       };
     }
     const existing = await read(file);

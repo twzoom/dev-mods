@@ -46,7 +46,7 @@ function Prompt({ folder, hosts, busy, failure, onStart, onClose }: {
       placeholder="Ask, hand over a chore, or describe feedback to turn into an issue (optional)" />
     <DropBox id={key} label="New session" />
     <p className="muted">{host ? `Runs in the background in the main checkout, with ${hostNames[host]}'s own default model. ${prompt.trim() || files.items.length ? 'This uses tokens.' : 'Without a prompt it waits for your first message.'}`
-      : 'Enable Claude or Codex in Tools first.'}</p>
+      : 'Enable Claude or Codex under Update first.'}</p>
     {failure && <p className="failing" role="alert">{failure}</p>}
     <div className="actions end"><button type="button" onClick={onClose}>Cancel</button>
       <button type="button" className="primary" disabled={!host || busy || files.copying || dictating || over(prompt) > 0}

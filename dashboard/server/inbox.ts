@@ -155,10 +155,13 @@ const producers: ((input: Input) => InboxItem[])[] = [
       ...nextFor(sessions, repo.folder, issue).kind === 'wait' && { fixing: true },
     }];
   })),
-  ({ tools }) => (tools?.rows ?? []).flatMap(row => row.failure ? [{
-    id: `update-failed:${row.id}:${row.failure.at}`, kind: 'update-failed' as const, place: 'Tools',
-    title: `${row.name} update failed: ${row.failure.error}`, since: row.failure.at, action: { type: 'tools' as const },
-  }] : []),
+  ({ tools }) => {
+    const own = tools?.own?.last;
+    return [...tools?.rows ?? [], ...own && !own.ok ? [{ id: 'dev-mods', name: 'dev-mods', failure: own }] : []].flatMap(row => row.failure ? [{
+      id: `update-failed:${row.id}:${row.failure.at}`, kind: 'update-failed' as const, place: 'Update',
+      title: `${row.name} update failed: ${row.failure.error}`, since: row.failure.at, action: { type: 'tools' as const },
+    }] : []);
+  },
 ];
 
 /** Everything that needs the owner, newest first. Derived from each scan, so a gone cause drops its item. */

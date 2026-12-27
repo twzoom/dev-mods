@@ -190,7 +190,7 @@ export function WorkRow({ item, now, work, pick, onHome = false, suggested = fal
   function askButtons({ kind, action }: InboxItem): ReactNode[] {
     if (action.type === 'conflict' && action.issues.length) return [<FixButtons key="fix" small primary={main()} action={action} fix={work.fix} busy={work.busy} />];
     if (action.type === 'conflict' && repo) return [<InspectConflict key="inspect" repo={repo} conflict={action.conflict} />];
-    if (action.type === 'tools') return [<span key="tools">{link('/tools', 'Open Tools', main() ? 'button primary small' : 'button small')}</span>];
+    if (action.type === 'tools') return [<span key="tools">{link('/tools', 'Open Update', main() ? 'button primary small' : 'button small')}</span>];
     if (action.type === 'link' && kind !== 'mockups') {
       return [<a key="link" className={main() ? 'button primary small' : 'button small'} href={action.url} target="_blank" rel="noreferrer">{action.url.includes('/pull/') ? 'Open PR' : 'Open run'}</a>];
     }

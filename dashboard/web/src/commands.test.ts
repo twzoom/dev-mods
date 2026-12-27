@@ -10,10 +10,10 @@ it('palette lists screens, repos and actions', () => {
     { ...tool, id: 'codex', name: 'Codex CLI', state: 'on' }, { ...tool, id: 'claude', name: 'Claude Code', state: 'off' },
   ]);
   expect(commands.map(command => [command.group, command.label, command.key])).toEqual([
-    ['Screens', 'Home', 'h'], ['Screens', 'Usage', 'u'], ['Screens', 'Tools', 't'],
+    ['Screens', 'Home', 'h'], ['Screens', 'Usage', 'u'], ['Screens', 'Update', 't'],
     ['Repos', 'atlas (example/atlas)', undefined],
     ['Actions', 'Switch to List view', 'l'], ['Actions', 'Switch to Solar system view', 's'],
-    ['Actions', 'Update all tools', undefined], ['Actions', 'Update Codex CLI now', undefined],
+    ['Actions', 'Update all', undefined], ['Actions', 'Update Codex CLI now', undefined],
     ['Actions', 'New session', undefined], ['Actions', 'Start batch', undefined],
   ]);
   for (const command of commands) command.run();

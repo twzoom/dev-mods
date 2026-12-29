@@ -56,7 +56,8 @@ export function StartLimits({ usage, hosts, now }: { usage?: UsageState; hosts: 
       {windows.length ? windows.map((item, index) => <span key={item.id}>{index > 0 && ' · '}{index ? item.label.toLowerCase() : item.label}{' '}
         <strong>{item.remaining}%</strong> left{item.remaining < SHORT && item.resetsAt !== undefined && item.resetsAt > now && `, resets ${resetTime(item.resetsAt, now)}`}</span>)
         : <span className="muted">{usage.reading?.includes(id) || !tool ? 'Reading the limits…' : 'limits unknown'}</span>}
-      {windows.length > 0 && now - read > OLD && <span className="muted"> · read {age(now - read)} ago</span>}</span>;
+      {windows.length > 0 && tool?.unknown?.map(label => <span key={label} className="muted"> · {label.toLowerCase()} unknown</span>)}
+      {windows.length > 0 && (tool?.state === 'error' || now - read > OLD) && <span className="muted"> · read {age(now - read)} ago</span>}</span>;
   })}</div>;
 }
 
@@ -70,9 +71,11 @@ export function Limits({ usage, tools, now, hash, onGo }: {
     <span className={`tool ${tool.id}`}>{tool.id === 'antigravity' ? tool.name : hostNames[tool.id]}</span>;
   return <a className="limits-line" href={'/usage' + hash} title="Open Usage" aria-label="Limits left, open Usage" onClick={event => follow(event, '/usage' + hash, onGo)}>
     {read.map(tool => <span key={tool.id} className="limits-tool">{name(tool)}
-      {tool.state === 'error' ? <span className="failing">Could not read the limits: {tool.message}</span>
-        : tool.state === 'none' ? <span className="muted">{unread.none}</span>
-          : <span>{tool.windows.map((item, index) => <span key={item.id}>{index > 0 && ' · '}{item.label} <strong>{item.remaining}%</strong></span>)} left{tool.windows.some(item => now - item.readAt > OLD) && <span className="muted"> · {age(now - Math.min(...tool.windows.map(item => item.readAt)))} old</span>}</span>}</span>)}
+      {tool.windows.length > 0 && <span>{tool.windows.map((item, index) => <span key={item.id}>{index > 0 && ' · '}{item.label} <strong>{item.remaining}%</strong></span>)} left
+        {tool.unknown?.map(label => <span key={label} className="muted"> · {label} unknown</span>)}
+        {(tool.state === 'error' || tool.windows.some(item => now - item.readAt > OLD)) && <span className="muted"> · {age(now - Math.min(...tool.windows.map(item => item.readAt)))} old</span>}</span>}
+      {tool.state === 'error' && <span className="failing">Could not read the limits: {tool.message}</span>}
+      {tool.state === 'none' && <span className="muted">{unread.none}</span>}</span>)}
     {pending.map(row => <span key={row.id} className="limits-tool">{name(row)}<span className="muted">Reading the limits…</span></span>)}
   </a>;
 }

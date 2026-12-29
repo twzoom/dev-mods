@@ -40,7 +40,7 @@ export const unread: Record<Exclude<ToolLimits['state'], 'ok' | 'error'>, string
 };
 
 function Limit({ tool, item, now }: { tool: ToolLimits; item: LimitWindow; now: number }) {
-  const details = [resetText(item, now), now - item.readAt > OLD && `read ${age(now - item.readAt)} ago`].filter(Boolean).join(' · ');
+  const details = [resetText(item, now), (tool.state === 'error' || now - item.readAt > OLD) && `read ${age(now - item.readAt)} ago`].filter(Boolean).join(' · ');
   return <li className="limit">
     <span className="label">{item.label}</span>
     <span className="left"><strong>{item.remaining}%</strong> left</span>
@@ -54,7 +54,9 @@ function Tool({ tool, now }: { tool: ToolLimits; now: number }) {
   return <section className="section" aria-label={tool.name}>
     <div className="section-head"><h2 className={`tool ${tool.id}`}>{tool.name}</h2></div>
     {tool.windows.length > 0 && <ul className="limits">{tool.windows.map(item =>
-      <Limit tool={tool} item={item} now={now} key={item.id} />)}</ul>}
+      <Limit tool={tool} item={item} now={now} key={item.id} />)}
+      {tool.unknown?.map(label => <li className="limit" key={label}>
+        <span className="label">{label}</span><span className="left muted">unknown</span><span className="details muted">Not reported</span></li>)}</ul>}
     {tool.state === 'error' && <p className="note failing">{tool.message}</p>}
     {tool.state !== 'ok' && tool.state !== 'error' && <p className="note muted">{unread[tool.state]}</p>}
   </section>;

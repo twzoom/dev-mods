@@ -305,6 +305,8 @@ export type ToolLimits = {
   /** `none`: the tool reports no limits. */
   state: 'ok' | 'missing' | 'off' | 'none' | 'error';
   windows: LimitWindow[]; message?: string;
+  /** Labels of the windows that the tool left out of its last answer. */
+  unknown?: string[];
 };
 export type StartLimits = { fiveHourStartBelow: number; weeklyStartBelow: number };
 /** What a CLI has left for Auto. `left` is missing without a recent reading; `soon` are windows that count as full because they reset soon. */

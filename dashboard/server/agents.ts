@@ -1,10 +1,9 @@
 /** One adapter per agent CLI: find it, its version and how it was installed, update it, read its usage. */
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { AppServer, daemonSocket, type Child } from './codex.ts';
-import { agyLimits, claudeLimits, claudeUsage, codexLimits, USAGE_REQUEST } from './limits.ts';
+import { agyLimits, CLAUDE_WINDOWS, claudeUsage, codexLimits, USAGE_REQUEST } from './limits.ts';
 import type { InstallMethod, LimitWindow, SessionHost, ToolId } from '../types.ts';
 
 export type Result = { stdout: string; stderr: string; exitCode: number };
@@ -25,6 +24,8 @@ export type Adapter = {
   update: (found: Found, context: Context) => Promise<void>;
   /** The CLI's usage limits; empty when it reports none. */
   limits?: (found: Found, context: Context) => Promise<LimitWindow[]>;
+  /** The windows that a complete answer has. */
+  expects?: Pick<LimitWindow, 'id' | 'label'>[];
 };
 
 export const liveSystem = (): System => ({
@@ -195,19 +196,14 @@ const connectDaemon = (cwd: string) => async (path: string) => {
 const ASK_CLAUDE = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
   '--no-session-persistence', '--strict-mcp-config', '--tools=', '--setting-sources='];
 
-/** Claude's limits from the CLI itself. The request is experimental, so what the status line last saved in `file` stands in for it. */
-async function readClaude(found: Found, { run }: Context, file: string, tell: (problem: string) => void): Promise<LimitWindow[]> {
-  let problem: Error | undefined;
-  try {
-    const result = await run([found.path, ...ASK_CLAUDE], undefined, USAGE_REQUEST);
-    if (result.exitCode) throw new Error(`claude exited ${result.exitCode} when asked for its limits`);
-    const windows = claudeUsage(result.stdout, Date.now());
-    if (windows.length) return windows;
-  } catch (error) { problem = error as Error; }
-  const saved = await claudeLimits(file);
-  if (!saved.length && problem) throw problem;
-  tell(problem?.message ?? '');
-  return saved;
+/** Claude's limits from the CLI itself. What the status line gets is older: each session's own last answer. */
+async function readClaude(found: Found, { run }: Context): Promise<LimitWindow[]> {
+  const result = await run([found.path, ...ASK_CLAUDE], undefined, USAGE_REQUEST);
+  if (result.exitCode) {
+    const detail = result.stderr.trim().split(/\r?\n/).pop();
+    throw new Error(`claude exited ${result.exitCode} when asked for its limits${detail && `: ${detail}`}`);
+  }
+  return claudeUsage(result.stdout, Date.now());
 }
 
 export type CodexAdapter = Adapter & { appServer: (found: Pick<Found, 'path'>) => AppServer; close: () => Promise<void> };
@@ -238,21 +234,13 @@ export function codexAdapter(start: StartServer = spawnAppServer(process.cwd()))
   return adapter;
 }
 
-/** `directory` holds what the status line saves. */
-export function adapters(cwd: string, start: StartServer = connectDaemon(cwd),
-  directory = join(homedir(), '.dev-mods')): Adapter[] {
-  let told = '';
-  /** The saved reading hides why the CLI gave none. Each reason is told once. */
-  const tell = (problem: string) => {
-    if (problem && problem !== told) console.error('Dashboard limits:', problem);
-    told = problem;
-  };
+export function adapters(cwd: string, start: StartServer = connectDaemon(cwd)): Adapter[] {
   return [
     {
       id: 'claude', name: 'Claude Code', command: 'claude', host: 'claude',
       installedPlugins: { args: ['plugin', 'list', '--json'], parse: output => versions(JSON.parse(output), 'id') },
       update: async (found, { run }) => { await step(run, [found.path, 'update']); },
-      limits: (found, context) => readClaude(found, context, join(directory, 'limits.json'), tell),
+      limits: readClaude, expects: CLAUDE_WINDOWS,
     },
     codexAdapter(start),
     {

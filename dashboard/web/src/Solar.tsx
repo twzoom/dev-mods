@@ -14,7 +14,7 @@ import type { InboxItem, Repo, Session, SessionGroup, ToolLimits, ToolsState, Us
 import { LastFinished, NextLine } from './Standing';
 import { conflicted, lastActivity, mainCi } from './summary';
 import { colors } from './tokens';
-import { resetText, unread } from './Usage';
+import { age, OLD, resetText, unread } from './Usage';
 
 const ciWords = { passing: 'PASS', running: 'RUN', failing: 'FAIL' } as const;
 /** Radii in percent of the scene, and the angle of each orbit's first planet. */
@@ -175,8 +175,10 @@ function Bars({ tool, now }: { tool: ToolLimits; now: number }) {
           {Array.from({ length: cells }, (_, i) => <i key={i} className={i < full ? 'full' : undefined} />)}
         </div>
         {resetText(item, now) && <p className="muted">{resetText(item, now)}</p>}
+        {(tool.state === 'error' || now - item.readAt > OLD) && <p className="muted">read {age(now - item.readAt)} ago</p>}
       </div>;
     })}
+    {tool.windows.length > 0 && tool.unknown?.map(label => <p key={label}><span>{label}</span> <span className="muted">unknown</span></p>)}
     {tool.state !== 'ok' && <p className="muted">{tool.state === 'error' ? tool.message : unread[tool.state]}</p>}
   </section>;
 }

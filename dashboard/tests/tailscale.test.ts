@@ -43,7 +43,8 @@ test('the route is up while its process runs, and closing ends it', async t => {
   await ended;
   assert.ok(await gone(pid));
   assert.equal(existsSync(record), false);
-  assert.deepEqual([...new Set(await calls())], ['status --json --peers=false', 'serve --https=443 http://127.0.0.1:4999', 'serve status --json']);
+  // `serve` and the first `serve status` are two processes, so either one can record its call first.
+  assert.deepEqual([...new Set(await calls())].sort(), ['serve --https=443 http://127.0.0.1:4999', 'serve status --json', 'status --json --peers=false']);
 });
 
 test('one line per problem', async t => {

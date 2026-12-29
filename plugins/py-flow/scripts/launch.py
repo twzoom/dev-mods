@@ -54,6 +54,14 @@ def executable(host: str) -> str:
     return program
 
 
+def well_formed(model: str, effort: str) -> bool:
+    """Whether both can go on a command line; an empty one never fits."""
+    return bool(
+        re.fullmatch(r"[a-zA-Z0-9][\w./:\[\]-]*", model)
+        and re.fullmatch("[a-z]+", effort)
+    )
+
+
 def command(host: str, setting: Choice, prompt: str, background: str = "") -> list[str]:
     """Only an installed executable with explicit, well-formed settings may receive the prompt.
 
@@ -61,9 +69,7 @@ def command(host: str, setting: Choice, prompt: str, background: str = "") -> li
     """
     model = setting["model"] or ""
     effort = setting["effort"] or ""
-    if not re.fullmatch(r"[a-zA-Z0-9][\w./:\[\]-]*", model) or not re.fullmatch(
-        "[a-z]+", effort
-    ):
+    if not well_formed(model, effort):
         msg = "Invalid model or effort. Check your tier settings and try again."
         raise models.ModelError(msg)
     args = [executable(host), "--model", model]
@@ -200,24 +206,38 @@ def session_name(repo: str, prompt: str, context: str = "") -> str:
     return f"{repo}: {title}"
 
 
-def session(root: Path, repo: str, host: str, prompt: str, context: str) -> str:
-    """Start a session without an issue or a window, with the host's own model and effort.
+def session(
+    root: Path,
+    repo: str,
+    host: str,
+    prompt: str,
+    context: str,
+    **choice: str,
+) -> str:
+    """Start a session without an issue or a window. `choice` is a `model` and an `effort`; empty leaves it to the host.
 
     The prompt stays as it is. `context`, such as where shared files are, follows it. Without both the session waits
     for its first message.
     """
+    # Only what was given is checked, so valid values stand in for the rest.
+    chosen = {key: value for key, value in choice.items() if value}
+    if not well_formed(**{"model": "x", "effort": "x", **chosen}):
+        msg = "Invalid model or effort."
+        raise models.ModelError(msg)
     program = executable(host)
     name = session_name(repo, prompt, context)
     text = "\n\n".join(part for part in (prompt, context) if part.strip())
     if host == "claude":
         args = [program, "--bg", "--name", name, "--settings", BACKGROUND]
+        for key, value in chosen.items():
+            args.extend([f"--{key}", value])
         # Behind `--` a prompt that starts with a dash is no option.
         started: dict[str, Any] = {
             "session": hidden(root, [*args, "--", text] if text else args)
         }
     else:
         # Only the caller's app-server can hold a Codex thread.
-        started = {"thread": {"cwd": str(root), "prompt": text, "name": name}}
+        started = {"thread": {"cwd": str(root), "prompt": text, "name": name, **chosen}}
     return json.dumps({"pending": True, **started})
 
 

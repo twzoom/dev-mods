@@ -239,9 +239,9 @@ checked folder, model, effort, prompt and name for the caller's app-server to st
 Claude needs the main checkout to be trusted: run `claude` there once.
 
 `pr-flow session --host claude --repo <owner>/<repo> --prompt=<text>` starts a session without an issue or a window in the
-main checkout, with the host's own model and effort. The prompt is optional and sent as it is; what `--context` holds
-follows it. The session is named `<repo>: <start of the prompt>`. For Codex the result's `thread` holds the folder, prompt
-and name to start.
+main checkout, with the host's own model and effort unless `--model` or `--effort` names another one. The prompt is optional
+and sent as it is; what `--context` holds follows it. The session is named `<repo>: <start of the prompt>`. For Codex the
+result's `thread` holds the folder, prompt and name to start, and the model and effort if they were given.
 
 ## Set up a project
 

@@ -170,8 +170,12 @@ WebSocket handshake on loopback to the proxy, then closes the listener. Open ter
 pending approvals intact. Only Stop or confirmed shutdown interrupts work. The first Ctrl+C names running
 Codex agents without terminals and a second one within 10 seconds stops them. Joined threads stay with the daemon.
 
-A session without an issue goes through py-flow's `pr-flow session` and gh-status's `session()`, which pass no model or effort, so each CLI
-uses its own. Its name is `<repo>: <start of the prompt>`. The colon tells it from an issue's agent: `titleOf` in `server/sessions.ts`
+A session without an issue goes through py-flow's `pr-flow session` and gh-status's `session()`. `/api/session-start` takes an optional
+`model` and `effort`; without them each CLI uses its own. `server/models.ts` reads what each CLI offers (Claude's `initialize` control request, Codex's
+`model/list`) hourly, after a version change and 5 minutes after a failure, never during an update. With a list, a model or effort that is not in it
+is a 409; without one the CLI decides, and Claude reports a bad model only inside the turn. Both CLIs keep the choice for later turns, so replies pass
+none. An empty session with a choice has a file `~/.dev-mods/choices/<host>-<id>.json` (Claude's short ID), which its first message reads and Stop removes.
+Its name is `<repo>: <start of the prompt>`. The colon tells it from an issue's agent: `titleOf` in `server/sessions.ts`
 makes it the row's title, and the branch of the main checkout never gives it an issue. Only while it works in an issue's worktree does it count for
 that issue, and then its merged PR does not stop it. The name has the owner's words, so `server/names.ts` takes them out for `events/` and the
 console; a rejoined Codex thread gets its title back from Codex, and an ended one is only a "Codex session".

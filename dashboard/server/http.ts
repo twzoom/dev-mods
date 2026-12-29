@@ -6,7 +6,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Repo } from './repos.ts';
 import type { AgentRequests } from './starts.ts';
-import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, InboxItem, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, ReviewChange, Session, SessionAction,
+import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, HostModels, InboxItem, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, ReviewChange, Session, SessionAction,
   SessionHost, RemoteState, StartAction, ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { Dismissed } from './dismissed.ts';
@@ -19,13 +19,15 @@ import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { TranscriptRequests } from './transcript.ts';
 import { homeViews, type HomeView } from './settings.ts';
 import { Gone, Malformed, SHARE, type ShareRequests } from './shares.ts';
+import { isChoice } from './models.ts';
 import { NoRecording, TooLong, Untold, type VoiceRequests } from './voice.ts';
 import { forwarded, type Listener, type Remote, type RemoteRequests } from './remote.ts';
 import { VOICE } from '../voice.ts';
 import { WORDS } from '../words.ts';
 import { isStyle, pickPlanet, type Planets } from '../planets.ts';
 
-type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState };
+type Snapshot = { repos: RepoSnapshot[]; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState;
+  models?: Partial<Record<SessionHost, HostModels>> };
 export type State = Snapshot & { inbox: InboxItem[]; sample: boolean; updated: number; error: string; homeView: HomeView; planets: Planets; remote?: RemoteState; page?: string };
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -352,15 +354,16 @@ export async function serve(options: {
   }
   /** The prompt goes on exactly as it was typed. */
   async function startSession(request: IncomingMessage, response: ServerResponse) {
-    const { folder, prompt = '', share: files, ...body } = await readJson(request, 64 * 1024) ?? {};
+    const { folder, prompt = '', share: files, model, effort, ...body } = await readJson(request, 64 * 1024) ?? {};
+    const choice = { ...model !== undefined && { model }, ...effort !== undefined && { effort } };
     const host = hosts.find(item => item === body.host);
     const typed = typeof prompt === 'string' && prompt.trim() === '' ? '' : prompt;
-    if (typeof folder !== 'string' || !host || !(typed === '' || words(typed)) || (files !== undefined && !isShare(files))) {
+    if (typeof folder !== 'string' || !host || !(typed === '' || words(typed)) || (files !== undefined && !isShare(files)) || !isChoice(choice)) {
       response.writeHead(400).end(); return;
     }
     const repo = state.repos.find(item => item.folder === folder);
     if (!repo || !options.agents) { response.writeHead(404).end(); return; }
-    const reply = await options.agents.startSession({ repo, host, prompt: typed, ...files !== undefined && { share: files } });
+    const reply = await options.agents.startSession({ repo, host, prompt: typed, ...choice, ...files !== undefined && { share: files } });
     answer(response, reply.status, reply.body);
     void scan();
   }

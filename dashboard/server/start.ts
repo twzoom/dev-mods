@@ -9,7 +9,7 @@ import { cacheStep } from './cache.ts';
 import { Dismissed } from './dismissed.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
-  sampleAgents, sampleBatch, sampleRemote, sampleSetup, sampleShares, sampleTools, sampleTranscripts, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
+  sampleAgents, sampleBatch, sampleModels, sampleRemote, sampleSetup, sampleShares, sampleTools, sampleTranscripts, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
 import { loadBaseline } from './setup.ts';
 import { serve } from './http.ts';
 import { acquire } from './lock.ts';
@@ -19,6 +19,7 @@ import { pull, Refused } from './git.ts';
 import { handOver, supervise, taken, type Handoff } from './supervisor.ts';
 import { adapters, detect, liveSystem, updateRunner, type CodexAdapter } from './agents.ts';
 import { Agents, type AgentRequests } from './starts.ts';
+import { ModelReader } from './models.ts';
 import { Threads } from './threads.ts';
 import { wordless } from './names.ts';
 import { Keeper } from './keep.ts';
@@ -52,7 +53,7 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-type Live = { updates: Updates; usage: UsageReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; conflictFixer?: ConflictFixer; prStops?: PrStops; batches?: Batches;
+type Live = { updates: Updates; usage: UsageReader; models?: ModelReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; conflictFixer?: ConflictFixer; prStops?: PrStops; batches?: Batches;
   mockups?: MockupReviews; shares?: Shares; reviews?: Reviews; voice?: Voice;
   agents?: AgentRequests & { pending?: () => string[]; inTerminal?: Agents['inTerminal'] }; threads?: Threads };
 
@@ -74,22 +75,24 @@ function liveTools(refresh: Refresh, root: string): Live {
   }, directory);
   refresh.threads = () => threads.list();
   let usage: UsageReader | undefined;
+  let models: ModelReader | undefined;
   const updates = new Updates({
     directory, checkout, context, adapters: list,
     working: busyWith(refresh, threads),
     plugins: pluginStep(checkout, context.run, context.system),
     published: publishedReader(checkout, async () => (await loadSettings(directory, checkout)).enterpriseHosts,
       refresh.github, () => commandRunner(checkout)),
-    idle: async () => { await usage?.idle(); },
+    idle: async () => { await Promise.all([usage?.idle(), models?.idle()]); },
   });
   usage = new UsageReader({
     adapters: list, updates, context: { ...context, run: updateRunner(checkout, 60_000) },
     tokens: tokenReader(checkout, context.system, cwd => updateRunner(cwd, 2 * 60_000)),
   });
+  models = new ModelReader({ adapters: list, updates, context: { ...context, run: updateRunner(checkout, 60_000) } });
   void threads.recover(refresh.recordedSessions());
   const shares = new Shares(directory);
   shares.start();
-  const agents = new Agents({ root, system: context.system, threads,
+  const agents = new Agents({ root, directory, system: context.system, threads, refuses: (host, choice) => models.refuses(host, choice),
     session: (host, id) => refresh.session(host, id), changed: () => refresh.agentsChanged(),
     shares, available: host => refresh.github.assertAvailable(host), repo: folder => refresh.repo(folder),
     answerClaude: (...answer) => refresh.answerClaude(...answer), look: () => refresh.look() });
@@ -123,7 +126,7 @@ function liveTools(refresh: Refresh, root: string): Live {
   const prStops = new PrStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
     log: refresh.source().log, inTerminal: (host, id) => agents.inTerminal(host, id) });
   const voice = new Voice(directory, async () => (await loadSettings(directory, checkout)).voice);
-  return { updates, usage, agents, threads, keeper, mergeReady, ciFixer, conflictFixer, prStops, batches, mockups, shares, reviews, voice };
+  return { updates, usage, models, agents, threads, keeper, mergeReady, ciFixer, conflictFixer, prStops, batches, mockups, shares, reviews, voice };
 }
 
 /** Turns remote mode on in the dashboard that already runs, so that its agents go on. Answers what came of it. */
@@ -246,13 +249,13 @@ export async function launch(args: string[], options: Options = defaults) {
           reviews: await live?.reviews?.state(repo, sessions) })));
         const readings = await usage?.state(repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) })));
         const scanned = await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() });
-        return { ...state, repos: scanned ?? found, sessions, tools: updates?.state(), voice: await live?.voice?.state(),
+        return { ...state, repos: scanned ?? found, sessions, tools: updates?.state(), voice: await live?.voice?.state(), models: live?.models?.state(),
           usage: readings && { ...readings, startLimits: live?.batches?.limits } };
       } : async () => {
         const [usage, sessions] = [sampleUsage(), sampleSessions(sampleAt)];
         const repos = await Promise.all(samples.map(async repo => ({ ...repo, reviews: await sampled.state(repo, sessions),
           ...repo.batch && { batch: sampleBatch(sampleAt, usage) } })));
-        return { repos, budgets: sampleBudgets, pauses: samplePauses, sessions, tools: sampleTools(), usage, voice: sampleVoiceState };
+        return { repos, budgets: sampleBudgets, pauses: samplePauses, sessions, tools: sampleTools(), usage, voice: sampleVoiceState, models: sampleModels };
       },
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
@@ -318,7 +321,8 @@ export async function launch(args: string[], options: Options = defaults) {
       await remote?.close();
       live?.voice?.close();
       await Promise.all([live?.mergeReady?.close(), live?.keeper?.close(), live?.batches?.close()]);
-      // No new limit read may open the app-server again once the agents are stopped.
+      // No new read of limits or models may open the app-server again once the agents are stopped.
+      live?.models?.close();
       await usage?.close();
       await (leave ? live?.threads?.leave() : live?.threads?.close());
       await updates?.close();
@@ -353,6 +357,7 @@ export async function launch(args: string[], options: Options = defaults) {
     return { ...running, close: () => stop(),
       agents: () => [...new Set([...live?.threads?.running().map(thread => wordless(thread.name)) ?? [], ...live?.agents?.pending?.() ?? []])] };
   } catch (error) {
+    live?.models?.close();
     await usage?.close();
     await updates?.close();
     live?.shares?.close();

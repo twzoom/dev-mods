@@ -5,7 +5,8 @@ import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { AppServer, daemonSocket, type Child } from './codex.ts';
 import { agyLimits, claudeLimits, claudeUsage, codexLimits, USAGE_REQUEST } from './limits.ts';
-import type { InstallMethod, LimitWindow, SessionHost, ToolId } from '../types.ts';
+import { claudeModels, codexModels, MODELS_REQUEST } from './models.ts';
+import type { InstallMethod, LimitWindow, ModelOption, SessionHost, ToolId } from '../types.ts';
 
 export type Result = { stdout: string; stderr: string; exitCode: number };
 /** `env` adds to the runner's own environment, and `input` is all that the command reads. */
@@ -25,6 +26,8 @@ export type Adapter = {
   update: (found: Found, context: Context) => Promise<void>;
   /** The CLI's usage limits; empty when it reports none. */
   limits?: (found: Found, context: Context) => Promise<LimitWindow[]>;
+  /** The models a session can be started with. */
+  models?: (found: Found, context: Context) => Promise<ModelOption[]>;
 };
 
 export const liveSystem = (): System => ({
@@ -234,6 +237,7 @@ export function codexAdapter(start: StartServer = spawnAppServer(process.cwd()))
       await updateCodex(found, context);
     },
     limits: async found => codexLimits(await adapter.appServer(found).request('account/rateLimits/read'), Date.now()),
+    models: found => codexModels((method, params) => adapter.appServer(found).request(method, params)),
   };
   return adapter;
 }
@@ -253,6 +257,11 @@ export function adapters(cwd: string, start: StartServer = connectDaemon(cwd),
       installedPlugins: { args: ['plugin', 'list', '--json'], parse: output => versions(JSON.parse(output), 'id') },
       update: async (found, { run }) => { await step(run, [found.path, 'update']); },
       limits: (found, context) => readClaude(found, context, join(directory, 'limits.json'), tell),
+      models: async (found, { run }) => {
+        const result = await run([found.path, ...ASK_CLAUDE], undefined, MODELS_REQUEST);
+        if (result.exitCode) throw new Error(`claude exited ${result.exitCode} when asked for its models`);
+        return claudeModels(result.stdout);
+      },
     },
     codexAdapter(start),
     {

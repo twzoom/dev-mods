@@ -705,14 +705,15 @@ test('session starts are checked, and the prompt goes on as it was typed', async
     headers: { 'Content-Type': 'application/json', 'X-Dashboard-Token': token }, body: JSON.stringify(body) }).then(response => response.status);
   const good = { folder: 'garden', host: 'claude' };
   assert.equal(await post(good, ''), 403);
-  for (const bad of [{ host: 'agy' }, { folder: 1 }, { prompt: 5 }, { prompt: null }, { prompt: 'x'.repeat(8001) }, { prompt: 'a\0' }, { share: '..' }]) {
+  for (const bad of [{ host: 'agy' }, { folder: 1 }, { prompt: 5 }, { prompt: null }, { prompt: 'x'.repeat(8001) }, { prompt: 'a\0' }, { share: '..' },
+    { model: '-x' }, { model: 5 }, { model: '' }, { effort: 'High' }, { effort: null }]) {
     assert.equal(await post({ ...good, ...bad }), 400, JSON.stringify(bad).slice(0, 50));
   }
   assert.equal(await post({ ...good, folder: 'none' }), 404);
   assert.deepEqual(asked, []);
-  for (const more of [{}, { prompt: ' \n' }, { prompt: ' -a\r\n"b" \n', host: 'codex' }]) assert.equal(await post({ ...good, ...more }), 200);
+  for (const more of [{}, { prompt: ' \n' }, { prompt: ' -a\r\n"b" \n', host: 'codex' }, { model: 'opus[1m]', effort: 'low' }]) assert.equal(await post({ ...good, ...more }), 200);
   assert.deepEqual(asked, [['garden', { host: 'claude', prompt: '' }], ['garden', { host: 'claude', prompt: '' }],
-    ['garden', { host: 'codex', prompt: ' -a\r\n"b" \n' }]]);
+    ['garden', { host: 'codex', prompt: ' -a\r\n"b" \n' }], ['garden', { host: 'claude', prompt: '', model: 'opus[1m]', effort: 'low' }]]);
 });
 
 test('sample mode starts nothing', async () => {

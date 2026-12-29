@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { listed, readDrop, type ShareRequests } from './shares.ts';
 import { readRecording, type VoiceRequests } from './voice.ts';
 import { HEADER, RATE } from '../voice.ts';
-import type { AgentWork, BatchIssueView, BatchView, Dropped, FinishedTask, RemoteDevice, RepoSetup, RepoSnapshot, Session, ToolsState, TranscriptEntry, UsageState, VoiceState, WorkIssue } from '../types.ts';
+import type { AgentWork, BatchIssueView, BatchView, Dropped, FinishedTask, HostModels, RemoteDevice, RepoSetup, RepoSnapshot, Session, SessionHost, ToolsState, TranscriptEntry, UsageState, VoiceState, WorkIssue } from '../types.ts';
 import { analyzeSetup, type Baseline } from './setup.ts';
 import { lanes, order, type Link } from './batchOrder.ts';
 import { Refused } from './git.ts';
@@ -232,6 +232,19 @@ export const sampleAgents: AgentRequests = {
   act: async () => ({ status: 200, body: { message: 'Sample data: nothing opened or stopped' } }),
   answer: async () => ({ status: 200, body: { message: 'Sample data: nothing answered' } }),
   reply: async () => ({ status: 200, body: { message: 'Sample data: nothing sent' } }),
+};
+
+/** Made-up answers of the CLIs, with levels that differ per model. */
+export const sampleModels: Record<SessionHost, HostModels> = {
+  claude: { options: [
+    { id: 'opus', name: 'Opus', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    { id: 'sonnet', name: 'Sonnet', efforts: ['low', 'medium', 'high'] },
+    { id: 'haiku', name: 'Haiku', efforts: ['low', 'medium'] },
+  ] },
+  codex: { options: [
+    { id: 'gpt-sample', name: 'GPT Sample', efforts: ['low', 'medium', 'high', 'ultra'] },
+    { id: 'gpt-sample-mini', name: 'GPT Sample mini', efforts: ['low', 'medium'] },
+  ] },
 };
 
 /** Dictation as if it were set up, so that a preview shows its button. The recording is only checked. */

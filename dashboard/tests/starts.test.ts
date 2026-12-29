@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Agents, type StartRequest } from '../server/starts.ts';
@@ -8,7 +8,7 @@ import type { Open } from '../server/terminal.ts';
 import { Refused } from '../server/git.ts';
 import type { Target } from '../server/sessions.ts';
 import { Gone, type Shared, type Shares } from '../server/shares.ts';
-import type { Session } from '../types.ts';
+import type { Session, SessionChoice } from '../types.ts';
 
 const repo = { folder: 'grove', host: 'github.com', owner: 'example', name: 'orchard' };
 const issue = { number: 7, title: 'Prune', url: 'https://github.com/example/orchard/issues/7', labels: [] };
@@ -22,9 +22,10 @@ after(() => rm(bin, { recursive: true, force: true }));
 for (const name of ['uv.exe', 'claude.exe']) await writeFile(join(bin, name), '');
 process.env.PATH = bin;
 
-async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', killed = false, target, platform = 'win32', available, sessions = [], read = true, resumed = '', shares, gate }: {
+async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', killed = false, target, platform = 'win32', available, sessions = [], read = true, resumed = '', shares, gate, refuses, directory }: {
   preview?: object; receipt?: object; fail?: string; killed?: boolean; target?: Target; platform?: string; available?: (host: string) => void;
   sessions?: Session[]; read?: boolean; resumed?: string; shares?: Pick<Shares, 'use'>; gate?: () => Promise<void>;
+  refuses?: (host: string, choice: SessionChoice) => string | undefined; directory?: string;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'starts-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -36,9 +37,9 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
   const log: string[] = [];
   const clock = { now: 100_000 };
   const agents = new Agents({
-    root, home, now: () => clock.now, terminal: () => 'C:\\wt.exe', available, shares, repo: folder => folder === repo.folder ? repo : undefined,
+    root, home, refuses, directory: directory ?? join(root, 'state'), now: () => clock.now, terminal: () => 'C:\\wt.exe', available, shares, repo: folder => folder === repo.folder ? repo : undefined,
     system: { platform, env: { PATH: platform === 'win32' ? 'C:\\bin' : '/bin' }, exists: () => true, realpath: path => path },
-    threads: { start: async item => { log.push(`start ${item.name}`); return 'id'; },
+    threads: { start: async item => { log.push(`start ${item.name}`); return 'one'; },
       stop: async id => {
         if (fail === 'stop') throw new Error('Codex did not stop');
         log.push(`stop ${id}`);
@@ -66,7 +67,8 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
         await gate?.();
         if (fail === 'session') throw Object.assign(new Error('failed'), { stderr: 'pr_flow.py: error: argument cmd: invalid choice: \'session\'\n', killed });
         const codex = args.includes('codex');
-        return { stdout: JSON.stringify({ pending: true, ...codex ? { thread: { cwd: '/grove', prompt: '', name: 'orchard: New session' } } : { session: '6c509b42' } }) };
+        const given = Object.fromEntries(args.flatMap(word => { const [, key, value] = /^--(model|effort)=(.*)/.exec(word) ?? []; return key ? [[key, value]] : []; }));
+        return { stdout: JSON.stringify({ pending: true, ...codex ? { thread: { cwd: '/grove', prompt: '', name: 'orchard: New session', ...given } } : { session: '6c509b42' } }) };
       }
       const launching = args.includes('--launch');
       if (fail && launching) throw Object.assign(new Error('failed'), { stderr: `warning: x\n${fail}\n`, killed });
@@ -485,6 +487,56 @@ test('the first message to an empty session starts a new one and stops the empty
     const failing = await setup(t, { sessions: [blank], target, fail: 'session' });
     assert.equal((await failing.agents.reply(host, 'one', 5, 'Prune')).status, 502);
     assert.ok(failing.calls.length === 1 && !failing.log.some(line => line.startsWith('stop')));
+  }
+});
+
+test('a session gets the chosen model and effort', async t => {
+  const { agents, calls } = await setup(t);
+  for (const host of ['claude', 'codex'] as const) {
+    for (const choice of [{ model: 'opus' }, { effort: 'low' }, { model: 'opus', effort: 'low' }] as SessionChoice[]) {
+      assert.equal((await agents.startSession({ repo, host, prompt: 'x', ...choice })).status, 200);
+      assert.deepEqual(calls.at(-1), [...sessionCall(host, 'x'), ...Object.entries(choice).map(([key, value]) => `--${key}=${value}`)]);
+    }
+  }
+  const before = calls.length;
+  assert.equal((await agents.startSession({ repo, host: 'claude', prompt: 'x', model: '-x' })).status, 502);
+  assert.equal(calls.length, before);
+});
+
+test('an older py-flow names the version it needs', async t => {
+  const { agents } = await setup(t, { fail: 'session' });
+  assert.match((await agents.startSession({ repo, host: 'claude', prompt: 'x', effort: 'low' })).body.message, /needs version 0\.37/);
+});
+
+test('a model the CLI does not offer starts nothing', async t => {
+  const { agents, calls } = await setup(t, { refuses: (host, { model }) => model === 'gone' ? `${host} lacks it` : undefined });
+  assert.deepEqual(await agents.startSession({ repo, host: 'codex', prompt: 'x', model: 'gone' }), { status: 409, body: { message: 'codex lacks it' } });
+  assert.deepEqual(calls, []);
+  assert.equal((await agents.startSession({ repo, host: 'codex', prompt: 'x', model: 'there' })).status, 200);
+});
+
+test('an empty session keeps its choice for the first message', async t => {
+  for (const host of ['claude', 'codex'] as const) {
+    const first = await setup(t);
+    const directory = join(first.root, 'state');
+    const files = () => readdir(join(directory, 'choices')).catch(() => []);
+    await first.agents.startSession({ repo, host, prompt: '' });
+    await first.agents.startSession({ repo, host, prompt: 'x', model: 'opus' });
+    assert.deepEqual(await files(), []);
+    await first.agents.startSession({ repo, host, prompt: '', model: 'opus', effort: 'low' });
+    const name = host === 'claude' ? 'claude-6c509b42.json' : 'codex-one.json';
+    assert.deepEqual(await files(), [name]);
+    assert.deepEqual(JSON.parse(await readFile(join(directory, 'choices', name), 'utf8')), { v: 1, model: 'opus', effort: 'low' });
+    // The dashboard was restarted.
+    const blank = { host, id: 'one', state: 'finished', group: 'review', last: 'finished', at: 5, repo: 'grove', title: 'New session', blank: true, replies: true, limited: false } as Session;
+    const next = await setup(t, { directory, sessions: [blank], target: { actions: ['stop'], short: '6c509b42' } });
+    await writeFile(join(directory, 'choices', name), '{');
+    const broken = await next.agents.reply(host, 'one', 5, 'Prune');
+    assert.deepEqual([broken.status, next.calls], [409, []]);
+    await writeFile(join(directory, 'choices', name), JSON.stringify({ v: 1, model: 'opus', effort: 'low' }));
+    assert.equal((await next.agents.reply(host, 'one', 5, 'Prune')).status, 200);
+    assert.deepEqual(next.calls[0], [...sessionCall(host, 'Prune'), '--model=opus', '--effort=low']);
+    assert.deepEqual(await files(), []);
   }
 });
 

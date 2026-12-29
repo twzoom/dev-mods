@@ -309,8 +309,10 @@ changes, listing the known paths and branches.
 
 New session on a repo's card or screen, in the solar view and in the command palette starts an agent without an issue, for a question, a chore or feedback
 that should become an issue. The solar view and the palette ask for the repo first. The dialog has the Claude and Codex switch when both are on,
-starting from the browser's choice (or Auto's pick) without changing it, what each has left, an optional prompt with dictation, a drop box, and a line that says that the CLI's
-own default model is used. What was typed and dropped stays after a failure and when the dialog closes. The row has the start of the
+starting from the browser's choice (or Auto's pick) without changing it, a Model and an Effort list, what each has left, an optional prompt with dictation, a drop box, and a
+line that names the model and effort used. Both lists start with Default, the CLI's own. Effort has only the levels of the chosen model, or with Default
+those that every listed model takes, and goes back to Default when it no longer fits. The last started choice is preselected, per CLI in this browser. While a CLI's
+models are being read or could not be read, only Default is there, a line says why, and Start still works. What was typed and dropped stays after a failure and when the dialog closes. The row has the start of the
 prompt as its title. Without a prompt it is titled "New session" with the status Ready, and its open reply box says "Claude is ready for
 your first message." and has Send instead of Reply and Continue. After a turn it is under Paused, as other sessions without an issue.
 

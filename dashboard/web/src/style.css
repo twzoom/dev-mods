@@ -131,6 +131,9 @@ button[aria-pressed='true'] { background: var(--selected); }
 
 .confirm h2 { margin-bottom: 12px; font-size: var(--font-body); color: var(--text); }
 .session > .switch { width: fit-content; margin-bottom: 12px; }
+.session .choice { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
+.session .choice label { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); }
+.session .choice select { min-height: var(--row-min); padding: 0 var(--row-padding); color: var(--text); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 6px; }
 .session .drop .actions { justify-content: flex-start; }
 .session > .drop { margin: 12px 0; }
 .confirm.plan { width: min(880px, calc(100vw - 32px)); }
@@ -482,6 +485,8 @@ main:has(.solar) { background: var(--solar-page); }
 
   .switch label { flex: 1; justify-content: center; min-height: var(--phone-touch); }
   main > .switch { margin-bottom: 12px; }
+  .session .choice label { display: grid; flex: 1 1 100%; grid-template-columns: 3.5em minmax(0, 1fr); }
+  .session .choice select { min-height: var(--phone-touch); }
   .toolbar { margin-bottom: 12px; }
   .toolbar input[type='search'] { flex: 1; min-width: 0; min-height: var(--phone-touch); }
   .limits-line { position: relative; flex: none; justify-content: center; min-height: var(--phone-touch); margin-bottom: 16px; padding: 9px 26px 9px 12px; font-size: var(--font-secondary); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }

@@ -308,6 +308,11 @@ export type ToolLimits = {
   /** Labels of the windows that the tool left out of its last answer. */
   unknown?: string[];
 };
+/** What a session without an issue runs on. The CLI uses its own for what is missing. */
+export type SessionChoice = { model?: string; effort?: string };
+export type ModelOption = { id: string; name: string; efforts: string[] };
+/** What a CLI offers. After a failed read there are no options and a `problem`. */
+export type HostModels = { options: ModelOption[]; problem?: string };
 export type StartLimits = { fiveHourStartBelow: number; weeklyStartBelow: number };
 /** What a CLI has left for Auto. `left` is missing without a recent and complete reading; `soon` are windows that count as full because they reset soon. */
 export type Room = { host: SessionHost; left?: number; resetsAt?: number; soon?: LimitWindow[] };

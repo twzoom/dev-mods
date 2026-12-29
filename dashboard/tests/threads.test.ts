@@ -620,6 +620,21 @@ test('a thread without a prompt or a model waits for its first message', async (
   await clean();
 });
 
+test('a thread takes a model and an effort on their own', async () => {
+  for (const choice of [{ model: 'gpt-x' }, { effort: 'low' }, { model: 'gpt-x', effort: 'low' }] as { model?: string; effort?: string }[]) {
+    const { threads, sent, emit, clean } = await setup();
+    const threadId = await threads.start({ cwd: '/orchard', prompt: 'Prune', name: 'orchard: Prune', ...choice });
+    assert.deepEqual(sent[0], ['thread/start', { cwd: '/orchard', ...choice.model && { model: choice.model } }]);
+    const input = [{ type: 'text', text: 'Prune', text_elements: [] }];
+    assert.deepEqual(sent.at(-1), ['turn/start', { threadId, ...choice, input }]);
+    // Codex keeps both for later turns.
+    emit('turn/completed', { threadId, turn: { id: `turn-${threadId}`, status: 'completed' } });
+    await threads.reply(threadId, 'Prune');
+    assert.deepEqual(sent.at(-1), ['turn/start', { threadId, input }]);
+    await clean();
+  }
+});
+
 test('the start of a prompt stays out of the files, and Codex gives it back', async () => {
   const secret = 'orchard: Token abc123 fails';
   const first = await setup();

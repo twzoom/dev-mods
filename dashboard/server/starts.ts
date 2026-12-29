@@ -1,6 +1,6 @@
 /** Starts, opens and stops agents. Starting goes through py-flow's launcher, as in gh-status. */
 import { execFile } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify, stripVTControlCharacters } from 'node:util';
@@ -8,6 +8,8 @@ import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { coding, DEFAULTS, fillTemplate, isPluginOff, ownOptions, session as launchSession, type CodexThread, type Confirmation,
   type Runner, type SessionThread } from '../../plugins/gh-status/hooks/gh.ts';
 import { findExecutable, type System } from './agents.ts';
+import { replaceFile } from './atomic.ts';
+import { isChoice } from './models.ts';
 import { folderCommand, open, terminalCommand, windowsTerminal, type Open } from './terminal.ts';
 import { wordless } from './names.ts';
 import type { Target } from './sessions.ts';
@@ -16,7 +18,7 @@ import { hasWork } from '../waits.ts';
 import type { Look } from './batches.ts';
 import { sharedBlock, startLine, type Shared, type Shares } from './shares.ts';
 import type { Blocks } from './asks.ts';
-import type { AskAnswer, Repo, Session, SessionAction, SessionHost, StartAction, StartResult, WorkIssue } from '../types.ts';
+import type { AskAnswer, Repo, Session, SessionAction, SessionChoice, SessionHost, StartAction, StartResult, WorkIssue } from '../types.ts';
 
 export type StartRequest = {
   repo: Repo; issue: Pick<WorkIssue, 'number' | 'title' | 'url' | 'labels'>; action: StartAction; host: SessionHost;
@@ -26,7 +28,7 @@ export type StartRequest = {
   share?: string;
 };
 /** A session without an issue. The prompt can be empty, and `share` is the ID of files the owner shares. */
-export type SessionStart = { repo: Repo; host: SessionHost; prompt: string; share?: string };
+export type SessionStart = { repo: Repo; host: SessionHost; prompt: string; share?: string } & SessionChoice;
 export type Reply<T = { message: string }> = { status: number; body: T };
 export type AgentRequests = {
   start: (request: StartRequest) => Promise<Reply<StartResult>>;
@@ -82,6 +84,10 @@ function explain(line: string, fallback: string, version = '0.27') {
 
 export type AgentsOptions = {
   root: string; system: System;
+  /** Where the dashboard keeps its state. */
+  directory: string;
+  /** Why the CLI would not take this model or effort. */
+  refuses?: (host: SessionHost, choice: SessionChoice) => string | undefined;
   threads: { start: (thread: CodexThread | SessionThread) => Promise<string>; stop: (id: string) => Promise<void>;
     handOver: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
     dismiss: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
@@ -158,28 +164,56 @@ export class Agents implements AgentRequests {
     } finally { this.starting.delete(key); }
   }
 
-  startSession({ repo, host, prompt, share }: SessionStart): Promise<Reply<StartResult>> {
-    return this.sharing(share ? [share] : [], shared => this.beginSession(repo, host, prompt, share && sharedBlock(shared.get(share)!)));
+  startSession({ repo, host, prompt, share, model, effort }: SessionStart): Promise<Reply<StartResult>> {
+    return this.sharing(share ? [share] : [], shared =>
+      this.beginSession(repo, host, prompt, { model, effort }, share && sharedBlock(shared.get(share)!)));
+  }
+
+  /** What an empty session was started with. Its first message starts a new one, also after a restart of the dashboard. */
+  private choiceFile(host: SessionHost, id: string) { return join(this.options.directory, 'choices', `${host}-${id}.json`); }
+
+  private async savedChoice(host: SessionHost, id: string): Promise<SessionChoice> {
+    try {
+      const { v, model, effort } = JSON.parse(await readFile(this.choiceFile(host, id), 'utf8'));
+      if (v === 1 && isChoice({ model, effort })) return { model, effort };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    }
+    throw new Refused('The model chosen for that session could not be read. Start a new session instead.');
   }
 
   /** Starts a session without an issue in the main checkout, one at a time per repository, so that a double click starts only one. */
-  private async beginSession(repo: Repo, host: SessionHost, prompt: string, files = ''): Promise<Reply<StartResult>> {
+  private async beginSession(repo: Repo, host: SessionHost, prompt: string, choice: SessionChoice, files = ''): Promise<Reply<StartResult>> {
+    const refusal = this.options.refuses?.(host, choice);
+    if (refusal) return { status: 409, body: { message: refusal } };
+    const chosen = Boolean(choice.model || choice.effort);
     const key = `${repo.folder} session`;
     if (this.starting.has(key)) return { status: 409, body: { message: `A session is just being started in ${repo.folder}. Try again in a moment.` } };
     this.starting.set(key, host === 'codex' ? `a new session in ${repo.folder}` : undefined);
     const { run, failure } = launcher(join(this.options.root, repo.folder), this.options.invoke);
     try {
-      const { thread } = await launchSession(run, `${repo.owner}/${repo.name}`, host, prompt, files);
+      const { thread, session } = await launchSession(run, `${repo.owner}/${repo.name}`, host, prompt, files, choice);
+      let id = session;
       if (thread) {
-        try { await this.options.threads.start(thread); }
+        try { id = await this.options.threads.start(thread); }
         catch (error) { failure.text = (error as Error).message; throw error; }
       }
+      const empty = !prompt.trim() && !files;
+      let warning = '';
+      if (empty && chosen) {
+        // The session runs, so this is no failed start.
+        try { await replaceFile(this.choiceFile(host, id!), JSON.stringify({ v: 1, ...choice })); }
+        catch (error) {
+          console.error('Dashboard session choice:', (error as Error).message);
+          warning = '. Its model and effort could not be saved, so that message will use the defaults';
+        }
+      }
       void this.options.changed().catch(() => {});
-      return { status: 200, body: { message: `${names[host]} started in ${repo.folder}${prompt.trim() || files ? '' : ' and waits for your first message'}` } };
+      return { status: 200, body: { message: `${names[host]} started in ${repo.folder}${empty ? ` and waits for your first message${warning}` : ''}` } };
     } catch (error) {
       console.error('Dashboard session start:', failure.text || (error as Error).message);
       if (failure.slow) return { status: 502, body: { maybe: true, message: `The session in ${repo.folder} took too long and may still start. Look at the Agents tab first.` } };
-      return { status: 502, body: { message: `The session in ${repo.folder} did not start: ${explain(failure.text, 'check uv and the py-flow plugin', '0.36')}` } };
+      return { status: 502, body: { message: `The session in ${repo.folder} did not start: ${explain(failure.text, 'check uv and the py-flow plugin', chosen ? '0.37' : '0.36')}` } };
     } finally { this.starting.delete(key); }
   }
 
@@ -191,7 +225,8 @@ export class Agents implements AgentRequests {
     const repo = this.options.repo?.(folder ?? '');
     const target = this.options.session(host, id);
     if (!repo || !target) throw new Refused('That agent changed. Look at it again.');
-    const { status, body } = await this.beginSession(repo, host, text, files);
+    const choice = await this.savedChoice(host, host === 'claude' ? target.short! : id);
+    const { status, body } = await this.beginSession(repo, host, text, choice, files);
     if (status !== 200) throw status === 409 ? new Refused(body.message) : new Error(body.message);
     try { await this.stop(host, id, target); }
     catch (error) {
@@ -404,6 +439,8 @@ export class Agents implements AgentRequests {
       this.attached.delete(id);
       await this.options.changed().catch(() => {});
     }
+    // A file that stays is never read again.
+    await rm(this.choiceFile(host, host === 'claude' ? target.short! : id), { force: true }).catch(() => {});
     return `Stopped ${names[host]}`;
   }
 

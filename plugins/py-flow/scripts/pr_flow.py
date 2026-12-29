@@ -1797,12 +1797,20 @@ def cmd_coding(root: Path, number: int, host: str, **options: object) -> str:
     return json.dumps(data)
 
 
-def cmd_session(root: Path, *, host: str, repo: str, prompt: str, context: str) -> str:
+def cmd_session(
+    root: Path,
+    *,
+    host: str,
+    repo: str,
+    prompt: str,
+    context: str,
+    **choice: str,
+) -> str:
     """Start a session without an issue, in the main checkout."""
     remote = github_repo.origin(root)
     if repo != f"{remote.owner}/{remote.name}":
         fail("session", "Project mismatch. Refresh the dashboard.")
-    return launch.session(root, remote.name, host, prompt, context)
+    return launch.session(root, remote.name, host, prompt, context, **choice)
 
 
 def cmd_tiers(root: Path, *, provision: bool, opened: bool, numbers: str) -> str:
@@ -1862,6 +1870,8 @@ def add_coding(sub: argparse._SubParsersAction) -> None:
     session.add_argument("--repo", required=True)
     session.add_argument("--prompt", default="", help="sent as it is")
     session.add_argument("--context", default="", help="follows the prompt")
+    session.add_argument("--model", default="", help="instead of the host's own")
+    session.add_argument("--effort", default="", help="instead of the host's own")
     tiers = sub.add_parser(
         "tiers", help="show issue plan and tier hints or prepare migration"
     )

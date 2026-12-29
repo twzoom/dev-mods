@@ -1,5 +1,5 @@
 import { pickHost } from '../../auto';
-import type { SessionHost, UsageState } from './state';
+import type { SessionChoice, SessionHost, UsageState } from './state';
 
 export const hostNames: Record<SessionHost, string> = { claude: 'Claude', codex: 'Codex' };
 const key = 'dashboard.agent';
@@ -24,6 +24,21 @@ export function savedAuto() {
 
 export function saveAuto(on: boolean) {
   try { if (on) localStorage.setItem(autoKey, 'on'); else localStorage.removeItem(autoKey); }
+  catch { /* As above. */ }
+}
+
+const choiceKey = (host: SessionHost) => `dashboard.session.${host}`;
+
+/** The model and effort of the last session started with New session on this CLI. `fit` checks them against what it offers. */
+export function savedChoice(host: SessionHost): SessionChoice {
+  try {
+    const { model, effort } = JSON.parse(localStorage.getItem(choiceKey(host)) ?? '{}');
+    return { ...typeof model === 'string' && { model }, ...typeof effort === 'string' && { effort } };
+  } catch { return {}; }
+}
+
+export function saveChoice(host: SessionHost, { model, effort }: SessionChoice) {
+  try { localStorage.setItem(choiceKey(host), JSON.stringify({ model, effort })); }
   catch { /* As above. */ }
 }
 

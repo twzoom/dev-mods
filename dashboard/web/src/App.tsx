@@ -282,7 +282,7 @@ export function App() {
     choose(view);
   }
 
-  const starting = useNewSession(state?.repos ?? [], state ? startable(state) : [], request => startSession(token(), request), state?.usage, now);
+  const starting = useNewSession(state?.repos ?? [], state ? startable(state) : [], request => startSession(token(), request), state?.usage, now, state?.models);
   const mic = canRecord();
 
   const commands = buildCommands(state?.repos ?? [], {

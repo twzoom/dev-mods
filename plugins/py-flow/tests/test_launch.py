@@ -491,6 +491,41 @@ def test_session_codex(
 
 
 @pytest.mark.parametrize(
+    "chosen",
+    [
+        {"model": "opus"},
+        {"effort": "low"},
+        {"model": "gpt-6.2-sol", "effort": "xhigh"},
+    ],
+)
+def test_session_choice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chosen: dict[str, str]
+) -> None:
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
+    monkeypatch.setattr(launch.shutil, "which", lambda name: str(tmp_path / name))
+    calls = started(monkeypatch, "backgrounded · 6c509b42 · orchard: x\n")
+    options = [f"--{key}={value}" for key, value in chosen.items()]
+    session(tmp_path, "--host", "claude", "--prompt=-x", *options)
+    ((args, _),) = calls
+    given = [word for key, value in chosen.items() for word in (f"--{key}", value)]
+    assert args[6:] == [*given, "--", "-x"]
+    thread = session(tmp_path, "--host", "codex", *options)["thread"]
+    assert {key: thread[key] for key in thread if key in {"model", "effort"}} == chosen
+
+
+@pytest.mark.parametrize("option", ["--model=-x", "--model=a b", "--effort=High"])
+def test_session_choice_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: str
+) -> None:
+    monkeypatch.setattr(pr_flow.github_repo, "origin", lambda _: remote)
+    monkeypatch.setattr(launch.shutil, "which", lambda name: str(tmp_path / name))
+    calls = started(monkeypatch, "")
+    with pytest.raises(error, match="Invalid model or effort"):
+        session(tmp_path, "--host", "claude", option)
+    assert not calls
+
+
+@pytest.mark.parametrize(
     ("prompt", "name"),
     [
         ("", "orchard: New session"),

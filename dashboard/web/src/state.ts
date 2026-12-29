@@ -1,4 +1,4 @@
-import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, Dropped, DropManifest, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, Pairing, RemoteState, RepoSnapshot, ReviewChange, ReviewSend, ReviewState, ReviewView, Session, SessionAction, SessionHost, StartAction, StartResult,
+import type { AgentAsk, AskAnswer, BatchPlan, Budgets, Changes, CleanupPlan, CleanupResult, Dropped, DropManifest, HostModels, InboxItem, WriteResult, MergeResult, MockupImage, MockupReview, Mockups, Pairing, RemoteState, RepoSnapshot, ReviewChange, ReviewSend, ReviewState, ReviewView, Session, SessionAction, SessionChoice, SessionHost, StartAction, StartResult,
   ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue } from '../../types';
 import { VOICE } from '../../voice';
 import type { Planets } from '../../planets';
@@ -6,11 +6,13 @@ export type { AutoPick, BatchIssue, BatchIssueView, BatchPlan, ActivityLine, Iss
   RepoSnapshot as Repo, Session, SessionAction, SessionGroup, SessionHost, StartAction, StartResult, WorkIssue, InboxKind, MergePr as Pr } from '../../types';
 export type { AgentAsk, AgentWork, AskAnswer, AskQuestion, MockupImage, MockupReview, Mockups, TranscriptEntry, TranscriptPart } from '../../types';
 export type { Pairing, RemoteDevice, RemoteState } from '../../types';
+export type { HostModels, SessionChoice } from '../../types';
+export type Models = Partial<Record<SessionHost, HostModels>>;
 export type { ReviewChange, ReviewDraft, ReviewFile, ReviewMark, ReviewNote, ReviewSend, ReviewSide, ReviewState, ReviewView } from '../../types';
 export type { ChangedFile, Changes, CleanupItem, CleanupPlan, CleanupResult, WriteResult } from '../../types';
 export type CommitRequest = { head: string; files: string[]; message: string; secrets: string[] };
 export type HomeView = 'list' | 'solar';
-export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState; remote?: RemoteState;
+export type State = { sample: boolean; repos: RepoSnapshot[]; updated: number; error: string; homeView: HomeView; planets?: Planets; budgets?: Budgets; pauses?: Record<string, number>; sessions?: Session[]; inbox?: InboxItem[]; tools?: ToolsState; usage?: UsageState; voice?: VoiceState; remote?: RemoteState; models?: Models;
   /** Tells the page that the dashboard serves from an older or newer one. */
   page?: string };
 
@@ -208,7 +210,7 @@ export const startAgent = (token: string, request: StartRequest) =>
   post<StartResult>(token, '/api/start', request, `Could not start #${request.number}`);
 
 /** A session without an issue. The server passes the prompt on as it is. */
-export type SessionStart = { folder: string; host: SessionHost; prompt: string; share?: string };
+export type SessionStart = { folder: string; host: SessionHost; prompt: string; share?: string } & SessionChoice;
 
 export const startSession = (token: string, request: SessionStart) =>
   post<StartResult>(token, '/api/session-start', request, 'Could not start the session');

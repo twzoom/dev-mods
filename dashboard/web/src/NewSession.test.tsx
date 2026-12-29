@@ -4,20 +4,21 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Dashboard } from './App';
 import { boxes } from './files';
 import { NewSession, useNewSession, type StartSession } from './NewSession';
-import type { Repo, Session, SessionHost, State } from './state';
+import type { Models, Repo, Session, SessionHost, State } from './state';
+import { savedChoice, saveChoice } from './host';
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const repos: Repo[] = ['atlas', 'garden'].map(folder => ({ folder, host: 'github.com', owner: 'example', name: folder, fetchedAt: 1 }));
 const text = (node: ReactNode) => renderToStaticMarkup(node).replaceAll('<!-- -->', '');
-const dialog = (more: { folder?: string; hosts?: SessionHost[]; busy?: boolean; failure?: string } = {}) => text(<NewSession repos={repos} hosts={['claude', 'codex']}
+const dialog = (more: { folder?: string; hosts?: SessionHost[]; busy?: boolean; failure?: string; models?: Models } = {}) => text(<NewSession repos={repos} hosts={['claude', 'codex']}
   busy={false} failure="" onPick={() => {}} onStart={async () => true} onClose={() => {}} {...more} />);
 const start = (page: string) => /<button[^>]*class="primary"[^>]*>/.exec(page)![0];
 
 /** Runs the step while rendering, so no DOM is needed. */
-function use(starter: StartSession) {
+function use(starter: StartSession, models?: Models) {
   let shown: ReturnType<typeof useNewSession> | undefined;
-  function Harness() { shown = useNewSession(repos, ['claude'], starter); return null; }
+  function Harness() { shown = useNewSession(repos, ['claude'], starter, undefined, undefined, models); return null; }
   text(<Harness />);
   return shown!;
 }
@@ -57,6 +58,51 @@ it('starts once for a double click, sends the files along and keeps them after a
   expect(await use(async () => { throw new Error('No'); }).run(request)).toBe(false);
   expect(boxes.get('new-session:atlas').items).toHaveLength(1);
   boxes.set('new-session:atlas', { share: undefined, items: [] });
+});
+
+const models: Models = {
+  claude: { options: [{ id: 'opus', name: 'Opus', efforts: ['low', 'max'] }, { id: 'haiku', name: 'Haiku', efforts: ['low'] }] },
+  codex: { options: [], problem: 'codex did not list its models' },
+};
+function storage() {
+  const kept = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } });
+  return kept;
+}
+
+it('offers the models and levels of the chosen CLI', () => {
+  storage();
+  const page = dialog({ folder: 'atlas', models });
+  for (const part of ['<option value="opus">Opus</option>', '<option value="haiku">Haiku</option>', '<option value="low">Low</option>']) expect(page).toContain(part);
+  // Not every model takes it, and which one Default is stays unknown.
+  expect(page).not.toContain('value="max"');
+  expect(page).toContain('with Claude&#x27;s own default model.');
+  saveChoice('claude', { model: 'opus', effort: 'max' });
+  const chosen = dialog({ folder: 'atlas', models });
+  for (const part of ['<option value="opus" selected="">', '<option value="max" selected="">Max', 'with Opus at max effort.']) expect(chosen).toContain(part);
+  saveChoice('claude', { model: 'gone', effort: 'low' });
+  expect(dialog({ folder: 'atlas', models })).toContain('with Claude&#x27;s own default model at low effort.');
+  const failed = dialog({ folder: 'atlas', hosts: ['codex'], models });
+  expect(failed).toContain('Codex&#x27;s models could not be read: codex did not list its models');
+  expect(start(failed)).not.toContain('disabled');
+  expect(dialog({ folder: 'atlas' })).toContain('Claude&#x27;s models are still being read.');
+});
+
+it('keeps the last started choice per CLI', async () => {
+  const kept = storage();
+  const request = { folder: 'atlas', host: 'claude' as const, prompt: 'x', model: 'opus', effort: 'max' };
+  await use(async () => { throw new Error('No'); }, models).run(request);
+  expect(kept.size).toBe(0);
+  await use(async () => ({ message: 'Started' }), models).run(request);
+  expect([savedChoice('claude'), savedChoice('codex')]).toEqual([{ model: 'opus', effort: 'max' }, {}]);
+  // Without a list only Default could be sent, so the choice stays for when the list is back.
+  const plain = { folder: 'atlas', host: 'claude' as const, prompt: 'x' };
+  await use(async () => ({ message: 'Started' })).run(plain);
+  expect(savedChoice('claude')).toEqual({ model: 'opus', effort: 'max' });
+  await use(async () => ({ message: 'Started' }), models).run(plain);
+  expect(savedChoice('claude')).toEqual({});
+  kept.set('dashboard.session.claude', 'null');
+  expect(savedChoice('claude')).toEqual({});
 });
 
 it('offers New session on Home and a repo, and a ready session takes its first message', () => {

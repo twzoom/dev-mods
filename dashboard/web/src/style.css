@@ -485,8 +485,8 @@ main:has(.solar) { background: var(--solar-page); }
 
   .switch label { flex: 1; justify-content: center; min-height: var(--phone-touch); }
   main > .switch { margin-bottom: 12px; }
-  .session .choice label { flex: 1 1 100%; }
-  .session .choice select { flex: 1; min-width: 0; min-height: var(--phone-touch); }
+  .session .choice label { display: grid; flex: 1 1 100%; grid-template-columns: 3.5em minmax(0, 1fr); }
+  .session .choice select { min-height: var(--phone-touch); }
   .toolbar { margin-bottom: 12px; }
   .toolbar input[type='search'] { flex: 1; min-width: 0; min-height: var(--phone-touch); }
   .limits-line { position: relative; flex: none; justify-content: center; min-height: var(--phone-touch); margin-bottom: 16px; padding: 9px 26px 9px 12px; font-size: var(--font-secondary); background: var(--panel); border: 1px solid var(--border); border-radius: 10px; }

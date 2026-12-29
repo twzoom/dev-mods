@@ -28,7 +28,7 @@ previous planet. Sample mode keeps the choice in memory.
 `/api/start` takes `folder`, `number`, `action` (`work`, `resume`), `host` (`claude`, `codex`) and optionally
 `context` (one line, at most 300 characters, added to the prompt) or `share` (the ID of dropped files), never both. It starts one agent without a window,
 with the balanced tier when the issue has no clear model label.
-`/api/session-start` takes `folder`, `host` and optionally `prompt` (at most 8,000 characters, passed on exactly as typed) and `share`.
+`/api/session-start` takes `folder`, `host` and optionally `prompt` (at most 8,000 characters, passed on exactly as typed), `share`, `model` and `effort`.
 It starts a session without an issue. One at a time per repository; a second one meanwhile is a 409.
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
 `dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
@@ -83,7 +83,7 @@ carry the token in a header. Bind to loopback, validate Host and send no CORS he
 Verify the lock's process start time and challenge response before reopening a running instance.
 
 Put each kind of persistent data in its own subfolder, such as `activity/`, `events/pr-flow/`,
-`events/sessions/`, `asks/`, `dismissed/`, `ci/`, `batches/`, `reviews/`, `shares/`, `voice/`, `remote/` and `builds/`. Only `settings.json`, `dashboard.lock`, `devices.json`,
+`events/sessions/`, `asks/`, `dismissed/`, `ci/`, `batches/`, `reviews/`, `shares/`, `choices/`, `voice/`, `remote/` and `builds/`. Only `settings.json`, `dashboard.lock`, `devices.json`,
 `limits.json` and `updates.jsonl` sit at the top of the folder. Every JSON line includes `"v": 1`.
 Use UTF-8 and node:path for filesystem operations.
 
@@ -175,7 +175,7 @@ A session without an issue goes through py-flow's `pr-flow session` and gh-statu
 `model/list`) hourly, after a version change and 5 minutes after a failure, never during an update. With a list, a model or effort that is not in it
 is a 409; without one the CLI decides, and Claude reports a bad model only inside the turn. Both CLIs keep the choice for later turns, so replies pass
 none. An empty session with a choice has a file `~/.dev-mods/choices/<host>-<id>.json` (Claude's short ID), which its first message reads and Stop removes.
-Its name is `<repo>: <start of the prompt>`. The colon tells it from an issue's agent: `titleOf` in `server/sessions.ts`
+Such a session is named `<repo>: <start of the prompt>`. The colon tells it from an issue's agent: `titleOf` in `server/sessions.ts`
 makes it the row's title, and the branch of the main checkout never gives it an issue. Only while it works in an issue's worktree does it count for
 that issue, and then its merged PR does not stop it. The name has the owner's words, so `server/names.ts` takes them out for `events/` and the
 console; a rejoined Codex thread gets its title back from Codex, and an ended one is only a "Codex session".

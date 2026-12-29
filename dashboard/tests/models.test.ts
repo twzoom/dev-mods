@@ -45,7 +45,7 @@ test('claude is asked for its models without a prompt or settings', async () => 
 });
 
 test('models are read when due', async t => {
-  t.mock.method(console, 'error', () => {});
+  const told = t.mock.method(console, 'error', () => {});
   const state = { now: 0, busy: true, fail: '', calls: [] as string[] };
   const tools: Partial<Record<ToolId, { found?: Found; on: boolean }>> = { claude: { found, on: true }, codex: { found, on: false } };
   const reader = new ModelReader({
@@ -75,13 +75,16 @@ test('models are read when due', async t => {
   state.now += 4 * 60_000;
   await read();
   assert.equal(state.calls.length, 2);
-  state.fail = '';
   state.now += 60_000;
+  await read();
+  assert.deepEqual([state.calls.length, told.mock.callCount()], [3, 1]);
+  state.fail = '';
+  state.now += 5 * 60_000;
   assert.equal((await read()).claude!.options.length, 2);
   state.now += 60 * 60_000;
   reader.close();
   await read();
-  assert.equal(state.calls.length, 3);
+  assert.equal(state.calls.length, 4);
 });
 
 test('only what is offered fits', () => {

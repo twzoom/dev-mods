@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Agents, type StartRequest } from '../server/starts.ts';
+import { session as launchSession } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Open } from '../server/terminal.ts';
 import { Refused } from '../server/git.ts';
 import type { Target } from '../server/sessions.ts';
@@ -65,6 +66,8 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
       if (session >= 0) {
         calls.push(args.slice(session));
         await gate?.();
+        const option = args.find(word => /^--(model|effort)=/.test(word));
+        if (fail === 'old' && option) throw Object.assign(new Error('failed'), { stderr: `pr_flow.py: error: unrecognized arguments: ${option}\n` });
         if (fail === 'session') throw Object.assign(new Error('failed'), { stderr: 'pr_flow.py: error: argument cmd: invalid choice: \'session\'\n', killed });
         const codex = args.includes('codex');
         const given = Object.fromEntries(args.flatMap(word => { const [, key, value] = /^--(model|effort)=(.*)/.exec(word) ?? []; return key ? [[key, value]] : []; }));
@@ -504,8 +507,26 @@ test('a session gets the chosen model and effort', async t => {
 });
 
 test('an older py-flow names the version it needs', async t => {
-  const { agents } = await setup(t, { fail: 'session' });
+  const { agents } = await setup(t, { fail: 'old' });
   assert.match((await agents.startSession({ repo, host: 'claude', prompt: 'x', effort: 'low' })).body.message, /needs version 0\.37/);
+  assert.equal((await agents.startSession({ repo, host: 'claude', prompt: 'x' })).status, 200);
+});
+
+test('a Codex thread without the chosen model or effort is refused', async () => {
+  const thread = { cwd: '/grove', prompt: 'x', name: 'orchard: x', model: 'gpt-x' };
+  const run = async () => ({ exitCode: 0, stdout: JSON.stringify({ pending: true, thread }), stderr: '' });
+  assert.deepEqual(await launchSession(run, 'example/orchard', 'codex', 'x', '', { model: 'gpt-x' }), { thread });
+  for (const choice of [{}, { model: 'gpt-y' }, { model: 'gpt-x', effort: 'low' }]) {
+    await assert.rejects(launchSession(run, 'example/orchard', 'codex', 'x', '', choice), /Check py-flow/);
+  }
+});
+
+test('an empty session whose choice could not be saved still counts as started', async t => {
+  t.mock.method(console, 'error', () => {});
+  const { agents, root } = await setup(t);
+  await writeFile(join(root, 'state'), 'not a folder');
+  const { status, body } = await agents.startSession({ repo, host: 'claude', prompt: '', model: 'opus' });
+  assert.deepEqual([status, body.message], [200, 'Claude started in grove and waits for your first message. Its model and effort could not be saved, so that message will use the defaults']);
 });
 
 test('a model the CLI does not offer starts nothing', async t => {

@@ -101,7 +101,8 @@ export class ModelReader {
     try { reading = { options: await adapter.models!(found, this.options.context) }; }
     catch (error) {
       const problem = (error as Error).message.split(/\r?\n/)[0].slice(0, 200);
-      console.error('Dashboard models:', problem);
+      // Each reason is told once, not at every retry.
+      if (problem !== this.readings.get(host)?.problem) console.error('Dashboard models:', problem);
       reading = { options: [], problem };
     }
     this.readings.set(host, { ...reading, at: this.now(), cli });

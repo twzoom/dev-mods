@@ -84,7 +84,7 @@ Verify the lock's process start time and challenge response before reopening a r
 
 Put each kind of persistent data in its own subfolder, such as `activity/`, `events/pr-flow/`,
 `events/sessions/`, `asks/`, `dismissed/`, `ci/`, `batches/`, `reviews/`, `shares/`, `voice/`, `remote/` and `builds/`. Only `settings.json`, `dashboard.lock`, `devices.json`,
-`limits.json` and `updates.jsonl` sit at the top of the folder. Every JSON line includes `"v": 1`.
+`limits.json` and `updates.jsonl` sit at the top of the folder. The status line owns `limits.json` and `limits/`. Every JSON line includes `"v": 1`.
 Use UTF-8 and node:path for filesystem operations.
 
 The server reads GitHub through the gh-status runner and shared parsers. It refreshes on action
@@ -404,7 +404,7 @@ and count toward completion without counting as merged. Other jobs and independe
 `startLimits.ts` compares Usage windows with the machine thresholds. Before reserving a place and immediately before
 launch, check the batch tool only. Wait for pending readings and for all windows above their thresholds to clear.
 A batch started with Auto (`"auto": true` in `/api/batch` and the batch file, where `host` settles near ties) picks for each issue right before
-its launch, among the CLIs under their thresholds first (`pickForBatch`). It waits for a known CLI rather than start one with unknown limits, and needs only one CLI that is on.
+its launch, among the CLIs under their thresholds first (`pickForBatch`). It waits for a known CLI rather than start one with unknown limits (one window in `unknown` is enough), and needs only one CLI that is on.
 An expired reading counts as reset. A tool with no numbers can start. The next scan rechecks the wait, including
 after a restart. Only the live view and Inbox carry the reason. Individual starts show usage and warn without blocking.
 
@@ -430,8 +430,10 @@ plugins, read its limits). Adding a CLI is one adapter there, its `ToolId` in `t
 
 `server/usage.ts` asks each enabled CLI's adapter for its limits, as windows of percent left (`server/limits.ts`
 turns each CLI's report into them), every 5 minutes. It reads nothing while an update runs. Claude answers the Agent SDK's `get_usage`
-request, sent to `claude -p` without a prompt or any settings: no tokens, hooks or transcript. The request is experimental, so when it
-fails or reports nothing, `~/.dev-mods/limits.json`, which `setup/statusline.py` writes, stands in. Never read Claude's login token for this. `current()` is the in-process view. Home and Usage show the same bars (`web/src/Usage.tsx`), and the solar view its own.
+request, sent to `claude -p` without a prompt or any settings: no tokens, hooks or transcript. The request is experimental. When a
+read fails, the last reading stays with its age and the error, and is tried again after 1, 2 and 4 minutes, then every 5. A window
+missing from the answer (`expects` of the adapter) is named in `unknown`. Never read Claude's login token for this, nor
+`~/.dev-mods/limits.json`: `setup/statusline.py` keeps it for the status lines, from the last answer of some session. `current()` is the in-process view. Home and Usage show the same bars (`web/src/Usage.tsx`), and the solar view its own.
 Every 15 minutes it also counts each repo's tokens per issue over the last 7 days, running this checkout's
 `plugins/py-flow/scripts/usage.py --json` in the repo, once per host.
 

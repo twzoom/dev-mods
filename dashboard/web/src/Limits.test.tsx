@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { hostNames, savedAuto, savedHost } from './host';
-import { autoText, resetTime, StartLimits } from './Limits';
+import { autoText, resetTime, StartLimits, StartUsage } from './Limits';
 import { RepoDetail, type RepoActions } from './RepoDetail';
 import type { Repo, Session, SessionHost, UsageState } from './state';
 import { AgentSwitch, useWork, type WorkActions } from './useWork';
@@ -37,6 +37,13 @@ it('shows what each CLI has left, with the reset of a low window', () => {
   expect(words(<StartLimits usage={{ tokens: [], limits: [{ id: 'claude', name: '', state: 'none', windows: [] }] }} hosts={hosts} now={NOW} />))
     .toBe('Claude limits unknownCodex Reading the limits…');
   expect(screen()).toContain('aria-label="Limits left"');
+});
+
+it('names a window that was not reported, and the age of a reading kept after an error', () => {
+  const partly: UsageState = { tokens: [], limits: [{ id: 'claude', name: '', state: 'error', message: 'offline', unknown: ['5-hour'],
+    windows: [window('Weekly', 70, 80, NOW - 2 * 60_000)] }] };
+  expect(words(<StartLimits usage={partly} hosts={['claude']} now={NOW} />)).toBe('Claude Weekly 70% left · 5-hour unknown · read 2m ago');
+  expect(words(<StartUsage usage={partly} host="claude" now={NOW} />)).toBe('Claude Weekly 30% used · 5-hour unknown');
 });
 
 it('Auto names the CLI on Start and Resume with the reason', () => {

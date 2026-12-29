@@ -305,9 +305,11 @@ export type ToolLimits = {
   /** `none`: the tool reports no limits. */
   state: 'ok' | 'missing' | 'off' | 'none' | 'error';
   windows: LimitWindow[]; message?: string;
+  /** Labels of the windows that the tool left out of its last answer. */
+  unknown?: string[];
 };
 export type StartLimits = { fiveHourStartBelow: number; weeklyStartBelow: number };
-/** What a CLI has left for Auto. `left` is missing without a recent reading; `soon` are windows that count as full because they reset soon. */
+/** What a CLI has left for Auto. `left` is missing without a recent and complete reading; `soon` are windows that count as full because they reset soon. */
 export type Room = { host: SessionHost; left?: number; resetsAt?: number; soon?: LimitWindow[] };
 /**
  * The CLI that Auto starts. `why`: it is the `only` one on, no limits are known (`unknown`), only its limits are `known`,

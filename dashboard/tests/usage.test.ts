@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { adapters, type Adapter, type Context, type Found, type Result } from '../server/agents.ts';
-import { agyLimits, claudeLimits, claudeUsage, codexLimits, windowLabel } from '../server/limits.ts';
+import { agyLimits, claudeUsage, codexLimits, windowLabel } from '../server/limits.ts';
 import { tokenReader, UsageReader } from '../server/usage.ts';
 import { startLimits, usageForStart } from '../startLimits.ts';
 import type { LimitWindow, ToolId } from '../types.ts';
@@ -12,26 +11,6 @@ import type { LimitWindow, ToolId } from '../types.ts';
 const NOW = Date.parse('2026-12-19T12:00:00Z');
 const found: Found = { path: '/bin/x', version: '1.0.0', install: 'native' };
 const context = {} as Context;
-
-async function temporary(t: { after: (callback: () => Promise<void>) => void }) {
-  const directory = await mkdtemp(join(tmpdir(), 'usage-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
-}
-
-test('claude limits from the file', async t => {
-  const file = join(await temporary(t), 'limits.json');
-  assert.deepEqual(await claudeLimits(file), []);
-  const reading = { v: 1, at: 100, five_hour: { used_percentage: 32.4, resets_at: 200 },
-    seven_day: { used_percentage: 110, resets_at: null } };
-  await writeFile(file, JSON.stringify(reading), 'utf8');
-  assert.deepEqual(await claudeLimits(file), [
-    { id: 'five_hour', label: '5-hour', minutes: 300, remaining: 67.6, resetsAt: 200_000, readAt: 100_000 },
-    { id: 'seven_day', label: 'Weekly', minutes: 10080, remaining: 0, readAt: 100_000 },
-  ]);
-  await writeFile(file, '{}', 'utf8');
-  await assert.rejects(claudeLimits(file), /Unexpected limits.json/);
-});
 
 const answer = (response: object, subtype = 'success') =>
   JSON.stringify({ type: 'control_response', response: { subtype, request_id: 'limits', response } }) + '\n';
@@ -49,9 +28,18 @@ test('claude limits from the answer of the CLI', () => {
   }
 });
 
-test('asks claude without a prompt and falls back to the status line', async t => {
-  const directory = await temporary(t);
-  const claude = adapters('.', () => { throw new Error('no app-server'); }, directory).find(adapter => adapter.id === 'claude')!;
+test('claude windows from the rows of the answer', () => {
+  const rows = [null, { kind: 'session', percent: 37, percent_precise: 36.1, resets_at: '2026-12-19T14:30:00Z' }, { kind: 'weekly_all', percent: 89 }];
+  const read = (limits: object) => claudeUsage(answer({ rate_limits_available: true, rate_limits: limits }), NOW)
+    .map(item => [item.id, item.remaining, item.resetsAt]);
+  assert.deepEqual(read({ five_hour: null, limits: rows }), [['five_hour', 63.9, Date.parse('2026-12-19T14:30:00Z')], ['seven_day', 11, undefined]]);
+  // The window's own numbers go before those of its row.
+  assert.deepEqual(read({ seven_day: { utilization: 61 }, limits: rows })[1], ['seven_day', 39, undefined]);
+  assert.deepEqual(read({ five_hour: null, seven_day: { utilization: 61 }, limits: null }), [['seven_day', 39, undefined]]);
+});
+
+test('asks claude without a prompt', async () => {
+  const claude = adapters('.', () => { throw new Error('no app-server'); }).find(adapter => adapter.id === 'claude')!;
   const calls: { command: string[]; input?: string }[] = [];
   const read = (result: Partial<Result>) => claude.limits!(found, { run: async (command, _env, input) => {
     calls.push({ command, input });
@@ -61,23 +49,9 @@ test('asks claude without a prompt and falls back to the status line', async t =
   assert.deepEqual(JSON.parse(calls[0].input!).request, { subtype: 'get_usage', skip_behaviors: true });
   // No settings, so no hook of the owner runs, and no transcript is kept.
   for (const flag of ['--setting-sources=', '--no-session-persistence', '--strict-mcp-config']) assert.ok(calls[0].command.includes(flag));
-  await assert.rejects(read({ exitCode: 1 }), /claude exited 1/);
+  await assert.rejects(read({ exitCode: 1 }), /^Error: claude exited 1 when asked for its limits$/);
+  await assert.rejects(read({ exitCode: 1, stderr: 'first\nnot logged in\n' }), /limits: not logged in$/);
   assert.deepEqual(await read({ stdout: answer({ rate_limits_available: false }) }), []);
-  const told = t.mock.method(console, 'error', () => {});
-  await writeFile(join(directory, 'limits.json'), JSON.stringify({ v: 1, at: 100, five_hour: { used_percentage: 40, resets_at: 200 } }), 'utf8');
-  for (const result of [{ exitCode: 1 }, { exitCode: 1 }, { stdout: answer({ rate_limits_available: false }) }]) {
-    assert.deepEqual((await read(result)).map(item => [item.remaining, item.readAt]), [[60, 100_000]]);
-  }
-  assert.deepEqual(told.mock.calls.map(call => call.arguments), [['Dashboard limits:', 'claude exited 1 when asked for its limits']]);
-  assert.equal((await read({ stdout: answer(plan) }))[0].remaining, 97.7);
-});
-
-test('an older reading never replaces a newer one', async () => {
-  const { state, read } = reader();
-  await read();
-  state.readAt = NOW - 60_000;
-  state.now += 5 * 60_000;
-  assert.equal((await read())[0].windows[0].readAt, NOW);
 });
 
 test('codex limits by bucket', () => {
@@ -130,22 +104,23 @@ test('labels any window length', () => {
 });
 
 function reader() {
-  const state = { now: NOW, readAt: NOW, busy: false, fail: '', empty: false, calls: [] as string[] };
+  const state = { now: NOW, busy: false, fail: '', empty: false, calls: [] as string[] };
   const window: LimitWindow = { id: 'w', label: 'Weekly', remaining: 40, resetsAt: NOW + 60_000, readAt: NOW };
   const adapter = (id: ToolId) => ({ id, name: id, limits: async () => {
     state.calls.push(id);
     if (state.fail) throw new Error(state.fail);
-    return state.empty ? [] : [{ ...window, readAt: state.readAt }];
+    return state.empty ? [] : [window];
   } }) as unknown as Adapter;
   const tools: Partial<Record<ToolId, { found?: Found; on: boolean }>> = {
     claude: { found, on: true }, codex: { found, on: true }, antigravity: { on: false },
   };
+  const list = (['claude', 'codex', 'antigravity'] as ToolId[]).map(adapter);
   const usage = new UsageReader({
-    adapters: (['claude', 'codex', 'antigravity'] as ToolId[]).map(adapter), context,
+    adapters: list, context,
     updates: { get busy() { return state.busy; }, tool: id => tools[id] }, now: () => state.now,
   });
   const read = async () => { usage.refresh(); await usage.idle(); return usage.current(); };
-  return { state, tools, usage, read };
+  return { state, tools, usage, read, claude: list[0] };
 }
 
 test('an update delays the first limit check but an empty or failed answer ends the wait', async () => {
@@ -179,6 +154,40 @@ test('waits for updates', async () => {
   assert.deepEqual(state.calls, ['claude', 'codex']);
 });
 
+test('a failed read is tried again sooner, then as often as any other', async () => {
+  const { state, read } = reader();
+  /** Minutes until the next read. */
+  const next = async () => {
+    const { length } = state.calls;
+    for (let minutes = 1; ; minutes++) {
+      state.now += 60_000;
+      await read();
+      if (state.calls.length > length) return minutes;
+    }
+  };
+  state.fail = 'offline';
+  await read();
+  const waits: number[] = [];
+  for (let index = 0; index < 5; index++) waits.push(await next());
+  assert.deepEqual(waits, [1, 2, 4, 5, 5]);
+  state.fail = '';
+  await next();
+  assert.equal(await next(), 5);
+  state.fail = 'offline';
+  await next();
+  assert.equal(await next(), 1);
+});
+
+test('names the windows that the answer left out', async () => {
+  const { state, read, claude } = reader();
+  claude.expects = [{ id: 'five_hour', label: '5-hour' }, { id: 'w', label: 'Weekly' }];
+  const [first, codex] = await read();
+  assert.deepEqual([first.state, first.unknown, codex.unknown], ['ok', ['5-hour'], undefined]);
+  state.empty = true;
+  state.now += 5 * 60_000;
+  assert.deepEqual((await read())[0].unknown, undefined);
+});
+
 test('keeps the last reading on error', async () => {
   const { state, tools, read } = reader();
   await read();
@@ -188,7 +197,7 @@ test('keeps the last reading on error', async () => {
   assert.equal(codex.state, 'error');
   assert.equal(codex.message, 'offline');
   assert.equal(codex.windows.length, 1);
-  assert.equal(claude.windows.length, 1);
+  assert.deepEqual([claude.state, claude.windows.length, claude.windows[0].readAt], ['error', 1, NOW]);
   tools.codex = { found, on: false };
   assert.equal((await read())[1].state, 'off');
 });

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pickForBatch, pickHost } from '../auto.ts';
+import { startLimits } from '../startLimits.ts';
 import type { LimitWindow, SessionHost, ToolLimits } from '../types.ts';
 
 const MINUTE = 60_000;
@@ -77,4 +78,15 @@ test('a batch waits for a known CLI rather than start one it can not read', () =
   }
   const none = { limits: [], hosts: ['claude', 'codex'] as SessionHost[], preferred: 'codex' as const, now: NOW };
   assert.deepEqual([pickForBatch(none, thresholds)?.host, pickForBatch(none, thresholds)?.why], ['codex', 'unknown']);
+});
+
+test('a CLI with a window that was not reported loses to a known one', () => {
+  const partly = { ...tool('claude', [window(80)]), unknown: ['5-hour'] };
+  const choice = { hosts: ['claude', 'codex'] as SessionHost[], preferred: 'claude' as const, now: NOW };
+  const both = { ...choice, limits: [partly, tool('codex', [window(40)])] };
+  assert.deepEqual([pickHost(both)?.host, pickHost(both)?.why], ['codex', 'known']);
+  assert.equal(pickForBatch(both, startLimits())?.host, 'codex');
+  // It still starts when no other CLI is known.
+  const alone = { ...choice, limits: [partly] };
+  assert.deepEqual([pickHost(alone)?.host, pickHost(alone)?.why], ['claude', 'unknown']);
 });

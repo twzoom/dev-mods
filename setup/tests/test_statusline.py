@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -155,36 +156,146 @@ def test_main_tolerates_invalid_json(
     assert capsys.readouterr().out == "\n"
 
 
-def test_writes_limits_json(set_stdin: Callable[[str], None], home: Path) -> None:
-    extra = {**FULL["rate_limits"]["five_hour"], "other": 1}
-    limits = {**FULL["rate_limits"], "five_hour": extra, "opus": extra}
-    set_stdin(json.dumps({**FULL, "rate_limits": limits}))
-    statusline.main()
-    folder = home / ".dev-mods"
-    saved = json.loads((folder / "limits.json").read_text(encoding="utf-8"))
-    assert saved.pop("at") > 0
-    assert saved == {"v": 1, **FULL["rate_limits"]}
-    assert [path.name for path in folder.iterdir()] == ["limits.json"]
+def payload(
+    spent: float, five: float | None = 32, week: float = 18, session: str = "one"
+) -> dict[str, object]:
+    """Return what Claude Code sends after `spent` milliseconds of API time."""
+    limits = {"seven_day": {"used_percentage": week, "resets_at": NOW + 256_320}}
+    if five is not None:
+        limits["five_hour"] = {"used_percentage": five, "resets_at": NOW + 7_500}
+    return {
+        "session_id": session,
+        "cost": {"total_api_duration_ms": spent},
+        "rate_limits": limits,
+    }
 
 
-@pytest.mark.parametrize("limits", [None, {}, {"five_hour": {"resets_at": NOW}}])
-def test_skips_limits_without_rate_limits(tmp_path: Path, limits: object) -> None:
-    path = tmp_path / "limits.json"
-    statusline.write_limits({"rate_limits": limits}, NOW, path)
-    assert not path.exists()
-    path.write_text("kept", encoding="utf-8")
-    statusline.write_limits({"rate_limits": limits}, NOW, path)
-    assert path.read_text(encoding="utf-8") == "kept"
+def used(reading: dict[str, dict[str, float]] | None) -> list[float | None]:
+    assert reading is not None
+    return [
+        reading[window]["used_percentage"] if window in reading else None
+        for window in statusline.WINDOWS
+    ]
 
 
-def test_limits_write_failure_still_prints(
+def test_an_idle_session_never_replaces_the_newest_limits(tmp_path: Path) -> None:
+    old = payload(500, five=None, week=51, session="idle")
+    statusline.newest_limits(old, NOW - 9_000, tmp_path)
+    statusline.newest_limits(payload(0), NOW - 60, tmp_path)
+    reading = statusline.newest_limits(payload(100, 37, 88), NOW, tmp_path)
+    assert (reading["at"], used(reading)) == (NOW, [37, 88])
+    text = (tmp_path / "limits.json").read_text(encoding="utf-8")
+    # The idle session runs again without a new response, and shows the newest limits too.
+    assert used(statusline.newest_limits(old, NOW + 30, tmp_path)) == [37, 88]
+    assert (tmp_path / "limits.json").read_text(encoding="utf-8") == text
+
+
+def test_a_new_response_can_lower_the_limits(tmp_path: Path) -> None:
+    for spent, week in [(0, 39), (100, 39), (200, 3)]:
+        statusline.newest_limits(payload(spent, week=week), NOW + spent, tmp_path)
+    saved = json.loads((tmp_path / "limits.json").read_text(encoding="utf-8"))
+    assert (saved["v"], saved["at"], used(saved)) == (1, NOW + 200, [32, 3])
+
+
+def test_clear_does_not_make_limits_new(tmp_path: Path) -> None:
+    statusline.newest_limits(payload(500), NOW, tmp_path)
+    assert statusline.newest_limits(payload(0), NOW, tmp_path) is None
+    assert used(statusline.newest_limits(payload(10), NOW, tmp_path)) == [32, 18]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"session_id": None},
+        {"session_id": "../out"},
+        {"cost": {}},
+        {"rate_limits": None},
+        {"rate_limits": {"five_hour": {"resets_at": NOW}}},
+    ],
+)
+def test_skips_payloads_that_tell_nothing_new(
+    tmp_path: Path, change: dict[str, object]
+) -> None:
+    folder = tmp_path / "state"
+    for spent in (0, 100):
+        data = {**payload(spent), **change}
+        assert statusline.newest_limits(data, NOW, folder) is None
+    assert not (folder / "limits.json").exists()
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("text", ["", "[]", "{}", '{"v": 2, "at": 1}'])
+def test_ignores_an_unreadable_reading(tmp_path: Path, text: str) -> None:
+    (tmp_path / "limits.json").write_text(text, encoding="utf-8")
+    assert statusline.saved_reading(tmp_path / "limits.json") is None
+
+
+def test_shows_the_newest_reading_with_its_age() -> None:
+    def shown(age: float) -> list[str]:
+        reading = statusline.payload_reading(payload(0, 37, 88), NOW - age)
+        return plain(statusline.render(FULL, NOW, reading)).splitlines()[2:]
+
+    assert shown(60) == [
+        " 5h ▰▰▰▰▱▱▱▱▱▱ 37 % ~ T-2h05m",
+        " 7d ▰▰▰▰▰▰▰▰▰▱ 88 % ~ T-71h12m",
+    ]
+    assert shown(1_000)[0].endswith("37 % ~ T-2h05m ~ read 16m ago")
+
+
+def test_a_window_past_its_reset_is_empty() -> None:
+    reading = {
+        "v": 1,
+        "at": NOW - 9_000,
+        "five_hour": {"used_percentage": 60, "resets_at": NOW - 1},
+    }
+    assert plain(statusline.render({}, NOW, reading)) == " 5h ▱▱▱▱▱▱▱▱▱▱ 0 % ~ reset"
+
+
+def test_retries_while_another_session_has_the_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(statusline.time, "sleep", lambda _: None)
+    failures = [PermissionError(), PermissionError()]
+
+    def action() -> str:
+        if failures:
+            raise failures.pop()
+        return "done"
+
+    assert statusline.retry(action) == "done"
+
+
+def test_removes_old_files(tmp_path: Path) -> None:
+    sessions = tmp_path / "limits"
+    sessions.mkdir()
+    ages = {
+        tmp_path / "limits-old.tmp": 2 * statusline.HOUR,
+        tmp_path / "limits-new.tmp": 60,
+        tmp_path / "other.json": 90 * statusline.DAY,
+        sessions / "old": 31 * statusline.DAY,
+        sessions / "recent": 5 * statusline.DAY,
+    }
+    for path, age in ages.items():
+        path.write_text("1", encoding="utf-8")
+        os.utime(path, (NOW - age, NOW - age))
+    statusline.newest_limits(payload(0), NOW, tmp_path)
+    left = {path.name for path in tmp_path.rglob("*") if path.is_file()}
+    assert left == {"limits-new.tmp", "other.json", "recent", "one"}
+
+
+def test_a_failed_save_still_prints_and_is_tried_again(
     set_stdin: Callable[[str], None],
     capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
     home: Path,
 ) -> None:
-    target = home / ".dev-mods" / "limits.json"
-    target.mkdir(parents=True)  # A folder in the way makes the rename fail.
-    set_stdin(json.dumps(FULL))
+    monkeypatch.setattr(statusline, "PAUSE", 0)
+    folder = home / ".dev-mods"
+    statusline.newest_limits(payload(0), NOW, folder)
+    (folder / "limits.json").mkdir()  # A folder in the way makes the rename fail.
+    set_stdin(json.dumps({**FULL, **payload(100)}))
     statusline.main()
     assert "Opus 5.5" in capsys.readouterr().out
-    assert [path.name for path in target.parent.iterdir()] == ["limits.json"]
+    assert [path.name for path in folder.glob("*.tmp")] == []
+    (folder / "limits.json").rmdir()
+    assert used(statusline.newest_limits(payload(100), NOW, folder)) == [32, 18]

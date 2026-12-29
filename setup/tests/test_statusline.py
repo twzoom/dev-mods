@@ -197,6 +197,22 @@ def test_a_new_response_can_lower_the_limits(tmp_path: Path) -> None:
     assert (saved["v"], saved["at"], used(saved)) == (1, NOW + 200, [32, 3])
 
 
+def test_keeps_a_window_that_a_new_response_leaves_out(tmp_path: Path) -> None:
+    for spent in (0, 100):
+        statusline.newest_limits(payload(spent, 37, 88), NOW, tmp_path)
+    # Kept twice in a row, it still has the time it was read.
+    for spent in (200, 300):
+        data = payload(spent, five=None, week=89)
+        reading = statusline.newest_limits(data, NOW + 5 * spent, tmp_path)
+    assert (reading["at"], used(reading)) == (NOW + 1_500, [37, 89])
+    lines = plain(statusline.render({}, NOW + 1_500, reading)).splitlines()
+    assert lines[0].endswith("37 % ~ T-1h40m ~ read 25m ago")
+    assert "read" not in lines[1]
+    # Nothing is known of a window that was reset since.
+    data = payload(400, five=None)
+    assert used(statusline.newest_limits(data, NOW + 7_500, tmp_path)) == [None, 18]
+
+
 def test_clear_does_not_make_limits_new(tmp_path: Path) -> None:
     statusline.newest_limits(payload(500), NOW, tmp_path)
     assert statusline.newest_limits(payload(0), NOW, tmp_path) is None

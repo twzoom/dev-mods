@@ -50,6 +50,14 @@ it('badge, crack and agents', () => {
   expect(page).not.toContain('conflict');
 });
 
+it('bars name a window that was not reported and keep a reading after an error', () => {
+  const page = render({ usage: { tokens: [], limits: [{ ...usage.limits[0], state: 'error', message: 'offline', unknown: ['Weekly'] }] }, now: 120_000 });
+  for (const text of ['62% left', 'read 2m ago', '<span>Weekly</span> <span class="muted">unknown</span>', 'offline']) {
+    expect(page.replaceAll('<!-- -->', '')).toContain(text);
+  }
+  expect(render()).not.toContain('<span>Weekly</span>');
+});
+
 it('panel shows status, action and picker', () => {
   const page = render({ initial: { planet: 'atlas' } });
   expect(page).toContain('aria-label="Planet"');

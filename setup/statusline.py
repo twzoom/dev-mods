@@ -15,7 +15,9 @@ API response), so a line is dropped when its data is missing instead of failing.
 
 The payload's `rate_limits` are those of the session's own last API response, so an idle session repeats old ones at
 every run. They are saved to `~/.dev-mods/limits.json` only after a new response, and every session shows that newest
-reading: `{"v": 1, "at": <epoch seconds>, "five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}}`.
+reading: `{"v": 1, "at": <epoch seconds>, "five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}}`. A window
+that a new response leaves out is kept until its reset, with the `at` it was read. A session without limits of its own, such
+as one on an API key, shows the saved ones too.
 `~/.dev-mods/limits/<session>` holds the session's `cost.total_api_duration_ms` at its last run, which tells whether
 there was a new response.
 """
@@ -151,7 +153,9 @@ def limit_line(
     if pct is None:
         return None
     resets_at = number(get(reading, window, "resets_at"))
-    at = number(get(reading, "at"))
+    at = number(get(reading, window, "at"))
+    if at is None:
+        at = number(get(reading, "at"))
     if resets_at is not None and resets_at <= now:
         pct, note = 0.0, "reset"
     else:
@@ -270,6 +274,21 @@ def saved_reading(path: Path) -> dict[str, object] | None:
     return reading
 
 
+def with_kept(
+    reading: dict[str, object], last: object, now: float
+) -> dict[str, object]:
+    """Add the windows of the `last` reading that `reading` lacks and that have not been reset."""
+    kept: dict[str, object] = {}
+    for window in WINDOWS:
+        old = get(last, window)
+        resets_at = number(get(old, "resets_at"))
+        if window in reading or not isinstance(old, dict) or resets_at is None:
+            continue
+        if resets_at > now:
+            kept[window] = {"at": get(last, "at"), **old}
+    return {**reading, **kept}
+
+
 def spent_before(seen: Path) -> float | None:
     """Return the session's API time at its last run, or None for its first run."""
     try:
@@ -297,6 +316,7 @@ def newest_limits(data: object, now: float, folder: Path) -> dict[str, object] |
                 # Nobody knows how old the limits of a session seen for the first time are. `/clear` resets the time
                 # without a response.
                 if before is not None and spent > before and reading:
+                    reading = with_kept(reading, saved_reading(path), now)
                     replace_file(path, json.dumps(reading))
                 replace_file(seen, str(spent))
                 if before is None:

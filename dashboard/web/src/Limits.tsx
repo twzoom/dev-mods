@@ -13,8 +13,9 @@ export function startReading(usage: UsageState | undefined, host: SessionHost, n
 export function StartUsage({ usage, host, now }: { usage?: UsageState; host: SessionHost; now: number }) {
   const { windows, hold } = startReading(usage, host, now);
   if (!windows.length) return null;
-  const summary = windows.map(({ label, used, threshold }) =>
-    `${label} ${used}% used${used > threshold ? ` (above ${threshold}%)` : ''}`).join(' · ');
+  const unknown = usage?.limits.find(item => item.id === host)?.unknown ?? [];
+  const summary = [...windows.map(({ label, used, threshold }) =>
+    `${label} ${used}% used${used > threshold ? ` (above ${threshold}%)` : ''}`), ...unknown.map(label => `${label} unknown`)].join(' · ');
   return <span className={hold ? 'asking' : 'muted'}>{hostNames[host]} {summary}</span>;
 }
 

@@ -404,7 +404,7 @@ and count toward completion without counting as merged. Other jobs and independe
 `startLimits.ts` compares Usage windows with the machine thresholds. Before reserving a place and immediately before
 launch, check the batch tool only. Wait for pending readings and for all windows above their thresholds to clear.
 A batch started with Auto (`"auto": true` in `/api/batch` and the batch file, where `host` settles near ties) picks for each issue right before
-its launch, among the CLIs under their thresholds first (`pickForBatch`). It waits for a known CLI rather than start one with unknown limits, and needs only one CLI that is on.
+its launch, among the CLIs under their thresholds first (`pickForBatch`). It waits for a known CLI rather than start one with unknown limits (one window in `unknown` is enough), and needs only one CLI that is on.
 An expired reading counts as reset. A tool with no numbers can start. The next scan rechecks the wait, including
 after a restart. Only the live view and Inbox carry the reason. Individual starts show usage and warn without blocking.
 

@@ -9,6 +9,8 @@ import type { IssueTokens, LimitWindow, RepoTokens, SessionHost, ToolId, ToolLim
 const MINUTE = 60_000;
 /** How often a CLI is asked for its limits. */
 const ASK = 5 * MINUTE;
+/** A failed read is tried again after 1, 2 and 4 minutes, then as often as any other. */
+const wait = (failures: number) => failures ? Math.min(ASK, MINUTE * 2 ** (failures - 1)) : ASK;
 const COUNT = 15 * MINUTE;
 const SPAN = 7 * 24 * 60 * MINUTE;
 const HOSTS: SessionHost[] = ['claude', 'codex'];
@@ -49,9 +51,8 @@ export type UsageOptions = {
   now?: () => number;
 };
 
-const newest = (windows: LimitWindow[]) => Math.max(0, ...windows.map(({ readAt }) => readAt));
-
-type Reading = { windows: LimitWindow[]; message?: string; at: number };
+/** `failures` counts the failed reads since the last good one. */
+type Reading = { windows: LimitWindow[]; message?: string; failures: number; at: number };
 
 export class UsageReader {
   private readonly options: UsageOptions;
@@ -74,7 +75,7 @@ export class UsageReader {
       const tool = updates.tool(adapter.id);
       if (!adapter.limits || !tool?.on || !tool.found || this.pending.has(adapter.id)) continue;
       const last = this.readings.get(adapter.id);
-      if (last && this.now() - last.at < ASK) continue;
+      if (last && this.now() - last.at < wait(last.failures)) continue;
       this.pending.set(adapter.id, this.read(adapter, tool.found).finally(() => this.pending.delete(adapter.id)));
     }
   }
@@ -82,13 +83,11 @@ export class UsageReader {
   private async read(adapter: Adapter, found: Found) {
     try {
       const windows = await adapter.limits!(found, this.options.context);
-      const last = this.readings.get(adapter.id)?.windows ?? [];
-      // What stands in for a failed read can be older than the reading before it.
-      const older = windows.length > 0 && newest(windows) < newest(last);
-      this.readings.set(adapter.id, { windows: older ? last : windows, at: this.now() });
+      this.readings.set(adapter.id, { windows, failures: 0, at: this.now() });
     } catch (error) {
       const message = (error as Error).message.split(/\r?\n/)[0].slice(0, 200);
-      this.readings.set(adapter.id, { windows: this.readings.get(adapter.id)?.windows ?? [], message, at: this.now() });
+      const last = this.readings.get(adapter.id);
+      this.readings.set(adapter.id, { windows: last?.windows ?? [], message, failures: (last?.failures ?? 0) + 1, at: this.now() });
     }
   }
 
@@ -117,7 +116,8 @@ export class UsageReader {
       const windows = reading.windows.map(item => item.resetsAt !== undefined && item.resetsAt <= now
         ? { ...item, remaining: 100, resetSinceReading: true } : item);
       const state = reading.message ? 'error' as const : windows.length ? 'ok' as const : 'none' as const;
-      return [{ ...base, state, windows, ...reading.message && { message: reading.message } }];
+      const unknown = windows.length ? (adapter.expects ?? []).filter(({ id }) => !windows.some(item => item.id === id)).map(({ label }) => label) : [];
+      return [{ ...base, state, windows, ...reading.message && { message: reading.message }, ...unknown.length && { unknown } }];
     });
   }
 

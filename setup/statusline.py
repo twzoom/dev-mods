@@ -13,18 +13,29 @@ Claude Code pipes a JSON payload on stdin (see code.claude.com/docs/en/statuslin
 fields are optional or null (e.g. `rate_limits` only appears for subscribers after the first
 API response), so a line is dropped when its data is missing instead of failing.
 
-The payload's `rate_limits` are also saved to `~/.dev-mods/limits.json` for the dashboard: `{"v": 1, "at": <epoch
-seconds>, "five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}}`. Nothing is written without them.
+The payload's `rate_limits` are those of the session's own last API response, so an idle session repeats old ones at
+every run. They are saved to `~/.dev-mods/limits.json` only after a new response, and every session shows that newest
+reading: `{"v": 1, "at": <epoch seconds>, "five_hour": {"used_percentage", "resets_at"}, "seven_day": {...}}`. A window
+that a new response leaves out is kept until its reset, with the `at` it was read. A session without limits of its own, such
+as one on an API key, shows the saved ones too.
+`~/.dev-mods/limits/<session>` holds the session's `cost.total_api_duration_ms` at its last run, which tells whether
+there was a new response.
 """
 
+import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path, PurePath
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 RESET = "\033[0m"
 CYAN = "38;2;0;247;255"
@@ -39,7 +50,14 @@ FILLED = "▰"
 EMPTY = "▱"
 MINUTE = 60
 HOUR = 60 * MINUTE
+DAY = 24 * HOUR
 GIT_TIMEOUT = 2
+WINDOWS = ("five_hour", "seven_day")
+# An older reading shows its age.
+OLD = 15 * MINUTE
+# On Windows a file can't be replaced while another session reads it, or read while it is replaced.
+TRIES = 5
+PAUSE = 0.02
 
 
 def get(data: object, *keys: str) -> object:
@@ -128,21 +146,30 @@ def context_line(data: object) -> str | None:
 
 
 def limit_line(
-    data: object, window: str, label: str, color: str, now: float
+    reading: object, window: str, label: str, color: str, now: float
 ) -> str | None:
-    """Usage of one subscription rate-limit window and the countdown to its reset."""
-    pct = number(get(data, "rate_limits", window, "used_percentage"))
+    """Usage of one subscription rate-limit window, the countdown to its reset and the reading's age when old."""
+    pct = number(get(reading, window, "used_percentage"))
     if pct is None:
         return None
+    resets_at = number(get(reading, window, "resets_at"))
+    at = number(get(reading, window, "at"))
+    if at is None:
+        at = number(get(reading, "at"))
+    if resets_at is not None and resets_at <= now:
+        pct, note = 0.0, "reset"
+    else:
+        note = fmt_countdown(resets_at, now) if resets_at is not None else ""
+        if at is not None and now - at > OLD:
+            age = f"read {fmt_duration((now - at) // MINUTE * MINUTE)} ago"
+            note = f"{note} ~ {age}" if note else age
     line = (
         sgr(f"1;{color}", f" {label} ")
         + sgr(color, f"{bar(pct)} ")
         + sgr(f"1;{color}", f"{fmt_pct(pct)} %")
     )
-    resets_at = number(get(data, "rate_limits", window, "resets_at"))
-    countdown = fmt_countdown(resets_at, now) if resets_at is not None else ""
-    if countdown:
-        line += sgr(f"1;{color}", f" ~ {countdown}")
+    if note:
+        line += sgr(f"1;{color}", f" ~ {note}")
     return line
 
 
@@ -178,49 +205,125 @@ def workspace_line(data: object) -> str | None:
     return line + sgr("2", " ~ ") + sgr("1;2", f" {branch.strip()} ") + f" {mark} "
 
 
-def render(data: object, now: float) -> str:
-    """Build the status line (one line per available gauge) from the Claude Code payload."""
+def render(data: object, now: float, reading: object = None) -> str:
+    """Build the status line (one line per available gauge) from the payload and the newest `reading` of the limits."""
+    limits = reading or get(data, "rate_limits")
     lines = [
         model_line(data),
         context_line(data),
-        limit_line(data, "five_hour", "5h", GOLD, now),
-        limit_line(data, "seven_day", "7d", SAGE, now),
+        limit_line(limits, "five_hour", "5h", GOLD, now),
+        limit_line(limits, "seven_day", "7d", SAGE, now),
         workspace_line(data),
     ]
     return "\n".join(line for line in lines if line)
 
 
-def limits_file() -> Path:
-    """Return where the last rate-limit reading is kept."""
-    return Path.home() / ".dev-mods" / "limits.json"
+def retry[T](action: Callable[[], T]) -> T:
+    """Run a file action, again for a moment while another session has the file open."""
+    for _ in range(TRIES - 1):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(PAUSE)
+    return action()
 
 
-def write_limits(data: object, now: float, path: Path) -> None:
-    """Save the payload's rate limits, if any; a failure never costs the status line."""
+def replace_file(path: Path, text: str) -> None:
+    """Write `path` in one step, so that no other session reads half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # A name of its own: several sessions can write at once.
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix="limits-", suffix=".tmp")
+    partial = Path(name)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            file.write(text)
+        retry(lambda: partial.replace(path))
+    except OSError:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+def remove_old(folder: Path, pattern: str, before: float) -> None:
+    """Remove the files of `folder` last written `before` a time."""
+    for path in folder.glob(pattern):
+        with contextlib.suppress(OSError):
+            if path.is_file() and path.stat().st_mtime < before:
+                path.unlink()
+
+
+def payload_reading(data: object, now: float) -> dict[str, object] | None:
+    """Return the payload's rate limits as a reading of `now`, or None without any."""
     reading: dict[str, object] = {}
-    for window in ("five_hour", "seven_day"):
+    for window in WINDOWS:
         used = number(get(data, "rate_limits", window, "used_percentage"))
         if used is None:
             continue
         resets_at = number(get(data, "rate_limits", window, "resets_at"))
         reading[window] = {"used_percentage": used, "resets_at": resets_at}
-    if not reading:
-        return
-    text = json.dumps({"v": 1, "at": now, **reading})
-    partial = None
+    return {"v": 1, "at": now, **reading} if reading else None
+
+
+def saved_reading(path: Path) -> dict[str, object] | None:
+    """Return the newest reading that any session saved."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # A name of its own: several sessions can write at once.
-        handle, name = tempfile.mkstemp(
-            dir=path.parent, prefix="limits-", suffix=".tmp"
-        )
-        partial = Path(name)
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
-            file.write(text)
-        partial.replace(path)
-    except OSError:
-        if partial is not None:
-            partial.unlink(missing_ok=True)
+        reading = json.loads(retry(lambda: path.read_text(encoding="utf-8")))
+    except OSError, ValueError:
+        return None
+    if get(reading, "v") != 1 or number(get(reading, "at")) is None:
+        return None
+    return reading
+
+
+def with_kept(
+    reading: dict[str, object], last: object, now: float
+) -> dict[str, object]:
+    """Add the windows of the `last` reading that `reading` lacks and that have not been reset."""
+    kept: dict[str, object] = {}
+    for window in WINDOWS:
+        old = get(last, window)
+        resets_at = number(get(old, "resets_at"))
+        if window in reading or not isinstance(old, dict) or resets_at is None:
+            continue
+        if resets_at > now:
+            kept[window] = {"at": get(last, "at"), **old}
+    return {**reading, **kept}
+
+
+def spent_before(seen: Path) -> float | None:
+    """Return the session's API time at its last run, or None for its first run."""
+    try:
+        return float(seen.read_text(encoding="utf-8"))
+    except FileNotFoundError, ValueError:
+        return None
+
+
+def newest_limits(data: object, now: float, folder: Path) -> dict[str, object] | None:
+    """Save the payload's rate limits if they are new, and return the newest reading of all sessions."""
+    path = folder / "limits.json"
+    session = get(data, "session_id")
+    spent = number(get(data, "cost", "total_api_duration_ms"))
+    if (
+        isinstance(session, str)
+        and re.fullmatch(r"[\w-]+", session, re.ASCII)
+        and spent is not None
+    ):
+        # A failure never costs the status line; the next run tries again.
+        with contextlib.suppress(OSError):
+            seen = folder / "limits" / session
+            before = spent_before(seen)
+            if before != spent:
+                reading = payload_reading(data, now)
+                # Nobody knows how old the limits of a session seen for the first time are. `/clear` resets the time
+                # without a response.
+                if before is not None and spent > before and reading:
+                    reading = with_kept(reading, saved_reading(path), now)
+                    replace_file(path, json.dumps(reading))
+                replace_file(seen, str(spent))
+                if before is None:
+                    remove_old(seen.parent, "*", now - 30 * DAY)
+                    # Claude Code can stop a run before it renames its file.
+                    remove_old(folder, "limits-*.tmp", now - HOUR)
+    return saved_reading(path)
 
 
 def main() -> None:
@@ -235,9 +338,8 @@ def main() -> None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")
     now = time.time()
-    sys.stdout.write(render(data, now) + "\n")
-    sys.stdout.flush()
-    write_limits(data, now, limits_file())
+    reading = newest_limits(data, now, Path.home() / ".dev-mods")
+    sys.stdout.write(render(data, now, reading) + "\n")
 
 
 if __name__ == "__main__":

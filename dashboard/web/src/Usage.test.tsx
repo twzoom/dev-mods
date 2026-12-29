@@ -32,9 +32,15 @@ it('shows what is left, when it resets and the tokens per issue', () => {
   for (const text of ['3 tools · lowest: Codex CLI Weekly 12% left', '<strong>64%</strong> left', 'resets in 2h 30m · ',
     'resets in 2d 2h · ', 'offline', 'Not installed', 'Tokens per issue, last 7 days', 'atlas', 'no uv', '#12',
     '12.3M in · 400k out', 'No issue', '2k in · 1k out']) expect(page).toContain(text);
-  expect(page).not.toContain('· read ');
+  expect([...page.matchAll(/read 0m ago/g)]).toHaveLength(2);
   // Only the reset weekly window says when it reset.
   expect([...page.matchAll(/>reset /g)]).toHaveLength(1);
+});
+
+it('shows a kept reading with its age and error, and a window that was not reported', () => {
+  const [, codex] = usage.limits;
+  const page = render({ ...usage, limits: [{ ...codex, unknown: ['Monthly'], windows: codex.windows.map(item => ({ ...item, readAt: -2 * 60_000 })) }] });
+  for (const text of ['<strong>12%</strong> left', 'read 2m ago', 'offline', 'Monthly', 'unknown', 'Not reported']) expect(page).toContain(text);
 });
 
 it('says so while it has no numbers', () => {

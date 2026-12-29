@@ -326,12 +326,13 @@ it('Home shows the bars of Usage, and a phone below the solar scene one line per
   expect(bars(one)).toContain('64%');
   expect(bars(one)).not.toContain('Codex');
   const failed = { tools: { rows: [...rows, row('antigravity', 'Antigravity')] }, usage: { tokens: [], limits: [
-    { id: 'claude' as const, name: 'Claude Code', state: 'none' as const, windows: [] }, { id: 'codex' as const, name: 'Codex CLI', state: 'error' as const, message: 'No answer', windows: [window()] }] } };
+    { id: 'claude' as const, name: 'Claude Code', state: 'none' as const, windows: [] }, { id: 'codex' as const, name: 'Codex CLI', state: 'error' as const, message: 'No answer', unknown: ['Weekly'], windows: [window({ readAt: now - 2 * minute })] }] } };
   for (const text of ['No limits reported', 'No answer', '>Antigravity</h2>', 'Reading the limits…']) expect(bars(render(failed))).toContain(text);
   expect(bars(render({}))).toBe('');
 
   const phone = (more: Partial<State>) => line(render({ ...more, homeView: 'solar' }, 'home', { narrow: true }));
   for (const text of ['href="/usage#secret"', '>Claude</span>', '5-hour <strong>64%</strong>', 'Weekly <strong>12%</strong>', '1h old', '>Codex</span>']) expect(phone(both)).toContain(text);
   for (const text of ['No limits reported', 'Could not read the limits: No answer', '>Antigravity</span><span class="muted">Reading the limits…']) expect(phone(failed)).toContain(text);
+  expect(phone(failed).replaceAll(/<[^>]+>|<!-- -->/g, '')).toMatch(/5-hour 64% left\s* · Weekly unknown\s* · 2m old/);
   expect(phone({})).toBe('');
 });

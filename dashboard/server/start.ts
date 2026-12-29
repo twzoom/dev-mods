@@ -65,7 +65,7 @@ export const busyWith = (refresh: Pick<Refresh, 'working'>, threads: Pick<Thread
 function liveTools(refresh: Refresh, root: string): Live {
   const context = { run: updateRunner(checkout), system: liveSystem() };
   // One list, so limits, updates and agents share the one Codex app-server.
-  const list = adapters(checkout, undefined, directory);
+  const list = adapters(checkout);
   const codex = list.find(adapter => adapter.id === 'codex') as CodexAdapter;
   const threads = new Threads(async () => {
     if (updates.updating('codex')) throw new Error('Codex is being updated. Try again in a minute');

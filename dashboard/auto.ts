@@ -14,8 +14,9 @@ const LOW = 10;
 const full = ({ resetsAt, resetSinceReading }: LimitWindow, now: number) =>
   resetSinceReading === true || (resetsAt !== undefined && resetsAt <= now + SOON);
 
+/** With a window that was not reported, nobody knows how much is left. */
 const isKnown = (tool: ToolLimits | undefined, now: number) =>
-  Boolean(tool?.windows.length) && tool!.windows.every(({ readAt }) => now - readAt <= STALE);
+  Boolean(tool?.windows.length) && !tool!.unknown?.length && tool!.windows.every(({ readAt }) => now - readAt <= STALE);
 
 /** The lowest percent left across a CLI's windows. Without a recent reading there is no `left`. */
 function roomOf(host: SessionHost, tool: ToolLimits | undefined, now: number): Room {

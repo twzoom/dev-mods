@@ -1,5 +1,4 @@
 /** Turns each CLI's report of its usage limits into windows of percent left. */
-import { readFile } from 'node:fs/promises';
 import type { LimitWindow } from '../types.ts';
 
 const left = (remaining: number) => Math.min(100, Math.max(0, Math.round(remaining * 10) / 10));
@@ -18,31 +17,19 @@ export function windowLabel(minutes: number) {
   return minutes % 1440 ? `${Math.round(minutes / 6) / 10}-hour` : `${minutes / 1440}-day`;
 }
 
-const CLAUDE = { five_hour: 300, seven_day: 10080 };
-
-/** What the status line last saved; nothing before its first reading. */
-export async function claudeLimits(file: string): Promise<LimitWindow[]> {
-  let text: string;
-  try { text = await readFile(file, 'utf8'); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
-  const data = JSON.parse(text);
-  if (data?.v !== 1 || !isNumber(data.at)) throw new Error('Unexpected limits.json');
-  return Object.entries(CLAUDE).flatMap(([key, minutes]) => {
-    const item = data[key];
-    if (!isNumber(item?.used_percentage)) return [];
-    const resets = isNumber(item.resets_at) ? item.resets_at * 1000 : undefined;
-    return [window(key, windowLabel(minutes), minutes, 100 - item.used_percentage, resets, data.at * 1000)];
-  });
-}
+/** Claude's windows, with the kind of their row in `limits`. */
+const CLAUDE = [
+  { id: 'five_hour', minutes: 300, kind: 'session' },
+  { id: 'seven_day', minutes: 10080, kind: 'weekly_all' },
+];
+export const CLAUDE_WINDOWS = CLAUDE.map(({ id, minutes }) => ({ id, label: windowLabel(minutes) }));
 
 /** Asks `claude` for its plan limits and leaves out its scan of all transcripts. */
 export const USAGE_REQUEST = JSON.stringify({ type: 'control_request', request_id: 'limits',
   request: { subtype: 'get_usage', skip_behaviors: true } }) + '\n';
 
 type ClaudeWindow = { utilization?: number; utilization_precise?: number | null; resets_at?: string | null } | null;
+type ClaudeRow = { kind?: string; percent?: number; percent_precise?: number | null; resets_at?: string | null } | null;
 
 /** The answer to `USAGE_REQUEST` among the lines that `claude` prints; nothing when the account has no plan limits. */
 export function claudeUsage(output: string, now: number): LimitWindow[] {
@@ -53,10 +40,13 @@ export function claudeUsage(output: string, now: number): LimitWindow[] {
     if (message.response.subtype !== 'success') break;
     const { rate_limits_available: available, rate_limits: limits } = message.response.response ?? {};
     if (available === false) return [];
-    const windows = Object.entries(CLAUDE).flatMap(([key, minutes]) => {
-      const item = limits?.[key] as ClaudeWindow | undefined;
-      const used = isNumber(item?.utilization_precise) ? item.utilization_precise : item?.utilization;
-      return isNumber(used) ? [window(key, windowLabel(minutes), minutes, 100 - used, Date.parse(item?.resets_at ?? ''), now)] : [];
+    const rows: ClaudeRow[] = Array.isArray(limits?.limits) ? limits.limits : [];
+    const windows = CLAUDE.flatMap(({ id, minutes, kind }) => {
+      const item = limits?.[id] as ClaudeWindow | undefined;
+      const row = rows.find(entry => entry?.kind === kind);
+      const used = [item?.utilization_precise, item?.utilization, row?.percent_precise, row?.percent].find(isNumber);
+      return used === undefined ? []
+        : [window(id, windowLabel(minutes), minutes, 100 - used, Date.parse(item?.resets_at ?? row?.resets_at ?? ''), now)];
     });
     if (windows.length) return windows;
     break;

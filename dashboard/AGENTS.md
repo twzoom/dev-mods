@@ -434,7 +434,8 @@ plugins, read its limits). Adding a CLI is one adapter there, its `ToolId` in `t
 
 `server/usage.ts` asks each enabled CLI's adapter for its limits, as windows of percent left (`server/limits.ts`
 turns each CLI's report into them), every 5 minutes. It reads nothing while an update runs. Claude answers the Agent SDK's `get_usage`
-request, sent to `claude -p` without a prompt or any settings: no tokens, hooks or transcript. The request is experimental. When a
+request, sent to `claude -p` without a prompt or any settings: no tokens, hooks or transcript. `updateRunner` drops inherited
+`CLAUDE_CODE_*` variables, as for agents: with `CLAUDE_CODE_OAUTH_TOKEN` it reports no limits. The request is experimental. When a
 read fails, the last reading stays with its age and the error, and is tried again after 1, 2 and 4 minutes, then every 5. A window
 missing from the answer (`expects` of the adapter) is named in `unknown`. Never read Claude's login token for this, nor
 `~/.dev-mods/limits.json`: `setup/statusline.py` keeps it for the status lines, from the last answer of some session. `current()` is the in-process view. Home and Usage show the same bars (`web/src/Usage.tsx`), and the solar view its own.

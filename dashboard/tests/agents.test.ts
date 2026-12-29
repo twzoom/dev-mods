@@ -124,6 +124,17 @@ test('reading Antigravity limits never starts its updater, which opens a window'
     [['agy.exe', 'update'], undefined]]);
 });
 
+test('runs a command without the login and session of the environment around it', async t => {
+  const names = ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDECODE'];
+  const before = names.map(name => process.env[name]);
+  t.after(() => names.forEach((name, index) => {
+    if (before[index] === undefined) delete process.env[name]; else process.env[name] = before[index];
+  }));
+  for (const name of names) process.env[name] = 'around';
+  const print = [process.execPath, '-p', 'JSON.stringify([process.env.CLAUDE_CODE_OAUTH_TOKEN, process.env.CLAUDECODE, process.env.GH_PROMPT_DISABLED])'];
+  assert.deepEqual(JSON.parse((await updateRunner(process.cwd())(print)).stdout), [null, null, '1']);
+});
+
 test('runs a command, a Windows shim included', async t => {
   const result = await updateRunner(process.cwd())([process.execPath, '-e', 'console.error("no"); process.exit(2)']);
   assert.deepEqual([result.exitCode, result.stderr.trim()], [2, 'no']);

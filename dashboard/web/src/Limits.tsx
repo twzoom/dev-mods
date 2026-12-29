@@ -56,7 +56,7 @@ export function StartLimits({ usage, hosts, now }: { usage?: UsageState; hosts: 
     return <span key={id} title={title || undefined}><span className={`tool ${id}`}>{hostNames[id]}</span>{' '}
       {windows.length ? windows.map((item, index) => <span key={item.id}>{index > 0 && ' · '}{index ? item.label.toLowerCase() : item.label}{' '}
         <strong>{item.remaining}%</strong> left{item.remaining < SHORT && item.resetsAt !== undefined && item.resetsAt > now && `, resets ${resetTime(item.resetsAt, now)}`}</span>)
-        : <span className="muted">{usage.reading?.includes(id) || !tool ? 'Reading the limits…' : 'limits unknown'}</span>}
+        : <span className="muted">{usage.reading?.includes(id) || !tool ? 'Reading the limits…' : tool.state === 'none' ? unread.none : 'limits unknown'}</span>}
       {windows.length > 0 && tool?.unknown?.map(label => <span key={label} className="muted"> · {label.toLowerCase()} unknown</span>)}
       {windows.length > 0 && (tool?.state === 'error' || now - read > OLD) && <span className="muted"> · read {age(now - read)} ago</span>}</span>;
   })}</div>;

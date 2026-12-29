@@ -265,7 +265,7 @@ export class Threads {
   /** Whether an update of Codex would end an agent: one that works, waits or is being started. */
   busy(): boolean { return this.recovering > 0 || this.starting.size > 0 || this.list().some(thread => thread.turn || runs(thread)); }
 
-  /** Without a model and an effort Codex uses its own. Without a prompt the thread waits for its first message. */
+  /** Codex uses its own for a missing model or effort. Without a prompt the thread waits for its first message. */
   start(thread: CodexThread | SessionThread): Promise<string> {
     const started = this.begin(thread).finally(() => { this.starting.delete(started); });
     this.starting.add(started);
@@ -275,12 +275,11 @@ export class Threads {
   /** A start that outlives `close()` would open an app-server that nothing ends. */
   private open() { if (this.closed) throw new Error('The dashboard is stopping'); }
 
-  private async begin({ cwd, prompt, name, ...chosen }: CodexThread | SessionThread): Promise<string> {
-    const own = 'model' in chosen ? chosen : undefined;
+  private async begin({ cwd, prompt, name, model, effort }: CodexThread | SessionThread): Promise<string> {
     this.open();
     const server = await this.connect();
     this.open();
-    const { thread } = await server.request('thread/start', { cwd, ...own && { model: own.model } }) as { thread: { id: string; path?: string } };
+    const { thread } = await server.request('thread/start', { cwd, ...model && { model } }) as { thread: { id: string; path?: string } };
     this.live.set(thread.id, { id: thread.id, name, cwd, transcript: thread.path ?? undefined, state: 'started', at: this.now(), work: [] });
     void this.write('started', this.live.get(thread.id)!);
     try {
@@ -293,7 +292,7 @@ export class Threads {
         return thread.id;
       }
       const { turn } = await server.request('turn/start', {
-        threadId: thread.id, ...own && { model: own.model, effort: own.effort }, input: [{ type: 'text', text: prompt, text_elements: [] }],
+        threadId: thread.id, ...model && { model }, ...effort && { effort }, input: [{ type: 'text', text: prompt, text_elements: [] }],
       }) as { turn: { id: string } };
       // A notification can precede the reply, even one for a waiting or completed turn.
       if (this.live.get(thread.id)?.state === 'started') this.change(thread.id, 'working', turn.id);

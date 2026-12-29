@@ -637,8 +637,12 @@ export type Receipt = {
 }
 
 export type CodexThread = { cwd: string; model: string; effort: string; prompt: string; name: string }
-/** A thread without an issue uses Codex's own model and effort. Without a prompt it waits for its first message. */
-export type SessionThread = Pick<CodexThread, 'cwd' | 'prompt' | 'name'>
+/** What a session without an issue runs on. The CLI uses its own for what is missing. */
+export type SessionChoice = { model?: string; effort?: string }
+/** A thread without an issue. Without a prompt it waits for its first message. */
+export type SessionThread = Pick<CodexThread, 'cwd' | 'prompt' | 'name'> & SessionChoice
+/** What py-flow takes as a model and an effort. */
+export const MODEL = /^[a-zA-Z0-9][\w./:[\]-]*$/, EFFORT = /^[a-z]+$/
 
 export type Confirmation = {
   action: 'work' | 'resume' | 'plan'; key: string; choice: number; context?: string; workflow?: 'prompt' | 'off'
@@ -679,17 +683,21 @@ export async function coding(run: Runner, repo: string, number: number, host: Pr
 }
 
 /**
- * Starts a session without an issue or a window, with the CLI's own model and effort. `prompt` is sent as it is and
- * `context` follows it. Needs py-flow 0.36.
+ * Starts a session without an issue or a window. `prompt` is sent as it is and `context` follows it. Needs py-flow 0.36,
+ * and 0.37 for a model or an effort.
  */
-export async function session(run: Runner, repo: string, host: Preview['host'], prompt: string, context = ''): Promise<{ session?: string; thread?: SessionThread }> {
+export async function session(run: Runner, repo: string, host: Preview['host'], prompt: string, context = '',
+  { model, effort }: SessionChoice = {}): Promise<{ session?: string; thread?: SessionThread }> {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error('Invalid repository')
-  const result = await run(flow('session', '--host', host, '--repo', repo, '--prompt=' + prompt, '--context=' + context))
+  if ((model && !MODEL.test(model)) || (effort && !EFFORT.test(effort))) throw Error('Invalid model or effort')
+  const result = await run(flow('session', '--host', host, '--repo', repo, '--prompt=' + prompt, '--context=' + context,
+    ...(model ? ['--model=' + model] : []), ...(effort ? ['--effort=' + effort] : [])))
   const data = json(result.stdout)
   if (!result.exitCode && !result.isStdoutTruncated && data?.pending === true) {
     const { session, thread } = data
     if (host === 'claude' && /^[a-f0-9]{8}$/.test(session)) return { session }
-    if (host === 'codex' && thread?.cwd && thread.name && ['cwd', 'prompt', 'name'].every(key => typeof thread[key] === 'string')) return { thread }
+    if (host === 'codex' && thread?.cwd && thread.name && ['cwd', 'prompt', 'name'].every(key => typeof thread[key] === 'string') &&
+      (thread.model || '') === (model || '') && (thread.effort || '') === (effort || '')) return { thread }
   }
-  throw Error('Check py-flow 0.36+ and the CLI installation.')
+  throw Error(`Check py-flow ${model || effort ? '0.37' : '0.36'}+ and the CLI installation.`)
 }

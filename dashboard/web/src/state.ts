@@ -166,8 +166,8 @@ export const transcribe = async (token: string, wav: Blob, signal: AbortSignal) 
 export const unshare = (token: string, share: string, item: number) =>
   post<object>(token, '/api/share-remove', { share, item }, 'Could not remove the copy');
 
-export const merge = (token: string, folder: string, number: number, head: string) =>
-  post<MergeResult>(token, '/api/merge', { folder, number, head }, `Could not merge #${number}`);
+export const merge = (token: string, folder: string, number: number, head: string, untested?: true) =>
+  post<MergeResult>(token, '/api/merge', { folder, number, head, untested }, `Could not merge #${number}`);
 
 /** Starts a run for the pull requests as this page shows them. */
 export const mergeReady = (token: string, folder: string, prs: { number: number; head: string }[]) =>

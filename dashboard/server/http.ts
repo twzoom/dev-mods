@@ -38,7 +38,8 @@ const types: Record<string, string> = {
 export type BatchRequest = { numbers: number[]; host: SessionHost; auto?: true; preview: boolean } | BatchResolution;
 
 export type Actions = {
-  merge: (repo: RepoSnapshot, number: number, head: string) => Promise<MergeResult>;
+  /** `untested`: the owner confirmed to merge the commit without the newest default branch. */
+  merge: (repo: RepoSnapshot, number: number, head: string, untested?: true) => Promise<MergeResult>;
   /** Starts a run for these pull requests; without them it stops the one under way. */
   mergeReady: (repo: RepoSnapshot, prs?: Queued[]) => Promise<{ message: string }>;
   /** Orders these issues, and starts them unless it is a preview; without them it stops the batch. */
@@ -198,8 +199,9 @@ export async function serve(options: {
   const merging = new Set<string>();
   async function merge(request: IncomingMessage, response: ServerResponse) {
     const body = await readJson(request);
-    const { folder, number, head } = body ?? {};
-    if (typeof folder !== 'string' || !Number.isSafeInteger(number) || typeof head !== 'string') {
+    const { folder, number, head, untested } = body ?? {};
+    if (typeof folder !== 'string' || !Number.isSafeInteger(number) || typeof head !== 'string'
+      || (untested !== undefined && untested !== true)) {
       response.writeHead(400).end(); return;
     }
     const repo = state.repos.find(item => item.folder === folder);
@@ -215,8 +217,9 @@ export async function serve(options: {
     const key = `${repo.folder}#${pr.number}`;
     if (merging.has(key)) { answer(response, 409, { message: `#${pr.number} is already being merged` }); return; }
     merging.add(key);
-    try { answer(response, 200, await options.actions.merge(repo, pr.number, head)); }
+    try { answer(response, 200, await options.actions.merge(repo, pr.number, head, untested)); }
     catch (error) {
+      if (error instanceof Refused) { answer(response, 409, { message: error.message }); return; }
       console.error('Dashboard merge:', (error as Error).message);
       answer(response, 502, { message: `Merge of #${pr.number} failed` });
     } finally { merging.delete(key); }

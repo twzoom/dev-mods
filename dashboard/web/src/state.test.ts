@@ -194,3 +194,14 @@ it('renews a phone\'s token before each connection and gives a silent one up', a
     vi.useRealTimers();
   }
 });
+
+it('says that an untested merge was confirmed', async () => {
+  const fetch = vi.fn().mockResolvedValue(Response.json({ merged: true, message: 'Merged #8' }));
+  vi.stubGlobal('fetch', fetch);
+  try {
+    await merge('secret', 'garden', 8, 'abc', true);
+    expect(fetch.mock.calls[0][1].body).toBe('{"folder":"garden","number":8,"head":"abc","untested":true}');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

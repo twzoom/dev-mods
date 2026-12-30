@@ -1,11 +1,12 @@
-// Merges the pull requests the owner pressed Merge ready for, one at a time, each tested on the newest default branch.
+// The owner's Merge and Merge ready: a pull request is merged once it was tested on the newest default branch. Merge ready
+// takes several, one at a time.
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr } from '../../plugins/gh-status/types/index.d.ts';
 import { isManual } from '../queue.ts';
 import type { MergeResult, MergeRun, Repo } from '../types.ts';
 import { Refused, say } from './git.ts';
 import { slug, type GitHub } from './github.ts';
-import { bringCurrent, unmergeable, type Source } from './keep.ts';
+import { bringCurrent, contains, unmergeable, type Source } from './keep.ts';
 
 const POLL = 30_000;
 const LIMIT = 60 * 60_000;
@@ -17,7 +18,8 @@ export type MergeSource = Source & {
     headRuns: (repo: Repo, head: string) => Promise<Omit<Awaited<ReturnType<GitHub['headRuns']>>, 'failures'>>;
   };
   /** Merges in its turn, unless `hold` then says why not: `held` is that reason. */
-  merge: (repo: Repo, number: number, head: string, hold: () => Promise<string | undefined>) => Promise<MergeResult & { held?: string }>;
+  merge: (repo: Repo, number: number, head: string, hold?: () => Promise<string | undefined>,
+    via?: 'button' | 'merge-ready') => Promise<MergeResult & { held?: string }>;
   /** Whether a pull request's agent resolves a conflict by itself. Absent, every conflict stops the run. */
   resolves?: (repo: Repo, number: number) => boolean;
   /** Whether a branch update of this dashboard made the commit. */
@@ -31,6 +33,7 @@ type Look = { next: true } | { stop: string } | { wait: string };
 
 export class MergeReady {
   private runs = new Map<string, Run>();
+  private presses = new Set<Promise<unknown>>();
   private closed = false;
   private readonly source: MergeSource;
   private readonly now: () => number;
@@ -70,6 +73,77 @@ export class MergeReady {
   running() { return [...this.runs.values()].map(run => run.repo.folder); }
 
   queued(key: string, number: number) { return this.runs.get(key)?.queue.some(pr => pr.number === number) ?? false; }
+
+  /** The Merge button. `untested`: the owner confirmed to merge the commit as it is. */
+  press(repo: Repo, number: number, head: string, untested = false): Promise<MergeResult> {
+    if (this.closed) return Promise.reject(new Refused('The dashboard is closing'));
+    const pressed = this.merge(repo, number, head, untested);
+    const done: Promise<unknown> = pressed.catch(() => {}).finally(() => { this.presses.delete(done); });
+    this.presses.add(done);
+    return pressed;
+  }
+
+  private async merge(repo: Repo, number: number, head: string, untested: boolean): Promise<MergeResult> {
+    const { source } = this;
+    const merge = async (hold?: () => Promise<string | undefined>) => {
+      const { held, ...result } = await source.merge(repo, number, head, hold, 'button');
+      return { held, result };
+    };
+    if (untested) return (await merge()).result;
+    const key = slug(repo);
+    const changed = () => new Refused(`#${number} changed since it was checked. Check it and merge again.`);
+    const unmerged = (message: string): MergeResult => ({ merged: false, message, untested: true });
+    const context = source.context(key);
+    if (!context) return unmerged(`#${number} was not checked against the default branch: its checkout was not read yet`);
+    const pr = context.prs.find(item => item.number === number);
+    if (!pr || pr.head !== head) throw changed();
+    const { base } = context;
+    // Only what lands on the default branch has to be tested with it.
+    if (pr.base !== base) return (await merge()).result;
+
+    // Only a failed check offers the untested merge: an error of the merge itself may come after GitHub merged.
+    let unread: string | undefined;
+    const { held, result } = await merge(async () => {
+      if (this.closed) return 'closing';
+      try { return await contains(source, context, pr) ? undefined : 'behind'; }
+      catch (error) {
+        unread = say((error as Error).message);
+        return 'unread';
+      }
+    });
+    if (!held) return result;
+    if (held === 'closing') throw new Refused('The dashboard is closing');
+    if (held === 'unread') return unmerged(`Could not check whether #${number} contains the newest ${base}: ${unread}`);
+
+    const behind = `#${number} does not contain the newest ${base}`;
+    let viewer: string;
+    try { viewer = await source.github.viewer(repo); }
+    catch (error) { return unmerged(`${behind}, and your GitHub account could not be read: ${say((error as Error).message)}`); }
+    if (pr.fork || pr.author !== viewer) {
+      return unmerged(`${behind}, and the dashboard updates only your own branches`);
+    }
+    const manual = isManual(pr.labels);
+    // A run of its own has to merge it after the update, and a repository has one run at a time.
+    if (manual && this.runs.has(key)) return unmerged(`${behind}, and Merge ready is running`);
+    const outcome = await source.serial(key, () => this.update(source, context, pr, true));
+    if (outcome.state === 'held' || outcome.state === 'failed') return unmerged(`The branch of #${number} was not updated: ${outcome.reason}`);
+    // GitHub can't merge a conflict, tested or not.
+    if (outcome.state === 'conflict') return { merged: false, message: `The branch of #${number} was not updated: it ${outcome.reason}` };
+    if (outcome.state !== 'updated') throw changed();
+    void source.refreshed(key);
+    let next = 'Merge it once its checks have passed.';
+    // The merge workflow skips a pull request with both labels, so `merge:manual` counts first.
+    if (manual) {
+      try {
+        // As it was before the update: the run takes the new commit as an update, and knows that the old one had checks.
+        this.start(repo, [pr]);
+        next = 'Merge ready merges it once its checks have passed.';
+      } catch (error) {
+        next = `${(error as Error).message}, so merge it once its checks have passed.`;
+      }
+    } else if (pr.labels.some(label => label.toLowerCase() === 'merge:auto')) next = 'The merge workflow merges it once CI has passed.';
+    return { merged: false, updated: true, message: `Updated #${number} with ${base}. ${next}` };
+  }
 
   private async work(key: string, run: Run) {
     while (run.queue.length) {
@@ -153,6 +227,6 @@ export class MergeReady {
     this.closed = true;
     const runs = [...this.runs.values()];
     for (const run of runs) run.wake();
-    await Promise.all(runs.map(run => run.done));
+    await Promise.all([...this.presses, ...runs.map(run => run.done)]);
   }
 }

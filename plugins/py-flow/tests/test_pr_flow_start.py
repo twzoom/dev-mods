@@ -321,7 +321,7 @@ def test_start_signals_session(
     if status == "failed":
         fake.on(SET_STATUS, rc=1, err="HTTP 502")
     path = pr_flow.dashboard_events.event_directory() / f"{key}.json"
-    assert pr_flow.main(["status", "7", "backlog"]) == int(status == "failed")
+    assert pr_flow.main(["status", "7", "in-progress"]) == int(status == "failed")
     assert not path.exists()
     fake.on("rev-parse HEAD", rc=1)
     assert pr_flow.main(["start", "7", "a-thing"]) == 1
@@ -351,6 +351,16 @@ def test_start_without_a_clear_session(
     assert len(before) == 1
     assert pr_flow.main(["status", "7", "in-progress"]) == 0
     assert list((root / "events").glob("*.json")) == before
+
+
+def test_start_succeeds_when_session_note_cannot_be_written(
+    root: Path, fake: Fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("CODEX_THREAD_ID", "one")
+    (root / "events").write_text("blocked", encoding="utf-8")
+    assert pr_flow.main(["start", "7", "a-thing"]) == 0
+    assert fake.ran(set_call("In progress"))
 
 
 def test_start_only_warns_when_status_fails(

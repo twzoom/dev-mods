@@ -942,3 +942,23 @@ test('finished tasks and what issues wait for come with the snapshot and survive
   await refresh.refresh(slug(repo));
   assert.deepEqual(waits(), [[3, [], undefined]]);
 });
+
+test('the Merge button never merges a commit without the newest main', async t => {
+  const { state, runner, checkout, commit, oid, contains, row, finished } = await readyRun(t);
+  const [{ head }] = row().prs!;
+  // Main moves after the last scan.
+  commit('main', oid('main'));
+  assert.equal((await runner.press(checkout, 5, head!)).updated, true);
+  await finished();
+  assert.equal(state.updates, 1);
+  assert.ok(contains(state.merged[0].head, state.merged[0].main));
+  assert.notEqual(state.merged[0].head, head);
+});
+
+test('a held update reaches the activity log once', async t => {
+  const { source, checkout, oid, row } = await readyRun(t);
+  const line = { branch: 'issue/1-edit', pr: 5, head: oid('issue/1-edit'), error: 'its agent is working' };
+  await source.held(checkout, line);
+  await source.held(checkout, line);
+  assert.deepEqual(row().activity!.map(entry => [entry.kind, entry.via, entry.error]), [['held', 'update', line.error]]);
+});

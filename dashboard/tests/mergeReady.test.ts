@@ -33,7 +33,8 @@ async function setup(t: TestContext) {
   for (const [number, name] of Object.entries(names)) await commit(name, `${number}.txt`);
 
   const checks = new Map<string, Check[]>([4, 7].map(number => [oid(names[number]), ['pass']]));
-  const state = { merged: [] as string[], log: [] as string[], lines: [] as Omit<ActivityLine, 'v' | 'at'>[], now: 0, sleeps: 0,
+  const state = { merged: [] as string[], log: [] as string[], lines: [] as Omit<ActivityLine, 'v' | 'at'>[], now: 0, sleeps: 0, holds: [] as string[],
+    author: 'me', fork: false, both: false, broken: false, via: [] as string[],
     labels: { 4: 'merge:manual', 7: 'merge:manual' } as Record<number, string>, runs: new Map<string, number>(), failed: 0, working: false,
     /** The pull requests whose agent resolves a conflict. */
     resolves: [] as number[],
@@ -48,7 +49,8 @@ async function setup(t: TestContext) {
   const open = (number: number) => run(remote, 'branch', '--list', names[number]).trim() !== '';
   const read = () => [4, 7].filter(open).map(number => ({
     ...parsePrs(JSON.stringify([{ number, headRefName: names[number], headRefOid: oid(names[number]), baseRefName: 'main',
-      mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', labels: [{ name: state.labels[number] }], author: { login: 'me' } }]))[0],
+      mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', labels: [{ name: state.labels[number] }], author: { login: state.author }, isCrossRepository: state.fork }]))[0],
+    ...state.both && { labels: ['merge:auto', 'merge:manual'] },
     checks: check(oid(names[number])) }));
   let prs = read();
   const contains = (head: string) => run(remote, 'merge-base', head, 'main').trim() === oid('main');
@@ -59,15 +61,18 @@ async function setup(t: TestContext) {
       places: fresh && state.working ? [{ busy: true, working: true, cwds: [], repo: 'checkout', issue: 1 }] : [] }),
     serial: (_key, work) => work(), refreshed: async () => { prs = read(); return true; },
     log: async (_repo, line) => { state.lines.push(line); },
+    held: async (_repo, line) => { state.holds.push(line.error!); },
     resolves: (_repo, number) => state.resolves.includes(number),
     closed: () => false, made: (_repo, number, made) => state.lines.some(line => line.pr === number && line.commit === made),
     sleep: async ms => { state.now += ms; state.sleeps++; await state.waits(runner.state(key)?.step ?? ''); },
-    merge: async (_repo, number, head, hold) => {
-      const held = await hold();
+    merge: async (_repo, number, head, hold, via = 'merge-ready') => {
+      const held = await hold?.();
+      if (state.broken && !held) throw Error('GitHub is paused');
       if (held) return { merged: false, message: held, held };
       const name = names[number];
       assert.equal(oid(name), head);
       state.log.push(`merge ${number} ${contains(head) ? 'current' : 'behind'} ${checks.get(head)}`);
+      state.via.push(via);
       run(other, 'fetch', '-q', 'origin');
       run(other, 'checkout', '-q', '-B', 'main', 'origin/main');
       run(other, 'merge', '-q', '--no-ff', '-m', `merge ${name}`, `origin/${name}`);
@@ -90,7 +95,7 @@ async function setup(t: TestContext) {
     },
   };
   const runner = new MergeReady(source, () => state.now);
-  return { state, source, runner, commit, names, checks, oid,
+  return { state, source, runner, commit, names, checks, oid, contains,
     press: () => runner.start(repo, prs.map(({ number, head, checks, branch }) => ({ number, head, checks, branch })).reverse()),
     finished: async () => { while (runner.state(key)) await new Promise(done => { setImmediate(done); }); } };
 }
@@ -228,4 +233,106 @@ test('an agent that woke since the last scan holds the merge', async t => {
   assert.deepEqual(steps, ['its agent is working']);
   assert.equal(state.log[0], 'merge 4 current pass');
   assert.equal(runner.state(key), undefined);
+});
+
+const behind = (number: number) => `#${number} does not contain the newest main`;
+
+test('Merge merges a pull request that contains main', async t => {
+  const { state, runner, names, oid } = await setup(t);
+  state.working = true;
+  assert.equal((await runner.press(repo, 4, oid(names[4]))).merged, true);
+  assert.deepEqual([state.log, state.via], [['merge 4 current pass'], ['button']]);
+});
+
+test('Merge brings a merge:auto pull request up to date and leaves it to the workflow', async t => {
+  const { state, source, runner, commit, names, oid, contains } = await setup(t);
+  state.labels[4] = 'merge:auto';
+  await source.refreshed(key);
+  await commit('main', 'new.txt');
+  const before = oid(names[4]);
+  assert.deepEqual(await runner.press(repo, 4, before),
+    { merged: false, updated: true, message: 'Updated #4 with main. The merge workflow merges it once CI has passed.' });
+  assert.notEqual(oid(names[4]), before);
+  assert.ok(contains(oid(names[4])));
+  assert.deepEqual([state.log, runner.state(key)], [['update 4'], undefined]);
+});
+
+test('Merge hands a merge:manual pull request to a run of its own', async t => {
+  const { state, runner, commit, names, oid, finished } = await setup(t);
+  await commit('main', 'new.txt');
+  assert.match((await runner.press(repo, 4, oid(names[4]))).message, /Merge ready merges it once/);
+  // While it runs, nothing else is updated that it could not merge afterwards.
+  const before = oid(names[7]);
+  assert.deepEqual(await runner.press(repo, 7, before), { merged: false, untested: true, message: `${behind(7)}, and Merge ready is running` });
+  assert.equal(oid(names[7]), before);
+  await finished();
+  assert.deepEqual([state.log, state.via], [['update 4', 'merge 4 current pass'], ['merge-ready']]);
+});
+
+test('a held, failed or conflicting update merges nothing', async t => {
+  const { state, source, runner, commit, names, oid } = await setup(t);
+  await commit('main', 'new.txt');
+  const head = oid(names[4]);
+  state.working = true;
+  assert.deepEqual(await runner.press(repo, 4, head),
+    { merged: false, untested: true, message: 'The branch of #4 was not updated: its agent is working' });
+  state.working = false;
+  source.github.updateBranch = async () => { throw Error('GitHub refused'); };
+  assert.deepEqual(await runner.press(repo, 4, head),
+    { merged: false, untested: true, message: 'The branch of #4 was not updated: GitHub refused' });
+  await commit('main', '4.txt', 'other');
+  assert.deepEqual(await runner.press(repo, 4, head),
+    { merged: false, message: 'The branch of #4 was not updated: it conflicts with main in 4.txt' });
+  assert.deepEqual([state.log, state.holds, oid(names[4])], [[], ['its agent is working', 'the update failed: GitHub refused'], head]);
+});
+
+test('a confirmed merge takes the commit as it is', async t => {
+  const { state, runner, commit, names, oid } = await setup(t);
+  await commit('main', 'new.txt');
+  assert.equal((await runner.press(repo, 4, oid(names[4]), true)).merged, true);
+  assert.deepEqual([state.log, state.via], [['merge 4 behind pass'], ['button']]);
+});
+
+test("Merge never updates someone else's branch", async t => {
+  const { state, source, runner, names, oid } = await setup(t);
+  state.author = 'other';
+  await source.refreshed(key);
+  // One that contains main merges, whoever wrote it. It moves main, so #4 is behind from here on.
+  assert.equal((await runner.press(repo, 7, oid(names[7]))).merged, true);
+  const head = oid(names[4]);
+  for (const [author, fork] of [['other', false], ['app/dependabot', false], ['me', true]] as const) {
+    Object.assign(state, { author, fork });
+    await source.refreshed(key);
+    assert.deepEqual(await runner.press(repo, 4, head),
+      { merged: false, untested: true, message: `${behind(4)}, and the dashboard updates only your own branches` });
+  }
+  assert.deepEqual([state.log, oid(names[4])], [['merge 7 current pass'], head]);
+});
+
+test("Merge refuses to guess when main can't be read", async t => {
+  const { state, source, runner, names, oid } = await setup(t);
+  source.github.assertAvailable = () => { throw Error('GitHub is paused'); };
+  assert.deepEqual(await runner.press(repo, 4, oid(names[4])),
+    { merged: false, untested: true, message: 'Could not check whether #4 contains the newest main: GitHub is paused' });
+  assert.deepEqual(state.log, []);
+});
+
+test('an error of the merge itself offers no untested merge, a failing account gives its reason', async t => {
+  const { state, source, runner, commit, names, oid } = await setup(t);
+  state.broken = true;
+  await assert.rejects(runner.press(repo, 4, oid(names[4])), /GitHub is paused/);
+  state.broken = false;
+  await commit('main', 'new.txt');
+  source.github.viewer = async () => { throw Error('no answer'); };
+  assert.deepEqual(await runner.press(repo, 4, oid(names[4])),
+    { merged: false, untested: true, message: `${behind(4)}, and your GitHub account could not be read: no answer` });
+});
+
+test('Merge treats a pull request with both merge labels as manual', async t => {
+  const { state, source, runner, commit, names, oid, finished } = await setup(t);
+  state.both = true;
+  await source.refreshed(key);
+  await commit('main', 'new.txt');
+  assert.match((await runner.press(repo, 4, oid(names[4]))).message, /Merge ready merges it once/);
+  await finished();
 });

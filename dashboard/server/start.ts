@@ -259,7 +259,10 @@ export async function launch(args: string[], options: Options = defaults) {
       },
       update: sample ? sampleUpdate : updates && (tool => updates!.request(tool)),
       actions: refresh ? {
-        merge: (repo, number, head) => refresh!.merge(repo, number, head),
+        merge: async (repo, number, head, untested) => {
+          if (!live?.mergeReady) throw new Refused('Merging is off');
+          return live.mergeReady.press(repo, number, head, untested);
+        },
         mergeReady: async (repo, prs) => {
           if (!live?.mergeReady) throw new Refused('Merge ready is off');
           return prs ? live.mergeReady.start(repo, prs) : live.mergeReady.stop(repo);

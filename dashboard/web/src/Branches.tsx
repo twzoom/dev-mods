@@ -73,6 +73,7 @@ function what({ kind, via, branch, pr, error, issue, host, merged }: ActivityLin
   }
   if (kind === 'merge') return `Merged #${pr}${via === 'merge-ready' ? ' with Merge ready' : ''}`;
   if (kind === 'stopped') return `Merge ready stopped at #${pr}: ${error}`;
+  if (kind === 'held') return `Did not update ${branch} (#${pr}) with ${base}: ${error}`;
   return `Updated ${branch} (#${pr}) with ${base}${via === 'github' ? ' on GitHub' : ''}${error ? `; ${error}` : ''}`;
 }
 

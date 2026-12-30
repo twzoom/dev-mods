@@ -6,7 +6,7 @@ import { slug } from './github.ts';
 
 const KEPT = 200;
 const SHOWN = 10;
-const kinds = ['update', 'merge', 'stopped', 'agent-stop'];
+const kinds = ['update', 'held', 'merge', 'stopped', 'agent-stop'];
 
 function parse(text: string): ActivityLine | undefined {
   let line: any;
@@ -47,9 +47,18 @@ export class Activity {
   load(repo: Repo) { return this.log(repo).work; }
 
   /** The line counts from now on, even when it can't be written. */
-  add(repo: Repo, line: ActivityLine) {
+  add(repo: Repo, line: ActivityLine) { return this.append(repo, line); }
+
+  /** A `held` line once per pull request, commit and reason, however often an update is looked at. */
+  once(repo: Repo, line: ActivityLine) {
+    return this.append(repo, line, kept => kept.kind === 'held' && kept.pr === line.pr && kept.head === line.head && kept.error === line.error);
+  }
+
+  private append(repo: Repo, line: ActivityLine, same?: (kept: ActivityLine) => boolean) {
     const log = this.log(repo);
+    // The chain starts with the read of the file, so `same` also sees lines from before a restart.
     log.work = log.work.then(async () => {
+      if (same && log.lines.some(same)) return;
       log.lines = [...log.lines, line].slice(-KEPT);
       try {
         const file = this.file(repo);

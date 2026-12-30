@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm, stat, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -25,12 +25,21 @@ import type { Handoff } from '../server/supervisor.ts';
 import { Updates } from '../server/updates.ts';
 import { liveSystem } from '../server/agents.ts';
 
-async function fixture(t: { after: (callback: () => Promise<void>) => void }) {
+const folders: string[] = [];
+
+/** A temporary folder, removed after the last test. */
+async function fixture() {
   const path = await mkdtemp(join(tmpdir(), 'dashboard-'));
-  // Windows can briefly hold the directory after the last filesystem watcher closes.
-  t.after(() => rm(path, { recursive: true, force: true, maxRetries: 3 }));
+  folders.push(path);
   return path;
 }
+
+// Not in a hook of the test: those run in the order they were added, so the folder would go while the test's dashboard
+// still writes there. When that fails, Node skips the hook that closes the dashboard, and the run never ends.
+after(async () => {
+  // Windows can briefly hold the directory after the last filesystem watcher closes.
+  for (const path of folders) await rm(path, { recursive: true, force: true, maxRetries: 3 });
+});
 
 /** Read the event stream until a state matches. */
 async function until(reader: ReadableStreamDefaultReader<Uint8Array>, matches: (state: State) => boolean) {
@@ -49,8 +58,8 @@ async function until(reader: ReadableStreamDefaultReader<Uint8Array>, matches: (
   }
 }
 
-test('settings preserve unknown keys and reject invalid input', async t => {
-  const root = await fixture(t);
+test('settings preserve unknown keys and reject invalid input', async () => {
+  const root = await fixture();
   const directory = join(root, 'data');
   const checkout = join(root, 'dev-mods');
   const settings = await loadSettings(directory, checkout);
@@ -67,8 +76,8 @@ test('settings preserve unknown keys and reject invalid input', async t => {
   assert.equal(await readFile(join(directory, 'settings.json'), 'utf8'), invalid);
 });
 
-test('settings validate the batch cap', async t => {
-  const path = await fixture(t);
+test('settings validate the batch cap', async () => {
+  const path = await fixture();
   const save = (batch: unknown) => saveSettings(path, { ...defaults(join(path, 'checkout')), batch } as never, path);
   for (const bad of [null, 3, { atOnce: 0 }, { atOnce: 101 }, { atOnce: 1.5 }, { atOnce: '2' }]) await assert.rejects(save(bad), /batch/);
   await save({});
@@ -76,8 +85,8 @@ test('settings validate the batch cap', async t => {
   assert.equal((await loadSettings(path, path)).batch?.atOnce, 2);
 });
 
-test('settings validate machine start thresholds and keep future keys', async t => {
-  const path = await fixture(t);
+test('settings validate machine start thresholds and keep future keys', async () => {
+  const path = await fixture();
   const save = (limits: unknown) => saveSettings(path, { ...defaults(path), limits } as never, path);
   for (const bad of [null, [], 0, { fiveHourStartBelow: -1 }, { weeklyStartBelow: 101 }, { fiveHourStartBelow: '80' },
     { weeklyStartBelow: null }, { weeklyStartBelow: NaN }]) await assert.rejects(save(bad), /limits/);
@@ -87,8 +96,8 @@ test('settings validate machine start thresholds and keep future keys', async t 
   }
 });
 
-test('settings validate remote mode', async t => {
-  const path = await fixture(t);
+test('settings validate remote mode', async () => {
+  const path = await fixture();
   const save = (remote: unknown) => saveSettings(path, { ...defaults(path), remote } as never, path);
   assert.equal((await loadSettings(path, path)).remote, undefined);
   for (const bad of [null, true, 'on', 'funnel', {}]) await assert.rejects(save(bad), /remote/);
@@ -96,8 +105,8 @@ test('settings validate remote mode', async t => {
   assert.equal((await loadSettings(path, path)).remote, 'tailscale');
 });
 
-test('discovery reads sibling origins, filtering ignored and unrelated repositories', async t => {
-  const root = await fixture(t);
+test('discovery reads sibling origins, filtering ignored and unrelated repositories', async () => {
+  const root = await fixture();
   const settings = { ...defaults(join(root, 'dev-mods')), ignore: ['ignored'], enterpriseHosts: ['GIT.EXAMPLE.ORG'] };
   for (const [name, url] of [
     ['dev-mods', 'git@github.com:example/dev-mods.git'],
@@ -127,7 +136,7 @@ test('discovery reads sibling origins, filtering ignored and unrelated repositor
 });
 
 test('HTTP requires Host and token, and streams state', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   await writeFile(join(web, 'index.html'), 'sample', 'utf8');
   let repos = sampleRepos;
   const app = await serve({ web, port: 0, sample: true, repos: async () => repos, scanInterval: 30 });
@@ -180,7 +189,7 @@ test('HTTP requires Host and token, and streams state', async t => {
 });
 
 test('one lock is published to concurrent launchers and dead owners are replaced', async t => {
-  const directory = await fixture(t);
+  const directory = await fixture();
   const lock = await acquire(directory);
   assert.equal(lock.existing, undefined);
   const app = await serve({ web: directory, port: 0, sample: true, repos: async () => sampleRepos });
@@ -226,8 +235,8 @@ test('one lock is published to concurrent launchers and dead owners are replaced
   }
 });
 
-test('the lock is published while another program reads it', async t => {
-  const directory = join(await fixture(t), 'data');
+test('the lock is published while another program reads it', async () => {
+  const directory = join(await fixture(), 'data');
   const lock = await acquire(directory);
   // Windows refuses to replace a file that is open.
   const reader = await open(join(directory, 'dashboard.lock'));
@@ -239,8 +248,8 @@ test('the lock is published while another program reads it', async t => {
   await lock.release!();
 });
 
-test('launcher reuses before building and previews leave live state alone', async t => {
-  const checkout = await fixture(t);
+test('launcher reuses before building and previews leave live state alone', async () => {
+  const checkout = await fixture();
   const directory = join(checkout, 'data');
   let builds = 0;
   const opened: number[] = [];
@@ -282,7 +291,7 @@ test('launcher reuses before building and previews leave live state alone', asyn
 });
 
 test('--tailscale turns remote mode on, also in a dashboard that runs, and stopping takes the route down', async t => {
-  const checkout = await fixture(t);
+  const checkout = await fixture();
   const directory = join(checkout, 'data');
   const log: string[] = [];
   let end = () => {};
@@ -320,7 +329,7 @@ test('--tailscale turns remote mode on, also in a dashboard that runs, and stopp
 });
 
 test('a start ends the route of a crashed dashboard, with remote mode off too', async t => {
-  const checkout = await fixture(t);
+  const checkout = await fixture();
   const directory = join(checkout, 'data');
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, detached: process.platform !== 'win32' });
   t.after(async () => { child.kill(); });
@@ -340,8 +349,8 @@ test('a start ends the route of a crashed dashboard, with remote mode off too', 
   await app.close();
 });
 
-test('build cache detects changes, deletions, missing output and failures', async t => {
-  const root = await fixture(t);
+test('build cache detects changes, deletions, missing output and failures', async () => {
+  const root = await fixture();
   const web = join(root, 'web');
   const data = join(root, 'data');
   await mkdir(join(web, 'dist'), { recursive: true });
@@ -372,7 +381,7 @@ test('build cache detects changes, deletions, missing output and failures', asyn
 });
 
 test('scan errors and refresh time are streamed', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   let failing = false;
   const app = await serve({
     web, port: 0, sample: true, scanInterval: 20,
@@ -393,7 +402,7 @@ test('scan errors and refresh time are streamed', async t => {
 });
 
 test('a settings file that breaks while the dashboard runs does not stop the scan', async t => {
-  const checkout = await fixture(t);
+  const checkout = await fixture();
   const directory = join(checkout, 'data');
   const app = await launch([], { checkout, directory, build: async () => {}, browser: () => {} });
   assert.ok(app);
@@ -412,13 +421,12 @@ test('a settings file that breaks while the dashboard runs does not stop the sca
 });
 
 test('home view is saved per machine', async t => {
-  const checkout = await fixture(t);
+  const checkout = await fixture();
   const directory = join(checkout, 'data');
   const settings = await loadSettings(directory, checkout);
   await saveSettings(directory, { ...settings, future: 42 }, checkout);
   const app = await launch([], { checkout, directory, build: async () => {}, browser: () => {} });
   assert.ok(app);
-  // The fixture's own hook may already have removed the lock file.
   t.after(() => app.close().catch(() => {}));
   const url = `http://127.0.0.1:${app.port}`;
   const post = (body: string, token: string = app.token, type = 'application/json') => fetch(url + '/api/home-view', {
@@ -440,7 +448,7 @@ test('home view is saved per machine', async t => {
 });
 
 test('client routes fall back to index', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   await writeFile(join(web, 'index.html'), 'page', 'utf8');
   const app = await serve({ web, port: 0, sample: true, repos: async () => sampleRepos });
   t.after(app.close);
@@ -451,7 +459,7 @@ test('client routes fall back to index', async t => {
 });
 
 test('merge asks the shared path and refuses blocked or changed PRs; search returns matching issues', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const samples = sampleSnapshot(Date.now());
   const merged: number[] = [], confirmed: unknown[] = [];
   let refuse = false;
@@ -497,7 +505,7 @@ test('merge asks the shared path and refuses blocked or changed PRs; search retu
 });
 
 test('a PR being merged is not merged twice', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const samples = sampleSnapshot(Date.now());
   const started = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -520,7 +528,7 @@ test('a PR being merged is not merged twice', async t => {
 });
 
 test('inbox follows each scan', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   let repos = sampleSnapshot(Date.now());
   const app = await serve({ web, port: 0, sample: true, repos: async () => sampleRepos,
     snapshot: async () => ({ repos }), scanInterval: 30 });
@@ -546,8 +554,7 @@ test('sample repos carry setup data', async () => {
 });
 
 test('preview opens a screen address', async t => {
-  const web = await mkdtemp(join(tmpdir(), 'dashboard-'));
-  t.after(() => rm(web, { recursive: true, force: true }));
+  const web = await fixture();
   const app = await serve({ web, port: 0, sample: true, preview: true, repos: async () => sampleRepos });
   t.after(() => app.close());
   const location = async (query: string) =>
@@ -561,7 +568,7 @@ test('preview opens a screen address', async t => {
 });
 
 test('update starts a run, refuses a second one and needs the token', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const asked: (string | undefined)[] = [];
   const app = await serve({ port: 0, fixed: true, web, sample: false, repos: async () => [],
     update: async tool => {
@@ -584,8 +591,8 @@ test('sample tools update nothing and fill the Inbox', async () => {
   assert.deepEqual(inboxItems({ repos: [], tools: sampleTools() }).map(item => item.kind), ['update-failed']);
 });
 
-test('settings reject an agents entry that is not an object', async t => {
-  const checkout = join(await fixture(t), 'dev-mods');
+test('settings reject an agents entry that is not an object', async () => {
+  const checkout = join(await fixture(), 'dev-mods');
   const settings = defaults(checkout);
   for (const claude of [true, { enabled: 'yes' }]) {
     await assert.rejects(saveSettings(join(checkout, 'data'), { ...settings, agents: { claude } }, checkout), /agents\.claude/);
@@ -593,7 +600,7 @@ test('settings reject an agents entry that is not an object', async t => {
 });
 
 test('starts and agent actions check the request, the issue and a live agent', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const asked: unknown[] = [];
   const session = { host: 'claude', id: 'one', state: 'working', group: 'working', last: 'working', at: 0, repo: 'garden',
     issue: 7, limited: false } as const;
@@ -645,7 +652,7 @@ test('starts and agent actions check the request, the issue and a live agent', a
 });
 
 test('answers, replies and mockup decisions are checked, passed on and shown at once', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const samples = sampleSnapshot(Date.now());
   const asked: unknown[] = [];
   let scans = 0;
@@ -705,7 +712,7 @@ test('answers, replies and mockup decisions are checked, passed on and shown at 
 });
 
 test('session starts are checked, and the prompt goes on as it was typed', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const samples = sampleSnapshot(Date.now());
   const asked: unknown[] = [];
   const app = await serve({ web, port: 0, repos: async () => sampleRepos, scanInterval: 3_600_000, snapshot: async () => ({ repos: samples }),
@@ -754,7 +761,7 @@ test('Ctrl+C names running Codex agents before it stops them', () => {
 });
 
 test('changes, commit, push and cleanup routes', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const samples = sampleSnapshot(Date.now());
   const committed: string[] = [];
   const started = Promise.withResolvers<void>();
@@ -798,8 +805,8 @@ test('changes, commit, push and cleanup routes', async t => {
   assert.deepEqual(await sampleActions.cleanupRun(samples[1], []), { lines: ['Sample data: nothing removed'] });
 });
 
-test('settings validate planets', async t => {
-  const root = await fixture(t);
+test('settings validate planets', async () => {
+  const root = await fixture();
   const checkout = join(root, 'dev-mods');
   const directory = join(root, 'data');
   const planets = { atlas: { style: 'not-yet-drawn', extra: true } };
@@ -812,7 +819,7 @@ test('settings validate planets', async t => {
 });
 
 test('planet choice saves, swaps the sun and reaches the page', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const saved: string[] = [];
   const serveWith = async (setPlanet?: Parameters<typeof serve>[0]['setPlanet']) => {
     const app = await serve({ port: 0, web, sample: true, repos: async () => sampleRepos,
@@ -846,8 +853,8 @@ test('planet choice saves, swaps the sun and reaches the page', async t => {
   assert.deepEqual(await stored.planets(), { atlas: { style: 'sun' } });
 });
 
-test('a saved planet swaps the sun on disk and keeps other settings', async t => {
-  const checkout = await fixture(t);
+test('a saved planet swaps the sun on disk and keeps other settings', async () => {
+  const checkout = await fixture();
   const directory = join(checkout, 'data');
   const planets = { atlas: { style: 'mars' }, garden: { style: 'sun' } };
   await saveSettings(directory, { ...defaults(checkout), planets, future: 42 }, checkout);
@@ -858,7 +865,7 @@ test('a saved planet swaps the sun on disk and keeps other settings', async t =>
 });
 
 test('merge ready checks the request', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const samples = sampleSnapshot(Date.now());
   const started: (number[] | undefined)[] = [];
   const app = await serve({
@@ -901,7 +908,7 @@ test('merge ready checks the request', async t => {
 });
 
 test('batch checks the request', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const asked: unknown[] = [];
   const app = await serve({
     web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: sampleSnapshot(Date.now()) }),
@@ -956,8 +963,8 @@ test('sample batches start nothing', async () => {
   assert.deepEqual(new Set(garden.batch!.issues.map(issue => issue.status)), new Set(['running', 'done', 'asks', 'waiting']));
 });
 
-test('ci settings default, validate and keep unknown keys', async t => {
-  const directory = await fixture(t);
+test('ci settings default, validate and keep unknown keys', async () => {
+  const directory = await fixture();
   const save = (ci: unknown) => saveSettings(directory, { ...defaults(directory), ci } as never, directory);
   assert.deepEqual(ciSettings(defaults(directory)), { autoFix: true, attempts: 2 });
   assert.equal('ci' in defaults(directory), false);
@@ -971,8 +978,8 @@ test('ci settings default, validate and keep unknown keys', async t => {
   }
 });
 
-test('conflict settings default and validate', async t => {
-  const directory = await fixture(t);
+test('conflict settings default and validate', async () => {
+  const directory = await fixture();
   assert.deepEqual(conflictSettings(defaults(directory)), { autoFix: true, attempts: 5 });
   assert.deepEqual(conflictSettings({ conflicts: { autoFix: false, attempts: 1 } }), { autoFix: false, attempts: 1 });
   for (const conflicts of [{ autoFix: 1 }, { attempts: -1 }]) {
@@ -982,7 +989,7 @@ test('conflict settings default and validate', async t => {
 });
 
 test('sample mode starts no CI fix', async t => {
-  const checkout = await fixture(t);
+  const checkout = await fixture();
   let made = 0;
   const app = await launch(['--sample', '--port', '4187'], { checkout, directory: join(checkout, 'data'),
     build: async () => {}, browser: () => {}, tools: () => { made++; throw Error('No tools in sample mode'); } });
@@ -1000,7 +1007,7 @@ const dropping = (items: object[], data: string, more: object = {}) => `${JSON.s
 const plain = (name: string, size: number) => ({ name, folder: false, files: [{ path: [], size }] });
 
 test('dropped files need the token and never reach the console', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const said: string[] = [];
   t.mock.method(console, 'error', (...args: unknown[]) => { said.push(args.join(' ')); });
   const samples = sampleSnapshot(Date.now());
@@ -1057,7 +1064,7 @@ test('dropped files need the token and never reach the console', async t => {
 });
 
 test('sample mode keeps no dropped files', async t => {
-  const directory = await fixture(t);
+  const directory = await fixture();
   let made = 0;
   const app = await launch(['--sample', '--port', '45181'], { directory, checkout: fileURLToPath(new URL('../../', import.meta.url)),
     build: async () => {}, browser: () => {}, tools: () => { made++; throw Error('No tools in sample mode'); } });
@@ -1085,7 +1092,7 @@ function listen(t: { after: (run: () => void) => void }) {
 }
 
 test('review routes check the request', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const samples = sampleSnapshot(Date.now());
   const asked: unknown[] = [];
   const state = { head: 'a', rev: 1, viewed: [] };
@@ -1136,7 +1143,7 @@ test('review routes check the request', async t => {
 });
 
 test('review comments stay out of the state and the console', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   const said = listen(t);
   const words = 'Quite private words';
   const { sampleReviews } = await import('../server/sampleReview.ts');
@@ -1182,7 +1189,7 @@ test('sample reviews post nothing', async () => {
 });
 
 test('the next dashboard keeps the port, token and phone access of the one before, and opens no second page', async t => {
-  const checkout = await fixture(t);
+  const checkout = await fixture();
   const directory = join(checkout, 'data');
   const log: string[] = [];
   let end = () => {};
@@ -1221,7 +1228,7 @@ test('the next dashboard keeps the port, token and phone access of the one befor
 });
 
 test('a dismissed cache warning stays away, also after a restart, until the agent took another turn', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   let idleSince = 1;
   const row = () => ({ host: 'claude', id: 'one', state: 'finished', group: 'review', last: 'finished', at: idleSince, idleSince,
     repo: 'garden', limited: false, actions: ['transcript'], cache: { expiresAt: 3, warnedAt: 2, expired: true } }) as const;
@@ -1260,7 +1267,7 @@ test('a dismissed cache warning stays away, also after a restart, until the agen
 });
 
 test('cleared sessions stay away, also after a restart, until something happens in them', async t => {
-  const web = await fixture(t);
+  const web = await fixture();
   let at = 1;
   const row = (id: string, more = {}) => ({ host: 'claude', id, state: 'ended', group: 'completed', last: 'ended', at: 1, repo: 'garden', limited: false, ...more });
   const run = async () => {

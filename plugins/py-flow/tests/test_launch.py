@@ -1,6 +1,7 @@
 """Test the complete preview, confirmation and dispatch without a live write."""
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import IO, Any, cast
@@ -473,7 +474,9 @@ def test_session_claude(
     ((args, options),) = calls
     assert args[1:3] == ["--bg", "--name"]
     assert args[4:6] == ["--settings", launch.BACKGROUND]
-    assert args[6:] == ([] if text is None else ["--", text])
+    # Also an empty session has them for its first message.
+    assert args[6:8] == ["--append-system-prompt", launch.STANDING]
+    assert args[8:] == ([] if text is None else ["--", text])
     assert options["cwd"] == tmp_path
 
 
@@ -486,7 +489,12 @@ def test_session_codex(
     result = session(tmp_path, "--host", "codex", f"--prompt={prompt}")
     name = launch.session_name("orchard", prompt)
     # Without a model and an effort Codex uses its own.
-    thread = {"cwd": str(tmp_path), "prompt": prompt, "name": name}
+    thread = {
+        "cwd": str(tmp_path),
+        "prompt": prompt,
+        "name": name,
+        "instructions": launch.STANDING,
+    }
     assert result == {"pending": True, "thread": thread}
 
 
@@ -508,7 +516,7 @@ def test_session_choice(
     session(tmp_path, "--host", "claude", "--prompt=-x", *options)
     ((args, _),) = calls
     given = [word for key, value in chosen.items() for word in (f"--{key}", value)]
-    assert args[6:] == [*given, "--", "-x"]
+    assert args[8:] == [*given, "--", "-x"]
     thread = session(tmp_path, "--host", "codex", *options)["thread"]
     assert {key: thread[key] for key in thread if key in {"model", "effort"}} == chosen
 
@@ -539,6 +547,13 @@ def test_session_choice_refused(
 )
 def test_session_name(prompt: str, name: str) -> None:
     assert launch.session_name("orchard", prompt) == name
+
+
+def test_standing_instructions_name_real_skills() -> None:
+    skills = Path(__file__).parents[1] / "skills"
+    named = set(re.findall(r"py-flow:([\w-]+)", launch.STANDING))
+    assert named == {"issue-creation", "issue-work"}
+    assert all((skills / name / "SKILL.md").is_file() for name in named)
 
 
 def test_session_name_of_files() -> None:

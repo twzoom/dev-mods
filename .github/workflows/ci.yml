@@ -39,7 +39,7 @@ jobs:
           result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
           files = [x for x in result.stdout.split("\0") if x]
           docs_only = result.returncode == 0 and bool(files) and all(map(is_docs, files))
-          systems = ["ubuntu-latest"] if docs_only else ["windows-latest", "macos-latest"]
+          systems = ["ubuntu-latest"] if docs_only else ["windows-latest", "macos-26-intel"]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"os={json.dumps(systems)}\n")
               # What the Node tests cover, and what they and the dashboard read elsewhere.
@@ -58,11 +58,13 @@ jobs:
     needs: changes
     # The workflow runs on a Windows PC and a Mac: code is checked on both. Docs and skill text are
     # checked on one system, since the tests read the skill texts.
+    # The Mac job runs on Intel: GitHub often has no arm64 runner (`macos-latest`) free and cancels the job (#214).
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15 # a run takes 2 to 5 minutes; without a limit, a test that hangs holds it for 6 hours
     steps:
       - uses: actions/checkout@v7
 

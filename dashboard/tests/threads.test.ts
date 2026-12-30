@@ -536,6 +536,18 @@ test('an ended session that opens in a terminal is followed again', async t => {
   assert.equal(threads.list()[0].state, 'working');
 });
 
+test('a thread that is stopped after its terminal closed is no longer held by it', async t => {
+  for (const closed of [true, false]) {
+    const { threads, emit, line, clean } = await setup();
+    t.after(clean);
+    const id = await threads.start(agent);
+    await threads.handOver(threads.list()[0]);
+    emit('turn/completed', { threadId: id, turn: { id: `turn-${id}`, status: 'completed' } });
+    await threads.stop(id, closed);
+    assert.deepEqual([(await line(id)).event, (await line(id)).terminal], ['ended', !closed]);
+  }
+});
+
 test('one that Codex can not follow again stays with its terminal', async t => {
   const { threads, line, clean } = await setup({ fail: 'thread/resume' });
   t.after(clean);

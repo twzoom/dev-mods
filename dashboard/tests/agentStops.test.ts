@@ -3,23 +3,26 @@ import assert from 'node:assert/strict';
 import { AgentStops, asksOwner, COMPLETE } from '../server/agentStops.ts';
 import type { ActivityLine, RepoSnapshot, Session } from '../types.ts';
 
-const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas' } as RepoSnapshot;
+const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas', issues: [], prs: [] } as unknown as RepoSnapshot;
 const row = (more: Partial<Session> = {}): Session => ({ host: 'claude', id: 'one', state: 'finished', group: 'completed', last: 'finished',
   at: 1, repo: 'atlas', issue: 12, name: 'atlas-12', phase: 'pr-closed', closedPr: { number: 30, merged: true, branch: 'issue/12-map' },
   limited: false, actions: ['terminal', 'stop'], ...more });
 
-function setup(sessions: Session[], options: { read?: boolean; failure?: number; attached?: string[]; unseen?: boolean; now?: number } = {}) {
+function setup(sessions: Session[], options: { read?: boolean; failure?: number; attached?: string[]; list?: boolean; unseen?: boolean; now?: number;
+  during?: (id: string) => void } = {}) {
   const stopped: string[] = [];
   const lines: Omit<ActivityLine, 'v' | 'at'>[] = [];
   let looks = 0;
   const stops = new AgentStops({
     look: async () => { looks++; return { read: options.read ?? true, sessions }; },
-    act: async (host, id) => {
+    act: async (host, id, ready) => {
+      if (!await ready()) return { status: 409, body: { message: 'That agent went on' } };
+      options.during?.(id);
       stopped.push(`${host}:${id}`);
       return options.failure ? { status: options.failure, body: { message: 'Claude did not stop: no answer' } } : { status: 200, body: { message: 'Stopped' } };
     },
     log: async (_repo, line) => { lines.push(line); },
-    terminals: async () => options.unseen ? undefined : (_host, id) => Boolean(options.attached?.includes(id)),
+    terminals: async () => options.unseen ? undefined : { on: (_host, id) => Boolean(options.attached?.includes(id)), list: options.list ?? false },
     now: () => options.now ?? Date.now(),
   });
   return { stops, stopped, lines, looks: () => looks };
@@ -97,7 +100,7 @@ test('a busy or changed session is decided again on the next scan', async () => 
   let status = 409;
   const lines: unknown[] = [];
   const stops = new AgentStops({ look: async () => ({ read: true, sessions }), log: async (_repo, line) => { lines.push(line); },
-    act: async () => ({ status, body: { message: 'Still busy with that agent' } }), terminals: async () => () => false });
+    act: async () => ({ status, body: { message: 'Still busy with that agent' } }), terminals: async () => ({ on: () => false, list: false }) });
   await stops.scan([repo], sessions);
   assert.deepEqual(lines, []);
   status = 200;
@@ -109,8 +112,8 @@ test('waits until Claude Code told whether the agent needs the owner', async () 
   let time = 10_000;
   let current = row({ at: 9900 });
   const stopped: string[] = [];
-  const stops = new AgentStops({ look: async () => ({ read: true, sessions: [current] }), log: async () => {}, terminals: async () => () => false, now: () => time,
-    act: async (_host, id) => { stopped.push(id); return { status: 200, body: { message: 'Stopped' } }; } });
+  const stops = new AgentStops({ look: async () => ({ read: true, sessions: [current] }), log: async () => {}, terminals: async () => ({ on: () => false, list: false }), now: () => time,
+    act: async (_host, id, ready) => { if (!await ready()) return { status: 409, body: { message: '' } }; stopped.push(id); return { status: 200, body: { message: 'Stopped' } }; } });
   await stops.scan([repo], [current]);
   assert.deepEqual(stopped, []);
   // The scan had an older answer than the look, which says that it needs the owner.
@@ -169,14 +172,22 @@ test('leaves an agent alone while anything is left or in doubt', async () => {
     { phase: 'blocked' }, { phase: 'mockups' }, { phase: 'stalled' }, { phase: 'plan-review' }, { phase: 'pr-open' }, { phase: 'unknown' }, { blank: true },
     { pr: 3, phase: 'done' }, { issue: 12 }, { limited: true }, { actions: ['terminal'] }, { waits: undefined }, { waits: { state: 'unknown', since: 1 } },
     { waits: { state: 'none', since: 1, scheduled: true } }, { waits: { state: 'running', since: 1 } }, { work: [running] }, { host: 'codex' }, { repo: 'elsewhere' },
+    { branch: 'fix-map' }, { issue: 7, phase: 'done' }, { issue: 7, phase: 'pr-closed' },
     { asks: [{ id: 'q', at: 1, kind: 'permission', tool: 'Bash', text: 'ls' }] },
   ];
+  // One session's branch has a pull request, and the issue of others goes on after theirs.
+  const busy = { ...repo, issues: [{ number: 7 }], prs: [{ number: 5, branch: 'fix-map', fork: false }] } as unknown as RepoSnapshot;
   for (const more of cases) {
     const { stops, stopped } = setup([over(more)], late);
-    await stops.scan([repo], [over(more)]);
+    await stops.scan([busy], [over(more)]);
     assert.deepEqual(stopped, [], JSON.stringify(more));
   }
-  for (const options of [{ attached: ['one'] }, { unseen: true }, { read: false }]) {
+  for (const missing of [{ prs: undefined }, { issues: undefined }]) {
+    const { stops, stopped } = setup([over({ issue: 12, phase: 'done' })], late);
+    await stops.scan([{ ...repo, ...missing }], [over({ issue: 12, phase: 'done' })]);
+    assert.deepEqual(stopped, []);
+  }
+  for (const options of [{ attached: ['one'] }, { list: true }, { unseen: true }, { read: false }]) {
     const { stops, stopped } = setup([over()], { ...late, ...options });
     await stops.scan([repo], [over()]);
     assert.deepEqual(stopped, [], JSON.stringify(options));
@@ -187,7 +198,15 @@ test('leaves an agent alone while anything is left or in doubt', async () => {
   assert.deepEqual(stopped, []);
 });
 
+test('each stop reads everything again, as the owner can have gone on meanwhile', async () => {
+  const sessions = [over(), over({ id: 'two' }), over({ id: 'three' })];
+  const options = { ...late, attached: [] as string[], during: () => { sessions[1] = over({ id: 'two', state: 'working' }); options.attached.push('three'); } };
+  const { stops, stopped, lines, looks } = setup(sessions, options);
+  await stops.scan([repo], [...sessions]);
+  assert.deepEqual([stopped, lines.length, looks()], [['claude:one'], 1, 3]);
+});
+
 test('a question near the end counts, a question mark in an address does not', () => {
-  for (const text of ['Shall I?', 'Which one?\n\n1. Red\n2. Blue', '**Want me to merge it?**', 'She asked "why?" and left.']) assert.equal(asksOwner(text), true, text);
-  for (const text of ['Done.', 'See https://example.com/?q=1 for more.', 'Why? ' + 'x'.repeat(700)]) assert.equal(asksOwner(text), false, text);
+  for (const text of ['Shall I?', 'Which one?\n\n1. Red\n2. Blue', `Which one?\n\n1. ${'Red. '.repeat(200)}`, '**Want me to merge it?**', 'She asked "why?" and left.']) assert.equal(asksOwner(text), true, text);
+  for (const text of ['Done.', 'See https://example.com/?q=1 for more.', 'Why? ' + 'x'.repeat(2100)]) assert.equal(asksOwner(text), false, text);
 });

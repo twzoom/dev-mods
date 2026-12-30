@@ -1274,7 +1274,7 @@ test('cleared sessions stay away, also after a restart, until something happens 
     const dismissed = new Dismissed(web);
     await dismissed.load();
     const app = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed,
-      snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: [row('one', { at }), row('two'), row('open', { replies: true, issue: 3 }),
+      snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: [row('one', { at }), row('two'), row('open', { replies: true, unfinished: true }),
         row('held', { terminal: true }), row('busy', { state: 'working', group: 'working' })] as never }) });
     t.after(app.close);
     const headers = { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' };

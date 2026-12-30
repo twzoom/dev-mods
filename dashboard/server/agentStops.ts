@@ -4,16 +4,17 @@
  */
 import { hasWork, SETTLE } from '../waits.ts';
 import type { Look } from './batches.ts';
-import type { Reply } from './starts.ts';
+import type { Reply, Terminals } from './starts.ts';
 import type { ActivityLine, Repo, RepoSnapshot, Session, SessionHost } from '../types.ts';
 
 type Options = {
   /** The sessions after asking `claude agents` again. */
   look: () => Promise<Look>;
-  act: (host: SessionHost, id: string) => Promise<Reply>;
+  /** Stops the session unless `ready` says no, while no message can reach it. Then it answers 409. */
+  act: (host: SessionHost, id: string, ready: () => Promise<boolean>) => Promise<Reply>;
   log: (repo: Repo, line: Omit<ActivityLine, 'v' | 'at'>) => Promise<void>;
-  /** Tells which sessions are open in a terminal now; nothing when that can't be read. */
-  terminals: () => Promise<((host: SessionHost, id: string) => boolean) | undefined>;
+  /** The terminals that are open now; nothing when that can't be read. */
+  terminals: () => Promise<Terminals | undefined>;
   now?: () => number;
 };
 type Why = 'pr-closed' | 'complete';
@@ -23,7 +24,7 @@ export const COMPLETE = 5 * 60_000;
 /** One in a terminal can stay there for hours, and each look runs two commands. */
 const AGAIN = 60_000;
 /** How much of the end of a message counts, as options or a remark can follow the question. */
-const END = 600;
+const END = 2000;
 
 /** Whether the agent's last words ask the owner something. A question mark inside an address is none. */
 export const asksOwner = (message: string) => /\?["'”’)\]*_`]*(\s|$)/.test(message.slice(-END));
@@ -44,15 +45,19 @@ function prClosed(session: Session, repo: Pick<Repo, 'name'>, at: number) {
 }
 
 /** Whether nothing is left, for the agent or for the owner. In doubt there is. */
-function complete(session: Session, at: number) {
-  if (session.state !== 'finished' || session.blank || session.asks?.length || session.pr !== undefined) return false;
-  if (at - session.at < COMPLETE) return false;
-  // An open issue is not done, whatever its agent says. Codex says nothing, and goes on in no thread that was let go.
-  const over = session.phase === 'done' || session.phase === 'pr-closed';
-  if (!over && (session.host !== 'claude' || session.phase !== 'idle' || session.issue !== undefined)) return false;
-  if (session.host === 'claude' && !session.complete) return false;
-  if (session.waits?.state !== 'none' || session.waits.scheduled) return false;
-  return session.message !== undefined && !asksOwner(session.message);
+function complete(session: Session, repo: Pick<RepoSnapshot, 'issues' | 'prs'>, at: number) {
+  const claude = session.host === 'claude';
+  const rests = session.state === 'finished' && !session.blank && !session.asks?.length && at - session.at >= COMPLETE;
+  const nothingRuns = session.waits?.state === 'none' && !session.waits.scheduled;
+  // The phase alone says too little: a first pull request can merge, or one close, while the issue goes on.
+  const issueOver = (session.phase === 'done' || session.phase === 'pr-closed')
+    && repo.issues !== undefined && !repo.issues.some(issue => issue.number === session.issue);
+  // Codex never says that it is done.
+  const noIssue = claude && session.phase === 'idle' && session.issue === undefined;
+  // Without an issue only the branch tells of a pull request.
+  const noPr = session.pr === undefined && repo.prs !== undefined && !repo.prs.some(pr => !pr.fork && pr.branch === session.branch);
+  return rests && nothingRuns && (issueOver || noIssue) && noPr && (!claude || session.complete === true)
+    && session.message !== undefined && !asksOwner(session.message);
 }
 
 export class AgentStops {
@@ -68,13 +73,10 @@ export class AgentStops {
   private now() { return (this.options.now ?? Date.now)(); }
 
   /** Why the session is to be stopped, as far as its row tells. */
-  private due(session: Session, repo: Pick<Repo, 'name'>, at: number): Why | undefined {
+  private why(session: Session, repo: RepoSnapshot, at: number): Why | undefined {
     // It asks the owner something while its turn, subagents or commands go on.
     if (hasWork(session) || session.limited || !session.actions?.includes('stop')) return;
-    const why = prClosed(session, repo, at) ? 'pr-closed' : complete(session, at) ? 'complete' : undefined;
-    if (!why) return;
-    const key = keyOf(session, why);
-    return this.tried.has(key) || (this.later.get(key) ?? 0) > at ? undefined : why;
+    return prClosed(session, repo, at) ? 'pr-closed' : complete(session, repo, at) ? 'complete' : undefined;
   }
 
   /** Stops what is due, in the background. A scan that finds one under way leaves it be. */
@@ -82,40 +84,44 @@ export class AgentStops {
     if (this.running) return this.running;
     const at = this.now();
     for (const [key, until] of this.later) if (until <= at) this.later.delete(key);
-    const found = sessions.some(session => {
+    const due = sessions.flatMap(session => {
       const repo = repos.find(item => item.folder === session.repo);
-      return repo && this.due(session, repo, at);
+      const why = repo && this.why(session, repo, at);
+      const key = why && keyOf(session, why);
+      return key && !this.tried.has(key) && !this.later.has(key) ? [{ session, repo, why, key }] : [];
     });
-    if (!found) return Promise.resolve();
-    return this.running = this.stop(repos).catch(error => console.error('Dashboard agent stop:', (error as Error).message))
+    if (!due.length) return Promise.resolve();
+    return this.running = (async () => { for (const item of due) await this.stop(item); })()
+      .catch(error => console.error('Dashboard agent stop:', (error as Error).message))
       .finally(() => { this.running = undefined; });
   }
 
-  private async stop(repos: RepoSnapshot[]) {
-    const at = this.now();
-    const { read, sessions } = await this.options.look();
-    // Read last, as the owner can open one at any moment.
-    let terminals: ReturnType<Options['terminals']> | undefined;
-    for (const session of sessions) {
-      const repo = repos.find(item => item.folder === session.repo);
+  private async stop({ session, repo, why, key }: { session: Session; repo: RepoSnapshot; why: Why; key: string }) {
+    const { host, id } = session;
+    /** Each stop takes seconds, so everything is read again for each session. */
+    const ready = async () => {
+      const at = this.now();
+      const { read, sessions } = await this.options.look();
+      const row = sessions.find(item => item.host === host && item.id === id);
       // Without a fresh answer from `claude agents` a Claude session may be stale: the next scan asks again.
-      if (!repo || session.host === 'claude' && !read) continue;
-      const why = this.due(session, repo, at);
-      if (!why) continue;
-      const key = keyOf(session, why);
-      const inTerminal = await (terminals ??= this.options.terminals());
-      if (!inTerminal || inTerminal(session.host, session.id)) { this.later.set(key, at + AGAIN); continue; }
-      this.tried.add(key);
-      let error: string | undefined;
-      try {
-        const reply = await this.options.act(session.host, session.id);
-        // The owner's own action on it, or a change since the look: the next scan decides again.
-        if (reply.status === 404 || reply.status === 409) { this.tried.delete(key); continue; }
-        if (reply.status !== 200) error = reply.body.message;
-      } catch (problem) { error = (problem as Error).message; }
-      const { closedPr, issue, host } = session;
-      await this.options.log(repo, { kind: 'agent-stop', via: why, ...why === 'pr-closed' && { branch: closedPr!.branch, pr: closedPr!.number, merged: closedPr!.merged },
-        ...issue !== undefined && { issue }, host, ...error && { error: error.slice(0, 300) } });
-    }
+      if (!row || host === 'claude' && !read || this.why(row, repo, at) !== why || keyOf(row, why) !== key) return false;
+      // Read last, as the owner can open one at any moment.
+      const terminals = await this.options.terminals();
+      // The owner can have any agent open in Claude's own list.
+      if (terminals && !terminals.on(host, id) && !(host === 'claude' && terminals.list)) return true;
+      this.later.set(key, at + AGAIN);
+      return false;
+    };
+    this.tried.add(key);
+    let error: string | undefined;
+    try {
+      const reply = await this.options.act(host, id, ready);
+      // The owner's own action on it, or a change since the scan: a later one decides again.
+      if (reply.status === 404 || reply.status === 409) { this.tried.delete(key); return; }
+      if (reply.status !== 200) error = reply.body.message;
+    } catch (problem) { error = (problem as Error).message; }
+    const { closedPr, issue } = session;
+    await this.options.log(repo, { kind: 'agent-stop', via: why, ...why === 'pr-closed' && { branch: closedPr!.branch, pr: closedPr!.number, merged: closedPr!.merged },
+      ...issue !== undefined && { issue }, host, ...error && { error: error.slice(0, 300) } });
   }
 }

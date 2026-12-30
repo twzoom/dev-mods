@@ -57,7 +57,7 @@ export function processList(platform: string): string[] | undefined {
   if (platform === 'darwin') return ['ps', '-axww', '-o', 'command='];
 }
 
-/** Whether one of the command lines is a terminal on the session. An agent opened from Claude's own list of agents has no such line. */
+/** Whether one of the command lines is a terminal on the session. One opened from Claude's own list has no such line. */
 export function joinedBy(lines: string[], { host, id, short, name }: Joined) {
   return lines.some(line => {
     if (host === 'codex') return /codex/i.test(line) && /\sresume\s/.test(line) && line.includes(id);
@@ -65,6 +65,9 @@ export function joinedBy(lines: string[], { host, id, short, name }: Joined) {
     return word !== undefined && (word === short || id.toLowerCase().startsWith(word) || Boolean(name?.toLowerCase().includes(word)));
   });
 }
+
+/** Whether Claude's own list of agents is open, which can show any of them without another process. */
+export const listOpen = (lines: string[]) => lines.some(line => /claude\S*?["']?\s+["']?agents["']?(\s|$)/i.test(line) && !/\s--(json|help)\b/.test(line));
 
 export function folderCommand(platform: string, folder: string): Open {
   if (platform === 'win32') return { file: 'explorer.exe', args: [folder], unchecked: true };

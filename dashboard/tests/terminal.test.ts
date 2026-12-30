@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { folderCommand, open, terminalCommand, windowsTerminal, joinedBy, processList } from '../server/terminal.ts';
+import { folderCommand, open, terminalCommand, windowsTerminal, joinedBy, listOpen, processList } from '../server/terminal.ts';
 
 const claude = 'C:\\Program Files\\claude.exe';
 const id = '6c509b42';
@@ -43,6 +43,9 @@ test('tells which sessions a terminal is on', () => {
     'node /opt/claude-code/cli.js attach 6c509b42']) assert.equal(joinedBy([line], session), true, line);
   for (const line of ['claude attach 7d61', 'claude stop 6c509b42', 'claude --bg --resume 6c509b42 -- attach it', 'git attach 6c509b42', 'claude']) {
     assert.equal(joinedBy([line], session), false, line);
+  }
+  for (const [line, open] of [['"C:\\bin\\claude.exe" agents', true], ['claude agents --cwd /dev', true], ['claude agents --json --all', false], ['claude attach 6c509b42', false]] as const) {
+    assert.equal(listOpen([line]), open, line);
   }
   const codex = { host: 'codex' as const, id: '019a-b' };
   assert.equal(joinedBy(['"C:\\bin\\codex.exe" resume --remote unix:// 019a-b'], codex), true);

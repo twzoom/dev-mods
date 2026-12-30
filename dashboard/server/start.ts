@@ -123,7 +123,7 @@ function liveTools(refresh: Refresh, root: string): Live {
   const conflictFixer = new ConflictFixer({ refresh, agents, github: refresh.github,
     sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout),
     wait: host => updates.updating(host) ? `waits for the update of ${host === 'codex' ? 'Codex' : 'Claude'}` : batches.usageWait(host)?.reason });
-  const agentStops = new AgentStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
+  const agentStops = new AgentStops({ look: () => refresh.look(), act: (host, id, ready) => agents.act(host, id, 'stop', ready),
     log: refresh.source().log, terminals: () => agents.terminals() });
   const voice = new Voice(directory, async () => (await loadSettings(directory, checkout)).voice);
   return { updates, usage, models, agents, threads, keeper, mergeReady, ciFixer, conflictFixer, agentStops, batches, mockups, shares, reviews, voice };

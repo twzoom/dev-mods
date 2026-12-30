@@ -278,8 +278,8 @@ For a live Codex session, the title of Open terminal explains that joining keeps
 An ended session leaves the page by itself: a day after its end when its issue is finished, else after a week. One on an open issue that can go on stays.
 
 An agent that is complete stops by itself five minutes after its turn: it asked nothing, nothing it launched runs, its issue and pull
-request are over, or it had none, and no terminal is open on it. Its row moves to Finished. One without an issue keeps its last message
-and takes a reply there. Activity says "Stopped Claude: complete, with nothing left for you".
+request are over, or it had none, and no terminal is open on it. Its row moves to Finished, where a Claude agent keeps its last
+message and takes a reply. Activity says "Stopped Claude: complete, with nothing left for you".
 
 "Clear 3 ended sessions", below Finished and in the head of Elsewhere, hides them at once and without asking, as it deletes nothing; new activity brings a session back.
 Sessions in a terminal are left out. A session that Clean up… removed is gone from the page right away.

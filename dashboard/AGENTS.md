@@ -254,13 +254,13 @@ What agents ask and say goes to the page only: never to `events/`, the activity 
   so look again before turning on Codex's `exec_permission_approvals`, which is off by default in 0.180.
 - A reply to Claude is `claude stop <short>` and then `claude --bg --resume <id> -- <text>`, which keeps the session, its name and its
   settings. Without the stop, Claude Code starts a copy; one that starts anyway is stopped. A reply to Codex starts a turn.
+  Both commands run without the inherited login and session variables (`agentEnv`), as a new session does.
 - An open terminal does not stand in the way. The stop ends `claude attach`, so the dashboard opens the terminal again after the resume; what was
   typed there but not sent is lost. Codex shows the new turn in its terminal by itself, and an ended Codex thread that is opened in a terminal is
   followed again (`handOver`).
 - Neither CLI tells of an open terminal, so `Agents.terminals()` looks for `claude attach` and `codex resume` in the process list (about
   0.5 s), only when a message or an automatic stop needs it. Never remember it: the owner closes the window without a word. An agent opened
-  from the list of `claude agents` does not show there. Codex's `terminal` flag only says that one joined at some time.
-  Both commands run without the inherited login and session variables (`agentEnv`), as a new session does.
+  from the list of `claude agents` does not show there, so while that list is open no Claude agent is stopped automatically. Codex's `terminal` flag only says that one joined at some time.
 - `Agents.reply` asks `claude agents` again first and refuses when the session went on or another agent works on the
   issue. The stop's own hook line and the new turn's are ordinary ones, so nothing else needs to know of a reply.
 - `server/messages.ts` reads the last message from the end of the transcript, only for sessions that take a reply.
@@ -398,14 +398,16 @@ which is forgotten once the list no longer holds it: listed again, it was reopen
 - `pr-closed`: the agent's pull request closed. Once per session and pull request, as soon as its turn ended and Claude Code told whether it is
   `blocked`. Only for the issue's own agent: a session with a title and a Claude session not named `<repo>-<issue>` are left to the next rule.
 - `complete`: nothing is left for the agent or the owner, for `COMPLETE` (5 min) after the turn. Once per turn. Claude Code must say `done`, no issue of
-  it may be open and no pull request, nothing may run or be scheduled as far as can be told, and its last message must not ask anything
+  it may be open and no pull request of its issue or branch, nothing may run or be scheduled as far as can be told, and its last message must not ask anything
   near its end (`asksOwner`). Codex has nothing like `done`, and no message goes on in a thread that was let go, so there only the end of its issue counts.
 
 Both leave alone `limited` sessions, anything with running work and what is open in a terminal, which is looked at again after a minute. In
-doubt nothing is stopped. Before stopping it asks `claude agents` again. Each attempt appends an `agent-stop` line (`via`, `host`, `issue` if any,
+doubt nothing is stopped. Everything is read again for each stop, inside the lock that replies
+take too (`ready` of `Agents.act`), so that no message is cut off. Each attempt appends an `agent-stop` line (`via`, `host`, `issue` if any,
 for `pr-closed` also `pr`, `branch` and `merged`, and `error` when it failed) to the activity file, without the session's title, as
 that has the owner's words. Only `liveTools` creates it, so samples and previews stop nothing.
-A stopped Claude session stays `done` in `claude agents`. One without an issue keeps taking messages and can be cleared all the same.
+A stopped Claude session stays `done` in `claude agents`, so it keeps its last message and takes a reply, also when its issue is over. Only an
+open issue (`unfinished`) keeps such a session on the page. A Codex thread that was let go takes none; Open terminal goes on in it.
 
 ## Branch updates and Merge ready
 

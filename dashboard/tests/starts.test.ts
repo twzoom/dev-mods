@@ -177,6 +177,17 @@ test('failures name their reason and can be tried again; a success can not', asy
   assert.equal((await start()).status, 200);
 });
 
+test('an automatic stop decides while no message can come in between', async t => {
+  const { agents, calls } = await setup(t, { sessions: [resting], target: { actions: ['stop'], short: 'aaaaaaaa' } });
+  const reply = await agents.act('claude', 'one', 'stop', async () => {
+    assert.equal((await agents.reply('claude', 'one', 50, 'Proceed.')).status, 409);
+    return false;
+  });
+  assert.deepEqual([reply.status, calls], [409, []]);
+  assert.equal((await agents.act('claude', 'one', 'stop', async () => true)).status, 200);
+  assert.deepEqual(calls, [['stop', 'aaaaaaaa']]);
+});
+
 test('opens, stops and shows only what a session offers', async t => {
   const target: Target = { actions: ['terminal', 'stop'], short: '6c509b42', cwd: 'C:\\grove' };
   const claude = await setup(t, { target });
@@ -331,13 +342,15 @@ test('a reply reaches an agent that is open in a terminal, which opens again', a
   const shut = await setup(t, { ...options, fail: 'open' });
   assert.deepEqual(await shut.agents.reply('claude', 'one', 50, 'Proceed.'),
     { status: 200, body: { message: 'Claude goes on with #7. Its terminal closed and could not be opened again' } });
-  // One that was opened and closed again, one of another agent, a stopped agent, and a list that can't be read.
-  for (const more of [{ processes: async () => [] }, { processes: async () => ['claude attach bbbbbbbb'] }, { sessions: [{ ...resting, state: 'ended' as const }] },
-    { processes: async () => undefined }]) {
+  // One that was opened and closed again, one of another agent, and a stopped agent.
+  for (const more of [{ processes: async () => [] }, { processes: async () => ['claude attach bbbbbbbb', 'claude agents'] }, { sessions: [{ ...resting, state: 'ended' as const }] }]) {
     const other = await setup(t, { ...options, ...more });
     assert.equal((await other.agents.reply('claude', 'one', 50, 'Proceed.')).status, 200);
     assert.deepEqual(other.opened, []);
   }
+  const unread = await setup(t, { ...options, processes: async () => undefined });
+  assert.equal((await unread.agents.reply('claude', 'one', 50, 'Proceed.')).body.message, 'Claude goes on with #7. If a terminal was open on it, it has closed');
+  assert.deepEqual(unread.opened, []);
   // Codex shows the turn in the terminal by itself.
   const codex = await setup(t, { sessions: [{ ...resting, host: 'codex', terminal: true }], processes: async () => ['codex resume --remote unix:// one'] });
   assert.equal((await codex.agents.reply('codex', 'one', 50, 'Proceed.')).status, 200);

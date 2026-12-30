@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
+import { Sessions, SessionsWatch, claudeAgents, locate, merge, outdated, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
 import { clearable } from '../ended.ts';
+import { inboxItems } from '../server/inbox.ts';
 import { Dismissed } from '../server/dismissed.ts';
 import { Threads } from '../server/threads.ts';
 import { CacheClock } from '../server/cache.ts';
@@ -179,7 +180,7 @@ test('a prompt is over once its agent was seen not to wait since', () => {
   assert.equal(promptOver(hooks, listed)('hook', ask), true);
 });
 
-test('an agent takes a reply only when its turn is over and its issue is open', async t => {
+test('an agent takes a reply only when its turn is over', async t => {
   const { places, root } = await setup(t);
   const place = places[0];
   const cwd = join(root, 'atlas', '.claude', 'worktrees', '12');
@@ -204,8 +205,21 @@ test('an agent takes a reply only when its turn is over and its issue is open', 
   place.mockups = new Map([[12, { url: `${url}#issuecomment-1`, at: 150, answered: false }]]);
   const rested = row({ status: 'done', notes: note('mockups') });
   assert.deepEqual([rested.phase, rested.group, rested.replies], ['mockups', 'needs-input', true]);
+  assert.equal(rested.unfinished, true);
+  // Its issue is over: it still takes one, and that does not keep it on the page.
   place.issues = [];
-  assert.equal(row({ status: 'done' }).replies, undefined);
+  const over = row({ status: 'done' });
+  assert.deepEqual([over.replies, over.unfinished, clearable(over)], [true, undefined, true]);
+  assert.equal(row().replies, true);
+});
+
+test('a session without an issue that lost its work with its process is over', async t => {
+  const { places, root } = await setup(t);
+  const cwd = join(root, 'atlas'), DAY = 24 * 3600000;
+  const row = merge([{ host: 'claude', id: 'one', event: 'finished', cwd, at: 200, snapshot: { at: 200, tasks: [{ id: 'b1', type: 'shell' }] } }],
+    { rows: [{ id: 'one', short: 'aaaaaaaa', status: 'done', cwd, startedAt: 1, name: 'atlas: Look it up' }], readAt: DAY, since: new Map([['one', 100]]) }, places, DAY)[0];
+  assert.deepEqual([row.group, row.phase, row.waits, row.replies, clearable(row)], ['completed', undefined, undefined, true, true]);
+  assert.equal(outdated(row, places, 8 * DAY), 'old');
 });
 
 test('the list carries the prompts and the last message, and only for agents that take a reply', async t => {
@@ -1108,7 +1122,10 @@ test('a complete agent says so, and still takes a message once it is stopped', a
   assert.deepEqual([stopped.state, stopped.group, stopped.complete, stopped.replies, stopped.message], ['ended', 'completed', undefined, true, 'It is in section 3.']);
   // It can be cleared, and leaves by itself after a week.
   assert.equal(clearable(stopped), true);
-  assert.equal(clearable({ ...stopped, issue: 3 }), false);
+  assert.equal(clearable({ ...stopped, unfinished: true }), false);
+  // Nobody is told that the cache of an agent that is over expires.
+  await new CacheClock(() => at + DAY).mark([stopped], { claudeMinutes: 60, codexMinutes: 0, warnMinutes: 10 }, () => undefined);
+  assert.deepEqual(inboxItems({ repos: [], sessions: [stopped] }), []);
   now = at + 7 * DAY + 2;
   assert.equal(await row(), undefined);
 });

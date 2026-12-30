@@ -169,6 +169,8 @@ export type Session = {
   closedPr?: { number: number; merged: boolean; branch: string };
   /** Claude Code says that its last turn left nothing to do, for it or for the owner. */
   complete?: true;
+  /** Its issue is open. */
+  unfinished?: true;
   /** A terminal joined the session, at least once. */
   terminal?: boolean;
   /** When the last turn ended, or stopped to ask, by the session's hook lines; only while it waits. */

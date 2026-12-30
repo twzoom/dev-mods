@@ -10,7 +10,7 @@ import { coding, DEFAULTS, fillTemplate, isPluginOff, ownOptions, session as lau
 import { agentEnv, findExecutable, type System } from './agents.ts';
 import { replaceFile } from './atomic.ts';
 import { isChoice } from './models.ts';
-import { folderCommand, joinedBy, open, processList, terminalCommand, windowsTerminal, type Joined, type Open } from './terminal.ts';
+import { folderCommand, joinedBy, listOpen, open, processList, terminalCommand, windowsTerminal, type Joined, type Open } from './terminal.ts';
 import { wordless } from './names.ts';
 import type { Target } from './sessions.ts';
 import { Refused } from './git.ts';
@@ -42,6 +42,9 @@ export type AgentRequests = {
    */
   reply: (host: SessionHost, id: string, at: number, text: string, ends?: boolean, share?: string) => Promise<Reply>;
 };
+
+/** What the running CLIs tell of open terminals. `list`: Claude's own list of agents is open, and any agent can be in it. */
+export type Terminals = { on: (host: SessionHost, id: string) => boolean; list: boolean };
 
 const names = { claude: 'Claude', codex: 'Codex' } as const;
 const UNREAD = 'Claude\'s agents could not be read. Try again in a moment.';
@@ -90,7 +93,7 @@ export type AgentsOptions = {
   directory: string;
   /** Why the CLI would not take this model or effort. */
   refuses?: (host: SessionHost, choice: SessionChoice) => string | undefined;
-  threads: { start: (thread: CodexThread | SessionThread) => Promise<string>; stop: (id: string) => Promise<void>;
+  threads: { start: (thread: CodexThread | SessionThread) => Promise<string>; stop: (id: string, closed?: boolean) => Promise<void>;
     handOver: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
     dismiss: (session: { id: string; cwd?: string; transcript?: string; name?: string }) => Promise<unknown>;
     answer: (id: string, ask: string, answer: AskAnswer, blocks?: Blocks) => Promise<void>; reply: (id: string, text: string) => Promise<void> };
@@ -134,9 +137,9 @@ export class Agents implements AgentRequests {
   }
 
   /** Tells which sessions are open in a terminal now, or nothing when that can't be read. */
-  async terminals(): Promise<((host: SessionHost, id: string) => boolean) | undefined> {
+  async terminals(): Promise<Terminals | undefined> {
     const lines = await this.processes();
-    return lines && ((host, id) => joinedBy(lines, this.joined(host, id)));
+    return lines && { on: (host, id) => joinedBy(lines, this.joined(host, id)), list: listOpen(lines) };
   }
 
   private joined(host: SessionHost, id: string): Joined {
@@ -255,7 +258,7 @@ export class Agents implements AgentRequests {
       console.error('Dashboard agent:', (error as Error).message);
       return `${body.message}. The empty session could not be stopped.`;
     }
-    return body.message + (open && next ? await this.reopen(next, join(this.options.root, repo.folder)) : '');
+    return body.message + await this.reopen(open, next, join(this.options.root, repo.folder));
   }
 
   /** The user's, the project's and the local settings that Claude reads in a repository. */
@@ -316,13 +319,17 @@ export class Agents implements AgentRequests {
     }
   }
 
-  async act(host: SessionHost, id: string, action: SessionAction): Promise<Reply> {
+  /** `ready` decides at the last moment, when no message can come in between. */
+  async act(host: SessionHost, id: string, action: SessionAction, ready?: () => Promise<boolean>): Promise<Reply> {
     const target = this.options.session(host, id);
     if (!target?.actions.includes(action)) return { status: 404, body: { message: 'That agent changed. Look at it again.' } };
     const key = `${host}:${id}`;
     if (this.acting.has(key)) return { status: 409, body: { message: 'Still busy with that agent' } };
     this.acting.add(key);
-    try { return { status: 200, body: { message: await this[action](host, id, target) } }; }
+    try {
+      if (ready && !await ready()) return { status: 409, body: { message: 'That agent went on. Look at it again.' } };
+      return { status: 200, body: { message: await this[action](host, id, target) } };
+    }
     catch (error) {
       console.error('Dashboard agent:', (error as Error).message);
       return { status: 502, body: { message: (error as Error).message.slice(0, 300) } };
@@ -397,10 +404,13 @@ export class Agents implements AgentRequests {
     }));
   }
 
-  private async hasTerminal(host: SessionHost, id: string) { return (await this.terminals())?.(host, id) ?? false; }
+  /** Nothing when it can't be told. */
+  private async hasTerminal(host: SessionHost, id: string) { return (await this.terminals())?.on(host, id); }
 
   /** Opens the terminal again that a stop closed. The message arrived, so a failure is only told. */
-  private async reopen(short: string, folder: string) {
+  private async reopen(open: boolean | undefined, short: string | undefined, folder: string) {
+    if (open === undefined) return '. If a terminal was open on it, it has closed';
+    if (!open || !short) return '';
     try { await this.window('claude', ['attach', short], folder); return ''; }
     catch (error) {
       console.error('Dashboard agent:', (error as Error).message);
@@ -419,6 +429,7 @@ export class Agents implements AgentRequests {
     const folder = target.cwd && (await stat(target.cwd).catch(() => undefined))?.isDirectory() ? target.cwd : home;
     const { run, failure } = launcher(folder, this.options.invoke);
     const stop = (short: string) => run(['claude', 'stop', short]);
+    // Without a process there is no terminal on it.
     const open = state !== 'ended' && await this.hasTerminal('claude', id);
     try {
       if (state !== 'ended' && (await stop(target.short)).exitCode) throw new Error(`Claude did not take the message: ${failure.text || 'no answer'}`);
@@ -434,7 +445,7 @@ export class Agents implements AgentRequests {
         throw new Error(stopped ? 'The agent was still running, so Claude started a copy. The copy was stopped; try again.'
           : `The agent was still running, so Claude started a copy that did not stop. Run claude stop ${short}.`);
       }
-      return open ? await this.reopen(short, folder) : '';
+      return await this.reopen(open, short, folder);
     } finally { await this.options.changed().catch(() => {}); }
   }
 
@@ -467,7 +478,7 @@ export class Agents implements AgentRequests {
   }
 
   private async stop(host: SessionHost, id: string, target: Target) {
-    if (host === 'codex') await this.options.threads.stop(id);
+    if (host === 'codex') await this.options.threads.stop(id, await this.hasTerminal(host, id) === false);
     else {
       const { run, failure } = launcher(this.options.root, this.options.invoke);
       const result = await run(['claude', 'stop', target.short!]);

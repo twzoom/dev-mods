@@ -305,8 +305,11 @@ export class Threads {
     return thread.id;
   }
 
-  /** Interrupts the agent and lets go of it. Rejects when it keeps working, so nothing else may take it over. */
-  async stop(id: string) {
+  /**
+   * Interrupts the agent and lets go of it. Rejects when it keeps working, so nothing else may take it over. `closed`: no terminal
+   * is open on it any more.
+   */
+  async stop(id: string, closed = false) {
     const thread = this.live.get(id);
     if (!thread) return;
     const server = await this.server();
@@ -327,6 +330,7 @@ export class Threads {
     }
     if (this.live.get(id) !== thread) { await this.writing; return; }
     if (thread.turn) throw new Error('Another turn started. Check the session before stopping it.');
+    if (closed && thread.terminal) thread.terminal = false;
     // Other clients may still be subscribed, so the daemon need not unload this thread.
     try { await server.request('thread/unsubscribe', { threadId: id }); }
     finally {
@@ -575,7 +579,7 @@ export class Threads {
     if (!thread) return this.writing;
     this.live.delete(id);
     this.claims.delete(id);
-    return this.write('ended', thread, thread.terminal ? { terminal: true } : {});
+    return this.write('ended', thread, thread.terminal === undefined ? {} : { terminal: thread.terminal });
   }
 
   /** Codex has no hook for the end of a session, so its event file gets lines from here too. */

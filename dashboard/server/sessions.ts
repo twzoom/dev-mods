@@ -339,7 +339,7 @@ export function presence(rows: Session[], hooks: HookSession[], agents: Agent[],
  * only by a list of open issues from after its end.
  */
 export function outdated(row: Session, places: Place[], now: number): 'finished' | 'old' | undefined {
-  if (row.state !== 'ended' || row.group !== 'completed' || row.replies && row.issue !== undefined) return;
+  if (row.state !== 'ended' || row.group !== 'completed' || row.replies && row.unfinished) return;
   const place = row.issue === undefined ? undefined : places.find(item => item.repo.folder === row.repo);
   if (now - row.at > HIDE_AFTER) {
     // A listed agent may go on once its issue proves open.
@@ -453,11 +453,11 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own, blank }) };
     if (has.hooked && !blank && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
     classify(session, place, notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested, blank ? undefined : has.blocked);
-    // A review or an automatic fix is still under way after the turn, and a finished issue has nothing to go on with.
-    if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict', 'pr-closed', 'done'].includes(session.phase ?? '')
-      && (row.state === 'finished' || busy || session.phase === 'mockups' || isOpen(session, places)
-        // Without an issue nothing says that there is no more to ask, also after the dashboard stopped it.
-        || row.state === 'ended' && session.repo !== undefined && session.issue === undefined)) {
+    if (isOpen(session, places)) session.unfinished = true;
+    // A review or an automatic fix is still under way after the turn.
+    if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict'].includes(session.phase ?? '')
+      // The owner can have more to ask of one that is over, also after the dashboard stopped it.
+      && (row.state === 'finished' || busy || session.phase === 'mockups' || row.state === 'ended' && session.repo !== undefined)) {
       session.replies = true;
       // A stopped one has only the time of its stop, so its cache notice can come a little late.
       if (has.hooked && !busy && !blank) session.idleSince ??= row.at;
@@ -668,7 +668,7 @@ function offerResume(rows: Session[]) {
     // A session this dashboard does not follow never tells its end, so only a later sign of it counts.
     const others = rows.some(other => other !== row && row.issue !== undefined && other.repo === row.repo && other.issue === row.issue
       && (other.state !== 'ended' && !other.limited || other.at > row.at));
-    if (row.replies && !others) row.group = 'needs-input';
+    if (row.replies && row.unfinished && !others) row.group = 'needs-input';
     else { delete row.phase; delete row.waits; delete row.work; }
   }
   const issues = Map.groupBy(rows.filter(row => row.repo && row.issue), row => `${row.repo}#${row.issue}`);

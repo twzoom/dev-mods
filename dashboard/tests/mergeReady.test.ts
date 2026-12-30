@@ -237,8 +237,10 @@ test('an agent that woke since the last scan holds the merge', async t => {
 });
 
 test('a run waits for GitHub when its pull request was updated before its turn', async t => {
-  const { state, source, commit } = await setup(t);
+  const { state, source, commit, checks, names, oid } = await setup(t);
   await commit('main', 'new.txt');
+  // The old commit's checks don't count any more.
+  checks.set(oid(names[4]), ['fail']);
   let first = true;
   const runner = new MergeReady({ ...source, serial: async (_key, work) => {
     if (first) { first = false; const context = source.context(key)!; await bringCurrent(source, context, context.prs[0]); }

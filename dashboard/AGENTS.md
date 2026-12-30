@@ -117,8 +117,9 @@ session's repository, coalescing GitHub reads within two minutes while updating 
 Sessions are grouped Needs input, Working, Inactive, Completed, newest first. A hook line whose ID `claude agents` does not list
 joins the one listed agent in its folder when both are alone there. Sessions of one `<repo>-<issue>` agent on one host are one
 row, the newest; older ones stay only while they need the owner or a terminal holds them.
-An ended session leaves the page 24 hours after its end once its issue is not open any more, and after 7 days in any case, also while `claude agents`
-still lists it (`outdated`). One that the owner's next message can go on in stays. Only the list for the page leaves them out: Clean up and actions still know them.
+An ended session leaves the page 24 hours after its end once its issue is not open any more, and any other after 7 days, also while `claude agents`
+still lists it (`outdated`). One that the owner's next message can go on in stays, and so does a listed one while its repo's issues are not read. `Sessions.list` leaves
+them out; Clean up and actions still know them. Those that left with their issue are stored as cleared, as only `claude agents` tells a session's issue.
 `Refresh.working({ repo, host })` says whether a repository or CLI has a session working,
 as of the last scan.
 

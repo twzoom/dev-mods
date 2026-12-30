@@ -4,6 +4,7 @@ import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'no
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
+import { Dismissed } from '../server/dismissed.ts';
 import { Threads } from '../server/threads.ts';
 import { CacheClock } from '../server/cache.ts';
 import { NotesWatch } from '../server/watch.ts';
@@ -961,8 +962,21 @@ test('an ended session leaves a day after its finished issue, and any other afte
   assert.deepEqual(await shown(DAY + 1, { issues: undefined, fetchedAt: undefined }), all);
   assert.deepEqual(await shown(DAY + 1, { fetchedAt: at - 1 }), all);
   assert.deepEqual(await shown(7 * DAY, { issues: undefined }), all);
-  assert.deepEqual(await shown(7 * DAY + 1, { issues: undefined }), []);
+  // Those that are still listed may go on, if their issue proves open.
+  assert.deepEqual(await shown(7 * DAY + 1, { issues: undefined }), ['rested', 'stopped']);
+  assert.deepEqual(await shown(7 * DAY + 1), []);
   // The owner's next message can go on in these.
   const issues = [3, 4].map(number => ({ number, url: '', title: '', labels: [], assignees: [], status: '' })) as never;
   assert.deepEqual(await shown(30 * DAY, { issues }), ['rested', 'stopped']);
+
+  // Without `claude agents` nothing tells the issue any more, so the sessions that left with it are remembered.
+  const cleared = new Dismissed(directory, () => now);
+  const add = t.mock.method(cleared, 'add');
+  const left = () => ['rested', 'stopped', 'gone', 'other'].filter(id => cleared.since(`session:claude:${id}`, at));
+  now = at + DAY + 1;
+  const closed = [{ ...places[0], fetchedAt: now, issues: [], prs: [] }];
+  for (let turn = 0; turn < 2; turn++) await list.list(closed, [], cleared);
+  assert.deepEqual([left(), add.mock.callCount()], [['rested', 'stopped'], 1]);
+  rows.length = 0;
+  assert.deepEqual((await list.list(closed, [], cleared)).filter(row => !cleared.since(`session:${row.host}:${row.id}`, row.at)).map(row => row.id).sort(), ['gone', 'held', 'other']);
 });

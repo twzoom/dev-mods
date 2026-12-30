@@ -237,7 +237,7 @@ export async function launch(args: string[], options: Options = defaults) {
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
         const state = refresh!.state(repos);
-        const sessions = await refresh!.sessionList(repos);
+        const sessions = await refresh!.sessionList(repos, dismissed);
         await markCaches!(sessions);
         // First, as a merge of the default branch also starts new CI runs.
         await live?.conflictFixer?.scan(state.repos, sessions);

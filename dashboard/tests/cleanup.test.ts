@@ -155,6 +155,9 @@ test('removes only stopped main-checkout sessions', async t => {
   // A hook that says ended does not make a busy row removable, and a terminal holds its session.
   assert.deepEqual(found.places.map(place => place.busy), [false, true, true, false]);
   assert.deepEqual(presence(rows, hooks, agents, [], false).stopped, []);
+  // The row has the ID of the hook lines, also when Claude lists the session under another one.
+  const alone = presence([], [hook('claude', 'row-9', 'ended')], [agent('aaaaaaa9', 'done')], [], true);
+  assert.deepEqual(alone.stopped.map(({ id, short }) => [id, short]), [['row-9', 'aaaaaaa9']]);
   const { value, calls } = context(path, {}, {}, () => found);
   assert.deepEqual((await cleanupPlan(value)).items.map(item => item.session!.short), ['aaaaaaa1']);
   await cleanupRun(value, await removable(value));

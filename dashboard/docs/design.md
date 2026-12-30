@@ -273,11 +273,11 @@ Codex reports nothing else for it and it never shows as waiting.
 
 Dismiss is for those sessions, as nothing tells when they close. It moves the row to
 Finished without stopping Codex; new activity brings the row back.
+For a live Codex session, the title of Open terminal explains that joining keeps the current turn running.
 
 An ended session leaves the page by itself: a day after its end when its issue is finished, else after a week. One on an open issue that can go on stays.
 "Clear 3 ended sessions", below Finished and in the head of Elsewhere, hides them at once and without asking, as it deletes nothing; new activity brings a session back.
 Sessions in a terminal are left out. A session that Clean up… removed is gone from the page right away.
-For a live Codex session, the title of Open terminal explains that joining keeps the current turn running.
 
 | Status | Group and color | When shown | Owner needed |
 |---|---|---|---|

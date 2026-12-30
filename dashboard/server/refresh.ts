@@ -150,8 +150,8 @@ export class Refresh {
     void this.refresh(key);
   }
 
-  async sessionList(repos: Repo[]) {
-    return this.sessions?.list(this.places(repos), this.notes?.notes()) ?? [];
+  async sessionList(repos: Repo[], cleared?: Parameters<Sessions['list']>[2]) {
+    return this.sessions?.list(this.places(repos), this.notes?.notes(), cleared) ?? [];
   }
 
   session(...args: Parameters<Sessions['target']>) { return this.sessions?.target(...args); }

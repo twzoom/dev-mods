@@ -106,7 +106,7 @@ def test_ci_template() -> None:
     assert text.count("if: steps.changes.outputs.docs_only != 'true'") == 3
 
 
-BOTH = ["windows-latest", "macos-latest"]
+BOTH = ["windows-latest", "macos-26-intel"]
 
 
 @pytest.mark.parametrize(

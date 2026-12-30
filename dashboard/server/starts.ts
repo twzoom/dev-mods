@@ -7,7 +7,7 @@ import { promisify, stripVTControlCharacters } from 'node:util';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { coding, DEFAULTS, fillTemplate, isPluginOff, ownOptions, session as launchSession, type CodexThread, type Confirmation,
   type Runner, type SessionThread } from '../../plugins/gh-status/hooks/gh.ts';
-import { findExecutable, type System } from './agents.ts';
+import { agentEnv, findExecutable, type System } from './agents.ts';
 import { replaceFile } from './atomic.ts';
 import { isChoice } from './models.ts';
 import { folderCommand, open, terminalCommand, windowsTerminal, type Open } from './terminal.ts';
@@ -62,11 +62,11 @@ async function readSettings(path: string): Promise<Settings> {
 const flowOff = (settings: Settings[]) =>
   isPluginOff('py-flow', Object.assign({}, ...settings.map(item => item.enabledPlugins)));
 
-/** A runner that keeps the command's own last line of error for the page. */
+/** A runner in the environment for agents, as a resumed session keeps the login it gets. It keeps the command's own last line of error for the page. */
 function launcher(folder: string, invoke: (file: string, args: string[], options: object) => Promise<unknown> = execute) {
   const failure = { text: '', slow: false };
-  const run: Runner = commandRunner(folder, async (file: string, args: string[], options: object) => {
-    try { return await invoke(file, args, options); }
+  const run: Runner = commandRunner(folder, async (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
+    try { return await invoke(file, args, { ...options, env: agentEnv(options.env) }); }
     catch (error) {
       const { stderr, killed } = error as { stderr?: string; killed?: boolean };
       failure.slow = Boolean(killed);

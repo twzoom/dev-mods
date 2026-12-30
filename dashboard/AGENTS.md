@@ -236,6 +236,7 @@ What agents ask and say goes to the page only: never to `events/`, the activity 
   so look again before turning on Codex's `exec_permission_approvals`, which is off by default in 0.180.
 - A reply to Claude is `claude stop <short>` and then `claude --bg --resume <id> -- <text>`, which keeps the session, its name and its
   settings. Without the stop, Claude Code starts a copy; one that starts anyway is stopped. A reply to Codex starts a turn.
+  Both commands run without the inherited login and session variables (`agentEnv`), as a new session does.
 - `Agents.reply` asks `claude agents` again first and refuses when the session went on, has a terminal, or another agent works on the
   issue. The stop's own hook line and the new turn's are ordinary ones, so nothing else needs to know of a reply.
 - `server/messages.ts` reads the last message from the end of the transcript, only for sessions that take a reply.

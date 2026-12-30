@@ -29,7 +29,10 @@ type Options = {
   now?: () => number;
 };
 
-/** Whether a session has its issue in hand, so no other agent may start on it. */
+/**
+ * Whether a session has its issue in hand, so no other agent may start on it. A `blocked` one has not, by the owner's decision: many end with
+ * a request to review the pull request, whose failing CI or conflict would wait for the answer.
+ */
 export const holds = (session: Session) => ['started', 'working', 'waiting'].includes(session.state)
   || ['plan-review', 'code-review', 'mockups', 'fixing-ci', 'fixing-conflict'].includes(session.phase ?? '');
 

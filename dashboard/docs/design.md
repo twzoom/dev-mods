@@ -424,7 +424,7 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 | Inbox kind | When shown | Clears when | Owner needed |
 |---|---|---|---|
 | agent-waiting | Real permission or question wait, one item per prompt | Answered or work ends | Yes |
-| agent-blocked | A Claude agent that ended its turn with a request (Waiting for you, see Agents), one item per turn. A PR ready to merge goes first | New turn, Stop, or its PR closes | Yes |
+| agent-blocked | A Claude agent that ended its turn with a request (Waiting for you, see Agents), one item per turn. A PR ready to merge goes first | New turn, Stop, its PR closes, or a newer agent takes the issue over, such as an automatic fix | Yes |
 | agent-resume | Confirmed idle agent with open unfinished work and available terminal | New turn, review, PR open or completion | Yes |
 | agent-stalled | A stalled agent (see Agents), one item per stall. It never names the work | New turn, or the session ends for good | Yes |
 | mockups | Current mockup comment awaiting owner reply | Owner replies, next turn or phase clears | Yes |

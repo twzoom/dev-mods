@@ -58,6 +58,17 @@ it('offers batch controls alongside other requests, previews the scope and confi
   }
 });
 
+it('shows a New session on its issue row on Home and the repo page', () => {
+  const current = { repos: [{ ...repo, issues: [issue(7)] }],
+    sessions: [session('a', 'working', { name: 'atlas: Fix it', title: 'Fix it', issue: 7, actions: ['terminal'] })] };
+  for (const page of [render(current), render(current, 'repo', { folder: 'atlas' })]) {
+    expect(page).toContain('>Issue 7</a>');
+    expect(page).toContain('class="tool claude">Claude');
+    expect(page).not.toContain('>Fix it</span>');
+    expect(actions(page)).toEqual([['Open terminal']]);
+  }
+});
+
 it('starts issues, reaches agents, merges and opens mockups from one screen', () => {
   const page = render({
     repos: [{ ...repo, issues: [issue(1), issue(3, { inWork: true }), issue(5), issue(6), issue(7, { inWork: true })], prs: [pr({ state: 'ready', reasons: [] })] }],

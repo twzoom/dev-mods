@@ -1,8 +1,10 @@
+import { hash } from 'node:crypto';
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, open, readdir, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { Asks } from './asks.ts';
+import { slug } from './github.ts';
 import { Launches } from './launches.ts';
 import { untitled } from './names.ts';
 import { Messages } from './messages.ts';
@@ -313,10 +315,16 @@ export function presence(rows: Session[], hooks: HookSession[], agents: Agent[],
 }
 
 /** Agents start in the main checkout, so their name `<repo>-<issue>` tells the issue. */
-function issueOf(name: string | undefined, folder: string | undefined, places: Place[]) {
-  const repo = places.find(place => place.repo.folder === folder)?.repo.name;
+function issueOf(name: string | undefined, repo?: string) {
   const number = repo && name?.startsWith(repo + '-') ? name.slice(repo.length + 1) : '';
   return /^[1-9]\d{0,8}$/.test(number) ? Number(number) : undefined;
+}
+
+/** Match the filename written by py-flow's dashboard_events when this session ran pr-flow start. */
+function startedIssue(repo: Repo, host: SessionHost, id: string, notes: FlowNote[]) {
+  const remote = slug(repo);
+  const key = hash('sha256', `${remote}:in-work:${host}:${id}`);
+  return notes.find(note => note.kind === 'in-work' && note.repo === remote && note.key === key)?.number;
 }
 
 /** The launcher names a session without an issue `<repo>: <start of the prompt>`. It can have gone to the folder of another repository. */
@@ -394,12 +402,18 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       row = { ...row, state: 'waiting', last: 'waiting', at: first.at, asks: has.asks,
         notification: first.kind === 'question' ? 'elicitation_dialog' : 'permission_prompt' };
     }
+    const place = places.find(place => place.repo.folder === at.repo);
+    let issue = at.issue;
+    if (!at.worktree) {
+      // A New session can run commands in a worktree while its own cwd stays in the main checkout.
+      if (title !== undefined) issue = place && !unused ? startedIssue(place.repo, row.host, row.id, notes) : undefined;
+      else issue = issueOf(row.name, place?.repo.name) ?? (has.nameless ? undefined : at.issue);
+    }
     const session: Session = { ...row, ...at, ...title !== undefined && { title }, ...blank && { blank },
-      // In the main checkout the branch says nothing about the agent.
-      issue: at.worktree ? at.issue : title === undefined ? issueOf(row.name, at.repo, places) ?? (has.nameless ? undefined : at.issue) : undefined, folder: cwd ? basename(cwd) : undefined,
+      issue, folder: cwd ? basename(cwd) : undefined,
       group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own, blank }) };
     if (has.hooked && !blank && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
-    classify(session, places.find(place => place.repo.folder === session.repo), notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested);
+    classify(session, place, notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested);
     // A review or an automatic fix is still under way after the turn, and a finished issue has nothing to go on with.
     if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict', 'pr-closed', 'done'].includes(session.phase ?? '')
       && (row.state === 'finished' || busy || session.phase === 'mockups' || isOpen(session, places))) {
@@ -530,7 +544,7 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
   if (session.state === 'ended' && !rested) return;
   const number = session.issue;
   const issue = place?.issues?.find(item => item.number === number);
-  const repo = place && `${place.repo.host}/${place.repo.owner}/${place.repo.name}`.toLowerCase();
+  const repo = place && slug(place.repo);
   const url = repo && `https://${repo}/issues/${number}`;
   const pr = place?.prs?.find(item => item.closes.some(close => close.toLowerCase() === url) ||
     (number && !item.fork && item.branch.startsWith(`issue/${number}-`)));

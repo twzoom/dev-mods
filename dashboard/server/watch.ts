@@ -69,7 +69,7 @@ export class RefWatch {
   close() { this.closed = true; for (const entry of this.watchers.values()) entry.watcher.close(); this.watchers.clear(); }
 }
 
-export type FlowNote = { repo: string; number: number; kind: string; at: number };
+export type FlowNote = { repo: string; number: number; kind: string; at: number; key?: string };
 
 export class NotesWatch {
   private watcher?: FSWatcher;
@@ -124,7 +124,8 @@ export class NotesWatch {
             this.latest.delete(name);
             if (note.v === 1 && typeof note.repo === 'string' && /^[\w.-]+\/[\w.-]+\/[\w.-]+$/.test(note.repo) &&
               Number.isSafeInteger(note.number) && note.number > 0 && ['pr-opened', 'pr-merged', 'in-work', 'plan-review', 'code-review', 'mockups'].includes(note.kind)) {
-              this.latest.set(name, { repo: note.repo.toLowerCase(), number: note.number, kind: note.kind, at: file.mtimeMs });
+              this.latest.set(name, { repo: note.repo.toLowerCase(), number: note.number, kind: note.kind, at: file.mtimeMs,
+                ...note.kind === 'in-work' && { key: name.slice(0, -5) } });
               this.changed(note.repo.toLowerCase());
             }
           } catch { /* Atomic writes may race with replacement. */ }

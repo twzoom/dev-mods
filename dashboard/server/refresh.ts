@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { commandRunner } from '../../plugins/gh-status/runner.mjs';
 import { parseGitStatus, workState, mergeStatus, mergePr, searchArgv, parseIssues, DEFAULTS } from '../../plugins/gh-status/hooks/gh.ts';
-import { GitHub, slug, liveGitHub } from './github.ts';
+import { GitHub, RequestFailed, slug, liveGitHub } from './github.ts';
 import { prIssues } from '../ci.ts';
 import { RefWatch, NotesWatch } from './watch.ts';
 import type { Issue } from '../../plugins/gh-status/types/index.d.ts';
@@ -25,6 +25,10 @@ import { populateTiers } from './tierNotes.ts';
 const CHECK = 30000;
 const BACKUP = 600000;
 const TURN_WINDOW = 120000;
+/** How long after a merge its issue is asked for: the merge workflow closes it only after the merge. */
+const SETTLE = 5 * 60_000;
+/** GitHub's answers for an issue that is gone. */
+const GONE = [404, 410];
 type RemoteData = Awaited<ReturnType<GitHub['snapshot']>>;
 type LocalData = Awaited<ReturnType<typeof localState>>;
 type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolean; attempted: number;
@@ -33,10 +37,13 @@ type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolea
   begun: number; shown: number; viewer?: string;
   lastTurn?: number; turnPending: boolean; notes: Map<number, string>;
   merged?: Map<number, number>; resolvedMerges?: Set<number>;
-  /** Pull requests that left the open list and are still to be read, with the issues they belonged to. */
-  leaving: Map<number, { branch: string; issues: number[] }>;
+  /** Pull requests that left the open list and are still to be read, with the issues they belonged to. One that reads as open is asked for until `until`. */
+  leaving: Map<number, { branch: string; issues: number[]; until: number }>;
   /** Per issue, its newest pull request seen to be merged or closed while the dashboard ran. */
   closed: Map<number, ClosedPr>;
+  /** Issues whose pull request was merged, which the open list can still hold after they closed. `closed` is the last answer since the list
+   * was last right, `unread` says that a newer one is missing. */
+  settling: Map<number, { until: number; closed: boolean; unread?: boolean }>;
   finished?: FinishedTask[];
   /** What the open issues wait for, and that as of the last snapshot and read. */
   waits: Waits; blocked?: Map<number, IssueWait>; waiting?: boolean; waitAgain?: boolean };
@@ -198,7 +205,7 @@ export class Refresh {
       if (!this.remotes.has(key)) {
         this.remotes.set(key, { repo, stale: false, attempted: 0, checking: 0, again: false, deferred: false,
           begun: 0, shown: 0, turnPending: false, notes: new Map(),
-          leaving: new Map(), closed: new Map(), waits: new Waits(this.github, repo) });
+          leaving: new Map(), closed: new Map(), settling: new Map(), waits: new Waits(this.github, repo) });
         void this.activity?.load(repo);
         this.ciLog?.read(repo).catch(() => {});
         this.conflictLog?.read(repo).catch(() => {});
@@ -221,7 +228,7 @@ export class Refresh {
       const factor = fraction < .2 ? 2 : 1;
       if (remote.deferred || (fraction >= .05 && this.now() - remote.attempted >= BACKUP * factor)) {
         void this.refresh(key);
-      } else if (remote.data?.pending.length || (fraction >= .05 && remote.data?.ready?.length)) {
+      } else if (remote.data?.pending.length || (fraction >= .05 && (remote.data?.ready?.length || this.unsettled(remote)))) {
         if (this.now() - remote.checking >= CHECK * factor) void this.poll(key, remote);
       }
     }
@@ -426,6 +433,14 @@ export class Refresh {
             } catch { /* Retry on the next refresh. */ }
           }
           await this.leaving(entry, data.prs, active);
+          const listed = new Set(data.issues.map(issue => issue.number));
+          for (const [number, item] of entry.settling) if (!listed.has(number)) {
+            // The list has caught up: if it holds the issue again, that was reopened.
+            item.closed = item.unread = false;
+            if (this.now() >= item.until) entry.settling.delete(number);
+          }
+          const done = await this.settle(entry, listed, active);
+          if (done.size) data.issues = data.issues.filter(issue => !done.has(issue.number));
           if (data.issues.length || entry.notes.size) {
             try {
               await this.enrich(entry, data.issues, active);
@@ -478,21 +493,69 @@ export class Refresh {
     // Nothing is known of the first snapshot's predecessor, so nothing leaves then.
     for (const pr of entry.data?.prs ?? []) {
       const issues = open.has(pr.number) ? [] : prIssues(entry.repo, pr);
-      if (issues.length) entry.leaving.set(pr.number, { branch: pr.branch, issues });
+      if (issues.length) entry.leaving.set(pr.number, { branch: pr.branch, issues, until: this.now() + SETTLE });
     }
-    for (const [number, { branch, issues }] of entry.leaving) {
+    for (const [number, { branch, issues, until }] of entry.leaving) {
       if (open.has(number)) { entry.leaving.delete(number); continue; }
       if (!active()) return;
       try {
         const pull = await this.github.pull(entry.repo, number);
+        // This answer can be behind the list.
+        if (pull.open && this.now() < until) continue;
         // Open after all: it was only left off the list.
         if (!pull.open) {
           const line = { pr: number, branch, merged: Boolean(pull.commit), at: pull.closedAt ?? this.now() };
-          for (const issue of issues) if ((entry.closed.get(issue)?.at ?? 0) <= line.at) entry.closed.set(issue, line);
+          for (const issue of issues) {
+            if ((entry.closed.get(issue)?.at ?? 0) <= line.at) entry.closed.set(issue, line);
+            if (line.merged) entry.settling.set(issue, { until: this.now() + SETTLE, closed: false });
+          }
         }
         entry.leaving.delete(number);
-      } catch { /* Read again on the next refresh. */ }
+      } catch { /* Read again on the next poll or refresh. */ }
     }
+  }
+
+  /** The issues of merged pull requests to ask about at a poll: those still shown and those whose last read failed. */
+  private toAsk(entry: Remote) {
+    const shown = new Set(entry.data?.issues.map(issue => issue.number));
+    return { shown, ask: new Set([...entry.settling].filter(([number, item]) => item.unread || shown.has(number)).map(([number]) => number)) };
+  }
+
+  /** Whether a poll has something to ask about merged pull requests. */
+  private unsettled(entry: Remote) { return entry.leaving.size > 0 || this.toAsk(entry).ask.size > 0; }
+
+  /** Asks again what is not known yet about merged pull requests, and tells whether the issues shown are wrong. */
+  private async resettle(entry: Remote, active: () => boolean) {
+    await this.leaving(entry, entry.data!.prs, active);
+    const { shown, ask } = this.toAsk(entry);
+    const done = await this.settle(entry, ask, active);
+    return [...ask].some(number => shown.has(number) === done.has(number));
+  }
+
+  /**
+   * GitHub's list of open issues can be behind, so an issue in it whose pull request was merged is asked for by itself.
+   * Returns those of `listed` that are closed. One that can't be read keeps its last answer.
+   */
+  private async settle(entry: Remote, listed: Set<number>, active: () => boolean) {
+    const { repo, settling } = entry;
+    const done = new Set<number>();
+    for (const [number, item] of settling) {
+      if (!listed.has(number)) continue;
+      const over = this.now() >= item.until;
+      item.unread = true;
+      if (active() && this.github.fraction(repo.host) >= .05) {
+        try {
+          item.closed = !await this.github.isOpen(repo, `${repo.owner}/${repo.name}`, number);
+          item.unread = false;
+          // As long as the list is wrong, the issue is asked for.
+          if (over && !item.closed) settling.delete(number);
+        } catch (error) {
+          if (over && !item.closed && error instanceof RequestFailed && GONE.includes(error.status)) settling.delete(number);
+        }
+      }
+      if (item.closed) done.add(number);
+    }
+    return done;
   }
 
   private async enrich(entry: Remote, issues: Issue[], active: () => boolean) {
@@ -522,12 +585,14 @@ export class Refresh {
     entry.busy = (async () => {
       const { pending, ready } = entry.data!;
       try {
+        const wrong = this.unsettled(entry) && this.github.fraction(entry.repo.host) >= .05 && await this.resettle(entry, active);
         // A failed short poll needs a complete snapshot to mark the repo current again.
         if (entry.stale && ready?.length && this.github.fraction(entry.repo.host) >= .05) finished = true;
         else if (pending.length) finished = !await this.github.checks(entry.repo, pending, active);
         if (!finished && ready?.length && this.github.fraction(entry.repo.host) >= .05) {
           finished = await this.github.readyChanged(entry.repo, ready, active);
         }
+        finished ||= wrong;
       }
       catch { entry.stale = true; if (this.github.fraction(entry.repo.host) === 0) entry.deferred = true; }
     })();
@@ -580,9 +645,11 @@ export class Refresh {
     this.github.assertAvailable(repo.host);
     const result = await this.runner(join(this.root, repo.folder))(searchArgv(query));
     if (result.exitCode || result.isStdoutTruncated) throw Error('GitHub search failed');
-    const open = this.remotes.get(slug(repo))?.data?.issues ?? [];
-    // Search results carry no status or tier notes: take the open list's entry.
-    return this.work(repo, parseIssues(result.stdout).map(found => open.find(o => o.number === found.number) ?? found));
+    const remote = this.remotes.get(slug(repo));
+    const open = remote?.data?.issues ?? [];
+    // Search results carry no status or tier notes: take the open list's entry. They can be behind like that list.
+    return this.work(repo, parseIssues(result.stdout).filter(found => !remote?.settling.get(found.number)?.closed)
+      .map(found => open.find(o => o.number === found.number) ?? found));
   }
 
   changes(repo: Repo) { return changes(join(this.root, repo.folder), repo.folder); }

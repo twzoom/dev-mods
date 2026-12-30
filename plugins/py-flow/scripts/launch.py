@@ -36,7 +36,8 @@ an issue, or to work an existing one.
 py-flow:issue-creation skill, then start work on that issue in this session with the py-flow:issue-work skill. This is \
 the owner's go-ahead for both: never ask for another one.
 - When it becomes several issues, create all of them, then start only the first one and name the ones that are left.
-- Ask the owner first only when the issue to start has open questions that those skills leave to the owner.
+- Open questions that those skills leave to the owner, about any of these issues: ask them all in one round before work \
+starts. Without any, ask nothing.
 - A message that only asks something gets an answer and no issue.
 - Once work on an issue has started, later messages are about that work unless they say otherwise.
 - When those skills are not available, ignore these instructions."""

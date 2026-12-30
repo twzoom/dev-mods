@@ -247,7 +247,8 @@ Such a session also gets standing instructions beside its prompt, which no title
 a change becomes an issue, and the agent starts work on it without asking for a go-ahead. When it becomes several issues, the
 agent creates all of them and starts the first one. Open questions for you come first. What your prompt says goes before
 these instructions, such as "only create an issue", and a question gets only an answer. For Codex they are the `instructions`
-of `thread`, to be sent as the `developerInstructions` of `thread/start`.
+of `thread`, to be sent as the `developerInstructions` of `thread/start`. In such a session they take the place of
+`developer_instructions` in your Codex config.
 
 ## Set up a project
 

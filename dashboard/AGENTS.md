@@ -385,6 +385,7 @@ working agents and the newest default branch. GitHub has no atomic check for the
 so a push to it within about a second of the merge goes unnoticed. Updates and merges of a repository take turns
 (`Refresh.serial`). Only `liveTools` creates both, so samples, previews and tests of `launch` never push or merge.
 
+A held or failed update is logged too (`held`, `via: update`), once per pull request, commit and reason, also across restarts.
 `server/activity.ts` logs them, one `"v": 1` line each, in `~/.dev-mods/activity/<host>/<owner>/<name>.jsonl`.
 
 ## Batches

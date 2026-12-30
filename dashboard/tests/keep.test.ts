@@ -42,7 +42,7 @@ async function setup(t: TestContext, { worktree = true, name = 'issue/1-map' } =
 
   const state = {
     now: 1_000_000, author: 'me', more: {} as object, working: [] as Working[], fresh: true, puts: [] as string[], conflicts: new Set<string>(),
-    lines: [] as Omit<ActivityLine, 'v' | 'at'>[], refreshed: 0, closed: false, stuck: false,
+    lines: [] as Omit<ActivityLine, 'v' | 'at'>[], refreshed: 0, closed: false, stuck: false, held: [] as string[],
     /** Runs at the forced read of the agents, right before anything moves. */
     late: async () => {},
   };
@@ -61,6 +61,7 @@ async function setup(t: TestContext, { worktree = true, name = 'issue/1-map' } =
     },
     serial: (_key, work) => work(), refreshed: async () => { state.refreshed++; return true; },
     log: async (_repo, line) => { state.lines.push(line); },
+    held: async (_repo, line) => { state.held.push(line.error!); },
     closed: () => state.closed, sleep: async () => {},
     github: {
       viewer: async () => 'me', assertAvailable: () => {}, pausedUntil: () => undefined,
@@ -334,4 +335,23 @@ test("no caller can update someone else's branch", async t => {
   context.prs[0].author = 'dependabot';
   assert.equal((await bringCurrent(source, context, context.prs[0])).state, 'gone');
   assert.deepEqual([head(), state.lines.length], [before, 0]);
+});
+
+test('a held update is logged once', async t => {
+  const { state, pass, tree } = await setup(t);
+  await writeFile(join(tree, 'a.txt'), 'not committed\n');
+  await pass();
+  state.now += 10 * 60_000;
+  await pass();
+  assert.deepEqual(new Set(state.held), new Set(['uncommitted changes in .claude/worktrees/1']));
+});
+
+test('a worktree that can\'t catch up with a current pull request is no held update', async t => {
+  const { state, pass, tree, commit, name, path } = await setup(t);
+  await pass();
+  run(path, 'fetch', '-q', 'origin');
+  await commit(name, 'more.txt');
+  await writeFile(join(tree, 'a.txt'), 'not committed\n');
+  await pass();
+  assert.deepEqual(state.held, []);
 });

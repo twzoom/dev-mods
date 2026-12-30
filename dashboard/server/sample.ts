@@ -138,6 +138,8 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
       keeping: { held: [{ branch: 'issue/7-seed-list', pr: 10, reason: 'uncommitted changes in .claude/worktrees/7' }],
         pull: [{ branch: 'issue/13-frost-dates', pr: 14 }] },
       activity: [
+        { v: 1, at: now - 8 * 60000, kind: 'held', via: 'update', branch: 'issue/7-seed-list', pr: 10,
+          error: 'uncommitted changes in .claude/worktrees/7' },
         { v: 1, at: now - 12 * 60000, kind: 'update', via: 'github', branch: 'issue/13-frost-dates', pr: 14, commit: '5e1f0c2a9b' },
         { v: 1, at: now - 14 * 60000, kind: 'merge', via: 'merge-ready', branch: 'issue/11-compost', pr: 12, commit: 'a41c7d93e0' },
         { v: 1, at: now - 40 * 60000, kind: 'update', via: 'worktree', branch: 'issue/6-watering', pr: 8, commit: '07bb3e6f1d' },

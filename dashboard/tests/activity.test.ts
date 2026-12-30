@@ -40,3 +40,15 @@ test('keeps one log per repo', async t => {
   assert.equal(third.recent(odd).length, 1);
   await assert.rejects(readFile(join(directory, 'activity', 'r.js.jsonl')));
 });
+
+test('a hold is logged once per reason and commit', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dashboard-activity-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const held = (at: number, head = 'a', error = 'its agent is working') => line(at, { kind: 'held', via: 'update', head, error });
+  const first = new Activity(directory);
+  await Promise.all([first.once(repo, held(1)), first.once(repo, held(2)), first.once(repo, held(3, 'a', 'conflicts')),
+    first.once(repo, held(4, 'b'))]);
+  const second = new Activity(directory);
+  await second.once(repo, held(5));
+  assert.deepEqual(second.recent(repo).map(item => item.at), [4, 3, 1]);
+});

@@ -81,9 +81,11 @@ it('shows held branches, the other machine to pull on and the activity', () => {
     keeping: { updating: 'issue/9-x', held: [{ branch: 'issue/4-x', pr: 4, reason: 'uncommitted changes in .claude/worktrees/4' }],
       pull: [{ branch: 'issue/5-x', pr: 5 }] },
     activity: [{ ...line, kind: 'update', via: 'worktree', commit: 'abcdef0123' }, { ...line, kind: 'merge', via: 'merge-ready', at: 900 },
-      { ...line, kind: 'stopped', via: 'merge-ready', at: 800, error: 'checks failing' }],
+      { ...line, kind: 'stopped', via: 'merge-ready', at: 800, error: 'checks failing' },
+      { ...line, kind: 'held', via: 'update', at: 700, error: 'its agent is working' }],
   });
   for (const text of ['Branch updates · 3', 'not updated: uncommitted changes in .claude/worktrees/4', 'updated on GitHub; pull on the other machine',
     'Updated issue/4-x (#4) with main', 'href="https://github.com/example/garden/commit/abcdef0123"', '>abcdef0</a>', '2m ago',
-    'Merged #4 with Merge ready', 'Merge ready stopped at #4: checks failing']) expect(page).toContain(text);
+    'Merged #4 with Merge ready', 'Merge ready stopped at #4: checks failing',
+    'Did not update issue/4-x (#4) with main: its agent is working']) expect(page).toContain(text);
 });

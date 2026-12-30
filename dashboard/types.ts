@@ -23,8 +23,8 @@ export type MergePr = Pr & { merge: MergeStatus };
 export type MergeResult = { merged: boolean; message: string };
 /** One line of a repository's activity log: a branch update, a merge, or a Merge ready run that stopped. */
 export type ActivityLine = {
-  v: 1; at: number; kind: 'update' | 'merge' | 'stopped' | 'agent-stop';
-  via: 'worktree' | 'github' | 'button' | 'merge-ready' | 'pr-closed';
+  v: 1; at: number; kind: 'update' | 'held' | 'merge' | 'stopped' | 'agent-stop';
+  via: 'worktree' | 'github' | 'button' | 'merge-ready' | 'pr-closed' | 'update';
   branch: string; pr: number;
   /** An `agent-stop`: the issue whose agent was stopped, its CLI, and whether the pull request was merged. */
   issue?: number; host?: SessionHost; merged?: boolean;

@@ -33,7 +33,7 @@ async function setup(t: TestContext) {
   for (const [number, name] of Object.entries(names)) await commit(name, `${number}.txt`);
 
   const checks = new Map<string, Check[]>([4, 7].map(number => [oid(names[number]), ['pass']]));
-  const state = { merged: [] as string[], log: [] as string[], lines: [] as Omit<ActivityLine, 'v' | 'at'>[], now: 0, sleeps: 0,
+  const state = { merged: [] as string[], log: [] as string[], lines: [] as Omit<ActivityLine, 'v' | 'at'>[], now: 0, sleeps: 0, holds: [] as string[],
     labels: { 4: 'merge:manual', 7: 'merge:manual' } as Record<number, string>, runs: new Map<string, number>(), failed: 0, working: false,
     /** The pull requests whose agent resolves a conflict. */
     resolves: [] as number[],
@@ -59,6 +59,7 @@ async function setup(t: TestContext) {
       places: fresh && state.working ? [{ busy: true, working: true, cwds: [], repo: 'checkout', issue: 1 }] : [] }),
     serial: (_key, work) => work(), refreshed: async () => { prs = read(); return true; },
     log: async (_repo, line) => { state.lines.push(line); },
+    held: async (_repo, line) => { state.holds.push(line.error!); },
     resolves: (_repo, number) => state.resolves.includes(number),
     closed: () => false, made: (_repo, number, made) => state.lines.some(line => line.pr === number && line.commit === made),
     sleep: async ms => { state.now += ms; state.sleeps++; await state.waits(runner.state(key)?.step ?? ''); },

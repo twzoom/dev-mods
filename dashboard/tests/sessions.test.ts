@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
 import { Threads } from '../server/threads.ts';
 import { CacheClock } from '../server/cache.ts';
+import { NotesWatch } from '../server/watch.ts';
 
 const fixtures = join(import.meta.dirname, 'fixtures', 'sessions');
 
@@ -853,6 +854,37 @@ test('an empty session takes its first message although its hook line came after
     assert.deepEqual([row.blank, row.replies, row.state, row.group, row.at], [true, true, 'finished', 'review', 1_003_000], order);
     assert.equal(list.working({ host: 'claude' }), false);
   }
+});
+
+test('a New session joins the issue it started from the main checkout', async t => {
+  const { places, directory, open } = await setup(t);
+  const [atlas, garden] = places;
+  garden.repo.name = 'Repo';
+  const thread = { id: 'one', name: 'Repo: Fix it', cwd: garden.path, state: 'working' as const, at: 5 };
+  const hook = { host: 'claude' as const, id: 'one', cwd: garden.path, event: 'working' as const, at: 5, used: true };
+  const agents: Agents = { readAt: 10, since: new Map([['one', 4]]),
+    rows: [{ id: 'one', short: 'aaaaaaaa', status: 'busy', cwd: hook.cwd, startedAt: 4, name: 'Repo: Another task' }] };
+  const note = (key: string, number: number) => writeFile(join(directory, key + '.json'),
+    JSON.stringify({ v: 1, repo: 'github.com/Example/Repo', kind: 'in-work', number }));
+  // Same filenames as test_start_signals_session in py-flow, with the same ID on two hosts.
+  await note('a534e4570ac7b4bdcec57031bb8168a57f752a9715da5dd5e8e854cb221de89a', 7);
+  await note('e46fcafe5551b0794b72534ff6d01b2bdf75a57346f1c19d1432f4c07edeb779', 8);
+  await note('a'.repeat(64), 9);
+  const watcher = new NotesWatch(directory, () => {});
+  open.push(watcher);
+  await watcher.reconcile();
+  const threads = [thread, { ...thread, id: 'two' }];
+  const rows = merge([hook], agents, places, 10, threads, watcher.notes());
+  assert.deepEqual(rows.map(row => [row.host, row.id, row.title, row.issue]), [
+    ['codex', 'one', 'Fix it', 7], ['codex', 'two', 'Fix it', undefined], ['claude', 'one', 'Another task', 8],
+  ]);
+  assert.deepEqual(presence(rows, [hook], agents.rows, threads, true).places.map(row => row.issue), [7, undefined, 8]);
+  const issue = (more: Partial<typeof thread>) =>
+    merge([], undefined, places, 20, [{ ...thread, ...more }], watcher.notes())[0].issue;
+  assert.equal(issue({ at: Date.now() + 60_000 }), 7);
+  assert.equal(issue({ cwd: atlas.path }), undefined);
+  assert.equal(issue({ cwd: join(garden.path, '.claude', 'worktrees', '12') }), 12);
+  assert.equal(issue({ name: 'Repo-11' }), 11);
 });
 
 test('the issue of the main checkout never reaches a session without one', async t => {

@@ -317,7 +317,9 @@ export function sampleSessions(now = Date.now()): Session[] {
       repo: 'workbench', issue: 7, worktree: '7', branch: 'issue/7-faster-search', phase: 'unknown', limited: true, waits: { state: 'unknown', since: ago(24) }, actions: ['transcript', 'dismiss'] },
     { host: 'claude', id: 'sample-4', state: 'working', group: 'working', last: 'finished', at: ago(4), ...waiting('running', [reviewer(4)]),
       repo: 'atlas', issue: 15, worktree: '15', branch: 'issue/15-tile-cache', phase: 'code-review', limited: false, actions: ['transcript'] },
-    { host: 'codex', id: 'sample-7', state: 'working', group: 'working', last: 'working', at: ago(3), name: 'workbench-5',
+    // A New session that filed #5 and started work from the main checkout.
+    { host: 'codex', id: 'sample-7', state: 'working', group: 'working', last: 'working', at: ago(3),
+      name: 'workbench: File an issue for drawer labels and start work', title: 'File an issue for drawer labels and start work', branch: 'main',
       work: [{ id: 'sample-plan', kind: 'subagent', type: 'plan_check', state: 'running', startedAt: ago(2) }],
       repo: 'workbench', issue: 5, phase: 'plan-review', limited: false, actions: ['terminal', 'stop', 'transcript'] },
     { host: 'claude', id: 'sample-8', state: 'finished', group: 'needs-input', phase: 'mockups', last: 'finished', at: ago(10),

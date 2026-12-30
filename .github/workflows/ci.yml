@@ -64,6 +64,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.os) }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15 # a run takes 2 to 5 minutes; without a limit, a test that hangs holds it for 6 hours
     steps:
       - uses: actions/checkout@v7
 

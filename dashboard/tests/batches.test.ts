@@ -18,7 +18,6 @@ const MINUTE = 60_000;
 /** A repository with open issues 1 to `count`, each saying what it depends on. Launching an agent gives it a session. */
 async function setup(t: TestContext, bodies: Record<number, string>) {
   const directory = await mkdtemp(join(tmpdir(), 'dashboard-batch-'));
-  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const file = join(directory, 'batches', 'github.com', 'o', 'r.json');
   const world = { now: 1_000_000_000, fetchedAt: 1_000_000_000, stale: false, read: true, paused: false, fresh: true, limit: undefined as number | undefined,
     claude: true, off: undefined as string | undefined, settings: true, open: new Set(Object.keys(bodies).map(Number)), inWork: new Set<number>(),
@@ -71,7 +70,10 @@ async function setup(t: TestContext, bodies: Record<number, string>) {
     usage: { current: () => [], reading: () => false },
   };
   let batches = new Batches(directory, source, () => world.now);
-  t.after(() => batches.close());
+  t.after(async () => {
+    await batches.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
   const scan = async (repos = [snapshot()]) => {
     const seen = await batches.scan(repos, { sessions: world.sessions, read: world.read });
     const entries = (batches as unknown as { entries: Map<string, { launch?: Promise<void>; work: Promise<void> }> }).entries;

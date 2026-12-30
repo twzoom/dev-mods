@@ -442,6 +442,7 @@ test('a mockup on an old issue is read past the hint limit, retried, linked and 
 });
 
 test('a local rescan during a remote lookup keeps the verified merged tip', async t => {
+  t.after(() => refresh.close());
   const { path, root } = await repository(t);
   const checkout = { ...repo, folder: 'checkout' };
   run(path, 'checkout', '-qb', 'old');
@@ -457,7 +458,6 @@ test('a local rescan during a remote lookup keeps the verified merged tip', asyn
     override async landed() { calls++; lookup.resolve(); await release.promise; return 7; }
   }
   const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }));
-  t.after(() => refresh.close());
   await refresh.reconcile([checkout]);
   await lookup.promise;
   const rescan = refresh.branches(checkout.folder);
@@ -676,6 +676,7 @@ test('Stop also counts while the merge waits for its turn', async t => {
 });
 
 test('a batch is ordered from a new snapshot and the files on the default branch', async t => {
+  t.after(() => refresh.close());
   const { root, path } = await repository(t);
   const checkout = { ...repo, folder: 'checkout' };
   let reads = 0, fail = false;
@@ -690,7 +691,6 @@ test('a batch is ordered from a new snapshot and the files on the default branch
     override async readComments() {}
   }
   const refresh = new Refresh(root, new Fake(() => async () => { throw Error('unexpected command'); }), Date.now, undefined, async () => {});
-  t.after(() => refresh.close());
   await refresh.reconcile([checkout]);
   await refresh.refresh(slug(checkout));
   const before = reads;

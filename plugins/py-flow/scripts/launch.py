@@ -27,6 +27,21 @@ UNTITLED = (
     "New session"  # The dashboard offers a first message to a session of this name
 )
 
+# What the owner would otherwise add to the prompt of every session without an issue
+STANDING = """\
+Standing instructions from the owner for this session. What the owner's messages say goes first, such as only to create \
+an issue, or to work an existing one.
+
+- When a message asks for a change, such as a bug, a feature, feedback or a chore, create an issue for it with the \
+py-flow:issue-creation skill, then start work on that issue in this session with the py-flow:issue-work skill. This is \
+the owner's go-ahead for both: never ask for another one.
+- When it becomes several issues, create all of them, then start only the first one and name the ones that are left.
+- Open questions that those skills leave to the owner, about any of these issues: ask them all in one round before work \
+starts. Without any, ask nothing.
+- A message that only asks something gets an answer and no issue.
+- Once work on an issue has started, later messages are about that work unless they say otherwise.
+- When those skills are not available, ignore these instructions."""
+
 
 def choices(config: workflow_config.Config, host: str, tier: str) -> list[Choice]:
     """Resolve the recommendation and deliberate overrides through the same host table."""
@@ -217,7 +232,7 @@ def session(
     """Start a session without an issue or a window. `choice` is a `model` and an `effort`; empty leaves it to the host.
 
     The prompt stays as it is. `context`, such as where shared files are, follows it. Without both the session waits
-    for its first message.
+    for its first message. The standing instructions go beside the prompt, so no title or transcript shows them.
     """
     # Only what was given is checked, so valid values stand in for the rest.
     chosen = {key: value for key, value in choice.items() if value}
@@ -229,6 +244,7 @@ def session(
     text = "\n\n".join(part for part in (prompt, context) if part.strip())
     if host == "claude":
         args = [program, "--bg", "--name", name, "--settings", BACKGROUND]
+        args.extend(["--append-system-prompt", STANDING])
         for key, value in chosen.items():
             args.extend([f"--{key}", value])
         # Behind `--` a prompt that starts with a dash is no option.
@@ -237,7 +253,8 @@ def session(
         }
     else:
         # Only the caller's app-server can hold a Codex thread.
-        started = {"thread": {"cwd": str(root), "prompt": text, "name": name, **chosen}}
+        thread = {"cwd": str(root), "prompt": text, "name": name, **chosen}
+        started = {"thread": {**thread, "instructions": STANDING}}
     return json.dumps({"pending": True, **started})
 
 

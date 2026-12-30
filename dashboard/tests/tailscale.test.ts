@@ -122,6 +122,18 @@ test('a child without a readable start time is ended', async t => {
   assert.equal(existsSync(record), false);
 });
 
+test('a child that ends before its start time is read says why it ended', async t => {
+  const { directory, record } = await setup(t, { config: { TCP: { 443: { HTTPS: true } } } });
+  // The lookup finds nothing just as the child ends, which may not be reported here yet.
+  const tunnel = new Tailscale({ directory, system: liveSystem(), find: () => ({ command: [process.execPath, script, directory] }),
+    identify: async () => {
+      while (!existsSync(join(directory, 'calls.txt'))) await setTimeout(5);
+      return undefined;
+    } });
+  await assert.rejects(tunnel.open(4999, NAME, () => {}), /already uses port 443/);
+  assert.equal(existsSync(record), false);
+});
+
 test('a route that ends by itself says so', async t => {
   const { tunnel, record, directory } = await setup(t);
   const { ended } = await tunnel.open(4999, NAME, () => {});

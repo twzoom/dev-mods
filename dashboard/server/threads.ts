@@ -275,11 +275,12 @@ export class Threads {
   /** A start that outlives `close()` would open an app-server that nothing ends. */
   private open() { if (this.closed) throw new Error('The dashboard is stopping'); }
 
-  private async begin({ cwd, prompt, name, model, effort }: CodexThread | SessionThread): Promise<string> {
+  private async begin({ cwd, prompt, name, model, effort, instructions }: SessionThread): Promise<string> {
     this.open();
     const server = await this.connect();
     this.open();
-    const { thread } = await server.request('thread/start', { cwd, ...model && { model } }) as { thread: { id: string; path?: string } };
+    const { thread } = await server.request('thread/start',
+      { cwd, ...model && { model }, ...instructions && { developerInstructions: instructions } }) as { thread: { id: string; path?: string } };
     this.live.set(thread.id, { id: thread.id, name, cwd, transcript: thread.path ?? undefined, state: 'started', at: this.now(), work: [] });
     void this.write('started', this.live.get(thread.id)!);
     try {

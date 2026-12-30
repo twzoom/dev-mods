@@ -243,6 +243,13 @@ main checkout, with the host's own model and effort unless `--model` or `--effor
 and sent as it is; what `--context` holds follows it. The session is named `<repo>: <start of the prompt>`. For Codex the
 result's `thread` holds the folder, prompt and name to start, and the model and effort if they were given.
 
+Such a session also gets standing instructions beside its prompt, which no title or transcript shows. A prompt that asks for
+a change becomes an issue, and the agent starts work on it without asking for a go-ahead. When it becomes several issues, the
+agent creates all of them and starts the first one. Open questions for you come first. What your prompt says goes before
+these instructions, such as "only create an issue", and a question gets only an answer. For Codex they are the `instructions`
+of `thread`, to be sent as the `developerInstructions` of `thread/start`. In such a session they take the place of
+`developer_instructions` in your Codex config.
+
 ## Set up a project
 
 For an existing project, use `/py-flow:init upgrade` or run `pr-flow upgrade` in the main

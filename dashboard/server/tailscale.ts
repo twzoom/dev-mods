@@ -173,6 +173,8 @@ export class Tailscale implements Tunnel {
       await save(this.directory, { v: 1, port, pid: child.pid });
       const started = over ? undefined : await this.identify(child.pid);
       if (started && !over) await save(this.directory, { v: 1, port, pid: child.pid, started });
+      // The child can be gone before its end is reported here. Given a moment, what it said is the reason.
+      if (!started && !over) await Promise.race([ended, setTimeout(1000, undefined, { ref: false })]);
       if (over) await forget(this.directory);
       else if (!started && child.exitCode === null && child.signalCode === null) {
         // After a crash nothing could tell this process from another one.

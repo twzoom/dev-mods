@@ -37,11 +37,12 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
   const envs: NodeJS.ProcessEnv[] = [];
   const opened: Open[] = [];
   const log: string[] = [];
+  const threads: unknown[] = [];
   const clock = { now: 100_000 };
   const agents = new Agents({
     root, home, refuses, directory: directory ?? join(root, 'state'), now: () => clock.now, terminal: () => 'C:\\wt.exe', available, shares, repo: folder => folder === repo.folder ? repo : undefined,
     system: { platform, env: { PATH: platform === 'win32' ? 'C:\\bin' : '/bin' }, exists: () => true, realpath: path => path },
-    threads: { start: async item => { log.push(`start ${item.name}`); return 'one'; },
+    threads: { start: async item => { log.push(`start ${item.name}`); threads.push(item); return 'one'; },
       stop: async id => {
         if (fail === 'stop') throw new Error('Codex did not stop');
         log.push(`stop ${id}`);
@@ -73,7 +74,7 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
         if (fail === 'session') throw Object.assign(new Error('failed'), { stderr: 'pr_flow.py: error: argument cmd: invalid choice: \'session\'\n', killed });
         const codex = args.includes('codex');
         const given = Object.fromEntries(args.flatMap(word => { const [, key, value] = /^--(model|effort)=(.*)/.exec(word) ?? []; return key ? [[key, value]] : []; }));
-        return { stdout: JSON.stringify({ pending: true, ...codex ? { thread: { cwd: '/grove', prompt: '', name: 'orchard: New session', ...given } } : { session: '6c509b42' } }) };
+        return { stdout: JSON.stringify({ pending: true, ...codex ? { thread: { cwd: '/grove', prompt: '', name: 'orchard: New session', instructions: 'Standing', ...given } } : { session: '6c509b42' } }) };
       }
       const launching = args.includes('--launch');
       if (fail && launching) throw Object.assign(new Error('failed'), { stderr: `warning: x\n${fail}\n`, killed });
@@ -90,7 +91,7 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
   const start = (more: Partial<StartRequest> = {}) => agents.start({ repo, issue, action: 'work', host: 'claude', ...more });
   const save = (path: string, value: object) => writeFile(join(path, path === home ? 'settings.json' : 'settings.local.json'), JSON.stringify(value));
   const context = () => calls.at(-1)!.find(word => word.startsWith('--context='))!.slice(10);
-  return { agents, start, calls, envs, opened, log, clock, root, home, local, save, context };
+  return { threads, agents, start, calls, envs, opened, log, clock, root, home, local, save, context };
 }
 
 test('a paused GitHub host blocks launcher preview and confirmation', async t => {
@@ -446,13 +447,15 @@ const sessionCall = (host: string, prompt: string, context = '') =>
   ['session', '--host', host, '--repo', 'example/orchard', `--prompt=${prompt}`, `--context=${context}`];
 
 test('a session without an issue gets the prompt as it is, and no model', async t => {
-  const { agents, calls, log } = await setup(t);
+  const { agents, calls, log, threads } = await setup(t);
   const prompt = '--not "an option"\n/slash\n';
   assert.deepEqual(await agents.startSession({ repo, host: 'claude', prompt }), { status: 200, body: { message: 'Claude started in grove' } });
   assert.deepEqual(calls, [sessionCall('claude', prompt)]);
   assert.deepEqual(await agents.startSession({ repo, host: 'codex', prompt: '' }),
     { status: 200, body: { message: 'Codex started in grove and waits for your first message' } });
   assert.deepEqual(log, ['changed', 'start orchard: New session', 'changed']);
+  // What the launcher says stands beside the prompt gets to Codex.
+  assert.deepEqual(threads, [{ cwd: '/grove', prompt: '', name: 'orchard: New session', instructions: 'Standing' }]);
 });
 
 test('files go along with a session, also without a prompt', async t => {

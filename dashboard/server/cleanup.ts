@@ -17,6 +17,8 @@ export type CleanupContext = {
   run: Runner;
   /** The sessions as of a new read of `claude agents`. */
   sessions: () => Promise<Presence>;
+  /** A session was removed. Its hook lines stay, so the page has to be told. */
+  removed?: (id: string) => Promise<unknown>;
 };
 
 type Worktree = { folder: string; branch?: string };
@@ -145,6 +147,11 @@ async function removeSession(context: CleanupContext, item: CleanupItem) {
   if (!found) return `Session ${short}: kept, it is no longer stopped`;
   // Exactly these arguments: claude rm then removes only what is safe.
   const result = await context.run(['claude', 'rm', short]);
+  if (!result.exitCode) {
+    // The session is gone either way; its row then only stays longer.
+    try { await context.removed?.(found.id); }
+    catch (error) { console.error('Dashboard dismissed items:', (error as Error).message); }
+  }
   return `Session ${short}: ${say(result.stdout || result.stderr) || (result.exitCode ? 'claude rm failed' : 'removed')}`;
 }
 

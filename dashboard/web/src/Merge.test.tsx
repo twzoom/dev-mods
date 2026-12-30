@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MergeButton, useMerge, type Merge } from './Merge';
+import { MergeButton, untestedQuestion, useMerge, type Merge } from './Merge';
 import type { Repo } from './state';
 
 const pr = (merge: { state: 'ready' | 'waiting' | 'blocked'; reasons: string[] }) => ({ number: 4, title: 'Change', branch: 'issue/4-x',
@@ -44,4 +44,10 @@ it('shows the question for a ready pull request and merges nothing until it is a
   }
   expect(renderToStaticMarkup(<Harness />)).toContain('Change');
   expect(merge).not.toHaveBeenCalled();
+});
+
+it('asks about an untested merge with the reason and the branch it was not tested with', () => {
+  expect(untestedQuestion('The branch of #4 was not updated: its agent is working', 4, 'main')).toBe(
+    'The branch of #4 was not updated: its agent is working. Merge #4 as it is? This commit was not tested with the newest main.');
+  expect(untestedQuestion('#4 was not updated.', 4, 'trunk')).toContain('updated. Merge #4');
 });

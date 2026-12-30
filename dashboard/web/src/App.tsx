@@ -23,7 +23,7 @@ import { Transcript, type FollowTranscript } from './Transcript';
 import { Usage } from './Usage';
 import type { Act } from './useWork';
 import { workItems } from './work';
-import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, commit, dismissItem, followTranscript, merge, mergeReady, mockupImage, mockups, openReview, pairPhone, push, removePhone, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startSession, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
+import { actOn, answerAgent, batchPlan, changeReview, changes, cleanupPlan, cleanupRun, clearSessions, commit, dismissItem, followTranscript, merge, mergeReady, mockupImage, mockups, openReview, pairPhone, push, removePhone, replyTo, resumeReview, reviewMockups, search, sendReview, setHomeView, setPlanet, startAgent, startSession, startBatch, resolveBatch, stopMergeReady, update, subscribe, type HomeView, type SessionHost, type State } from './state';
 
 const noActions: RepoActions = {
   merge: (_folder, number) => Promise.reject(new Error(`Could not merge #${number}`)),
@@ -33,6 +33,7 @@ const noActions: RepoActions = {
   startBatch: () => Promise.reject(new Error('Could not start the batch')),
   resolveBatch: () => Promise.reject(new Error('Could not update the batch')),
   dismiss: () => Promise.reject(new Error('Could not dismiss the warning')),
+  clear: () => Promise.reject(new Error('Could not clear the sessions')),
   search: () => Promise.reject(new Error('Could not search issues')),
   start: ({ number }) => Promise.reject(new Error(`Could not start #${number}`)),
   changes: () => Promise.reject(new Error('Could not read the changes')),
@@ -321,13 +322,14 @@ export function App() {
   return <>
     <Dashboard state={state} error={expected(state?.tools?.restart, now) ? '' : error} actionError={actionError} route={route} now={now} view={phone ? phoneView : pending} folder={folder} pane={pane}
       actions={{
-        merge: (name, number, head) => merge(token(), name, number, head),
+        merge: (name, number, head, untested) => merge(token(), name, number, head, untested),
         mergeReady: (name, prs) => mergeReady(token(), name, prs),
         stopMergeReady: name => stopMergeReady(token(), name),
         batchPlan: (name, numbers, host) => batchPlan(token(), name, numbers, host),
         startBatch: (name, numbers, host, auto) => startBatch(token(), name, numbers, host, auto),
         resolveBatch: (name, request) => resolveBatch(token(), name, request),
         dismiss: id => dismissItem(token(), id),
+        clear: ended => clearSessions(token(), ended),
         search: (name, query) => search(token(), name, query),
         start: request => startAgent(token(), request),
         changes: name => changes(token(), name),

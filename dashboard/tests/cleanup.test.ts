@@ -155,8 +155,24 @@ test('removes only stopped main-checkout sessions', async t => {
   // A hook that says ended does not make a busy row removable, and a terminal holds its session.
   assert.deepEqual(found.places.map(place => place.busy), [false, true, true, false]);
   assert.deepEqual(presence(rows, hooks, agents, [], false).stopped, []);
+  // The row has the ID of the hook lines, also when Claude lists the session under another one.
+  const alone = presence([], [hook('claude', 'row-9', 'ended')], [agent('aaaaaaa9', 'done')], [], true);
+  assert.deepEqual(alone.stopped.map(({ id, short }) => [id, short]), [['row-9', 'aaaaaaa9']]);
   const { value, calls } = context(path, {}, {}, () => found);
   assert.deepEqual((await cleanupPlan(value)).items.map(item => item.session!.short), ['aaaaaaa1']);
   await cleanupRun(value, await removable(value));
   assert.deepEqual(calls, [['claude', 'rm', 'aaaaaaa1']]);
+
+  // The page hears of each session that is gone, by the ID of its row.
+  const told: string[] = [];
+  const stopped = [{ id: 'row-1', short: 'aaaaaaa1', cwd: path }];
+  let exitCode = 1;
+  const next = context(path, {}, { removed: async id => { told.push(id); throw Error('disk full'); },
+    run: async () => ({ exitCode, stdout: 'said', stderr: '' }) }, () => ({ places: [], stopped, fresh: true })).value;
+  await cleanupRun(next, await removable(next));
+  assert.deepEqual(told, []);
+  exitCode = 0;
+  const error = t.mock.method(console, 'error', () => {});
+  assert.deepEqual((await cleanupRun(next, await removable(next))).lines, ['Session aaaaaaa1: said']);
+  assert.deepEqual([told, error.mock.callCount()], [['row-1'], 1]);
 });

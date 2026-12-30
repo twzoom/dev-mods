@@ -453,10 +453,15 @@ test('client routes fall back to index', async t => {
 test('merge asks the shared path and refuses blocked or changed PRs; search returns matching issues', async t => {
   const web = await fixture(t);
   const samples = sampleSnapshot(Date.now());
-  const merged: number[] = [];
+  const merged: number[] = [], confirmed: unknown[] = [];
+  let refuse = false;
   const app = await serve({
     web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: samples }),
-    actions: { ...sampleActions, merge: async (_repo, number) => { merged.push(number); return { merged: true, message: `Merged #${number}` }; } },
+    actions: { ...sampleActions, merge: async (_repo, number, _head, untested) => {
+      if (refuse) throw new Refused('changed since it was checked');
+      merged.push(number); confirmed.push(untested);
+      return { merged: true, message: `Merged #${number}` };
+    } },
   });
   t.after(app.close);
   const post = async (path: string, body: object, token = app.token) => {
@@ -476,6 +481,11 @@ test('merge asks the shared path and refuses blocked or changed PRs; search retu
   assert.deepEqual(merged, []);
   assert.deepEqual(await post('/api/merge', good), { status: 200, body: { merged: true, message: 'Merged #8' } });
   assert.deepEqual(merged, [8]);
+  assert.equal((await post('/api/merge', { ...good, untested: 'yes' })).status, 400);
+  await post('/api/merge', { ...good, untested: true });
+  assert.deepEqual(confirmed, [undefined, true]);
+  refuse = true;
+  assert.deepEqual(await post('/api/merge', good), { status: 409, body: { message: 'changed since it was checked' } });
   assert.deepEqual(await sampleActions.merge(samples[1], 8, 'sample-8'), { merged: false, message: 'Sample data: nothing merged' });
 
   for (const query of ['', '  ', 'x'.repeat(257)]) {
@@ -1247,6 +1257,47 @@ test('a dismissed cache warning stays away, also after a restart, until the agen
   await second.close();
   idleSince = 9;
   assert.deepEqual((await (await run()).shown()).sort(), ['agent-cache:claude:one:9', asks]);
+});
+
+test('cleared sessions stay away, also after a restart, until something happens in them', async t => {
+  const web = await fixture(t);
+  let at = 1;
+  const row = (id: string, more = {}) => ({ host: 'claude', id, state: 'ended', group: 'completed', last: 'ended', at: 1, repo: 'garden', limited: false, ...more });
+  const run = async () => {
+    const dismissed = new Dismissed(web);
+    await dismissed.load();
+    const app = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed,
+      snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: [row('one', { at }), row('two'), row('open', { replies: true }),
+        row('held', { terminal: true }), row('busy', { state: 'working', group: 'working' })] as never }) });
+    t.after(app.close);
+    const headers = { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' };
+    const address = `http://127.0.0.1:${app.port}/api/`;
+    return {
+      close: app.close,
+      shown: async () => (await (await fetch(address + 'state', { headers })).json() as State).sessions!.map(item => item.id),
+      clear: async (sessions: unknown, more = {}) => {
+        const response = await fetch(address + 'sessions-clear', { method: 'POST', headers: { ...headers, ...more }, body: JSON.stringify({ sessions }) });
+        return [response.status, (await response.json().catch(() => undefined) as { message: string } | undefined)?.message];
+      },
+    };
+  };
+  const ids = (...names: string[]) => names.map(id => ({ host: 'claude', id }));
+  const first = await run();
+  assert.deepEqual(await first.shown(), ['one', 'two', 'open', 'held', 'busy']);
+  assert.equal((await first.clear(ids('one'), { 'X-Dashboard-Token': '' }))[0], 403);
+  for (const wrong of [undefined, [], [null], [{ host: 'other', id: 'one' }], [{ host: 'claude' }]]) assert.equal((await first.clear(wrong))[0], 400);
+  // These run, wait for the owner's next message or are in a terminal.
+  assert.deepEqual(await first.clear(ids('open', 'held', 'busy', 'unknown')), [409, 'Those sessions are gone already']);
+  assert.deepEqual(await first.clear(ids('one', 'two', 'busy')), [200, 'Cleared 2 ended sessions']);
+  assert.deepEqual(await first.shown(), ['open', 'held', 'busy']);
+  assert.equal((await first.clear(ids('one')))[0], 409);
+  await first.close();
+
+  const second = await run();
+  assert.deepEqual(await second.shown(), ['open', 'held', 'busy']);
+  await second.close();
+  at = Date.now() + 1;
+  assert.deepEqual(await (await run()).shown(), ['one', 'open', 'held', 'busy']);
 });
 
 test('dismissals are dropped after a month, and a broken file only shows the items again', async t => {

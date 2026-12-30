@@ -138,6 +138,8 @@ export function sampleSnapshot(now: number): RepoSnapshot[] {
       keeping: { held: [{ branch: 'issue/7-seed-list', pr: 10, reason: 'uncommitted changes in .claude/worktrees/7' }],
         pull: [{ branch: 'issue/13-frost-dates', pr: 14 }] },
       activity: [
+        { v: 1, at: now - 8 * 60000, kind: 'held', via: 'update', branch: 'issue/7-seed-list', pr: 10,
+          error: 'uncommitted changes in .claude/worktrees/7' },
         { v: 1, at: now - 12 * 60000, kind: 'update', via: 'github', branch: 'issue/13-frost-dates', pr: 14, commit: '5e1f0c2a9b' },
         { v: 1, at: now - 14 * 60000, kind: 'merge', via: 'merge-ready', branch: 'issue/11-compost', pr: 12, commit: 'a41c7d93e0' },
         { v: 1, at: now - 40 * 60000, kind: 'update', via: 'worktree', branch: 'issue/6-watering', pr: 8, commit: '07bb3e6f1d' },
@@ -334,6 +336,9 @@ export function sampleSessions(now = Date.now()): Session[] {
       limited: false, actions: ['terminal'] },
     { host: 'claude', id: 'sample-10', state: 'finished', group: 'completed', phase: 'done', last: 'finished', at: ago(60),
       repo: 'garden', issue: 2, limited: false, actions: ['terminal', 'stop'] },
+    // Its issue is finished, so it leaves the page a day after its end, or once the owner clears it.
+    { host: 'claude', id: 'sample-16', state: 'ended', group: 'completed', last: 'ended', at: ago(840),
+      name: 'garden-11', repo: 'garden', issue: 11, limited: false, actions: ['terminal', 'transcript'] },
     // Both were started without an issue, the second one without a prompt.
     { host: 'claude', id: 'sample-14', state: 'finished', group: 'review', phase: 'idle', last: 'finished', at: ago(6), name: 'atlas: The legend covers small islands. Turn this into an issue.',
       title: 'The legend covers small islands. Turn this into an issue.', repo: 'atlas', branch: 'main', limited: false, actions: ['terminal', 'stop', 'transcript'],

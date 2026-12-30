@@ -166,8 +166,8 @@ export const transcribe = async (token: string, wav: Blob, signal: AbortSignal) 
 export const unshare = (token: string, share: string, item: number) =>
   post<object>(token, '/api/share-remove', { share, item }, 'Could not remove the copy');
 
-export const merge = (token: string, folder: string, number: number, head: string) =>
-  post<MergeResult>(token, '/api/merge', { folder, number, head }, `Could not merge #${number}`);
+export const merge = (token: string, folder: string, number: number, head: string, untested?: true) =>
+  post<MergeResult>(token, '/api/merge', { folder, number, head, untested }, `Could not merge #${number}`);
 
 /** Starts a run for the pull requests as this page shows them. */
 export const mergeReady = (token: string, folder: string, prs: { number: number; head: string }[]) =>
@@ -222,6 +222,10 @@ export const actOn = (token: string, session: Session, action: SessionAction) =>
 /** Hides an Inbox item. Only a cache warning can be dismissed. */
 export const dismissItem = (token: string, id: string) =>
   post<{ message: string }>(token, '/api/inbox-dismiss', { id }, 'Could not dismiss the warning').then(data => data.message);
+
+/** Hides ended sessions. Nothing is deleted. */
+export const clearSessions = (token: string, sessions: Session[]) =>
+  post<{ message: string }>(token, '/api/sessions-clear', { sessions: sessions.map(({ host, id }) => ({ host, id })) }, 'Could not clear the sessions').then(data => data.message);
 
 export const answerAgent = (token: string, { host, id }: Session, ask: AgentAsk, answer: AskAnswer) =>
   post<{ message: string }>(token, '/api/answer', { host, id, ask: ask.id, ...answer }, 'Could not send the answer').then(data => data.message);

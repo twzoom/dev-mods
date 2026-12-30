@@ -32,6 +32,8 @@ export type Source = {
   /** Reads GitHub again, starting after this call; false when that failed. */
   refreshed: (key: string) => Promise<boolean>;
   log: (repo: Repo, line: Omit<ActivityLine, 'v' | 'at'>) => Promise<void>;
+  /** Why a branch was not updated, logged once per commit and reason. */
+  held: (repo: Repo, line: Pick<ActivityLine, 'branch' | 'pr' | 'head' | 'error'>) => Promise<void>;
   github: Pick<GitHub, 'viewer' | 'pull' | 'updateBranch' | 'assertAvailable' | 'pausedUntil'>;
   closed: () => boolean;
   sleep: (ms: number) => Promise<unknown>;
@@ -199,14 +201,37 @@ async function attempt(source: Source, context: KeepContext, pr: Pr): Promise<Ou
   return { state: 'updated', head: commit };
 }
 
-/** Merges the newest default branch into one pull request's branch, if it is safe to. */
-export async function bringCurrent(source: Source, context: KeepContext, pr: Pr): Promise<Outcome> {
-  try { return await attempt(source, context, pr); }
+/** Whether the pull request's commit contains the default branch, from a new read of it. */
+export async function contains(source: Source, context: KeepContext, pr: Pr) {
+  const { path } = context.checkouts[0];
+  // Passing the pull request fetches its commit, from a fork too.
+  const remote = await remoteHeads(localGit(path), [pr], new Set(), () => source.github.assertAvailable(context.repo.host), [context.base]);
+  const main = remote.get(context.base);
+  if (!main) throw Error(`origin has no ${context.base}`);
+  return ancestor(path, main, pr.head!);
+}
+
+/**
+ * Merges the newest default branch into one pull request's branch, if it is safe to, and logs why it did not.
+ * `behind`: whether the branch lacks the default branch, by default as of the last scan.
+ */
+export async function bringCurrent(source: Source, context: KeepContext, pr: Pr, behind?: boolean): Promise<Outcome> {
+  let outcome: Outcome;
+  try { outcome = await attempt(source, context, pr); }
   catch (error) {
     const reason = say((error as Error).message) || 'the update failed';
-    return source.github.pausedUntil(context.repo.host) ? { state: 'held', head: pr.head ?? '', reason, wait: true }
+    outcome = source.github.pausedUntil(context.repo.host) ? { state: 'held', head: pr.head ?? '', reason, wait: true }
       : { state: 'failed', head: pr.head ?? '', reason };
   }
+  if ((outcome.state === 'failed' || outcome.state === 'held') && !source.closed()) {
+    const main = context.scan?.main;
+    // A current branch that only its worktree has to catch up with is no held update.
+    if (outcome.state === 'failed' || (behind ?? !(main && await ancestor(context.checkouts[0].path, main, pr.head!)))) {
+      await source.held(context.repo, { branch: pr.branch, pr: pr.number, head: pr.head,
+        error: outcome.state === 'failed' ? `the update failed: ${outcome.reason}` : outcome.reason });
+    }
+  }
+  return outcome;
 }
 
 /** Why a pull request can't be merged this moment, from new reads: it was current and idle a while ago. */
@@ -289,7 +314,7 @@ export class Keeper {
       entry.failed.delete(pr.number);
       entry.updating = pr.branch;
       let outcome: Outcome;
-      try { outcome = await this.source.serial(key, () => bringCurrent(this.source, context, pr)); }
+      try { outcome = await this.source.serial(key, () => bringCurrent(this.source, context, pr, !contains)); }
       finally { entry.updating = undefined; }
       if (outcome.state === 'updated') updated = true;
       else if (outcome.state === 'failed') {

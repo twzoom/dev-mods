@@ -101,7 +101,7 @@ it('mockups can be approved once they are shown, and changes need words', () => 
 function play(talk: Partial<TalkActions>, sessions: Session[], step: (work: Work) => void) {
   let work!: Work, stepped = false;
   function Harness() {
-    work = useWork([repo], ['claude'], { act: vi.fn(), resolveBatch: vi.fn(), dismiss: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: talk as TalkActions, reviews: {} as ReviewActions }, sessions);
+    work = useWork([repo], ['claude'], { act: vi.fn(), resolveBatch: vi.fn(), dismiss: vi.fn(), clear: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: talk as TalkActions, reviews: {} as ReviewActions }, sessions);
     if (!stepped) { stepped = true; step(work); }
     return null;
   }

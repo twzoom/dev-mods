@@ -76,7 +76,7 @@ function click(merge: Merge, prs: Pr[]) {
   let clicked = false;
   let shown: Work | undefined;
   function Harness() {
-    shown = useWork([{ ...repo, folder: 'garden', prs }], [], { merge, resolveBatch: vi.fn(), dismiss: vi.fn(), start: vi.fn(), act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+    shown = useWork([{ ...repo, folder: 'garden', prs }], [], { merge, resolveBatch: vi.fn(), dismiss: vi.fn(), clear: vi.fn(), start: vi.fn(), act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
     if (!clicked) {
       clicked = true;
       shown.ask({ folder: 'garden', number: 8, head: 'x' });
@@ -95,7 +95,7 @@ it('writes ask first', () => {
   shown.dialog!.props.onAnswer(false);
   expect(merge).not.toHaveBeenCalled();
   shown.dialog!.props.onAnswer(true);
-  expect(merge).toHaveBeenCalledExactlyOnceWith('garden', 8, 'x');
+  expect(merge).toHaveBeenCalledExactlyOnceWith('garden', 8, 'x', undefined);
 });
 
 it('says so when the PR is gone', () => {
@@ -136,7 +136,7 @@ it('confirms conflict resume and keeps its context for model selection', () => {
   let clicked = false;
   let shown: Work | undefined;
   function Harness() {
-    shown = useWork([repo], ['codex'], { resolveBatch: vi.fn(), dismiss: vi.fn(), merge: vi.fn(), start, act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+    shown = useWork([repo], ['codex'], { resolveBatch: vi.fn(), dismiss: vi.fn(), clear: vi.fn(), merge: vi.fn(), start, act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
     if (!clicked) { clicked = true; shown.fix(action, 3); }
     return shown.dialog ?? null;
   }

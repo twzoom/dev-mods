@@ -125,7 +125,7 @@ A repo's card has:
 | Head | The name (opens the repo), CI on main, changes on main, a running batch, the last activity, then New session, Start batch and Open repo. Merge ready from two ready pull requests on |
 | Rows | What is under way: needs the owner, agents working, pull requests (ready ones first), then paused, each newest first |
 | Next up | The last row: the suggested issue, why, and Start (see Next up). Without one the foot says what holds the others up |
-| Foot | "3 more issues not started" and "Last finished: #11 …", which unfold. The issues that can start come first, the others say what they wait for. Finished has the last tasks, ended agents and a link to all closed issues on GitHub |
+| Foot | "3 more issues not started" and "Last finished: #11 …", which unfold. The issues that can start come first, the others say what they wait for. Finished has the last tasks, ended agents, "Clear 3 ended sessions" and a link to all closed issues on GitHub |
 
 On Home the drop box of a row without files is one quiet line without a border.
 
@@ -275,6 +275,10 @@ Dismiss is for those sessions, as nothing tells when they close. It moves the ro
 Finished without stopping Codex; new activity brings the row back.
 For a live Codex session, the title of Open terminal explains that joining keeps the current turn running.
 
+An ended session leaves the page by itself: a day after its end when its issue is finished, else after a week. One on an open issue that can go on stays.
+"Clear 3 ended sessions", below Finished and in the head of Elsewhere, hides them at once and without asking, as it deletes nothing; new activity brings a session back.
+Sessions in a terminal are left out. A session that Clean up… removed is gone from the page right away.
+
 | Status | Group and color | When shown | Owner needed |
 |---|---|---|---|
 | Working | Working, running | Starting or running a turn, or its turn is over and what it launched still runs or ended less than a minute ago, also with a PR open | No |
@@ -395,9 +399,11 @@ Shared paths alone do not trigger the red crack in Solar system.
 Branch updates, below it and hidden when empty, lists the branch being updated (the running color), own pull requests
 that are behind the default branch with the reason they were not updated, and, with "Pull" in the changes color, branches
 updated on GitHub that the machine they are worked on has to pull. Activity, the last section and hidden when empty, shows
-the last 10 updates, merges, stopped runs and agents stopped for a closed pull request, newest first, with their commit and age.
+the last 10 updates, updates that did not happen, merges, stopped runs and agents stopped for a closed pull request, newest first, with their commit and age.
 
 Every open pull request has a small Merge button on its row. It is live only when the pull request is ready, and asks first.
+A pull request that does not contain the newest default branch is updated instead of merged, and the note says who merges it once
+its checks pass. When it could not be updated, a second question gives the reason and offers "Merge untested".
 Otherwise it stays, disabled, and its title and the row say why: draft, conflicts, checks failing, behind the base branch, checks running. The Home screen's
 Solar panel has no list of pull requests and offers Merge only through its main button.
 

@@ -10,7 +10,10 @@ React, TypeScript and Vite render the dashboard. Keep the lockfile committed and
 Do not use Git or GitHub commands for repository discovery or sample data.
 
 Writes and searches are token-protected JSON posts. `/api/merge` takes `folder`, `number` and the PR's `head`, refuses
-a blocked or changed PR (409), and merges with gh-status's `mergePr` and defaults in the repo's main checkout.
+a blocked or changed PR (409), and merges with gh-status's `mergePr` and defaults in the repo's main checkout. A PR into the
+default branch is merged only if a new read of it shows that the PR contains it. Otherwise the branch is updated instead
+(`updated`), or nothing happens and the answer says why, with `untested` when the page may post again with `untested: true`
+to merge the commit as it is.
 `/api/merge-ready` takes `folder` and `prs` (`number` and `head` each) and starts a run that merges those `merge:manual` PRs one
 at a time, or `folder` and `stop: true` to stop it; a PR that changed or is not ready is a 409.
 `/api/batch` takes `folder`, `numbers` (1 to 50 open issues), `host` and optionally `preview: true`, which answers the order and
@@ -33,6 +36,7 @@ It starts a session without an issue. One at a time per repository; a second one
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
 `dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
 `/api/inbox-dismiss` takes the `id` of a cache warning in `state.inbox` and hides it on every page until the agent's next turn; one that is gone is a 409.
+`/api/sessions-clear` takes `sessions` (`host` and `id` each) and hides those that are `clearable` (`ended.ts`) on every page until something happens in them; with none left it is a 409. It deletes nothing.
 `/api/answer` takes `host`, `id`, the `ask` it answers and either `answers` (per question ID the picked labels and own words, with an optional `shares`: per question ID the ID of dropped files) or
 `allow` with an optional `reason` for a denial. `/api/reply` takes `host`, `id`, `text`, `at`, the session's time as the page
 shows it, and `ends: true` when the owner knows that this ends work the agent still runs; without it that is a 409. An optional `share` allows an empty `text`. `/api/mockups` (`folder`, `number`), `/api/mockup-image` (also `comment`, `index`) and `/api/mockup-review` (also `comment`,
@@ -58,7 +62,7 @@ a phone. `/api/pair` and `/api/session` exist for phones only (see Phone access)
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
 `state.inbox` lists what needs the owner. `server/inbox.ts` derives it from each scan with one producer per kind;
-only the IDs of dismissed items are stored (`server/dismissed.ts`). A new kind adds a producer, its `InboxKind` in `types.ts` and its status in `web/src/WorkRow.tsx`.
+only the IDs of dismissed items and cleared sessions are stored, each with its time (`server/dismissed.ts`). A new kind adds a producer, its `InboxKind` in `types.ts` and its status in `web/src/WorkRow.tsx`.
 
 `web/src/work.ts` joins issues, sessions, pull requests and Inbox items into the rows of Home and the repo screens, and gives each
 one stage. Every session and Inbox item must end up on a row. `RepoCard.tsx` is a repo on Home; what belongs to none is under Elsewhere. `web/src/useWork.tsx` holds what a row can do, `Answer.tsx` the forms
@@ -90,8 +94,9 @@ Use UTF-8 and node:path for filesystem operations.
 The server reads GitHub through the gh-status runner and shared parsers. It refreshes on action
 completion and versioned pr-flow notes, with a ten-minute backup interval. Git ref notifications
 read local Git state only. Automatic local Git reads disable configured fsmonitor commands. Keep
-the discovery root limited to trusted Git checkouts. Active checks and ready manual PRs are polled at 30-second intervals.
-When a ready PR closes or moves, or a poll failed while PRs are ready, refresh the snapshot. Below 5% pause these PR polls too.
+the discovery root limited to trusted Git checkouts. Active checks, ready manual PRs and
+`merge:auto` PRs whose checks passed are polled at 30-second intervals. When a polled PR closes or moves,
+or a poll failed while there are such PRs, refresh the snapshot. Below 5% pause these PR polls too.
 Conditional GETs reuse ETags in memory, and host quotas slow periodic reads below 20% and suspend backup polls
 below 5%. Rate limits suspend GitHub reads for the affected host until the reset or retry time.
 Failed refreshes retain the last successful snapshot and timestamp. Issue comment pages, read for mockup replies,
@@ -113,6 +118,9 @@ session's repository, coalescing GitHub reads within two minutes while updating 
 Sessions are grouped Needs input, Working, Inactive, Completed, newest first. A hook line whose ID `claude agents` does not list
 joins the one listed agent in its folder when both are alone there. Sessions of one `<repo>-<issue>` agent on one host are one
 row, the newest; older ones stay only while they need the owner or a terminal holds them.
+An ended session leaves the page 24 hours after its end once its issue is not open any more, and any other after 7 days, also while `claude agents`
+still lists it (`outdated`). One that the owner's next message can go on in stays, and so does a listed one while its repo's issues are not read. `Sessions.list` leaves
+them out; Clean up and actions still know them. Those that left with their issue are stored as cleared, as only `claude agents` tells a session's issue.
 `Refresh.working({ repo, host })` says whether a repository or CLI has a session working,
 as of the last scan.
 
@@ -345,7 +353,7 @@ Threads append named lines to `events/sessions/`, as Codex has no hook for an en
 `terminal: true` records a terminal joining. On reconnection, rejoin named sessions still loaded by the daemon.
 An update of Codex refuses connections, so `recover` tries again until it was answered about each of them.
 Session paths never go to the page. Never call `claude rm`: it can delete a worktree. The one
-exception is Clean up (below).
+exception is Clean up (below). The hook lines of a removed session stay, so Clean up also clears its row.
 
 ## Finished tasks and the next issue
 
@@ -360,10 +368,17 @@ those the list says have some and that were not read since its counts or their t
 ## Closed pull requests
 
 Each GitHub refresh compares the open pull requests with the last list, in memory. One that left it and belongs to an issue
-(it closes it, or its own branch is `issue/<n>-`) is read once with `pulls/<n>` to tell merged from closed, and the newest
+(it closes it, or its own branch is `issue/<n>-`) is read with `pulls/<n>` to tell merged from closed, again for five minutes while that still says open, and the newest
 one per issue goes to `Place.closed`; nothing happens on the first snapshot, and a pull request that closed while the
 dashboard was off is not seen. `classify` then gives that issue's sessions the phase `pr-closed` (Completed, "PR #n merged"
 or "PR #n closed") unless a turn began after the close or another pull request is open. It never gives Resume or an Inbox item.
+
+GitHub's list of open issues can be behind a merge, and the merge workflow closes the issue only after it. So for five minutes
+after a merge was seen (`Remote.settling`), each refresh asks `issues/<n>` for the merged PR's issues that the list still holds and
+leaves the closed ones out. While one is still shown, or it or the PR could not be read, the 30-second poll asks too and
+refreshes once what is shown turns out wrong. An issue that is open stays listed; one that is closed is asked for as long as the list
+holds it. These reads stop below 5% of the quota, and an issue that can't be read keeps its last answer,
+which is forgotten once the list no longer holds it: listed again, it was reopened.
 
 `server/prStops.ts` stops those agents, once per session and pull request: `claude stop` or `Threads.stop`, through
 `Agents.act`. It leaves alone `limited` sessions, sessions a terminal took over (Codex's `terminal`; for Claude, the ones this
@@ -381,6 +396,10 @@ was deleted meanwhile is not created again. After the push everything is checked
 only the worktree has, ignored ones included, holds the update when the default branch adds the same path. Never rebase, use `--no-verify` or move a branch under a working agent.
 Branches without a local worktree go through GitHub's update-branch API.
 
+The Merge button (`MergeReady.press`) checks in the merge's own turn whether the PR contains the default branch. One that doesn't
+is updated as above: the merge workflow then merges a `merge:auto` PR, a run of that one PR a `merge:manual` one, and the owner any
+other. It never updates a fork or someone else's branch.
+
 `server/mergeReady.ts` keeps its runs in memory: one ends when the dashboard closes and never resumes by itself. A PR whose conflict
 `ConflictFixer.takes` leaves the run, which goes on with the next: its new commit needs the owner's Merge again. It uses the
 same update, and merges only a commit whose own checks passed. In its turn, right before the merge, it asks again for Stop,
@@ -388,6 +407,7 @@ working agents and the newest default branch. GitHub has no atomic check for the
 so a push to it within about a second of the merge goes unnoticed. Updates and merges of a repository take turns
 (`Refresh.serial`). Only `liveTools` creates both, so samples, previews and tests of `launch` never push or merge.
 
+A held or failed update is logged too (`held`, `via: update`), once per pull request, commit and reason, also across restarts.
 `server/activity.ts` logs them, one `"v": 1` line each, in `~/.dev-mods/activity/<host>/<owner>/<name>.jsonl`.
 
 ## Batches

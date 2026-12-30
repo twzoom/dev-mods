@@ -65,7 +65,7 @@ test('ready manual PRs and passed auto PRs are watched together for closure or a
   const watched = { id: row.id, state: 'OPEN', headRefOid: 'tip' };
   const github = new GitHub(() => async args => {
     const body = args[5].includes('actions/runs') ? { workflow_runs: [] } : args[5].includes('/issues?') ? []
-      : args.includes('ids[]=PR_a') ? { data: { nodes: [watched] } }
+      : args.some(arg => arg.startsWith('ids[]=')) ? { data: { nodes: [watched] } }
       : { data: { repository: { pullRequests: { nodes, pageInfo: { hasNextPage: false } } } } };
     return { stdout: `HTTP/2 200 OK\r\n\r\n${JSON.stringify(body)}`, stderr: '', exitCode: 0 };
   });
@@ -83,6 +83,8 @@ test('ready manual PRs and passed auto PRs are watched together for closure or a
   // GitHub may not know yet whether an auto PR can merge when its checks are done.
   nodes.splice(0, 3, auto('PR_b', 'SUCCESS'), auto('PR_c', 'FAILURE'));
   assert.deepEqual((await github.snapshot(repo)).ready, [{ id: 'PR_b', head: 'tip' }]);
+  Object.assign(watched, { id: 'PR_b', state: 'MERGED' });
+  assert.equal(await github.readyChanged(repo, [{ id: 'PR_b', head: 'tip' }], () => true), true);
 });
 
 test('a squash merge must match the branch, head, repository and default base', async () => {

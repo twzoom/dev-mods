@@ -27,6 +27,8 @@ const BACKUP = 600000;
 const TURN_WINDOW = 120000;
 /** How long after a merge its issue is asked for: the merge workflow closes it only after the merge. */
 const SETTLE = 5 * 60_000;
+/** GitHub's answers for an issue that is gone. */
+const GONE = [404, 410];
 type RemoteData = Awaited<ReturnType<GitHub['snapshot']>>;
 type LocalData = Awaited<ReturnType<typeof localState>>;
 type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolean; attempted: number;
@@ -35,12 +37,13 @@ type Remote = { repo: Repo; data?: RemoteData; fetchedAt?: number; stale: boolea
   begun: number; shown: number; viewer?: string;
   lastTurn?: number; turnPending: boolean; notes: Map<number, string>;
   merged?: Map<number, number>; resolvedMerges?: Set<number>;
-  /** Pull requests that left the open list and are still to be read, with the issues they belonged to. */
-  leaving: Map<number, { branch: string; issues: number[] }>;
+  /** Pull requests that left the open list and are still to be read, with the issues they belonged to. One that reads as open is asked for until `until`. */
+  leaving: Map<number, { branch: string; issues: number[]; until: number }>;
   /** Per issue, its newest pull request seen to be merged or closed while the dashboard ran. */
   closed: Map<number, ClosedPr>;
-  /** Issues whose pull request was merged, which the open list can still hold after they closed; `closed` is the last answer. */
-  settling: Map<number, { until: number; closed: boolean }>;
+  /** Issues whose pull request was merged, which the open list can still hold after they closed. `closed` is the last answer since the list
+   * was last right, `unread` says that a newer one is missing. */
+  settling: Map<number, { until: number; closed: boolean; unread?: boolean }>;
   finished?: FinishedTask[];
   /** What the open issues wait for, and that as of the last snapshot and read. */
   waits: Waits; blocked?: Map<number, IssueWait>; waiting?: boolean; waitAgain?: boolean };
@@ -429,7 +432,13 @@ export class Refresh {
             } catch { /* Retry on the next refresh. */ }
           }
           await this.leaving(entry, data.prs, active);
-          const done = await this.settle(entry, data.issues, active);
+          const listed = new Set(data.issues.map(issue => issue.number));
+          for (const [number, item] of entry.settling) if (!listed.has(number)) {
+            // The list has caught up: if it holds the issue again, that was reopened.
+            item.closed = item.unread = false;
+            if (this.now() >= item.until) entry.settling.delete(number);
+          }
+          const done = await this.settle(entry, listed, active);
           if (done.size) data.issues = data.issues.filter(issue => !done.has(issue.number));
           if (data.issues.length || entry.notes.size) {
             try {
@@ -483,13 +492,15 @@ export class Refresh {
     // Nothing is known of the first snapshot's predecessor, so nothing leaves then.
     for (const pr of entry.data?.prs ?? []) {
       const issues = open.has(pr.number) ? [] : prIssues(entry.repo, pr);
-      if (issues.length) entry.leaving.set(pr.number, { branch: pr.branch, issues });
+      if (issues.length) entry.leaving.set(pr.number, { branch: pr.branch, issues, until: this.now() + SETTLE });
     }
-    for (const [number, { branch, issues }] of entry.leaving) {
+    for (const [number, { branch, issues, until }] of entry.leaving) {
       if (open.has(number)) { entry.leaving.delete(number); continue; }
       if (!active()) return;
       try {
         const pull = await this.github.pull(entry.repo, number);
+        // This answer can be behind the list.
+        if (pull.open && this.now() < until) continue;
         // Open after all: it was only left off the list.
         if (!pull.open) {
           const line = { pr: number, branch, merged: Boolean(pull.commit), at: pull.closedAt ?? this.now() };
@@ -503,29 +514,42 @@ export class Refresh {
     }
   }
 
-  /** Whether a poll has something to ask about pull requests that left the list, or about their issues still shown. */
-  private unsettled(entry: Remote) {
-    return entry.leaving.size > 0 || Boolean(entry.data?.issues.some(issue => entry.settling.has(issue.number)));
+  /** The issues of merged pull requests to ask about at a poll: those still shown and those whose last read failed. */
+  private toAsk(entry: Remote) {
+    const shown = new Set(entry.data?.issues.map(issue => issue.number));
+    return { shown, ask: new Set([...entry.settling].filter(([number, item]) => item.unread || shown.has(number)).map(([number]) => number)) };
+  }
+
+  /** Whether a poll has something to ask about merged pull requests. */
+  private unsettled(entry: Remote) { return entry.leaving.size > 0 || this.toAsk(entry).ask.size > 0; }
+
+  /** Asks again what is not known yet about merged pull requests, and tells whether the issues shown are wrong. */
+  private async resettle(entry: Remote, active: () => boolean) {
+    await this.leaving(entry, entry.data!.prs, active);
+    const { shown, ask } = this.toAsk(entry);
+    const done = await this.settle(entry, ask, active);
+    return [...ask].some(number => shown.has(number) === done.has(number));
   }
 
   /**
    * GitHub's list of open issues can be behind, so an issue in it whose pull request was merged is asked for by itself.
-   * Returns those of `issues` that are closed. One that can't be read keeps its last answer.
+   * Returns those of `listed` that are closed. One that can't be read keeps its last answer.
    */
-  private async settle(entry: Remote, issues: Issue[], active: () => boolean) {
+  private async settle(entry: Remote, listed: Set<number>, active: () => boolean) {
     const { repo, settling } = entry;
-    const listed = new Set(issues.map(issue => issue.number));
     const done = new Set<number>();
     for (const [number, item] of settling) {
+      if (!listed.has(number)) continue;
       const over = this.now() >= item.until;
-      if (!listed.has(number)) { if (over) settling.delete(number); continue; }
+      item.unread = true;
       if (active() && this.github.fraction(repo.host) >= .05) {
         try {
           item.closed = !await this.github.isOpen(repo, `${repo.owner}/${repo.name}`, number);
+          item.unread = false;
           // As long as the list is wrong, the issue is asked for.
           if (over && !item.closed) settling.delete(number);
         } catch (error) {
-          if (over && !item.closed && error instanceof RequestFailed) settling.delete(number);
+          if (over && !item.closed && error instanceof RequestFailed && GONE.includes(error.status)) settling.delete(number);
         }
       }
       if (item.closed) done.add(number);
@@ -558,20 +582,16 @@ export class Refresh {
     let finished = false;
     const active = () => !this.closed && this.remotes.get(key) === entry;
     entry.busy = (async () => {
-      const { pending, ready, prs, issues } = entry.data!;
+      const { pending, ready } = entry.data!;
       try {
-        let closed = false;
-        if (this.unsettled(entry) && this.github.fraction(entry.repo.host) >= .05) {
-          await this.leaving(entry, prs, active);
-          closed = (await this.settle(entry, issues, active)).size > 0;
-        }
+        const wrong = this.unsettled(entry) && this.github.fraction(entry.repo.host) >= .05 && await this.resettle(entry, active);
         // A failed short poll needs a complete snapshot to mark the repo current again.
         if (entry.stale && ready?.length && this.github.fraction(entry.repo.host) >= .05) finished = true;
         else if (pending.length) finished = !await this.github.checks(entry.repo, pending, active);
         if (!finished && ready?.length && this.github.fraction(entry.repo.host) >= .05) {
           finished = await this.github.readyChanged(entry.repo, ready, active);
         }
-        finished ||= closed;
+        finished ||= wrong;
       }
       catch { entry.stale = true; if (this.github.fraction(entry.repo.host) === 0) entry.deferred = true; }
     })();

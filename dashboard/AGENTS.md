@@ -361,16 +361,17 @@ those the list says have some and that were not read since its counts or their t
 ## Closed pull requests
 
 Each GitHub refresh compares the open pull requests with the last list, in memory. One that left it and belongs to an issue
-(it closes it, or its own branch is `issue/<n>-`) is read once with `pulls/<n>` to tell merged from closed, and the newest
+(it closes it, or its own branch is `issue/<n>-`) is read with `pulls/<n>` to tell merged from closed, again for five minutes while that still says open, and the newest
 one per issue goes to `Place.closed`; nothing happens on the first snapshot, and a pull request that closed while the
 dashboard was off is not seen. `classify` then gives that issue's sessions the phase `pr-closed` (Completed, "PR #n merged"
 or "PR #n closed") unless a turn began after the close or another pull request is open. It never gives Resume or an Inbox item.
 
 GitHub's list of open issues can be behind a merge, and the merge workflow closes the issue only after it. So for five minutes
 after a merge was seen (`Remote.settling`), each refresh asks `issues/<n>` for the merged PR's issues that the list still holds and
-leaves the closed ones out. While one is still shown, or the PR could not be read, the 30-second poll asks too and
-refreshes once it is closed. An issue that is open stays listed; one that is closed is asked for as long as the list
-holds it. These reads stop below 5% of the quota, and an issue that can't be read keeps its last answer.
+leaves the closed ones out. While one is still shown, or it or the PR could not be read, the 30-second poll asks too and
+refreshes once what is shown turns out wrong. An issue that is open stays listed; one that is closed is asked for as long as the list
+holds it. These reads stop below 5% of the quota, and an issue that can't be read keeps its last answer,
+which is forgotten once the list no longer holds it: listed again, it was reopened.
 
 `server/prStops.ts` stops those agents, once per session and pull request: `claude stop` or `Threads.stop`, through
 `Agents.act`. It leaves alone `limited` sessions, sessions a terminal took over (Codex's `terminal`; for Claude, the ones this

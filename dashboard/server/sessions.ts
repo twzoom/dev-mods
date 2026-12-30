@@ -12,7 +12,7 @@ import { Threads, type LiveThread } from './threads.ts';
 import { FIX_WINDOW } from '../ci.ts';
 import { clearable } from '../ended.ts';
 import { sessionItem, type Dismissed } from './dismissed.ts';
-import { hasWork, waitOf, type Snapshot, type WaitInput } from '../waits.ts';
+import { hasWork, SETTLE, waitOf, type Snapshot, type WaitInput } from '../waits.ts';
 import type { AgentAsk, CiStart, ClosedPr, ConflictStart, Launch, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
 import type { FlowNote } from './watch.ts';
 import type { Issue, Pr } from '../../plugins/gh-status/types/index.d.ts';
@@ -54,7 +54,9 @@ export type Target = { actions: SessionAction[]; short?: string; cwd?: string; t
 /** `since` holds, per session, the earliest moment its current status can have begun. */
 export type Agents = { rows: Agent[]; readAt: number; since: Map<string, number>;
   /** When each session's latest observed turn began. */
-  turns?: Map<string, number> };
+  turns?: Map<string, number>;
+  /** Since which read each blocked session is known to be blocked. */
+  asked?: Map<string, number> };
 /** For Clean up and branch updates: where each session works, and the stopped background Claude sessions. */
 export type Presence = {
   /** `busy`: it may still run. `working`: it is in a turn or a review, so its branch must not move. */
@@ -229,7 +231,9 @@ export function claudeAgents(directory: string, now = Date.now, run = commandRun
     const since = new Map(rows.map(row => {
       const before = latest?.rows.find(item => item.id === row.id);
       // A changed status began some time after the previous read, which is all that is known.
-      const began = !before ? row.startedAt : before.status === row.status ? latest!.since.get(row.id)! : latest!.readAt;
+      // A blocked session whose process ends goes on with the same request.
+      const same = before?.status === row.status || before?.blocked && row.blocked && !busyStatus(before.status) && !busyStatus(row.status);
+      const began = !before ? row.startedAt : same ? latest!.since.get(row.id)! : latest!.readAt;
       return [row.id, began];
     }));
     const turns = new Map(rows.map(row => {
@@ -237,7 +241,11 @@ export function claudeAgents(directory: string, now = Date.now, run = commandRun
       const began = busyStatus(row.status) && !(before && busyStatus(before.status)) ? since.get(row.id) : latest?.turns?.get(row.id);
       return [row.id, began ?? row.startedAt];
     }));
-    latest = { rows, readAt: started, since, turns };
+    const asked = new Map(rows.flatMap(row => {
+      if (!row.blocked || busyStatus(row.status)) return [];
+      return [[row.id, latest?.asked?.get(row.id) ?? started] as const];
+    }));
+    latest = { rows, readAt: started, since, turns, asked };
   };
   return {
     current: () => latest,
@@ -288,7 +296,7 @@ const stateOf = (status: string): SessionState =>
   // A background session has only `state` until its process answers.
   status === 'idle' || status === 'blocked' ? 'finished' : status === 'waiting' ? 'waiting' : STOPPED.includes(status) ? 'ended' : 'working';
 
-/** Statuses that say a session's process is gone. Anything else, such as `blocked`, may still run. */
+/** Statuses that say a session's process is gone. A `blocked` one goes on once the owner did what it needs. */
 const STOPPED = ['done', 'stopped', 'failed'];
 const gone = (agent: Agent) => !agent.defaulted && STOPPED.includes(agent.status);
 /** Its turn was over when its process ended, so nothing was cut off. */
@@ -396,8 +404,8 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       hooked?: boolean;
       /** Claude's service ended the idle process; the session goes on with the next message. */
       rested?: boolean;
-      /** Its turn ended with something that only the owner can do. */
-      blocked?: boolean;
+      /** Its turn ended with something that only the owner can do. A merge from this time on counts as done. */
+      blocked?: number;
       /** The owner's next message can go on in it, as far as its CLI is concerned. */
       open?: boolean; asks?: AgentAsk[];
       /** No turn began in it yet. */
@@ -437,7 +445,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       issue, folder: cwd ? basename(cwd) : undefined,
       group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own, blank }) };
     if (has.hooked && !blank && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
-    classify(session, place, notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested, has.blocked && !blank);
+    classify(session, place, notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested, blank ? undefined : has.blocked);
     // A review or an automatic fix is still under way after the turn, and a finished issue has nothing to go on with.
     if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict', 'pr-closed', 'done'].includes(session.phase ?? '')
       && (row.state === 'finished' || busy || session.phase === 'mockups' || isOpen(session, places))) {
@@ -500,7 +508,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
         // A read from before the turn finished says nothing about the session being idle now.
         turnAt, confirmedIdle: agent?.status === 'idle' && agents!.readAt >= at,
         // `claude stop` ends a session with a hook line, which its service does not.
-        rested, blocked: agent?.blocked && state === 'finished' && read !== undefined,
+        rested, blocked: agent?.blocked && state === 'finished' && read !== undefined && read - at >= SETTLE ? at : undefined,
         open: Boolean(agent?.short) && !hook.terminal && (state === 'finished' && process !== undefined || resting(agent)),
         asks: asks.get(hook.id),
         wait: state === 'ended' && !rested ? undefined : {
@@ -513,7 +521,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     const at = agents!.since.get(agent.id)!;
     if (state === 'ended' && now - at > HIDE_AFTER) continue;
     add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd,
-      { ...agent, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle', blocked: agent.blocked && state === 'finished',
+      { ...agent, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle', blocked: agent.blocked && state === 'finished' ? agents!.asked?.get(agent.id) ?? agents!.readAt : undefined,
         // Whether an empty one was used is unknown, and Claude can't go on in one that was not. Its terminal can.
         open: Boolean(agent.short) && !untitled(agent.name) && (state === 'finished' || resting(agent)), asks: asks.get(agent.id),
         // Without a hook line its transcript is not known.
@@ -548,7 +556,7 @@ function agentsOf(hooks: HookSession[], agents: Agent[] = []) {
 /**
  * Sessions of one named agent (`<repo>-<issue>`, same host) are one row: the newest. Older ones stay only while they
  * still need the owner or a terminal holds them, and a session that may still run is never hidden. What a blocked one
- * needed is up to the newer one.
+ * without running work needed is up to the newer one.
  */
 function oneRowPerAgent(rows: Session[], places: Place[]) {
   const key = (row: Session) => {
@@ -562,12 +570,13 @@ function oneRowPerAgent(rows: Session[], places: Place[]) {
   }
   return rows.filter(row => {
     const id = key(row);
-    return !id || newest.get(id) === row || row.group === 'needs-input' && row.phase !== 'blocked' || row.terminal || row.state !== 'ended' && row.group === 'working';
+    return !id || newest.get(id) === row || row.group === 'needs-input' && row.phase !== 'blocked' || row.terminal
+      || row.state !== 'ended' && (row.group === 'working' || row.phase === 'blocked' && row.state === 'working');
   });
 }
 
 function classify(session: Session, place: Place | undefined, notes: FlowNote[], turnAt: number, confirmedIdle: boolean, rested = false,
-  blocked = false) {
+  blocked?: number) {
   if (session.state === 'ended' && !rested) return;
   const number = session.issue;
   const issue = place?.issues?.find(item => item.number === number);
@@ -579,8 +588,8 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
   const fresh = place?.fetchedAt !== undefined && place.fetchedAt >= turnAt && !place.stale;
   const mergedAt = number === undefined ? undefined : place?.merged?.get(number);
   // The step after a merge is often the owner's, so what a blocked agent needs outlasts a merge or close from before it asked.
-  const over = blocked ? session.at : turnAt;
-  const done = number !== undefined && ((fresh && place?.issues && !issue && !blocked) ||
+  const over = blocked ?? turnAt;
+  const done = number !== undefined && ((fresh && place?.issues && !issue && blocked === undefined) ||
     mergedAt !== undefined && mergedAt >= over && !pr);
   const closed = number === undefined || pr ? undefined : place?.closed?.get(number);
   // A session that began a turn after the pull request closed is working on something else.
@@ -613,7 +622,7 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
     }
   }
   // Also while something it launched still runs, such as a server the owner is to look at.
-  if (blocked && session.state !== 'ended') { session.phase = 'blocked'; session.group = 'needs-input'; return; }
+  if (blocked !== undefined && session.state !== 'ended') { session.phase = 'blocked'; session.group = 'needs-input'; return; }
   if (waits?.state === 'stalled') {
     session.phase = 'stalled';
     // `offerResume` decides about one whose process ended.

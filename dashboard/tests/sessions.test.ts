@@ -996,12 +996,12 @@ async function blocked(t: import('node:test').TestContext) {
   place.fetchedAt = 500;
   type Options = { status?: string; event?: import('../types.ts').SessionState; tasks?: { id: string; type?: string }[]; readAt?: number; hooked?: boolean;
     more?: Partial<Parameters<typeof merge>[0][number]>[]; asks?: Parameters<typeof merge>[6]; notes?: Parameters<typeof merge>[5] };
-  const parts = ({ status = 'idle', event = 'finished', tasks = [], readAt = 500, hooked = true }: Options) => ({
+  const parts = ({ status = 'idle', event = 'finished', tasks = [], readAt = 10_000, hooked = true }: Options) => ({
     hooks: hooked ? [{ host: 'claude' as const, id: 'one', event, cwd, at: 200, turnAt: 100, snapshot: { at: 200, tasks, crons: 0 } }] : [],
     agents: { rows: [{ id: 'one', short: 'aaaaaaaa', name: 'atlas-12', status, cwd, startedAt: 50, blocked: true }], readAt, since: new Map([['one', 90]]) } });
   const row = (options: Options = {}) => {
     const { hooks, agents } = parts(options);
-    return merge(hooks, agents, places, 600, [], options.notes, options.asks, new Map([['one', []]]))[0];
+    return merge(hooks, agents, places, 11_000, [], options.notes, options.asks, new Map([['one', []]]))[0];
   };
   return { place, places, parts, row, cwd };
 }
@@ -1020,8 +1020,8 @@ test('an agent that ended its turn with a request needs the owner', async t => {
   // It asks while something it launched runs, which counts as work for everything else.
   assert.deepEqual([...shown(row({ status: 'busy', tasks: [{ id: 'b1', type: 'shell' }] })), row({ status: 'busy', tasks: [{ id: 'b1', type: 'shell' }] }).waits?.state],
     ['blocked', 'needs-input', 'working', true, 'running']);
-  // A turn is under way, it was stopped, or the read is from before the turn ended.
-  for (const options of [{ event: 'working' as const, status: 'busy' }, { event: 'ended' as const }, { readAt: 150 }]) {
+  // A turn is under way, it was stopped, or the read is from before Claude Code settled what the turn ended with.
+  for (const options of [{ event: 'working' as const, status: 'busy' }, { event: 'ended' as const }, { readAt: 150 }, { readAt: 1000 }]) {
     assert.notEqual(row(options).phase, 'blocked', JSON.stringify(options));
   }
   // An open prompt and mockups say more.
@@ -1032,9 +1032,11 @@ test('an agent that ended its turn with a request needs the owner', async t => {
   assert.equal(row({ notes: [{ repo: 'github.com/example/atlas', number: 12, kind: 'mockups', at: 150 }] }).phase, 'mockups');
   // A newer session of the same agent took over.
   const newer = { host: 'claude' as const, id: 'two', event: 'working' as const, cwd, at: 400, name: 'atlas-12' };
-  const both = merge([...parts({}).hooks, newer], { ...parts({}).agents, rows: [...parts({}).agents.rows,
-    { id: 'two', short: 'bbbbbbbb', name: 'atlas-12', status: 'busy', cwd, startedAt: 390 }], since: new Map([['one', 90], ['two', 390]]) }, places, 600);
-  assert.deepEqual(both.map(item => item.id), ['two']);
+  const both = (options: Parameters<typeof parts>[0]) => merge([...parts(options).hooks, newer], { ...parts(options).agents, rows: [...parts(options).agents.rows,
+    { id: 'two', short: 'bbbbbbbb', name: 'atlas-12', status: 'busy', cwd, startedAt: 390 }], since: new Map([['one', 90], ['two', 390]]) }, places, 11_000);
+  assert.deepEqual(both({}).map(item => item.id), ['two']);
+  // What still runs is never hidden, so that Clean up knows of it.
+  assert.deepEqual(both({ status: 'busy', tasks: [{ id: 'b1', type: 'shell' }] }).map(item => item.id).sort(), ['one', 'two']);
 });
 
 test('a request outlasts the merge before it, but not one after it', async t => {
@@ -1046,6 +1048,28 @@ test('a request outlasts the merge before it, but not one after it', async t => 
   assert.equal(row().phase, 'blocked');
   place.merged.set(12, 300);
   assert.equal(row().phase, 'done');
+  // Without hook lines the end of the turn is unknown, so only a merge since it was first seen settles it.
+  assert.equal(row({ hooked: false }).phase, 'blocked');
+  place.merged.set(12, 10_500);
+  assert.equal(row({ hooked: false }).phase, 'done');
   place.closed.set(12, { pr: 50, branch: 'issue/12-map', merged: true, at: 300 });
   assert.deepEqual([row().phase, row().group], ['pr-closed', 'completed']);
+});
+
+test('the end of its process does not make a new request of a blocked session', async () => {
+  let time = 1000;
+  let row: object = { status: 'busy', state: 'working' };
+  const agents = claudeAgents('.', () => time, async () => ({ stdout: JSON.stringify([{ sessionId: 'one', startedAt: 10, ...row }]), stderr: '', exitCode: 0 }));
+  const seen = async (next: object) => {
+    row = next; time += 1000;
+    await agents.update(true);
+    return [agents.current()!.since.get('one'), agents.current()!.asked!.get('one')];
+  };
+  assert.deepEqual(await seen({ status: 'busy', state: 'working' }), [10, undefined]);
+  assert.deepEqual(await seen({ status: 'idle', state: 'blocked' }), [2000, 3000]);
+  assert.deepEqual(await seen({ state: 'blocked' }), [2000, 3000]);
+  assert.deepEqual(await seen({ status: 'idle', state: 'blocked' }), [2000, 3000]);
+  // Another turn.
+  assert.deepEqual(await seen({ status: 'busy', state: 'blocked' }), [5000, undefined]);
+  assert.deepEqual(await seen({ status: 'idle', state: 'blocked' }), [6000, 7000]);
 });

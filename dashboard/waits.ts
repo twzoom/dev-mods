@@ -8,6 +8,8 @@ import type { AgentWork, Launch, Session, Waits } from './types.ts';
 export const GRACE = 60_000;
 /** A subagent that wrote nothing for this long is marked. One command it waits for can take ten minutes. */
 export const QUIET = 15 * 60_000;
+/** Claude Code says up to a second after a turn that the agent needs the owner. An answer from before this says nothing about it. */
+export const SETTLE = 5000;
 /** The end of a turn is recorded a moment after it was taken, so work can end in between. */
 const LATE = 5000;
 

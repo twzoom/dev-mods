@@ -150,8 +150,9 @@ looks at agents that wait for the owner needs `hasWork`.
   `idle` ends those, but says nothing about monitors and other kinds. A `busy` agent is never idle or stalled.
 - Claude Code sets `state` to `blocked` within a second of a turn that ended with a request, such as a step only the owner can do (2.1.358). No
   hook tells of it. With a process the row also has a `status`, `idle` or `busy`; without one `blocked` is all it has, and `claude stop`
-  still clears it. It can also be set in a turn, so it counts only once the turn is over. A blocked session has the phase `blocked`, also while its work runs
-  and when its PR merged or its issue closed before the turn ended. A merge or close after that counts as the answer.
+  still clears it. It can also be set in a turn, so only a read from `SETTLE` (5 s) after the
+  turn on counts, and `prStops.ts` stops no Claude agent before that. A blocked session has the phase `blocked`, also while its work runs
+  and when its PR merged or its issue closed before the turn ended. Its PR merging or closing after that counts as the answer.
 - A `finished` line without `tasks` (an older hook) leaves it to the transcript. A transcript that can't be read means "can't tell".
 - Claude's service restarts a session whose process was lost, with a `started` line of source `resume` and without a turn. The
   work it ran is then recorded as stopped, so that agent stalls. Only a `working` line begins a turn.
@@ -386,7 +387,7 @@ which is forgotten once the list no longer holds it: listed again, it was reopen
 
 `server/prStops.ts` stops those agents, once per session and pull request: `claude stop` or `Threads.stop`, through
 `Agents.act`. It leaves alone `limited` sessions, sessions a terminal took over (Codex's `terminal`; for Claude, the ones this
-run opened with Open terminal, as `claude agents` shows no attach) and Claude sessions not named `<repo>-<issue>`. A session in a turn (it may be running its own merge and cleanup) is stopped when the turn ends. Before
+run opened with Open terminal, as `claude agents` shows no attach) and Claude sessions not named `<repo>-<issue>`. A session in a turn (it may be running its own merge and cleanup) is stopped after the turn ends, unless it is `blocked`. Before
 stopping it asks `claude agents` again. Each attempt appends an `agent-stop` line (`via: pr-closed`, `issue`, `host`,
 `merged`, and `error` when it failed) to the activity file. Only `liveTools` creates it, so samples and previews stop nothing.
 

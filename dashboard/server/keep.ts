@@ -34,6 +34,8 @@ export type Source = {
   log: (repo: Repo, line: Omit<ActivityLine, 'v' | 'at'>) => Promise<void>;
   /** Why a branch was not updated, logged once per commit and reason. */
   held: (repo: Repo, line: Pick<ActivityLine, 'branch' | 'pr' | 'head' | 'error'>) => Promise<void>;
+  /** Whether an update since `after` moved a pull request on from this commit, so GitHub has to be read again first. */
+  replaced: (repo: Repo, number: number, head: string, after: number) => boolean;
   github: Pick<GitHub, 'viewer' | 'pull' | 'updateBranch' | 'assertAvailable' | 'pausedUntil'>;
   closed: () => boolean;
   sleep: (ms: number) => Promise<unknown>;
@@ -314,7 +316,10 @@ export class Keeper {
       entry.failed.delete(pr.number);
       entry.updating = pr.branch;
       let outcome: Outcome;
-      try { outcome = await this.source.serial(key, () => bringCurrent(this.source, context, pr, !contains)); }
+      try {
+        outcome = await this.source.serial(key, async () => this.source.replaced(context.repo, pr.number, pr.head!, this.now() - RETRY)
+          ? { state: 'current', head: pr.head! } : await bringCurrent(this.source, context, pr, !contains));
+      }
       finally { entry.updating = undefined; }
       if (outcome.state === 'updated') updated = true;
       else if (outcome.state === 'failed') {

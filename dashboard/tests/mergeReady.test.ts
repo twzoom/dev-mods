@@ -63,6 +63,7 @@ async function setup(t: TestContext) {
     log: async (_repo, line) => { state.lines.push(line); },
     held: async (_repo, line) => { state.holds.push(line.error!); },
     resolves: (_repo, number) => state.resolves.includes(number),
+    replaced: () => false,
     closed: () => false, made: (_repo, number, made) => state.lines.some(line => line.pr === number && line.commit === made),
     sleep: async ms => { state.now += ms; state.sleeps++; await state.waits(runner.state(key)?.step ?? ''); },
     merge: async (_repo, number, head, hold, via = 'merge-ready') => {

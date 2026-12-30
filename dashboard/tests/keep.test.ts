@@ -42,7 +42,7 @@ async function setup(t: TestContext, { worktree = true, name = 'issue/1-map' } =
 
   const state = {
     now: 1_000_000, author: 'me', more: {} as object, working: [] as Working[], fresh: true, puts: [] as string[], conflicts: new Set<string>(),
-    lines: [] as Omit<ActivityLine, 'v' | 'at'>[], refreshed: 0, closed: false, stuck: false, held: [] as string[],
+    lines: [] as Omit<ActivityLine, 'v'>[], refreshed: 0, closed: false, stuck: false, held: [] as string[],
     /** Runs at the forced read of the agents, right before anything moves. */
     late: async () => {},
   };
@@ -60,7 +60,8 @@ async function setup(t: TestContext, { worktree = true, name = 'issue/1-map' } =
       return { fresh: state.fresh, stopped: [], places: state.working.map(place => ({ busy: true, working: true, ...place })) };
     },
     serial: (_key, work) => work(), refreshed: async () => { state.refreshed++; return true; },
-    log: async (_repo, line) => { state.lines.push(line); },
+    log: async (_repo, line) => { state.lines.push({ at: state.now, ...line }); },
+    replaced: (_repo, number, before, after) => state.lines.some(line => line.pr === number && line.head === before && line.at > after),
     held: async (_repo, line) => { state.held.push(line.error!); },
     closed: () => state.closed, sleep: async () => {},
     github: {
@@ -92,11 +93,27 @@ test('updates a clean idle branch and its worktree together', async t => {
   assert.equal(run(tree, 'status', '--porcelain'), '');
   assert.equal(run(tree, 'symbolic-ref', '--short', 'HEAD').trim(), 'issue/1-map');
   assert.equal((await readFile(join(tree, 'new.txt'), 'utf8')).trim(), 'new.txt');
-  assert.deepEqual(state.lines, [{ kind: 'update', via: 'worktree', branch: 'issue/1-map', pr: 5, head: before, commit: head() }]);
+  assert.deepEqual(state.lines, [{ at: state.now, kind: 'update', via: 'worktree', branch: 'issue/1-map', pr: 5, head: before, commit: head() }]);
   assert.equal(state.refreshed, 1);
   const updated = head();
   await pass();
   assert.deepEqual([head(), state.lines.length, state.refreshed], [updated, 1, 1]);
+});
+
+test('an update is not held for the commit it just replaced', async t => {
+  for (const worktree of [true, false]) {
+    const { state, keeper, pass, head } = await setup(t, { worktree });
+    await pass();
+    const updated = head();
+    // Another branch check, before GitHub was read again.
+    await keeper.scanned('key');
+    assert.deepEqual([keeper.state('key').held, state.held, state.lines.length, state.puts.length, head()],
+      [[], [], 1, worktree ? 0 : 1, updated]);
+    // GitHub still names that commit much later: someone may have put it back.
+    state.now += 10 * 60_000;
+    await keeper.scanned('key');
+    assert.equal(keeper.state('key').held.length, 1);
+  }
 });
 
 test('skips a dirty worktree and says so', async t => {
@@ -170,7 +187,7 @@ test('uses update-branch without a worktree', async t => {
   await pass();
   assert.deepEqual(state.puts, [`5 ${before}`]);
   assert.notEqual(head(), before);
-  assert.deepEqual(state.lines, [{ kind: 'update', via: 'github', branch: name, pr: 5, head: before, commit: head() }]);
+  assert.deepEqual(state.lines, [{ at: state.now, kind: 'update', via: 'github', branch: name, pr: 5, head: before, commit: head() }]);
   assert.equal(run(path, 'branch', '--list', name), '');
   await pass();
   assert.equal(state.puts.length, 1);

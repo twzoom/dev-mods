@@ -48,8 +48,10 @@ To update installed `claude-mods` plugins in Claude Code, the Codex CLI and the 
 then restart open sessions. This uses the CLIs on PATH and leaves the checkout alone. It also installs
 `agent-events` where it is missing. For Codex, install Node.js 24 or later. Each update automatically trusts
 the hooks of the enabled, installed versions of `agent-events` and `py-flow` from `claude-mods`. It preserves
-disabled hooks and leaves other plugins alone. Antigravity has no marketplace of its own,
-so this runs `agy plugin import claude`, which also copies your other user-level Claude plugins into it.
+disabled hooks and leaves other plugins alone. Antigravity imports new user-level Claude plugins with
+`agy plugin import claude`, including those from other marketplaces. That command skips existing imports.
+With Claude on PATH, the updater also refreshes stale `claude-mods` imports from Claude's installed
+copies and checks the resulting versions.
 `--tool claude`, `codex` or `antigravity` limits the run. The dashboard runs the same update daily and updates the
 CLIs themselves. Its Update all button also pulls this checkout
 and restarts the dashboard with what it got.

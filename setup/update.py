@@ -64,8 +64,8 @@ def inventory(
     return versions
 
 
-def antigravity_inventory(command: list[str]) -> Inventory:
-    """Index Antigravity's versions of the plugins this marketplace holds."""
+def antigravity_inventory(command: list[str]) -> tuple[Inventory, set[str]]:
+    """Index marketplace plugins and identify the ones imported from Claude."""
     names = {
         plugin["name"]
         for plugin in json.loads(MARKETPLACE.read_text(encoding="utf-8"))["plugins"]
@@ -74,7 +74,36 @@ def antigravity_inventory(command: list[str]) -> Inventory:
     if not isinstance(rows, list):
         message = "Expected a list of installed plugins"
         raise TypeError(message)
-    return {(row["name"], ""): row["version"] for row in rows if row["name"] in names}
+    versions = {
+        (row["name"], ""): row["version"] for row in rows if row["name"] in names
+    }
+    imported = {row["name"] for row in rows if row.get("source") == "claude-code"}
+    return versions, names & imported
+
+
+def refresh_imports(
+    base: list[str], before: Inventory, imported: set[str]
+) -> Inventory:
+    """Replace stale imports individually. A forced bulk import replaces unrelated plugins too."""
+    expected = {}
+    if not imported or not (claude := shutil.which("claude")):
+        return expected
+    for row in json.loads(run([claude, "plugin", "list", "--json"])):
+        name, _, market = row["id"].partition("@")
+        if (
+            name not in imported
+            or market != MARKET
+            or row["scope"] != "user"
+            or row.get("installed") is False
+        ):
+            continue
+        key = (name, "")
+        # Claude can lag behind when only Antigravity was selected for update.
+        current = tuple(map(int, before[key].split(".")))
+        if tuple(map(int, row["version"].split("."))) > current:
+            run([*base, "install", row["installPath"], "--force"])
+            expected[key] = row["version"]
+    return expected
 
 
 def update_antigravity(path: str, *, dry_run: bool) -> None:
@@ -83,13 +112,22 @@ def update_antigravity(path: str, *, dry_run: bool) -> None:
     listing = [*base, "list", "--json"]
     refresh = [*base, "import", "claude"]
     if dry_run:
-        for command in (listing, refresh, listing):
-            say(*command)
+        say(*listing)
+        say(*refresh)
+        say("claude plugin list --json (if already imported)")
+        say(*base, "install <Claude plugin directory> --force (stale imports only)")
+        say(*listing)
         return
-    before = antigravity_inventory(listing)
+    before, imported = antigravity_inventory(listing)
     run(refresh)
-    after = antigravity_inventory(listing)
-    report("antigravity", before, after, after.keys() - before.keys(), [])
+    expected = refresh_imports(base, before, imported)
+    after, _ = antigravity_inventory(listing)
+    failures = [
+        f"{key[0]}: expected {version}, found {after.get(key, 'missing')}"
+        for key, version in expected.items()
+        if after.get(key) != version
+    ]
+    report("antigravity", before, after, after.keys() - before.keys(), failures)
 
 
 def preview(

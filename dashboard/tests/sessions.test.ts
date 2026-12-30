@@ -1072,4 +1072,7 @@ test('the end of its process does not make a new request of a blocked session', 
   // Another turn.
   assert.deepEqual(await seen({ status: 'busy', state: 'blocked' }), [5000, undefined]);
   assert.deepEqual(await seen({ status: 'idle', state: 'blocked' }), [6000, 7000]);
+  // An open prompt is another request, and so is what follows it.
+  assert.deepEqual(await seen({ status: 'waiting', state: 'blocked' }), [7000, undefined]);
+  assert.deepEqual(await seen({ status: 'idle', state: 'blocked' }), [8000, 9000]);
 });

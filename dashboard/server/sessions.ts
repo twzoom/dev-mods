@@ -223,6 +223,8 @@ export function claudeAgents(directory: string, now = Date.now, run = commandRun
   let latest: Agents | undefined;
   let attempted: number | undefined;
   let busy: Promise<void> | undefined;
+  /** Between turns with a request. An open prompt is one of its own. */
+  const blocked = (row?: Agent) => row?.blocked === true && stateOf(row.status) === 'finished';
   const read = async () => {
     const started = now();
     const result = await run(['claude', 'agents', '--json', '--all']);
@@ -232,7 +234,7 @@ export function claudeAgents(directory: string, now = Date.now, run = commandRun
       const before = latest?.rows.find(item => item.id === row.id);
       // A changed status began some time after the previous read, which is all that is known.
       // A blocked session whose process ends goes on with the same request.
-      const same = before?.status === row.status || before?.blocked && row.blocked && !busyStatus(before.status) && !busyStatus(row.status);
+      const same = before?.status === row.status || blocked(before) && blocked(row);
       const began = !before ? row.startedAt : same ? latest!.since.get(row.id)! : latest!.readAt;
       return [row.id, began];
     }));
@@ -242,7 +244,7 @@ export function claudeAgents(directory: string, now = Date.now, run = commandRun
       return [row.id, began ?? row.startedAt];
     }));
     const asked = new Map(rows.flatMap(row => {
-      if (!row.blocked || busyStatus(row.status)) return [];
+      if (!blocked(row)) return [];
       return [[row.id, latest?.asked?.get(row.id) ?? started] as const];
     }));
     latest = { rows, readAt: started, since, turns, asked };

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parsePrs } from '../../plugins/gh-status/hooks/gh.ts';
-import { Keeper } from '../server/keep.ts';
+import { bringCurrent, Keeper } from '../server/keep.ts';
 import { MergeReady, type MergeSource } from '../server/mergeReady.ts';
 import { slug } from '../server/github.ts';
 import type { ActivityLine } from '../types.ts';
@@ -63,7 +63,7 @@ async function setup(t: TestContext) {
     log: async (_repo, line) => { state.lines.push(line); },
     held: async (_repo, line) => { state.holds.push(line.error!); },
     resolves: (_repo, number) => state.resolves.includes(number),
-    replaced: () => false,
+    replaced: (_repo, number, before) => state.lines.some(line => line.kind === 'update' && line.pr === number && line.head === before),
     closed: () => false, made: (_repo, number, made) => state.lines.some(line => line.pr === number && line.commit === made),
     sleep: async ms => { state.now += ms; state.sleeps++; await state.waits(runner.state(key)?.step ?? ''); },
     merge: async (_repo, number, head, hold, via = 'merge-ready') => {
@@ -182,7 +182,7 @@ test('a pull request that never gets ready ends the run, a GitHub limit does not
     context: () => ({ repo, base: 'main', prs: [pr], checkouts: [] }),
     serial: (_key: string, work: () => unknown) => work(), refreshed: async () => true,
     log: async (_repo: unknown, line: Omit<ActivityLine, 'v' | 'at'>) => { lines.push(line); },
-    closed: () => false,
+    closed: () => false, replaced: () => false,
     // Stops a run that misses its limit, so that the test fails instead of hanging.
     sleep: async (ms: number) => { now += ms; if (now > 5 * hour) runner.stop(repo); },
     github: { fraction: () => 1, pausedUntil: () => now < 3 * hour ? now + 1 : undefined },
@@ -236,6 +236,20 @@ test('an agent that woke since the last scan holds the merge', async t => {
   assert.equal(runner.state(key), undefined);
 });
 
+test('a run waits for GitHub when its pull request was updated before its turn', async t => {
+  const { state, source, commit } = await setup(t);
+  await commit('main', 'new.txt');
+  let first = true;
+  const runner = new MergeReady({ ...source, serial: async (_key, work) => {
+    if (first) { first = false; const context = source.context(key)!; await bringCurrent(source, context, context.prs[0]); }
+    return work();
+  } }, () => state.now);
+  runner.start(repo, source.context(key)!.prs.slice(0, 1));
+  while (runner.state(key)) await new Promise(done => { setImmediate(done); });
+  assert.deepEqual([state.log, state.holds], [['update 4', 'merge 4 current pass'], []]);
+  assert.deepEqual(state.lines.map(line => line.kind), ['update', 'merge']);
+});
+
 const behind = (number: number) => `#${number} does not contain the newest main`;
 
 test('Merge merges a pull request that contains main', async t => {
@@ -256,6 +270,16 @@ test('Merge brings a merge:auto pull request up to date and leaves it to the wor
   assert.notEqual(oid(names[4]), before);
   assert.ok(contains(oid(names[4])));
   assert.deepEqual([state.log, runner.state(key)], [['update 4'], undefined]);
+});
+
+test('Merge refuses a commit that an update just replaced', async t => {
+  const { state, source, runner, commit, names, oid } = await setup(t);
+  await commit('main', 'new.txt');
+  const before = oid(names[4]);
+  const context = source.context(key)!;
+  assert.equal((await bringCurrent(source, context, context.prs[0])).state, 'updated');
+  await assert.rejects(runner.press(repo, 4, before), /changed since it was checked/);
+  assert.deepEqual([state.log, state.holds], [['update 4'], []]);
 });
 
 test('Merge hands a merge:manual pull request to a run of its own', async t => {

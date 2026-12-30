@@ -645,6 +645,15 @@ test('Merge ready never decides on data from before a check poll under way', asy
   assert.equal(row().mergeStopped?.error, 'checks failing');
 });
 
+test('the activity log tells which commit an update just replaced', async t => {
+  const { state, source, checkout } = await readyRun(t);
+  await source.log(checkout, { kind: 'update', via: 'github', branch: 'issue/1-edit', pr: 5, head: 'old', commit: 'new' });
+  const replaced = () => ([[5, 'old'], [5, 'new'], [6, 'old']] as const).map(([number, head]) => source.replaced(checkout, number, head));
+  assert.deepEqual(replaced(), [true, false, false]);
+  state.now += 10 * 60_000;
+  assert.deepEqual(replaced(), [false, false, false]);
+});
+
 test('Merge ready updates again when main moves right before the merge', async t => {
   const { state, commit, oid, contains, press, finished, row } = await readyRun(t);
   state.onRuns = async () => { state.onRuns = async () => {}; commit('main', oid('main')); };

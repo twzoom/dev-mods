@@ -61,7 +61,7 @@ async function setup(t: TestContext, { worktree = true, name = 'issue/1-map' } =
     },
     serial: (_key, work) => work(), refreshed: async () => { state.refreshed++; return true; },
     log: async (_repo, line) => { state.lines.push({ at: state.now, ...line }); },
-    replaced: (_repo, number, before, after) => state.lines.some(line => line.pr === number && line.head === before && line.at > after),
+    replaced: (_repo, number, before) => state.lines.some(line => line.pr === number && line.head === before && line.at > state.now - 10 * 60_000),
     held: async (_repo, line) => { state.held.push(line.error!); },
     closed: () => state.closed, sleep: async () => {},
     github: {

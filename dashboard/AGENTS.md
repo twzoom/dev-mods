@@ -178,6 +178,9 @@ A session without an issue goes through py-flow's `pr-flow session` and gh-statu
 `model/list`) hourly, after a version change and 5 minutes after a failure, never during an update. With a list, a model or effort that is not in it
 is a 409; without one the CLI decides, and Claude reports a bad model only inside the turn. Both CLIs keep the choice for later turns, so replies pass
 none. An empty session with a choice has a file `~/.dev-mods/choices/<host>-<id>.json` (Claude's short ID), which its first message reads and Stop removes.
+The launcher (`STANDING` in py-flow's `launch.py`, 0.38) gives each such session standing instructions: create an issue for a change and start it without
+asking, only the first of several. They go beside the prompt, as Claude's `--append-system-prompt` and as Codex's `developerInstructions`, which
+take the place of `developer_instructions` in the owner's Codex config. The prompt itself stays as typed.
 Such a session is named `<repo>: <start of the prompt>`. The colon tells it from an issue's agent: `titleOf` in `server/sessions.ts`
 makes it the row's title, and the branch of the main checkout never gives it an issue. A successful `pr-flow start` links it to that issue
 even from the main checkout. The `in-work` note's filename is the SHA-256 of UTF-8 `<lowercase repo slug>:in-work:<host>:<session ID>`

@@ -315,6 +315,8 @@ those that every listed model takes, and goes back to Default when it no longer 
 models are being read or could not be read, only Default is there, a line says why, and Start still works. What was typed and dropped stays after a failure and when the dialog closes. The row has the start of the
 prompt as its title. Without a prompt it is titled "New session" with the status Ready, and its open reply box says "Claude is ready for
 your first message." and has Send instead of Reply and Continue. After a turn it is under Paused, as other sessions without an issue.
+A prompt that asks for a change becomes an issue, and the agent starts it without asking. When it becomes several, the agent starts the first one.
+Open questions for the owner come first. A question gets only an answer, and what the prompt says otherwise goes first.
 Filing an issue leaves the session on its own row. When it starts work on the issue, the two share the issue's row on Home and in the repo.
 
 Rows with Start or Resume show the chosen tool’s percent used. Above a machine threshold the text turns asking pink

@@ -635,6 +635,16 @@ test('a thread takes a model and an effort on their own', async () => {
   }
 });
 
+test('instructions go beside the prompt, also for an empty thread', async () => {
+  for (const prompt of ['Prune', '']) {
+    const { threads, sent, clean } = await setup();
+    const threadId = await threads.start({ cwd: '/orchard', prompt, name: 'orchard: x', instructions: 'Standing' });
+    assert.deepEqual(sent[0], ['thread/start', { cwd: '/orchard', developerInstructions: 'Standing' }]);
+    if (prompt) assert.deepEqual(sent.at(-1), ['turn/start', { threadId, input: [{ type: 'text', text: prompt, text_elements: [] }] }]);
+    await clean();
+  }
+});
+
 test('the start of a prompt stays out of the files, and Codex gives it back', async () => {
   const secret = 'orchard: Token abc123 fails';
   const first = await setup();

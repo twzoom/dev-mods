@@ -639,8 +639,8 @@ export type Receipt = {
 export type CodexThread = { cwd: string; model: string; effort: string; prompt: string; name: string }
 /** What a session without an issue runs on. The CLI uses its own for what is missing. */
 export type SessionChoice = { model?: string; effort?: string }
-/** A thread without an issue. Without a prompt it waits for its first message. */
-export type SessionThread = Pick<CodexThread, 'cwd' | 'prompt' | 'name'> & SessionChoice
+/** A thread without an issue. Without a prompt it waits for its first message. py-flow 0.38 adds `instructions`, which stand beside the prompt. */
+export type SessionThread = Pick<CodexThread, 'cwd' | 'prompt' | 'name'> & SessionChoice & { instructions?: string }
 /** What py-flow takes as a model and an effort. */
 export const MODEL = /^[a-zA-Z0-9][\w./:[\]-]*$/, EFFORT = /^[a-z]+$/
 

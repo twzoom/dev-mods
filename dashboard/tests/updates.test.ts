@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -21,11 +21,17 @@ const system: System = {
 
 type Temporary = { after: (callback: () => Promise<void>) => void };
 
+/** Removed after every test has closed what uses them: a second instance can share a folder. */
+const folders: string[] = [];
+after(async () => {
+  for (const path of folders) await rm(path, { recursive: true, force: true });
+});
+
 async function fixture(t: Temporary, options: { directory?: string; start?: number } = {}) {
   let directory = options.directory;
   if (!directory) {
     const made = await mkdtemp(join(tmpdir(), 'updates-'));
-    t.after(() => rm(made, { recursive: true, force: true }));
+    folders.push(made);
     directory = made;
   }
   const machine = {

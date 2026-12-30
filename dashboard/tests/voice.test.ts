@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,7 +11,11 @@ import { defaults, validate, type Settings } from '../server/settings.ts';
 import { readRecording, Voice, wordsOf } from '../server/voice.ts';
 import { HEADER, MAX_BYTES, RATE } from '../voice.ts';
 
-type T = { after: (callback: () => Promise<void> | void) => void };
+/** Removed after every test has closed what uses them. */
+const folders: string[] = [];
+after(async () => {
+  for (const path of folders) await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 function wav(samples = RATE, { rate = RATE, channels = 1 } = {}) {
   const file = Buffer.alloc(HEADER + samples * 2);
@@ -34,9 +38,9 @@ async function* body(...chunks: Buffer[]) { yield* chunks; }
 const still = new AbortController().signal;
 
 /** A whisper-cli that runs `script`. It finds its arguments in `args` and what it was given in `sound`. */
-async function fixture(t: T, script: string) {
+async function fixture(script: string) {
   const root = await mkdtemp(join(tmpdir(), 'voice-'));
-  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  folders.push(root);
   const bin = join(root, 'bin');
   const directory = join(root, 'data');
   await mkdir(bin);
@@ -65,7 +69,7 @@ async function started(call: () => Promise<unknown>) {
 }
 
 test('a recording becomes text and leaves no file', async t => {
-  const { directory, model, system, left, call } = await fixture(t, `console.log('\\n Grüße from  the');console.log(' garden. [BLANK_AUDIO]');`);
+  const { directory, model, system, left, call } = await fixture(`console.log('\\n Grüße from  the');console.log(' garden. [BLANK_AUDIO]');`);
   const voice = new Voice(directory, async () => ({ model }), { system });
   assert.deepEqual(await voice.transcribe(body(wav()), still), { text: 'Grüße from the garden.' });
   const { args, bytes } = await call();
@@ -75,13 +79,13 @@ test('a recording becomes text and leaves no file', async t => {
 });
 
 test('a failure and a cancel are told and leave no file', async t => {
-  const failing = await fixture(t, `console.error('whisper_init: loading\\nerror: bad model');process.exit(3);`);
+  const failing = await fixture(`console.error('whisper_init: loading\\nerror: bad model');process.exit(3);`);
   const broken = new Voice(failing.directory, async () => ({ model: failing.model }), { system: failing.system });
   await assert.rejects(broken.transcribe(body(wav()), still), { message: 'whisper-cli failed: error: bad model' });
   assert.deepEqual(await failing.left(), []);
 
   // It ends on its own soon, as stopping a .cmd leaves what it started.
-  const slow = await fixture(t, `const end = Date.now() + 1500;
+  const slow = await fixture(`const end = Date.now() + 1500;
 const wait = setInterval(() => { if (Date.now() > end) clearInterval(wait); }, 20);`);
   const voice = new Voice(slow.directory, async () => ({ model: slow.model }), { system: slow.system });
   const page = new AbortController();
@@ -112,7 +116,7 @@ test('the words are one line', () => {
 });
 
 test('the state says what is missing', async t => {
-  const { root, directory, whisper, model, system } = await fixture(t, '');
+  const { root, directory, whisper, model, system } = await fixture('');
   const { platform } = system;
   const state = (settings: Settings['voice'], env = system.env) => new Voice(directory, async () => settings, { system: { ...system, env } }).state();
   const name = 'ggml-base.en.bin';
@@ -127,7 +131,7 @@ test('the state says what is missing', async t => {
 });
 
 test('what a crash left is removed at the start', async t => {
-  const { directory, model, system, left } = await fixture(t, '');
+  const { directory, model, system, left } = await fixture('');
   await mkdir(join(directory, 'voice'), { recursive: true });
   await writeFile(join(directory, 'voice', 'old.wav'), 'x');
   await writeFile(join(directory, 'settings.json'), '{}');
@@ -145,7 +149,7 @@ test('voice settings are absolute paths', () => {
 });
 
 test('the route needs the token, a recording and a small one', async t => {
-  const { root, directory, model, system, left, call } = await fixture(t, `console.error('secret words');process.exit(1);`);
+  const { root, directory, model, system, left, call } = await fixture(`console.error('secret words');process.exit(1);`);
   const said: string[] = [];
   t.mock.method(console, 'error', (...args: unknown[]) => { said.push(args.join(' ')); });
   const voice = new Voice(directory, async () => ({ model }), { system });
@@ -169,7 +173,7 @@ test('the route needs the token, a recording and a small one', async t => {
 });
 
 test('a page that goes away stops whisper-cli', async t => {
-  const { root, directory, model, system, left, call } = await fixture(t, `const end = Date.now() + 1500;
+  const { root, directory, model, system, left, call } = await fixture(`const end = Date.now() + 1500;
 const wait = setInterval(() => { if (Date.now() > end) clearInterval(wait); }, 20);`);
   const voice = new Voice(directory, async () => ({ model }), { system });
   const app = await serve({ web: root, port: 0, sample: true, repos: async () => [], voice });
@@ -185,7 +189,7 @@ const wait = setInterval(() => { if (Date.now() > end) clearInterval(wait); }, 2
 });
 
 test('sample mode checks a recording and runs nothing', async t => {
-  const { directory } = await fixture(t, '');
+  const { directory } = await fixture('');
   const app = await launch(['--sample', '--port', '45182'], { directory, checkout: fileURLToPath(new URL('../../', import.meta.url)),
     build: async () => {}, browser: () => {}, tools: () => { throw Error('No tools in sample mode'); } });
   t.after(() => app!.close());

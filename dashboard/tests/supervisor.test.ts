@@ -11,10 +11,12 @@ const file = fileURLToPath(new URL('./fixtures/swapping.ts', import.meta.url));
 
 async function start(t: TestContext, code: string) {
   const directory = await mkdtemp(join(tmpdir(), 'supervisor-'));
-  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const log = join(directory, 'log');
   const child = spawn(process.execPath, [file, log, code], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
-  t.after(() => { child.kill(); });
+  t.after(async () => {
+    child.kill();
+    await rm(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
   return { child, lines: async () => (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line)) };
 }
 

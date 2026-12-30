@@ -1,4 +1,4 @@
-import { test, type TestContext } from 'node:test';
+import { after, test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { request, type IncomingHttpHeaders } from 'node:http';
@@ -13,6 +13,12 @@ import { sampleRepos } from '../server/sample.ts';
 
 const NAME = 'desk.tail1234.ts.net';
 type Reply = { status: number; headers: IncomingHttpHeaders; text: string };
+
+/** Removed after every test has closed what uses them: a second instance can share a folder. */
+const folders: string[] = [];
+after(async () => {
+  for (const path of folders) await rm(path, { recursive: true, force: true, maxRetries: 3 });
+});
 
 /** Sends exactly these headers, a forged Host too. */
 function send(port: number, path: string, { method = 'GET', headers = {}, body }: { method?: string; headers?: Record<string, string>; body?: object } = {}): Promise<Reply> {
@@ -72,7 +78,7 @@ async function setup(t: TestContext, { directory, start = true, tunnel = tunnelO
   directory?: string; start?: boolean; check?: number; tunnel?: ReturnType<typeof tunnelOf>; snapshot?: Parameters<typeof serve>[0]['snapshot'];
 } = {}) {
   const path = directory ?? await mkdtemp(join(tmpdir(), 'remote-'));
-  if (!directory) t.after(() => rm(path, { recursive: true, force: true, maxRetries: 3 }));
+  if (!directory) folders.push(path);
   await writeFile(join(path, 'index.html'), 'the dashboard', 'utf8');
   const clock = { now: Date.now() };
   const lines: string[] = [];
@@ -344,7 +350,7 @@ test('a problem is said once, and remote mode comes back by itself', async t => 
 
 test('one who turns it on while a try fails does not wait for the pause', async t => {
   const path = await mkdtemp(join(tmpdir(), 'remote-'));
-  t.after(() => rm(path, { recursive: true, force: true, maxRetries: 3 }));
+  folders.push(path);
   const devices = new Devices(path);
   let closing = () => {};
   const inClose = new Promise<void>(done => { closing = done; });

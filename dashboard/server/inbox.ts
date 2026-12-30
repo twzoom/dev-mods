@@ -72,6 +72,11 @@ const producers: ((input: Input) => InboxItem[])[] = [
   ({ repos }) => repos.flatMap(repo => (repo.prs ?? []).filter(pr => isConflicting(repo, pr))
     .map(pr => conflictingPr(repo, pr, conflictFixOf(repo, pr)))),
   input => agents(input, session => session.group === 'needs-input' && session.state === 'waiting', 'agent-waiting', 'is waiting for your answer'),
+  // Its ID is the end of the turn, so another request of the same agent is announced again.
+  ({ sessions }) => (sessions ?? []).filter(session => session.phase === 'blocked').map(({ host, id, repo, folder, issue, at }) => ({
+    id: `agent-blocked:${host}:${id}:${at}`, kind: 'agent-blocked' as const, repo, place: folder, number: issue,
+    title: `${hostName[host]} needs you to go on`, since: at, action: { type: 'agents' as const },
+  })),
   input => agents(input, session => session.resume === true, 'agent-resume', 'needs you to resume it'),
   // Its ID is the end of the turn, as the time of the stall can become known better.
   // It names no work, as an Inbox item can go into a notification.

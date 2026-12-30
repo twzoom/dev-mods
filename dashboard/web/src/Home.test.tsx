@@ -280,6 +280,24 @@ it('a stalled agent asks for the owner and its main button goes on', () => {
   expect(page).not.toContain('Claude stalled');
 });
 
+it('an agent that needs the owner to go on shows its request, but a pull request that can merge comes first', () => {
+  const blocked = session('a', 'needs-input', { issue: 3, state: 'finished', phase: 'blocked', at: 5, actions: ['terminal', 'stop'], replies: true,
+    message: 'Please run the deploy script.', waits: { state: 'stalled', since: 0 } });
+  const inbox: InboxItem[] = [{ id: 'agent-blocked:claude:a:5', kind: 'agent-blocked', repo: 'atlas', number: 3, title: 'Claude needs you to go on', since: 5, action: { type: 'agents' } }];
+  const page = render({ repos: [{ ...repo, issues: [issue(3, { inWork: true })] }], sessions: [blocked], inbox });
+  expect(page).toContain('Needs you · 1');
+  expect(page).toContain('<span class="status asking">Waiting for you</span>');
+  expect(page).toContain('Please run the deploy script.');
+  expect(page).toMatch(/class="primary small"[^>]*>Continue</);
+  expect(page).not.toContain('but no turn followed');
+  expect(page).not.toContain('Claude needs you to go on');
+  const mergeable = render({ repos: [{ ...repo, issues: [issue(3, { inWork: true })], prs: [pr({ state: 'ready', reasons: [] }, { labels: ['merge:manual'] })] }], sessions: [blocked],
+    inbox: [...inbox, { id: 'pr-ready:atlas#4', kind: 'pr-ready', repo: 'atlas', number: 4, title: 'Change', since: 9, action: { type: 'merge', folder: 'atlas', number: 4, head: 'abc' } }] });
+  expect(mergeable).toContain('<span class="status passing">Ready to merge</span>');
+  expect(mergeable).toMatch(/class="[^"]*primary[^"]*"[^>]*>Merge</);
+  expect(mergeable).not.toMatch(/class="primary small"[^>]*>Continue</);
+});
+
 it('stops an agent only after the owner confirms', () => {
   const act = vi.fn(async () => 'Stopped');
   let shown: Work | undefined;

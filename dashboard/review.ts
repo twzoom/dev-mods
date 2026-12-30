@@ -21,7 +21,7 @@ export type Next = { kind: 'wait' | 'reply' | 'away'; session: Session } | { kin
 
 export function nextFor(all: Session[], folder: string, issue: number): Next {
   const sessions = all.filter(session => session.repo === folder && session.issue === issue && !session.limited).sort((a, b) => b.at - a.at);
-  const working = sessions.find(session => session.group === 'working');
+  const working = sessions.find(session => session.group === 'working' || session.phase === 'blocked' && session.state === 'working');
   if (working) return { kind: 'wait', session: working };
   const live = sessions.filter(session => session.state !== 'ended');
   const [session] = live.length ? live : sessions;

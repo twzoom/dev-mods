@@ -355,6 +355,11 @@ export function sampleSessions(now = Date.now()): Session[] {
     { host: 'claude', id: 'sample-14', state: 'working', group: 'working', last: 'finished', at: ago(12), name: 'workbench-8',
       repo: 'workbench', issue: 8, worktree: '8', branch: 'issue/8-nightly-import', limited: false, actions: ['terminal', 'stop', 'transcript'],
       ...waiting('running', [{ id: 'sample-d', kind: 'command', description: 'Run the full test suite', state: 'running', startedAt: ago(12) }]) },
+    // Its pull request merged, and the next step is the owner's.
+    { host: 'claude', id: 'sample-17', state: 'finished', group: 'needs-input', phase: 'blocked', last: 'finished', at: ago(17), name: 'atlas-20',
+      repo: 'atlas', issue: 20, branch: 'issue/20-publish-the-map', limited: false, actions: ['terminal', 'stop', 'transcript'],
+      replies: true, message: 'The pull request is merged, but the map is not online yet. Please run ./publish.sh on the server and tell me when it is done. Then I check the page.',
+      waits: { state: 'none', since: ago(17) }, idleSince: ago(17) },
     // Its reviewer ended, and it never went on.
     { host: 'claude', id: 'sample-15', state: 'finished', group: 'needs-input', phase: 'stalled', last: 'finished', at: ago(31), name: 'workbench-9',
       repo: 'workbench', issue: 9, worktree: '9', branch: 'issue/9-undo-in-the-editor', limited: false, actions: ['terminal', 'stop', 'transcript'],

@@ -18,6 +18,9 @@ test('what Resume does for each agent', () => {
     assert.equal(kind({ host, phase: 'pr-open' }), 'away');
     assert.deepEqual(nextFor([session({ host, state: 'ended', group: 'completed' })], 'garden', 6), { kind: 'start', host });
   }
+  // Going on with a blocked one would end what it still runs.
+  assert.equal(kind({ phase: 'blocked', group: 'needs-input', replies: true }), 'reply');
+  assert.equal(kind({ phase: 'blocked', group: 'needs-input', replies: true, state: 'working' }), 'wait');
   assert.equal(kind({ replies: true }, { id: 'two', replies: true }), 'away');
   assert.equal(kind({ state: 'ended', group: 'completed', at: 9 }, { id: 'two', replies: true }), 'reply');
   // Codex sessions from elsewhere tell too little to count.

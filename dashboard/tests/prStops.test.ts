@@ -103,3 +103,22 @@ test('a busy or changed session is decided again on the next scan', async () => 
   await stops.scan([repo], sessions);
   assert.equal(lines.length, 1);
 });
+
+test('waits until Claude Code told whether the agent needs the owner', async () => {
+  let time = 10_000;
+  let current = row({ at: 9900 });
+  const stopped: string[] = [];
+  const stops = new PrStops({ look: async () => ({ read: true, sessions: [current] }), log: async () => {}, inTerminal: () => false, now: () => time,
+    act: async (_host, id) => { stopped.push(id); return { status: 200, body: { message: 'Stopped' } }; } });
+  await stops.scan([repo], [current]);
+  assert.deepEqual(stopped, []);
+  // The scan had an older answer than the look, which says that it needs the owner.
+  time = 16_000;
+  const before = current;
+  current = row({ at: 9900, phase: 'blocked', group: 'needs-input', closedPr: undefined });
+  await stops.scan([repo], [before]);
+  assert.deepEqual(stopped, []);
+  current = before;
+  await stops.scan([repo], [current]);
+  assert.deepEqual(stopped, ['one']);
+});

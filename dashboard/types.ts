@@ -119,7 +119,7 @@ export type RepoSnapshot = Repo & {
 export type SessionHost = 'claude' | 'codex';
 export type SessionState = 'started' | 'working' | 'waiting' | 'finished' | 'ended';
 export type SessionGroup = 'needs-input' | 'review' | 'working' | 'completed';
-export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'fixing-conflict' | 'stalled' | 'pr-open' | 'pr-closed' | 'done' | 'idle' | 'unknown';
+export type SessionPhase = 'plan-review' | 'code-review' | 'mockups' | 'fixing-ci' | 'fixing-conflict' | 'blocked' | 'stalled' | 'pr-open' | 'pr-closed' | 'done' | 'idle' | 'unknown';
 /** A pull request that left the open list: when it was merged or closed, and which of the two. */
 export type ClosedPr = { pr: number; branch: string; merged: boolean; at: number };
 /** Something an agent launched, as its transcript or Codex tells it. Without `endedAt` no end was seen. */
@@ -333,7 +333,7 @@ export type RepoTokens = { folder: string; issues: IssueTokens[]; error?: string
 export type UsageState = {
   limits: ToolLimits[]; startLimits?: StartLimits; reading?: SessionHost[]; tokens: RepoTokens[]; tokensAt?: number;
 };
-export type InboxKind = 'agent-waiting' | 'agent-resume' | 'agent-stalled' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'batch-limit' | 'agent-cache' | 'review-sent';
+export type InboxKind = 'agent-waiting' | 'agent-blocked' | 'agent-resume' | 'agent-stalled' | 'mockups' | 'pr-ready' | 'ci-failing' | 'update-failed' | 'conflict' | 'merge-stopped' | 'batch' | 'batch-limit' | 'agent-cache' | 'review-sent';
 export type InboxAction =
   | { type: 'agents' }
   | { type: 'tools' }

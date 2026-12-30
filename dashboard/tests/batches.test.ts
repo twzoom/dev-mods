@@ -318,6 +318,10 @@ test('a stuck issue holds the later ones and says why', async t => {
   // It still runs something of its own, but only the owner can move it on.
   world.sessions = [session(1, { state: 'working', phase: 'mockups' })];
   assert.equal(await first(), 'asks: has mockups to approve');
+  for (const state of ['finished', 'working'] as const) {
+    world.sessions = [session(1, { state, phase: 'blocked' })];
+    assert.equal(await first(), 'asks: Claude needs you to go on');
+  }
   world.sessions = [session(1, { state: 'finished', phase: 'idle' })];
   assert.equal(await first(), 'started');
   later(3 * MINUTE);

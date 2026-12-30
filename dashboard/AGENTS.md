@@ -143,11 +143,15 @@ looks at agents that wait for the owner needs `hasWork`.
 | Hook lines | When a turn began or ended. `finished` also has `tasks`, what was in flight then, and `crons` |
 | Claude's transcript (`server/launches.ts`) | Description, start, end and result of each launch |
 | `<session>/subagents/agent-<id>.jsonl` and `.meta.json` | Last activity, kind, and an end without a notice |
-| `claude agents`, only when read after the last hook line | Whether the process exists and anything is in flight |
+| `claude agents`, only when read after the last hook line | Whether the process exists, anything is in flight and the agent needs the owner (`state: blocked`) |
 | Codex app-server (`server/threads.ts`) | All of it, for threads the dashboard follows |
 
 - `claude agents` stays `busy` after a turn until the last subagent and command ended (Claude Code 2.1.357). A read that says
   `idle` ends those, but says nothing about monitors and other kinds. A `busy` agent is never idle or stalled.
+- Claude Code sets `state` to `blocked` within a second of a turn that ended with a request, such as a step only the owner can do (2.1.358). No
+  hook tells of it. With a process the row also has a `status`, `idle` or `busy`; without one `blocked` is all it has, and `claude stop`
+  still clears it. It can also be set in a turn, so it counts only once the turn is over. A blocked session has the phase `blocked`, also while its work runs
+  and when its PR merged or its issue closed before the turn ended. A merge or close after that counts as the answer.
 - A `finished` line without `tasks` (an older hook) leaves it to the transcript. A transcript that can't be read means "can't tell".
 - Claude's service restarts a session whose process was lost, with a `started` line of source `resume` and without a turn. The
   work it ran is then recorded as stopped, so that agent stalls. Only a `working` line begins a turn.

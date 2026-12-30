@@ -21,14 +21,14 @@ import { answerable, endedSessions, hasAgent, holdsForAgent, shownSessions, type
 
 const askStatus: Record<string, [string, string]> = {
   'batch-limit': ['Batch waiting', 'muted'],
-  'agent-resume': ['Waiting to resume', 'asking'], 'agent-stalled': ['Stalled', 'asking'], mockups: ['Mockups to review', 'asking'], 'review-sent': ['Review sent', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
+  'agent-blocked': ['Waiting for you', 'asking'], 'agent-resume': ['Waiting to resume', 'asking'], 'agent-stalled': ['Stalled', 'asking'], mockups: ['Mockups to review', 'asking'], 'review-sent': ['Review sent', 'asking'], 'pr-ready': ['Ready to merge', 'passing'],
   'ci-failing': ['CI failing', 'failing'], conflict: ['Conflict', 'failing'], 'update-failed': ['Update failed', 'failing'],
   'merge-stopped': ['Merge stopped', 'failing'], batch: ['Batch needs you', 'asking'], 'agent-cache': ['Cache running out', 'asking'],
 };
 /** What a message to the agent settles. */
-const waits: InboxKind[] = ['agent-waiting', 'agent-resume', 'agent-stalled', 'agent-cache'];
+const waits: InboxKind[] = ['agent-waiting', 'agent-blocked', 'agent-resume', 'agent-stalled', 'agent-cache'];
 /** Items whose status already says all that their title does. */
-const plain: InboxKind[] = ['agent-waiting', 'agent-resume', 'agent-stalled', 'mockups', 'review-sent', 'pr-ready'];
+const plain: InboxKind[] = ['agent-waiting', 'agent-blocked', 'agent-resume', 'agent-stalled', 'mockups', 'review-sent', 'pr-ready'];
 const prStatus = { ready: ['Ready to merge', 'passing'], waiting: ['Not ready yet', 'running'], blocked: ['Blocked', 'failing'] } as const;
 const mergeText = { ready: ['passing', '✓ ready to merge'], waiting: ['running', '● waiting'], blocked: ['failing', '✗ blocked'] } as const;
 
@@ -121,7 +121,7 @@ export function WorkRow({ item, now, work, pick, onHome = false, suggested = fal
   const row = useRowBox(item.key, item.sessions);
   const needs = item.stage === 'needs';
   // The status column already says where the first agent stands.
-  const told = needs && asks[0] && ['agent-waiting', 'agent-resume', 'agent-stalled', 'mockups'].includes(asks[0].kind);
+  const told = needs && asks[0] && ['agent-waiting', 'agent-blocked', 'agent-resume', 'agent-stalled', 'mockups'].includes(asks[0].kind);
   const link = (address: string, text: string, className?: string) =>
     <a className={className} href={address + hash} onClick={event => follow(event, address + hash, onGo)}>{text}</a>;
 
@@ -160,7 +160,9 @@ export function WorkRow({ item, now, work, pick, onHome = false, suggested = fal
   const reachable = sessions.find(session => session.actions?.includes(away ? 'transcript' : 'terminal'));
   // The terminal is the way to an agent that the row can't answer.
   const asking = reachable !== undefined && !answers.some(opened)
-    && (reachable.group === 'needs-input' || asks[0]?.kind === 'agent-cache');
+    && (reachable.group === 'needs-input' || asks[0]?.kind === 'agent-cache')
+    // Something more pressing, such as a pull request that can merge, has the main button.
+    && !(reachable.phase === 'blocked' && ask && !waits.includes(ask.kind));
   const terminal = reachable && (away ? <span key="transcript">{link(transcriptPath(reachable), 'Transcript', asking && main() ? 'button primary small' : 'button small')}</span> : <button key="terminal" type="button" className={asking && main() ? 'primary small' : 'small'} disabled={work.busy}
     title={hints(reachable, 'terminal')} onClick={act(reachable, 'terminal')}>{labels.terminal}</button>);
   if (asking) buttons.push(terminal);

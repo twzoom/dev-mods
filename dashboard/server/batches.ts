@@ -82,10 +82,11 @@ function parse(text: string, key: string): Batch {
 
 const list = (numbers: number[]) => new Intl.ListFormat('en').format(numbers.map(number => `#${number}`));
 const settled = (issues: BatchIssue[]) => issues.every(issue => issue.deferred || issue.state === 'merged' || issue.state === 'closed');
-/** One with mockups to approve waits for the owner, whatever it still runs. */
-const workingAgent = (session: Session) => session.phase !== 'mockups' && (session.state === 'started' || session.state === 'working'
+/** One with mockups to approve or another request waits for the owner, whatever it still runs. */
+const requesting = ({ phase }: Session) => phase === 'mockups' || phase === 'blocked';
+const workingAgent = (session: Session) => !requesting(session) && (session.state === 'started' || session.state === 'working'
   || ['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict'].includes(session.phase ?? ''));
-const askingAgent = (session: Session) => session.state === 'waiting' || session.phase === 'mockups';
+const askingAgent = (session: Session) => session.state === 'waiting' || requesting(session);
 
 export class Batches {
   /** The page uses the thresholds from the same scan as the scheduler. */
@@ -373,7 +374,7 @@ export class Batches {
     if (working) return running(`${names[working.host]} is working`, issue.pr === undefined);
     const asking = agents.find(askingAgent);
     if (asking) {
-      return asks('agent', asking.phase === 'mockups' ? 'has mockups to approve' : `${names[asking.host]} asks you something`,
+      return asks('agent', asking.phase === 'mockups' ? 'has mockups to approve' : asking.phase === 'blocked' ? `${names[asking.host]} needs you to go on` : `${names[asking.host]} asks you something`,
         asking.at, true, issue.pr === undefined);
     }
     if (!repo.issues?.some(item => item.number === issue.number)

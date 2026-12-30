@@ -164,7 +164,7 @@ The next step is the first button, filled only when the row needs the owner:
 | Status | Main button |
 |---|---|
 | Waiting for permission, Asking a question | In the row's form (see Answering an agent), otherwise Open terminal |
-| Waiting to resume, Stalled, Cache running out | Continue, or Open terminal when the agent takes no message |
+| Waiting for you, Waiting to resume, Stalled, Cache running out | Continue, or Open terminal when the agent takes no message |
 | Mockups to review | Review mockups |
 | Review sent | Resume, which points the agent at the review (see Review) |
 | Ready to merge | Merge (asks first) |
@@ -286,13 +286,14 @@ Sessions in a terminal are left out. A session that Clean up… removed is gone 
 | Code review | Working, running | The same for the code reviewer | No |
 | Fixing CI | Working, running | The dashboard resumed it for a failed run on its PR, current turn | No |
 | Resolving conflict | Working, running | The dashboard resumed it for a conflict of its PR, current turn | No |
-| Waiting for permission / Asking a question / Waiting for you | Needs input, asking | Actual approval or input request | Yes |
+| Waiting for permission / Asking a question | Needs input, asking | Actual approval or input request | Yes |
+| Waiting for you | Needs input, asking | Claude ended its turn with something that only the owner can do, such as a deploy. Also with a PR open, while something it launched still runs, without a process, and when its PR merged or its issue closed before the turn ended | Yes |
 | Mockup review | Needs input, asking | Current mockup post awaits an owner reply | Yes |
 | Stalled | Needs input, asking | What it waited on finished, failed, stopped or is gone, nothing else runs and no turn followed within a minute. Also when its process ended meanwhile, while the session can go on and no newer one is on the issue | Yes, continue |
 | Idle | Needs input, asking | Confirmed idle, open issue, resumable session, no other phase | Yes, resume |
 | Idle | Inactive, muted | Finished or interrupted turn without a confirmed resume request, or a scheduled wake-up will start the next one | No |
 | PR open | Inactive, muted | Matched open PR, absent an explicit ask or active review | PR's own items |
-| PR merged / PR closed | Completed, muted | The issue's pull request closed after the current turn began; the dashboard stops the agent unless a terminal has it | No |
+| PR merged / PR closed | Completed, muted | The issue's pull request closed after the current turn began, or after it ended for an agent that was waiting for you; the dashboard stops the agent unless a terminal has it | No |
 | Activity unknown | Inactive, muted | Limited Codex session without current turn evidence | No |
 | Done | Completed, muted | Issue closed, or its PR merged before the dashboard saw it close | No |
 | Session ended / Moved to terminal | Completed, muted | Host ended or handed off session | No |
@@ -423,6 +424,7 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 | Inbox kind | When shown | Clears when | Owner needed |
 |---|---|---|---|
 | agent-waiting | Real permission or question wait, one item per prompt | Answered or work ends | Yes |
+| agent-blocked | A Claude agent that ended its turn with a request (Waiting for you, see Agents), one item per turn. A PR ready to merge goes first | New turn, Stop, or its PR closes | Yes |
 | agent-resume | Confirmed idle agent with open unfinished work and available terminal | New turn, review, PR open or completion | Yes |
 | agent-stalled | A stalled agent (see Agents), one item per stall. It never names the work | New turn, or the session ends for good | Yes |
 | mockups | Current mockup comment awaiting owner reply | Owner replies, next turn or phase clears | Yes |

@@ -1,7 +1,7 @@
 import type { InboxItem } from './state';
 
 /** The kinds worth interrupting for. */
-const notifyKinds = ['agent-waiting', 'agent-stalled', 'mockups', 'ci-failing'];
+const notifyKinds = ['agent-waiting', 'agent-blocked', 'agent-stalled', 'mockups', 'ci-failing'];
 
 /** The items to notify: new since the previous state. The first state announces nothing. */
 export function announce(previous: ReadonlySet<string> | undefined, items: InboxItem[]): InboxItem[] {

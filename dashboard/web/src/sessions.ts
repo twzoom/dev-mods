@@ -11,7 +11,7 @@ export const sessionColor = (session: Session) => colors[session.group];
 
 export function stateName(session: Session) {
   const phases = { 'plan-review': 'Plan review', 'code-review': 'Code review', mockups: 'Mockup review',
-    'fixing-ci': 'Fixing CI', 'fixing-conflict': 'Resolving conflict', stalled: 'Stalled',
+    'fixing-ci': 'Fixing CI', 'fixing-conflict': 'Resolving conflict', blocked: 'Waiting for you', stalled: 'Stalled',
     'pr-open': 'PR open', 'pr-closed': 'PR closed', done: 'Done', idle: 'Idle', unknown: 'Activity unknown' };
   if (session.phase === 'pr-closed' && session.closedPr) return `PR #${session.closedPr.number} ${session.closedPr.merged ? 'merged' : 'closed'}`;
   if (session.blank) return 'Ready';
@@ -49,6 +49,8 @@ export function waitText(session: Session, now: number): string | undefined {
     if (!on) return 'Something it started still runs';
     return `Waiting on ${nameIn(on)}${more ? ` and ${more} more` : ''}${since === undefined ? '' : `, ${duration(now - since)}`}`;
   }
+  // Its request matters more than what became of its work.
+  if (phase === 'blocked') return;
   if (state === 'waking') return `${sentence(on ? nameIn(on) : 'its work')} ${ended[on?.state ?? 'unknown']}, its next turn should start`;
   if (state === 'stalled') {
     // Without a time nobody saw it end.

@@ -980,3 +980,72 @@ test('an ended session leaves a day after its finished issue, and any other afte
   rows.length = 0;
   assert.deepEqual((await list.list(closed, [], cleared)).filter(row => !cleared.since(`session:${row.host}:${row.id}`, row.at)).map(row => row.id).sort(), ['gone', 'held', 'other']);
 });
+
+test('claude agents says that a session is blocked, with and without its process', () => {
+  const [idle, gone, busy] = parseAgents(JSON.stringify([
+    { sessionId: 'a', status: 'idle', state: 'blocked' }, { sessionId: 'b', state: 'blocked' }, { sessionId: 'c', status: 'busy', state: 'working' }]));
+  assert.deepEqual([idle.status, idle.blocked, gone.status, gone.blocked, busy.blocked], ['idle', true, 'blocked', true, undefined]);
+});
+
+/** An agent on issue 12 that Claude Code calls blocked. Its turn began at 100 and ended at 200. */
+async function blocked(t: import('node:test').TestContext) {
+  const { places, root } = await setup(t);
+  const [place] = places;
+  const cwd = join(root, 'atlas');
+  place.issues = [openIssue(12)];
+  place.fetchedAt = 500;
+  type Options = { status?: string; event?: import('../types.ts').SessionState; tasks?: { id: string; type?: string }[]; readAt?: number; hooked?: boolean;
+    more?: Partial<Parameters<typeof merge>[0][number]>[]; asks?: Parameters<typeof merge>[6]; notes?: Parameters<typeof merge>[5] };
+  const parts = ({ status = 'idle', event = 'finished', tasks = [], readAt = 500, hooked = true }: Options) => ({
+    hooks: hooked ? [{ host: 'claude' as const, id: 'one', event, cwd, at: 200, turnAt: 100, snapshot: { at: 200, tasks, crons: 0 } }] : [],
+    agents: { rows: [{ id: 'one', short: 'aaaaaaaa', name: 'atlas-12', status, cwd, startedAt: 50, blocked: true }], readAt, since: new Map([['one', 90]]) } });
+  const row = (options: Options = {}) => {
+    const { hooks, agents } = parts(options);
+    return merge(hooks, agents, places, 600, [], options.notes, options.asks, new Map([['one', []]]))[0];
+  };
+  return { place, places, parts, row, cwd };
+}
+
+test('an agent that ended its turn with a request needs the owner', async t => {
+  const { row, place, places, parts, cwd } = await blocked(t);
+  const shown = ({ phase, group, state, replies }: ReturnType<typeof row>) => [phase, group, state, replies];
+  assert.deepEqual(shown(row()), ['blocked', 'needs-input', 'finished', true]);
+  // Its process ended meanwhile, which Clean up must not take for the end of the session.
+  assert.deepEqual([...shown(row({ status: 'blocked' })), row({ status: 'blocked' }).actions], ['blocked', 'needs-input', 'finished', true, ['terminal', 'stop']]);
+  const { hooks, agents } = parts({ status: 'blocked' });
+  const found = presence([row({ status: 'blocked' })], hooks, agents.rows, [], true);
+  assert.deepEqual([found.places[0].busy, found.stopped], [true, []]);
+  // Without hook lines.
+  for (const status of ['idle', 'blocked']) assert.deepEqual(shown(row({ status, hooked: false })), ['blocked', 'needs-input', 'finished', true]);
+  // It asks while something it launched runs, which counts as work for everything else.
+  assert.deepEqual([...shown(row({ status: 'busy', tasks: [{ id: 'b1', type: 'shell' }] })), row({ status: 'busy', tasks: [{ id: 'b1', type: 'shell' }] }).waits?.state],
+    ['blocked', 'needs-input', 'working', true, 'running']);
+  // A turn is under way, it was stopped, or the read is from before the turn ended.
+  for (const options of [{ event: 'working' as const, status: 'busy' }, { event: 'ended' as const }, { readAt: 150 }]) {
+    assert.notEqual(row(options).phase, 'blocked', JSON.stringify(options));
+  }
+  // An open prompt and mockups say more.
+  const asks = new Map([['one', [{ id: 'q', at: 300, kind: 'question' as const, questions: [] }]]]);
+  assert.deepEqual([row({ asks }).state, row({ asks }).phase], ['waiting', undefined]);
+  const url = 'https://github.com/example/atlas/issues/12#issuecomment-1';
+  place.mockups = new Map([[12, { url, at: 150, answered: false }]]);
+  assert.equal(row({ notes: [{ repo: 'github.com/example/atlas', number: 12, kind: 'mockups', at: 150 }] }).phase, 'mockups');
+  // A newer session of the same agent took over.
+  const newer = { host: 'claude' as const, id: 'two', event: 'working' as const, cwd, at: 400, name: 'atlas-12' };
+  const both = merge([...parts({}).hooks, newer], { ...parts({}).agents, rows: [...parts({}).agents.rows,
+    { id: 'two', short: 'bbbbbbbb', name: 'atlas-12', status: 'busy', cwd, startedAt: 390 }], since: new Map([['one', 90], ['two', 390]]) }, places, 600);
+  assert.deepEqual(both.map(item => item.id), ['two']);
+});
+
+test('a request outlasts the merge before it, but not one after it', async t => {
+  const { row, place } = await blocked(t);
+  place.issues = [];
+  assert.equal(row().phase, 'blocked');
+  place.closed = new Map([[12, { pr: 50, branch: 'issue/12-map', merged: true, at: 150 }]]);
+  place.merged = new Map([[12, 150]]);
+  assert.equal(row().phase, 'blocked');
+  place.merged.set(12, 300);
+  assert.equal(row().phase, 'done');
+  place.closed.set(12, { pr: 50, branch: 'issue/12-map', merged: true, at: 300 });
+  assert.deepEqual([row().phase, row().group], ['pr-closed', 'completed']);
+});

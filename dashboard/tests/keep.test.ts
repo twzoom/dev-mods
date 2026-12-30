@@ -337,7 +337,7 @@ test("no caller can update someone else's branch", async t => {
   assert.deepEqual([head(), state.lines.length], [before, 0]);
 });
 
-test('a held update is logged once', async t => {
+test('a held update is reported with its reason', async t => {
   const { state, pass, tree } = await setup(t);
   await writeFile(join(tree, 'a.txt'), 'not committed\n');
   await pass();

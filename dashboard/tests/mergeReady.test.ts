@@ -34,7 +34,7 @@ async function setup(t: TestContext) {
 
   const checks = new Map<string, Check[]>([4, 7].map(number => [oid(names[number]), ['pass']]));
   const state = { merged: [] as string[], log: [] as string[], lines: [] as Omit<ActivityLine, 'v' | 'at'>[], now: 0, sleeps: 0, holds: [] as string[],
-    author: 'me', fork: false, via: [] as string[],
+    author: 'me', fork: false, both: false, broken: false, via: [] as string[],
     labels: { 4: 'merge:manual', 7: 'merge:manual' } as Record<number, string>, runs: new Map<string, number>(), failed: 0, working: false,
     /** The pull requests whose agent resolves a conflict. */
     resolves: [] as number[],
@@ -50,6 +50,7 @@ async function setup(t: TestContext) {
   const read = () => [4, 7].filter(open).map(number => ({
     ...parsePrs(JSON.stringify([{ number, headRefName: names[number], headRefOid: oid(names[number]), baseRefName: 'main',
       mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', labels: [{ name: state.labels[number] }], author: { login: state.author }, isCrossRepository: state.fork }]))[0],
+    ...state.both && { labels: ['merge:auto', 'merge:manual'] },
     checks: check(oid(names[number])) }));
   let prs = read();
   const contains = (head: string) => run(remote, 'merge-base', head, 'main').trim() === oid('main');
@@ -66,6 +67,7 @@ async function setup(t: TestContext) {
     sleep: async ms => { state.now += ms; state.sleeps++; await state.waits(runner.state(key)?.step ?? ''); },
     merge: async (_repo, number, head, hold, via = 'merge-ready') => {
       const held = await hold?.();
+      if (state.broken && !held) throw Error('GitHub is paused');
       if (held) return { merged: false, message: held, held };
       const name = names[number];
       assert.equal(oid(name), head);
@@ -313,4 +315,24 @@ test("Merge refuses to guess when main can't be read", async t => {
   assert.deepEqual(await runner.press(repo, 4, oid(names[4])),
     { merged: false, untested: true, message: 'Could not check whether #4 contains the newest main: GitHub is paused' });
   assert.deepEqual(state.log, []);
+});
+
+test('an error of the merge itself offers no untested merge, a failing account gives its reason', async t => {
+  const { state, source, runner, commit, names, oid } = await setup(t);
+  state.broken = true;
+  await assert.rejects(runner.press(repo, 4, oid(names[4])), /GitHub is paused/);
+  state.broken = false;
+  await commit('main', 'new.txt');
+  source.github.viewer = async () => { throw Error('no answer'); };
+  assert.deepEqual(await runner.press(repo, 4, oid(names[4])),
+    { merged: false, untested: true, message: `${behind(4)}, and your GitHub account could not be read: no answer` });
+});
+
+test('Merge treats a pull request with both merge labels as manual', async t => {
+  const { state, source, runner, commit, names, oid, finished } = await setup(t);
+  state.both = true;
+  await source.refreshed(key);
+  await commit('main', 'new.txt');
+  assert.match((await runner.press(repo, 4, oid(names[4]))).message, /Merge ready merges it once/);
+  await finished();
 });

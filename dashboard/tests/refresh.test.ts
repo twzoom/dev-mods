@@ -788,3 +788,11 @@ test('the Merge button never merges a commit without the newest main', async t =
   assert.ok(contains(state.merged[0].head, state.merged[0].main));
   assert.notEqual(state.merged[0].head, head);
 });
+
+test('a held update reaches the activity log once', async t => {
+  const { source, checkout, oid, row } = await readyRun(t);
+  const line = { branch: 'issue/1-edit', pr: 5, head: oid('issue/1-edit'), error: 'its agent is working' };
+  await source.held(checkout, line);
+  await source.held(checkout, line);
+  assert.deepEqual(row().activity!.map(entry => [entry.kind, entry.via, entry.error]), [['held', 'update', line.error]]);
+});

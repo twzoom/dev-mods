@@ -101,18 +101,25 @@ export class MergeReady {
     // Only what lands on the default branch has to be tested with it.
     if (pr.base !== base) return (await merge()).result;
 
-    try {
-      const { held, result } = await merge(async () => this.closed ? 'closing'
-        : await contains(source, context, pr) ? undefined : 'behind');
-      if (!held) return result;
-      if (held === 'closing') throw new Refused('The dashboard is closing');
-    } catch (error) {
-      if (error instanceof Refused) throw error;
-      return unmerged(`Could not check whether #${number} contains the newest ${base}: ${say((error as Error).message)}`);
-    }
+    // Only a failed check offers the untested merge: an error of the merge itself may come after GitHub merged.
+    let unread: string | undefined;
+    const { held, result } = await merge(async () => {
+      if (this.closed) return 'closing';
+      try { return await contains(source, context, pr) ? undefined : 'behind'; }
+      catch (error) {
+        unread = say((error as Error).message);
+        return 'unread';
+      }
+    });
+    if (!held) return result;
+    if (held === 'closing') throw new Refused('The dashboard is closing');
+    if (held === 'unread') return unmerged(`Could not check whether #${number} contains the newest ${base}: ${unread}`);
 
     const behind = `#${number} does not contain the newest ${base}`;
-    if (pr.fork || pr.author !== await source.github.viewer(repo)) {
+    let viewer: string;
+    try { viewer = await source.github.viewer(repo); }
+    catch (error) { return unmerged(`${behind}, and your GitHub account could not be read: ${say((error as Error).message)}`); }
+    if (pr.fork || pr.author !== viewer) {
       return unmerged(`${behind}, and the dashboard updates only your own branches`);
     }
     const manual = isManual(pr.labels);
@@ -125,8 +132,8 @@ export class MergeReady {
     if (outcome.state !== 'updated') throw changed();
     void source.refreshed(key);
     let next = 'Merge it once its checks have passed.';
-    if (pr.labels.some(label => label.toLowerCase() === 'merge:auto')) next = 'The merge workflow merges it once CI has passed.';
-    else if (manual) {
+    // The merge workflow skips a pull request with both labels, so `merge:manual` counts first.
+    if (manual) {
       try {
         // As it was before the update: the run takes the new commit as an update, and knows that the old one had checks.
         this.start(repo, [pr]);
@@ -134,7 +141,7 @@ export class MergeReady {
       } catch (error) {
         next = `${(error as Error).message}, so merge it once its checks have passed.`;
       }
-    }
+    } else if (pr.labels.some(label => label.toLowerCase() === 'merge:auto')) next = 'The merge workflow merges it once CI has passed.';
     return { merged: false, updated: true, message: `Updated #${number} with ${base}. ${next}` };
   }
 

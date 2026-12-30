@@ -34,6 +34,7 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
   const local = join(root, 'grove', '.claude');
   await mkdir(home); await mkdir(local, { recursive: true });
   const calls: string[][] = [];
+  const envs: NodeJS.ProcessEnv[] = [];
   const opened: Open[] = [];
   const log: string[] = [];
   const clock = { now: 100_000 };
@@ -59,7 +60,8 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
       if (fail === 'open') throw new Error('Could not open a window');
       log.push('open'); opened.push(command);
     },
-    invoke: async (_file, args) => {
+    invoke: async (_file, args, options) => {
+      envs.push((options as { env: NodeJS.ProcessEnv }).env);
       const at = args.indexOf('coding');
       if (!args.includes('session')) calls.push(at < 0 ? args : args.slice(at));
       const session = args.indexOf('session');
@@ -88,7 +90,7 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
   const start = (more: Partial<StartRequest> = {}) => agents.start({ repo, issue, action: 'work', host: 'claude', ...more });
   const save = (path: string, value: object) => writeFile(join(path, path === home ? 'settings.json' : 'settings.local.json'), JSON.stringify(value));
   const context = () => calls.at(-1)!.find(word => word.startsWith('--context='))!.slice(10);
-  return { agents, start, calls, opened, log, clock, root, home, local, save, context };
+  return { agents, start, calls, envs, opened, log, clock, root, home, local, save, context };
 }
 
 test('a paused GitHub host blocks launcher preview and confirmation', async t => {
@@ -330,6 +332,18 @@ test('a stopped session is no longer in the terminal that was opened on it', asy
   await rested.agents.act('claude', 'one', 'terminal');
   assert.equal((await rested.agents.reply('claude', 'one', 50, 'Proceed.')).status, 200);
   assert.equal(rested.agents.inTerminal('claude', 'one'), false);
+});
+
+test('a resumed session gets no login or session of the environment around the dashboard', async t => {
+  const names = ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDECODE'];
+  const before = names.map(name => process.env[name]);
+  t.after(() => names.forEach((name, index) => {
+    if (before[index] === undefined) delete process.env[name]; else process.env[name] = before[index];
+  }));
+  for (const name of names) process.env[name] = 'around';
+  const { agents, envs } = await setup(t, { sessions: [resting], target: claudeTarget, resumed: went('aaaaaaaa') });
+  assert.equal((await agents.reply('claude', 'one', 50, 'Go on')).status, 200);
+  assert.deepEqual(envs.map(env => [...names, 'GH_PROMPT_DISABLED'].map(name => env[name])), [[undefined, undefined, '1'], [undefined, undefined, '1']]);
 });
 
 test('a copy is stopped and a failed resume says that the agent is kept', async t => {

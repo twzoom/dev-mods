@@ -393,9 +393,11 @@ Shared paths alone do not trigger the red crack in Solar system.
 Branch updates, below it and hidden when empty, lists the branch being updated (the running color), own pull requests
 that are behind the default branch with the reason they were not updated, and, with "Pull" in the changes color, branches
 updated on GitHub that the machine they are worked on has to pull. Activity, the last section and hidden when empty, shows
-the last 10 updates, merges, stopped runs and agents stopped for a closed pull request, newest first, with their commit and age.
+the last 10 updates, updates that did not happen, merges, stopped runs and agents stopped for a closed pull request, newest first, with their commit and age.
 
 Every open pull request has a small Merge button on its row. It is live only when the pull request is ready, and asks first.
+A pull request that does not contain the newest default branch is updated instead of merged, and the note says who merges it once
+its checks pass. When it could not be updated, a second question gives the reason and offers "Merge untested".
 Otherwise it stays, disabled, and its title and the row say why: draft, conflicts, checks failing, behind the base branch, checks running. The Home screen's
 Solar panel has no list of pull requests and offers Merge only through its main button.
 

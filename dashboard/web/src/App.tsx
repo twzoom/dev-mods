@@ -321,7 +321,7 @@ export function App() {
   return <>
     <Dashboard state={state} error={expected(state?.tools?.restart, now) ? '' : error} actionError={actionError} route={route} now={now} view={phone ? phoneView : pending} folder={folder} pane={pane}
       actions={{
-        merge: (name, number, head) => merge(token(), name, number, head),
+        merge: (name, number, head, untested) => merge(token(), name, number, head, untested),
         mergeReady: (name, prs) => mergeReady(token(), name, prs),
         stopMergeReady: name => stopMergeReady(token(), name),
         batchPlan: (name, numbers, host) => batchPlan(token(), name, numbers, host),

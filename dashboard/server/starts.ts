@@ -62,7 +62,7 @@ async function readSettings(path: string): Promise<Settings> {
 const flowOff = (settings: Settings[]) =>
   isPluginOff('py-flow', Object.assign({}, ...settings.map(item => item.enabledPlugins)));
 
-/** A runner in the environment for agents, as a resumed session keeps the login it gets. It keeps the command's own last line of error for the page. */
+/** A runner in the environment that new agents get, without an inherited login. It keeps the command's own last line of error for the page. */
 function launcher(folder: string, invoke: (file: string, args: string[], options: object) => Promise<unknown> = execute) {
   const failure = { text: '', slow: false };
   const run: Runner = commandRunner(folder, async (file: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {

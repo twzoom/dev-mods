@@ -291,6 +291,68 @@ def test_start_sets_in_progress(
     assert fake.calls.count(set_call("In progress")) == 1
 
 
+@pytest.mark.parametrize(
+    ("variable", "key"),
+    [
+        (
+            "CODEX_THREAD_ID",
+            "a534e4570ac7b4bdcec57031bb8168a57f752a9715da5dd5e8e854cb221de89a",
+        ),
+        (
+            "CLAUDE_CODE_SESSION_ID",
+            "e46fcafe5551b0794b72534ff6d01b2bdf75a57346f1c19d1432f4c07edeb779",
+        ),
+    ],
+)
+@pytest.mark.parametrize("status", ["available", "missing", "failed"])
+def test_start_signals_session(
+    fake: Fake,
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+    key: str,
+    status: str,
+) -> None:
+    """Only a successful start links the session, even without issue statuses."""
+    monkeypatch.delenv("CODEX_THREAD_ID", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv(variable, "one")
+    if status == "missing":
+        fake.on(f"{API} repos/", out='{"number": 7}')
+    if status == "failed":
+        fake.on(SET_STATUS, rc=1, err="HTTP 502")
+    path = pr_flow.dashboard_events.event_directory() / f"{key}.json"
+    assert pr_flow.main(["status", "7", "backlog"]) == int(status == "failed")
+    assert not path.exists()
+    fake.on("rev-parse HEAD", rc=1)
+    assert pr_flow.main(["start", "7", "a-thing"]) == 1
+    assert not path.exists()
+    fake.on("rev-parse HEAD", out=HEAD)
+    assert pr_flow.main(["start", "7", "a-thing"]) == 0
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "v": 1,
+        "repo": "github.com/example/repo",
+        "kind": "in-work",
+        "number": 7,
+    }
+    assert pr_flow.main(["start", "8", "another"]) == 0
+    assert json.loads(path.read_text(encoding="utf-8"))["number"] == 8
+
+
+@pytest.mark.parametrize(
+    ("claude", "codex"), [("", ""), ("one", "two"), ("bad/id", ""), ("", "x" * 129)]
+)
+def test_start_without_a_clear_session(
+    root: Path, fake: Fake, monkeypatch: pytest.MonkeyPatch, claude: str, codex: str
+) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", claude)
+    monkeypatch.setenv("CODEX_THREAD_ID", codex)
+    assert pr_flow.main(["start", "7", "a-thing"]) == 0
+    before = list((root / "events").glob("*.json"))
+    assert len(before) == 1
+    assert pr_flow.main(["status", "7", "in-progress"]) == 0
+    assert list((root / "events").glob("*.json")) == before
+
+
 def test_start_only_warns_when_status_fails(
     fake: Fake, capsys: pytest.CaptureFixture[str]
 ) -> None:

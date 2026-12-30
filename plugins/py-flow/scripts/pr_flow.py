@@ -332,19 +332,30 @@ def remove_new_worktree(root: Path, wt: Path, branch: str) -> str:
 
 
 def set_status(
-    root: Path, number: int, status: str
+    root: Path, number: int, status: str, *, session: str | None = None
 ) -> tuple[github_repo.Remote, github_repo.Statuses]:
     """Set the issue's status where the repository has statuses; return what it has."""
+    remote = None
     try:
         remote = github_repo.origin(root)
         found = github_repo.statuses(root, remote, number)
+        if found.available:
+            options = (
+                "--method",
+                "PATCH",
+                "-f",
+                f"status={STATUSES[status]}",
+                "--silent",
+            )
+            run("set status", remote.api(f"issues/{number}", *options), cwd=root)
+            if not session and status in {"in-progress", "in-review"}:
+                dashboard_events.notify(remote.slug, number, "in-work")
     except github_repo.RepoError as error:
         fail("set status", str(error))
-    if found.available:
-        options = ("--method", "PATCH", "-f", f"status={STATUSES[status]}", "--silent")
-        run("set status", remote.api(f"issues/{number}", *options), cwd=root)
-        if status in {"in-progress", "in-review"}:
-            dashboard_events.notify(remote.slug, number, "in-work")
+    finally:
+        # The worktree is ready even if the host lacks statuses or the update failed.
+        if session and remote:
+            dashboard_events.notify(remote.slug, number, "in-work", session=session)
     return remote, found
 
 
@@ -374,10 +385,12 @@ def cmd_phase(root: Path, number: int, phase: str) -> str:
     return f"#{number}: phase {phase}"
 
 
-def try_status(root: Path, number: int, status: str) -> None:
+def try_status(
+    root: Path, number: int, status: str, *, session: str | None = None
+) -> None:
     """Set the status as a side step of another command: a failure only warns."""
     try:
-        set_status(root, number, status)
+        set_status(root, number, status, session=session)
     except FlowError as error:
         emit(sys.stderr, f"#{number}: warning: status {status} not set: {error}")
 
@@ -411,8 +424,8 @@ def cmd_start(root: Path, number: int, slug: str, base: str = "main") -> str:
         message = f"{error}; {remove_new_worktree(root, wt, branch)}"
         raise FlowError(message) from error
     run("uv sync", ["uv", "--directory", str(wt), "sync", *settings.sync])
-    try_status(root, number, "in-progress")
     line = f"#{number}: worktree {wt.relative_to(root).as_posix()} on {branch} at {head_sha(wt)[:8]}"
+    try_status(root, number, "in-progress", session=dashboard_events.session_key())
     return ", ".join([line, *notes])
 
 

@@ -35,7 +35,9 @@ it('shows what each CLI has left, with the reset of a low window', () => {
   expect(resetTime(NOW + 2 * HOUR, NOW)).not.toBe(resetTime(NOW + 26 * HOUR, NOW));
   expect(words(<StartLimits usage={usage} hosts={hosts} now={NOW + HOUR} />)).toContain('70% left · read 1h ago');
   expect(words(<StartLimits usage={{ tokens: [], limits: [{ id: 'claude', name: '', state: 'none', windows: [] }] }} hosts={hosts} now={NOW} />))
-    .toBe('Claude limits unknownCodex Reading the limits…');
+    .toBe('Claude No limits reportedCodex Reading the limits…');
+  expect(words(<StartLimits usage={{ tokens: [], limits: [{ id: 'claude', name: '', state: 'error', message: 'offline', windows: [] }] }} hosts={['claude']} now={NOW} />))
+    .toBe('Claude limits unknown');
   expect(screen()).toContain('aria-label="Limits left"');
 });
 

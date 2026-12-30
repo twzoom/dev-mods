@@ -154,10 +154,11 @@ export const agentEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
     !(name === 'TERM' && value === 'dumb') &&
     !/^(CLAUDE_CODE_|CLAUDE_PROJECT_|CODEX_(THREAD|SESSION|TOOL))|^(CLAUDECODE|CLAUDE_EFFORT|GH_REPO)$/.test(name)));
 
+/** Runs a CLI as agents run it: a `CLAUDE_CODE_OAUTH_TOKEN` passed on would have `claude` answer for a login without plan limits. */
 export const updateRunner = (cwd: string, timeout = 15 * 60_000): Run => (command, env, input) => new Promise(resolve => {
   const { file, args, verbatim } = commandLine(command);
   const child = execFile(file, args, {
-    cwd, timeout, env: { ...childEnv(), ...env }, windowsHide: true, maxBuffer: 8 * 1024 * 1024, windowsVerbatimArguments: verbatim,
+    cwd, timeout, env: { ...agentEnv(childEnv()), ...env }, windowsHide: true, maxBuffer: 8 * 1024 * 1024, windowsVerbatimArguments: verbatim,
   }, (error, stdout, stderr) => {
     const code = error ? (typeof error.code === 'number' ? error.code : 1) : 0;
     const detail = error?.killed ? 'timed out' : stderr || (typeof error?.code === 'string' ? error.message : '');

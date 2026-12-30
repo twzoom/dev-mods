@@ -17,7 +17,7 @@ import { sessionColor, stateName, waitText } from './sessions';
 import { FixButtons, InspectConflict } from './Start';
 import type { InboxItem, InboxKind, Pr, Repo, ReviewMark, Session, SessionAction, WorkIssue } from './state';
 import type { Work } from './useWork';
-import { answerable, hasAgent, holdsForAgent, shownSessions, type WorkItem } from './work';
+import { answerable, endedSessions, hasAgent, holdsForAgent, shownSessions, type WorkItem } from './work';
 
 const askStatus: Record<string, [string, string]> = {
   'batch-limit': ['Batch waiting', 'muted'],
@@ -94,6 +94,14 @@ export function StartButton({ repo, issue, work, now, box, resume = false, prima
   return <button type="button" className={primary ? 'primary small' : 'small'} disabled={work.busy || files.copying}
     onClick={() => work.start(repo, issue, resume ? 'resume' : 'work')}
     title={files.copying ? 'Your files are still being copied' : `${resume ? 'Resume' : 'Start work on'} #${issue.number} with a background ${hostNames[work.host]} agent. This uses tokens.${files.items.length ? ' Your files go along.' : ''}${autoTitle(work.pick, now)}`}>{resume ? 'Resume' : 'Start'}{autoLabel(work.pick)}</button>;
+}
+
+/** Hides the ended sessions of a list of finished rows at once. Nothing when there are none. */
+export function ClearEnded({ items, work }: { items: WorkItem[]; work: Work }) {
+  const ended = endedSessions(items);
+  if (!ended.length) return null;
+  return <button type="button" className="small" disabled={work.busy} title="Deletes nothing. New activity brings a session back"
+    onClick={() => work.clear(ended)}>Clear {plural(ended.length, 'ended session')}</button>;
 }
 
 /** One piece of work: where it stands, what it is, and what can be done with it next. */

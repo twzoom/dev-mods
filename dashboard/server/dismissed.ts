@@ -1,10 +1,14 @@
-/** Remembers which Inbox items the owner dismissed, also after a restart. */
+/** Remembers which Inbox items and ended sessions the owner dismissed, also after a restart. */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { replaceFile, whenFree } from './atomic.ts';
+import type { Session } from '../types.ts';
 
 /** How long a dismissal is kept. Its item is long gone by then. */
 const KEPT = 30 * 86_400_000;
+
+/** The ID of a session among them. */
+export const sessionItem = ({ host, id }: Pick<Session, 'host' | 'id'>) => `session:${host}:${id}`;
 
 /** `~/.dev-mods/dismissed/inbox.json`. Without a folder nothing is written. */
 export class Dismissed {
@@ -30,11 +34,15 @@ export class Dismissed {
 
   has(id: string) { return this.items.has(id); }
 
-  /** One at a time, as each rewrites the file. The item stays when it can't be saved. */
-  add(id: string) {
+  /** Whether it was dismissed at `time` or later, so that anything newer shows it again. */
+  since(id: string, time: number) { return (this.items.get(id) ?? -Infinity) >= time; }
+
+  /** One call at a time, as each rewrites the file. The items stay when they can't be saved. */
+  add(...ids: string[]) {
     const saved = this.saving.then(async () => {
       const now = this.now();
-      const items = new Map([...this.items].filter(([, at]) => now - at < KEPT)).set(id, now);
+      const items = new Map([...this.items].filter(([, at]) => now - at < KEPT));
+      for (const id of ids) items.set(id, now);
       if (this.file) await replaceFile(this.file, JSON.stringify({ v: 1, items: Object.fromEntries(items) }) + '\n');
       this.items = items;
     });

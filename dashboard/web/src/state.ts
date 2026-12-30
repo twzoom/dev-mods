@@ -223,6 +223,10 @@ export const actOn = (token: string, session: Session, action: SessionAction) =>
 export const dismissItem = (token: string, id: string) =>
   post<{ message: string }>(token, '/api/inbox-dismiss', { id }, 'Could not dismiss the warning').then(data => data.message);
 
+/** Hides ended sessions. Nothing is deleted. */
+export const clearSessions = (token: string, sessions: Session[]) =>
+  post<{ message: string }>(token, '/api/sessions-clear', { sessions: sessions.map(({ host, id }) => ({ host, id })) }, 'Could not clear the sessions').then(data => data.message);
+
 export const answerAgent = (token: string, { host, id }: Session, ask: AgentAsk, answer: AskAnswer) =>
   post<{ message: string }>(token, '/api/answer', { host, id, ask: ask.id, ...answer }, 'Could not send the answer').then(data => data.message);
 

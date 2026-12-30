@@ -125,7 +125,7 @@ A repo's card has:
 | Head | The name (opens the repo), CI on main, changes on main, a running batch, the last activity, then New session, Start batch and Open repo. Merge ready from two ready pull requests on |
 | Rows | What is under way: needs the owner, agents working, pull requests (ready ones first), then paused, each newest first |
 | Next up | The last row: the suggested issue, why, and Start (see Next up). Without one the foot says what holds the others up |
-| Foot | "3 more issues not started" and "Last finished: #11 …", which unfold. The issues that can start come first, the others say what they wait for. Finished has the last tasks, ended agents and a link to all closed issues on GitHub |
+| Foot | "3 more issues not started" and "Last finished: #11 …", which unfold. The issues that can start come first, the others say what they wait for. Finished has the last tasks, ended agents, "Clear 3 ended sessions" and a link to all closed issues on GitHub |
 
 On Home the drop box of a row without files is one quiet line without a border.
 
@@ -274,6 +274,10 @@ Codex reports nothing else for it and it never shows as waiting.
 Dismiss is for those sessions, as nothing tells when they close. It moves the row to
 Finished without stopping Codex; new activity brings the row back.
 For a live Codex session, the title of Open terminal explains that joining keeps the current turn running.
+
+An ended session leaves the page by itself: a day after its end when its issue is finished, else after a week. One on an open issue that can go on stays.
+"Clear 3 ended sessions", below Finished and in the head of Elsewhere, hides them at once and without asking, as it deletes nothing; new activity brings a session back.
+Sessions in a terminal are left out. A session that Clean up… removed is gone from the page right away.
 
 | Status | Group and color | When shown | Owner needed |
 |---|---|---|---|

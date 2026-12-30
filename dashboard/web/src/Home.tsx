@@ -14,7 +14,7 @@ import { Toast } from './Toast';
 import { Meters } from './Usage';
 import { AgentChoice, AgentSwitch, useWork, type Work, type WorkActions } from './useWork';
 import { inStage, matches, underWay, type WorkItem } from './work';
-import { statusOf, WorkRow } from './WorkRow';
+import { ClearEnded, statusOf, WorkRow } from './WorkRow';
 
 export type Notifications = { on: boolean; problem: string; onToggle: () => void };
 
@@ -125,9 +125,10 @@ function Board({ repos, items, sessions, row, text, now, hash, work, actions, on
     {cards.map(({ repo, items }) => <RepoCard key={repo.folder} repo={repo} items={items} sessions={sessions} work={work} actions={actions} now={now}
       row={named} text={text} hash={hash} onGo={onGo} onSession={onSession} />)}
     {rest.length > 0 && <section className="repo-block" aria-label="Elsewhere">
-      <div className="repo-head"><h2>Elsewhere</h2><div className="facts muted">Tools and agents outside these repos</div></div>
+      <div className="repo-head"><h2>Elsewhere</h2><div className="facts muted">Tools and agents outside these repos</div>
+        <div className="section-actions"><ClearEnded items={rest} work={work} /></div></div>
       <ul className="rows">{rest.map(item => <WorkRow key={item.key} item={item} now={now} work={work} onHome named={item.key === named} hash={hash} onGo={onGo} />)}</ul>
     </section>}
-    {!sessions.length && <p className="note muted">No agent sessions yet. Sessions appear once the agent-events plugin is installed (just update) and a Claude Code or Codex session starts.</p>}
+    {!sessions.length && <p className="note muted">No agent sessions to show. Sessions appear once the agent-events plugin is installed (just update) and a Claude Code or Codex session starts.</p>}
   </>;
 }

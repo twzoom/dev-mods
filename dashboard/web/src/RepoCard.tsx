@@ -12,7 +12,7 @@ import type { Repo, Session } from './state';
 import { changes, ciSymbols, lastActivity, mainCi } from './summary';
 import type { Work } from './useWork';
 import { inStage, matches, underWay, type WorkItem } from './work';
-import { WorkRow } from './WorkRow';
+import { ClearEnded, WorkRow } from './WorkRow';
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const sentence = (text: string) => text[0].toUpperCase() + text.slice(1);
@@ -104,7 +104,7 @@ export function RepoCard({ repo, items, sessions, work, actions, now, row, text 
           <span className="muted">{taskAge(task.at, now)}</span></div></li>)}
         {done.map(item => show(item))}
       </ul>
-      <p className="note"><a href={`https://${repo.host}/${repo.owner}/${repo.name}/issues?q=${encodeURIComponent('is:issue is:closed')}`} target="_blank" rel="noreferrer">All closed issues on GitHub</a></p>
+      <p className="note finished-foot"><ClearEnded items={done} work={work} /><a href={`https://${repo.host}/${repo.owner}/${repo.name}/issues?q=${encodeURIComponent('is:issue is:closed')}`} target="_blank" rel="noreferrer">All closed issues on GitHub</a></p>
     </>}
     {ready.dialog}
   </section>;

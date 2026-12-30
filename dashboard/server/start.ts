@@ -6,7 +6,7 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cacheSettings, loadSettings, savePlanet, saveSettings } from './settings.ts';
 import { cacheStep } from './cache.ts';
-import { Dismissed } from './dismissed.ts';
+import { Dismissed, sessionItem } from './dismissed.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
   sampleAgents, sampleBatch, sampleModels, sampleRemote, sampleSetup, sampleShares, sampleTools, sampleTranscripts, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
@@ -237,7 +237,7 @@ export async function launch(args: string[], options: Options = defaults) {
       snapshot: refresh ? async repos => {
         await refresh!.reconcile(repos);
         const state = refresh!.state(repos);
-        const sessions = await refresh!.sessionList(repos);
+        const sessions = await refresh!.sessionList(repos, dismissed);
         await markCaches!(sessions);
         // First, as a merge of the default branch also starts new CI runs.
         await live?.conflictFixer?.scan(state.repos, sessions);
@@ -278,7 +278,7 @@ export async function launch(args: string[], options: Options = defaults) {
         commit: (repo, request) => refresh!.commit(repo, request),
         push: (repo, request) => refresh!.push(repo, request),
         cleanupPlan: repo => refresh!.cleanupPlan(repo),
-        cleanupRun: (repo, ids) => refresh!.cleanupRun(repo, ids),
+        cleanupRun: (repo, ids) => refresh!.cleanupRun(repo, ids, id => dismissed.add(sessionItem({ host: 'claude', id }))),
         mockups: (repo, number) => mockups().latest(repo, number),
         mockupImage: (repo, number, comment, index) => mockups().image(repo, number, comment, index),
         reviewMockups: (repo, number, request) => refresh!.action(repo, () => mockups().review(repo, number, request)),

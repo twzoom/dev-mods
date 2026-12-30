@@ -4,6 +4,7 @@ import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'no
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
+import { Dismissed } from '../server/dismissed.ts';
 import { Threads } from '../server/threads.ts';
 import { CacheClock } from '../server/cache.ts';
 import { NotesWatch } from '../server/watch.ts';
@@ -932,4 +933,50 @@ test('an empty session leaves no row once it is over', async t => {
   const thread = { id: 'two', name: 'atlas: New session', cwd: join(root, 'atlas'), state: 'finished' as const, at: 5, blank: true as const };
   const [live] = merge([], undefined, places, 10, [thread]);
   assert.deepEqual([live.blank, live.replies, live.actions], [true, true, ['stop']]);
+});
+
+test('an ended session leaves a day after its finished issue, and any other after a week, also while claude agents lists it', async t => {
+  const { directory, sessions, places, root, open } = await setup(t);
+  const cwd = join(root, 'atlas'), DAY = 24 * 3600000, at = 1000;
+  // The process of `rested` ended by itself after its turn, and `stopped` was stopped. `gone` is not listed any more, `other` has no issue.
+  const names = { rested: 'atlas-3', stopped: 'atlas-4', gone: undefined, other: 'notes' };
+  for (const id of Object.keys(names)) {
+    await writeFile(join(sessions, `claude-${id}.jsonl`), line(id, 'working', cwd, at - 1) + line(id, 'finished', cwd, at) + (id === 'rested' ? '' : line(id, 'ended', cwd, at)));
+  }
+  await writeFile(join(sessions, 'codex-held.jsonl'), JSON.stringify({ v: 1, event: 'ended', session: 'held', cwd, time: at, name: 'atlas-3', terminal: true }) + '\n');
+  let now = at;
+  const rows = Object.entries(names).filter(([, name]) => name).map(([id, name]) => ({ id, name, short: id, status: 'done', cwd, startedAt: 1 }));
+  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map(rows.map(row => [row.id, 1])), rows }) };
+  const list = new Sessions(directory, () => {}, () => now, agents as never);
+  open.push(list);
+  const shown = async (after: number, more: Partial<Place> = {}) => {
+    now = at + after;
+    return (await list.list([{ ...places[0], fetchedAt: now, issues: [], prs: [], ...more }])).map(row => row.id).sort();
+  };
+  const all = ['gone', 'held', 'other', 'rested', 'stopped'];
+  assert.deepEqual(await shown(DAY), all);
+  assert.deepEqual(await shown(DAY + 1), ['gone', 'held', 'other']);
+  // What the page leaves out is still known to Clean up and to its own actions.
+  assert.equal(list.row('claude', 'rested')?.state, 'ended');
+  // Nothing tells yet that the issues are finished.
+  assert.deepEqual(await shown(DAY + 1, { issues: undefined, fetchedAt: undefined }), all);
+  assert.deepEqual(await shown(DAY + 1, { fetchedAt: at - 1 }), all);
+  assert.deepEqual(await shown(7 * DAY, { issues: undefined }), all);
+  // Those that are still listed may go on, if their issue proves open.
+  assert.deepEqual(await shown(7 * DAY + 1, { issues: undefined }), ['rested', 'stopped']);
+  assert.deepEqual(await shown(7 * DAY + 1), []);
+  // The owner's next message can go on in these.
+  const issues = [3, 4].map(number => ({ number, url: '', title: '', labels: [], assignees: [], status: '' })) as never;
+  assert.deepEqual(await shown(30 * DAY, { issues }), ['rested', 'stopped']);
+
+  // Without `claude agents` nothing tells the issue any more, so the sessions that left with it are remembered.
+  const cleared = new Dismissed(directory, () => now);
+  const add = t.mock.method(cleared, 'add');
+  const left = () => ['rested', 'stopped', 'gone', 'other'].filter(id => cleared.since(`session:claude:${id}`, at));
+  now = at + DAY + 1;
+  const closed = [{ ...places[0], fetchedAt: now, issues: [], prs: [] }];
+  for (let turn = 0; turn < 2; turn++) await list.list(closed, [], cleared);
+  assert.deepEqual([left(), add.mock.callCount()], [['rested', 'stopped'], 1]);
+  rows.length = 0;
+  assert.deepEqual((await list.list(closed, [], cleared)).filter(row => !cleared.since(`session:${row.host}:${row.id}`, row.at)).map(row => row.id).sort(), ['gone', 'held', 'other']);
 });

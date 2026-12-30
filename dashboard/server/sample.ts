@@ -336,6 +336,9 @@ export function sampleSessions(now = Date.now()): Session[] {
       limited: false, actions: ['terminal'] },
     { host: 'claude', id: 'sample-10', state: 'finished', group: 'completed', phase: 'done', last: 'finished', at: ago(60),
       repo: 'garden', issue: 2, limited: false, actions: ['terminal', 'stop'] },
+    // Its issue is finished, so it leaves the page a day after its end, or once the owner clears it.
+    { host: 'claude', id: 'sample-16', state: 'ended', group: 'completed', last: 'ended', at: ago(840),
+      name: 'garden-11', repo: 'garden', issue: 11, limited: false, actions: ['terminal', 'transcript'] },
     // Both were started without an issue, the second one without a prompt.
     { host: 'claude', id: 'sample-14', state: 'finished', group: 'review', phase: 'idle', last: 'finished', at: ago(6), name: 'atlas: The legend covers small islands. Turn this into an issue.',
       title: 'The legend covers small islands. Turn this into an issue.', repo: 'atlas', branch: 'main', limited: false, actions: ['terminal', 'stop', 'transcript'],

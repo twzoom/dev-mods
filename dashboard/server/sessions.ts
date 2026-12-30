@@ -10,6 +10,8 @@ import { untitled } from './names.ts';
 import { Messages } from './messages.ts';
 import { Threads, type LiveThread } from './threads.ts';
 import { FIX_WINDOW } from '../ci.ts';
+import { clearable } from '../ended.ts';
+import { sessionItem, type Dismissed } from './dismissed.ts';
 import { hasWork, waitOf, type Snapshot, type WaitInput } from '../waits.ts';
 import type { AgentAsk, CiStart, ClosedPr, ConflictStart, Launch, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
 import type { FlowNote } from './watch.ts';
@@ -18,6 +20,8 @@ import type { Issue, Pr } from '../../plugins/gh-status/types/index.d.ts';
 const AGENTS_EVERY = 15000;
 const NOTE_SLACK = 60_000;
 const HIDE_AFTER = 7 * 24 * 3600000;
+/** The same for a session whose issue is finished. */
+const HIDE_FINISHED = 24 * 3600000;
 const EVENTS: SessionState[] = ['started', 'working', 'waiting', 'finished', 'ended'];
 const GROUPS: SessionGroup[] = ['needs-input', 'working', 'review', 'completed'];
 const FILE = /^(claude|codex)-([\w-]{1,128})\.jsonl$/;
@@ -53,7 +57,7 @@ export type Agents = { rows: Agent[]; readAt: number; since: Map<string, number>
 export type Presence = {
   /** `busy`: it may still run. `working`: it is in a turn or a review, so its branch must not move. */
   places: { cwds: string[]; repo?: string; issue?: number; worktree?: string; busy: boolean; working?: boolean }[];
-  stopped: { short: string; name?: string; cwd: string }[];
+  stopped: { id: string; short: string; name?: string; cwd: string }[];
   /** `claude agents` just answered; without that a new session may be missing. */
   fresh: boolean;
 };
@@ -309,9 +313,24 @@ export function presence(rows: Session[], hooks: HookSession[], agents: Agent[],
     const hook = hooks.find(item => item.host === 'claude' && agentOf(item.id) === agent);
     if (!agent.short || !agent.cwd || !gone(agent)) return [];
     if (hook && (hook.terminal || hook.event !== 'ended')) return [];
-    return [{ short: agent.short, name: agent.name, cwd: agent.cwd }];
+    return [{ id: hook?.id ?? agent.id, short: agent.short, name: agent.name, cwd: agent.cwd }];
   });
   return { places, stopped, fresh };
+}
+
+/**
+ * Why an ended session is too old for the page, also while `claude agents` still lists it. Its issue counts as finished
+ * only by a list of open issues from after its end.
+ */
+export function outdated(row: Session, places: Place[], now: number): 'finished' | 'old' | undefined {
+  if (row.state !== 'ended' || row.group !== 'completed' || row.replies) return;
+  const place = row.issue === undefined ? undefined : places.find(item => item.repo.folder === row.repo);
+  if (now - row.at > HIDE_AFTER) {
+    // A listed agent may go on once its issue proves open.
+    const unsure = place && !place.issues && row.host === 'claude' && row.actions?.includes('terminal');
+    return unsure ? undefined : 'old';
+  }
+  if (clearable(row) && now - row.at > HIDE_FINISHED && place?.issues && (place.fetchedAt ?? 0) >= row.at && !isOpen(row, places)) return 'finished';
 }
 
 /** Agents start in the main checkout, so their name `<repo>-<issue>` tells the issue. */
@@ -656,11 +675,17 @@ export class Sessions {
     void this.agents.update();
   }
 
-  async list(places: Place[], notes: FlowNote[] = []): Promise<Session[]> {
+  /** `cleared` remembers the sessions that left with their issue: only `claude agents` tells the issue, and it can stop listing them. */
+  async list(places: Place[], notes: FlowNote[] = [], cleared?: Pick<Dismissed, 'since' | 'add'>): Promise<Session[]> {
     await this.watch.reconcile().catch(() => {});
     // The command can take seconds; this list uses the last answer and the next one the new.
     void this.agents.update();
-    const rows = this.rows = await this.merged(places, notes);
+    this.rows = await this.merged(places, notes);
+    const now = this.now();
+    const why = new Map(this.rows.map(row => [row, outdated(row, places, now)]));
+    const rows = this.rows.filter(row => !why.get(row));
+    const left = this.rows.filter(row => why.get(row) === 'finished' && cleared?.since(sessionItem(row), row.at) === false).map(sessionItem);
+    if (left.length) await cleared!.add(...left).catch((error: Error) => console.error('Dashboard dismissed items:', error.message));
     const paths = new Map(rows.flatMap(row => {
       const path = row.replies ? this.target(row.host, row.id)?.transcript : undefined;
       return path ? [[row, path] as const] : [];

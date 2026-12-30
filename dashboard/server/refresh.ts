@@ -157,8 +157,8 @@ export class Refresh {
     void this.refresh(key);
   }
 
-  async sessionList(repos: Repo[]) {
-    return this.sessions?.list(this.places(repos), this.notes?.notes()) ?? [];
+  async sessionList(repos: Repo[], cleared?: Parameters<Sessions['list']>[2]) {
+    return this.sessions?.list(this.places(repos), this.notes?.notes(), cleared) ?? [];
   }
 
   session(...args: Parameters<Sessions['target']>) { return this.sessions?.target(...args); }
@@ -679,10 +679,11 @@ export class Refresh {
     return cleanupPlan(this.cleaning(repo));
   }
 
-  cleanupRun(repo: Repo, ids: string[]) {
+  /** `removed` hears of each session that is gone. */
+  cleanupRun(repo: Repo, ids: string[], removed?: CleanupContext['removed']) {
     this.github.assertAvailable(repo.host);
     return this.action(repo, async () => {
-      try { return await cleanupRun(this.cleaning(repo), ids); }
+      try { return await cleanupRun({ ...this.cleaning(repo), removed }, ids); }
       finally { await this.agentsChanged(); }
     });
   }

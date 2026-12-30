@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { parsePrs } from '../../plugins/gh-status/hooks/gh.ts';
-import { GitHub, slug } from '../server/github.ts';
+import { GitHub, RequestFailed, slug } from '../server/github.ts';
 import { Keeper } from '../server/keep.ts';
 import { MergeReady } from '../server/mergeReady.ts';
 import { Refresh } from '../server/refresh.ts';
@@ -729,6 +729,115 @@ test('a pull request that leaves the open list is read once to tell merged from 
   await refresh.refresh(slug(repo));
   // A failed read is tried again; once read, a pull request is not read again. One still open is only dropped.
   assert.deepEqual(reads, [5, 6, 7, 5, 6, 7]);
+});
+
+/** A repository where PR #5 of issue #4 merges, and GitHub's list keeps showing the issue. */
+async function merging(t: TestContext) {
+  const issue = { number: 4, title: 'Map', url: 'https://github.com/example/repo/issues/4', labels: [], assignees: [] };
+  const world = { now: 1_000_000, merged: false, open: true, listed: true, fraction: 1, full: 0, asked: 0,
+    error: undefined as Error | undefined, pullFails: false };
+  class Fake extends GitHub {
+    override async snapshot() {
+      world.full++;
+      return { ...initial, pending: [], issues: world.listed ? [issue] : [],
+        prs: world.merged ? [] : [{ number: 5, branch: 'issue/4-map', closes: [], labels: [], fork: false }] } as never;
+    }
+    override fraction() { return world.fraction; }
+    override async pull() {
+      if (world.pullFails) throw Error('offline');
+      return { open: false, head: 'tip', base: 'main', fork: false, labels: [], commit: 'landed', closedAt: world.now } as never;
+    }
+    override async isOpen() { world.asked++; if (world.error) throw world.error; return world.open; }
+    override async finished() { return []; }
+    override async readComments() {}
+    override async viewer() { return 'me'; }
+  }
+  const refresh = new Refresh('.', new Fake(() => async () => ({ stdout: JSON.stringify([issue]), stderr: '', exitCode: 0 })), () => world.now,
+    async () => ({ branch: 'main', ahead: 0, behind: 0, dirty: 0, branches: [], revision: 'a', worktrees: [] }), async () => {},
+    () => async () => ({ stdout: JSON.stringify([issue]), stderr: '', exitCode: 0 }));
+  t.after(() => refresh.close());
+  await refresh.reconcile([repo]); await setImmediate();
+  return { world, refresh,
+    shown: () => refresh.state([repo]).repos[0].issues!.map(({ number }) => number),
+    read: () => refresh.refresh(slug(repo)),
+    tick: async (ms = 30_000) => { world.now += ms; await refresh.reconcile([repo]); await setImmediate(); } };
+}
+
+test('a closed issue that the open list still holds after its merge is left out', async t => {
+  const { world, refresh, shown, read, tick } = await merging(t);
+  assert.deepEqual([shown(), world.asked], [[4], 0]);
+  world.merged = true; world.open = false;
+  await read();
+  assert.deepEqual([shown(), world.asked], [[], 1]);
+  assert.deepEqual(await refresh.search(repo, 'map'), []);
+  // Nothing is left to poll for, and the list stays wrong past the five minutes.
+  await tick(); await tick(300_000);
+  assert.deepEqual([world.full, world.asked], [2, 1]);
+  await read(); await read();
+  assert.deepEqual([shown(), world.asked], [[], 3]);
+  // Reopened.
+  world.open = true;
+  await read();
+  assert.deepEqual([shown(), world.asked], [[4], 4]);
+  await read();
+  assert.equal(world.asked, 4);
+});
+
+test('an issue closed after its merge is noticed by the poll, one left open stays without more reads', async t => {
+  const { world, shown, read, tick } = await merging(t);
+  world.merged = true;
+  await read();
+  await tick();
+  assert.deepEqual([shown(), world.full, world.asked], [[4], 2, 2]);
+  world.fraction = .04;
+  await tick(60_000);
+  assert.equal(world.asked, 2);
+  world.fraction = .19;
+  await tick(); await tick();
+  assert.equal(world.asked, 3);
+  world.fraction = 1;
+  world.open = false;
+  await tick();
+  assert.deepEqual([shown(), world.full], [[], 3]);
+});
+
+test('an issue left open by its merge stays listed and is not asked for forever', async t => {
+  const { world, shown, read, tick } = await merging(t);
+  world.merged = true;
+  await read();
+  await tick(300_000);
+  const { asked, full } = world;
+  await tick(); await tick();
+  assert.deepEqual([shown(), world.asked, world.full], [[4], asked, full]);
+});
+
+test('a failed read of the merge or its issue is tried again at the next poll', async t => {
+  const { world, shown, read, tick } = await merging(t);
+  world.merged = true; world.open = false; world.pullFails = true;
+  await read();
+  assert.deepEqual([shown(), world.asked], [[4], 0]);
+  world.pullFails = false; world.error = Error('offline');
+  await tick();
+  assert.deepEqual([shown(), world.asked, world.full], [[4], 1, 2]);
+  // Offline longer than the five minutes.
+  await tick(300_000);
+  world.error = undefined;
+  await tick();
+  assert.deepEqual([shown(), world.full], [[], 3]);
+  // The last answer counts while it can't be read.
+  world.error = Error('offline');
+  await read();
+  assert.deepEqual(shown(), []);
+});
+
+test('an issue GitHub refuses to show is given up after five minutes', async t => {
+  const { world, shown, read, tick } = await merging(t);
+  world.merged = true; world.error = new RequestFailed(404, 'Not Found');
+  await read();
+  await tick(300_000);
+  const { asked } = world;
+  await tick();
+  assert.deepEqual([shown(), world.asked], [[4], asked]);
 });
 
 test('finished tasks and what issues wait for come with the snapshot and survive a failed read', async t => {

@@ -55,11 +55,13 @@ test('cancelled snapshots never dispatch another page', async () => {
   assert.equal(calls, 1);
 });
 
-test('only ready manual PRs are watched together for closure or a new head', async () => {
+test('ready manual PRs and passed auto PRs are watched together for closure or a new head', async () => {
   const row = { id: 'PR_a', number: 1, title: '', headRefName: 'topic', headRefOid: 'tip', url: '', updatedAt: '',
     mergeStateStatus: 'CLEAN', mergeable: 'MERGEABLE', isDraft: false, isCrossRepository: false, labels: { nodes: [{ name: 'merge:manual' }] },
     closingIssuesReferences: { nodes: [] }, commits: { nodes: [] } };
   const nodes = [row, { ...row, number: 2, isDraft: true }, { ...row, number: 3, labels: { nodes: [] } }];
+  const auto = (id: string, state: string) => ({ ...row, id, mergeStateStatus: 'UNKNOWN', labels: { nodes: [{ name: 'merge:auto' }] },
+    commits: { nodes: [{ commit: { statusCheckRollup: { state, contexts: { nodes: [{ status: 'COMPLETED', conclusion: state }] } } } }] } });
   const watched = { id: row.id, state: 'OPEN', headRefOid: 'tip' };
   const github = new GitHub(() => async args => {
     const body = args[5].includes('actions/runs') ? { workflow_runs: [] } : args[5].includes('/issues?') ? []
@@ -78,6 +80,9 @@ test('only ready manual PRs are watched together for closure or a new head', asy
   assert.equal(await changed(), true);
   watched.state = '';
   await assert.rejects(changed());
+  // GitHub may not know yet whether an auto PR can merge when its checks are done.
+  nodes.splice(0, 3, auto('PR_b', 'SUCCESS'), auto('PR_c', 'FAILURE'));
+  assert.deepEqual((await github.snapshot(repo)).ready, [{ id: 'PR_b', head: 'tip' }]);
 });
 
 test('a squash merge must match the branch, head, repository and default base', async () => {

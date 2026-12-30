@@ -90,8 +90,9 @@ Use UTF-8 and node:path for filesystem operations.
 The server reads GitHub through the gh-status runner and shared parsers. It refreshes on action
 completion and versioned pr-flow notes, with a ten-minute backup interval. Git ref notifications
 read local Git state only. Automatic local Git reads disable configured fsmonitor commands. Keep
-the discovery root limited to trusted Git checkouts. Active checks and ready manual PRs are polled at 30-second intervals.
-When a ready PR closes or moves, or a poll failed while PRs are ready, refresh the snapshot. Below 5% pause these PR polls too.
+the discovery root limited to trusted Git checkouts. Active checks, ready manual PRs and
+`merge:auto` PRs whose checks passed are polled at 30-second intervals. When a polled PR closes or moves,
+or a poll failed while there are such PRs, refresh the snapshot. Below 5% pause these PR polls too.
 Conditional GETs reuse ETags in memory, and host quotas slow periodic reads below 20% and suspend backup polls
 below 5%. Rate limits suspend GitHub reads for the affected host until the reset or retry time.
 Failed refreshes retain the last successful snapshot and timestamp. Issue comment pages, read for mockup replies,
@@ -364,6 +365,12 @@ Each GitHub refresh compares the open pull requests with the last list, in memor
 one per issue goes to `Place.closed`; nothing happens on the first snapshot, and a pull request that closed while the
 dashboard was off is not seen. `classify` then gives that issue's sessions the phase `pr-closed` (Completed, "PR #n merged"
 or "PR #n closed") unless a turn began after the close or another pull request is open. It never gives Resume or an Inbox item.
+
+GitHub's list of open issues can be behind a merge, and the merge workflow closes the issue only after it. So for five minutes
+after a merge was seen (`Remote.settling`), each refresh asks `issues/<n>` for the merged PR's issues that the list still holds and
+leaves the closed ones out. While one is still shown, or the PR could not be read, the 30-second poll asks too and
+refreshes once it is closed. An issue that is open stays listed; one that is closed is asked for as long as the list
+holds it. These reads stop below 5% of the quota, and an issue that can't be read keeps its last answer.
 
 `server/prStops.ts` stops those agents, once per session and pull request: `claude stop` or `Threads.stop`, through
 `Agents.act`. It leaves alone `limited` sessions, sessions a terminal took over (Codex's `terminal`; for Claude, the ones this

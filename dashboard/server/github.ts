@@ -4,7 +4,7 @@ import { graphPrs, restRuns, parseOpenIssues, githubApiArgv, dashboardPrFields, 
   dashboardPrPage, dashboardDefaultBranch, dashboardPending, dashboardChecksPending, validateRestRuns, validateRestIssues } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Runner } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Repo } from './repos.ts';
-import { isManual } from '../queue.ts';
+import { isAuto, isManual } from '../queue.ts';
 import type { Quota } from '../types.ts';
 import { finishedTasks } from './finished.ts';
 
@@ -203,7 +203,8 @@ export class GitHub {
     } while (cursor);
     const parsedRuns = restRuns(runs);
     const parsedPrs = graphPrs(prs);
-    const ready = parsedPrs.flatMap((pr, i) => isManual(pr.labels) && mergeStatus(pr).state === 'ready'
+    // The merge workflow starts after the checks, so a passed `merge:auto` PR can merge with nothing pending.
+    const ready = parsedPrs.flatMap((pr, i) => (isManual(pr.labels) && mergeStatus(pr).state === 'ready') || (isAuto(pr.labels) && pr.checks === 'pass')
       ? [{ id: prs[i].id as string, head: pr.head }] : []);
     const pending = dashboardPending(runs, prs);
     const issueBodies = new Map<number, string>(issues.map(r => [r.number, r.body ?? '']));
@@ -328,7 +329,7 @@ export class GitHub {
       failed: failures.length, failures };
   }
 
-  /** A merge outside the dashboard sends no event. Read only the state and tip of ready manual PRs. */
+  /** A merge outside the dashboard sends no event. Read only the state and tip of the PRs that can merge any moment. */
   async readyChanged(repo: Repo, ready: { id: string; head?: string }[], active: () => boolean) {
     const query = 'query($ids:[ID!]!) { nodes(ids:$ids) { id ... on PullRequest { state headRefOid } } }';
     const { nodes } = await this.graph(repo, ['-f', 'query=' + query, ...ready.flatMap(({ id }) => ['-f', 'ids[]=' + id])], active);

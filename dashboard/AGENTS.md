@@ -263,7 +263,7 @@ What agents ask and say goes to the page only: never to `events/`, the activity 
   from the list of `claude agents` does not show there, so while that list is open no Claude agent is stopped automatically. Codex's `terminal` flag only says that one joined at some time.
 - `Agents.reply` asks `claude agents` again first and refuses when the session went on or another agent works on the
   issue. The stop's own hook line and the new turn's are ordinary ones, so nothing else needs to know of a reply.
-- `server/messages.ts` reads the last message from the end of the transcript, only for sessions that take a reply.
+- `server/messages.ts` reads the last message from the end of the transcript, for sessions that take a reply or whose turn is over.
 - `server/mockups.ts` shows PNG images of the issue's own repository at a full commit ID, read through the API. It posts the decision with a
   hidden marker, so that a second try after a failed reply posts nothing twice.
 
@@ -398,7 +398,7 @@ which is forgotten once the list no longer holds it: listed again, it was reopen
 - `pr-closed`: the agent's pull request closed. Once per session and pull request, as soon as its turn ended and Claude Code told whether it is
   `blocked`. Only for the issue's own agent: a session with a title and a Claude session not named `<repo>-<issue>` are left to the next rule.
 - `complete`: nothing is left for the agent or the owner, for `COMPLETE` (5 min) after the turn. Once per turn. Claude Code must say `done`, no issue of
-  it may be open and no pull request of its issue or branch, nothing may run or be scheduled as far as can be told, and its last message must not ask anything
+  it may be open and no pull request of its issue or branch, by lists read after the turn, nothing may run or be scheduled as far as can be told, and its last message must not ask anything
   near its end (`asksOwner`). Codex has nothing like `done`, and no message goes on in a thread that was let go, so there only the end of its issue counts.
 
 Both leave alone `limited` sessions, anything with running work and what is open in a terminal, which is looked at again after a minute. In

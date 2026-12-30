@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { AgentStops, asksOwner, COMPLETE } from '../server/agentStops.ts';
 import type { ActivityLine, RepoSnapshot, Session } from '../types.ts';
 
-const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas', issues: [], prs: [] } as unknown as RepoSnapshot;
+const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas', issues: [], prs: [], fetchedAt: 1000 } as unknown as RepoSnapshot;
 const row = (more: Partial<Session> = {}): Session => ({ host: 'claude', id: 'one', state: 'finished', group: 'completed', last: 'finished',
   at: 1, repo: 'atlas', issue: 12, name: 'atlas-12', phase: 'pr-closed', closedPr: { number: 30, merged: true, branch: 'issue/12-map' },
   limited: false, actions: ['terminal', 'stop'], ...more });
@@ -182,7 +182,7 @@ test('leaves an agent alone while anything is left or in doubt', async () => {
     await stops.scan([busy], [over(more)]);
     assert.deepEqual(stopped, [], JSON.stringify(more));
   }
-  for (const missing of [{ prs: undefined }, { issues: undefined }]) {
+  for (const missing of [{ prs: undefined }, { issues: undefined }, { stale: true }, { fetchedAt: 999 }, { fetchedAt: undefined }]) {
     const { stops, stopped } = setup([over({ issue: 12, phase: 'done' })], late);
     await stops.scan([{ ...repo, ...missing }], [over({ issue: 12, phase: 'done' })]);
     assert.deepEqual(stopped, []);
@@ -204,6 +204,16 @@ test('each stop reads everything again, as the owner can have gone on meanwhile'
   const { stops, stopped, lines, looks } = setup(sessions, options);
   await stops.scan([repo], [...sessions]);
   assert.deepEqual([stopped, lines.length, looks()], [['claude:one'], 1, 3]);
+});
+
+test('one look is enough while nothing can be told or the list of agents is open', async () => {
+  for (const held of [{ list: true }, { unseen: true }]) {
+    const sessions = [over(), over({ id: 'two' }), over({ id: 'three' })];
+    const { stops, stopped, looks } = setup(sessions, { ...late, ...held });
+    await stops.scan([repo], sessions);
+    await stops.scan([repo], sessions);
+    assert.deepEqual([stopped, looks()], [[], 1]);
+  }
 });
 
 test('a question near the end counts, a question mark in an address does not', () => {

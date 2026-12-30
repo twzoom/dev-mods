@@ -18,6 +18,7 @@ type Options = {
   now?: () => number;
 };
 type Why = 'pr-closed' | 'complete';
+type Due = { session: Session; repo: RepoSnapshot; why: Why; key: string };
 
 /** The owner may answer right after reading, so a complete agent stays for this long. */
 export const COMPLETE = 5 * 60_000;
@@ -45,7 +46,9 @@ function prClosed(session: Session, repo: Pick<Repo, 'name'>, at: number) {
 }
 
 /** Whether nothing is left, for the agent or for the owner. In doubt there is. */
-function complete(session: Session, repo: Pick<RepoSnapshot, 'issues' | 'prs'>, at: number) {
+function complete(session: Session, repo: RepoSnapshot, at: number) {
+  // The lists of issues and pull requests must be from after its turn, which can have opened one.
+  if (repo.stale || (repo.fetchedAt ?? 0) < session.at) return false;
   const claude = session.host === 'claude';
   const rests = session.state === 'finished' && !session.blank && !session.asks?.length && at - session.at >= COMPLETE;
   const nothingRuns = session.waits?.state === 'none' && !session.waits.scheduled;
@@ -91,13 +94,24 @@ export class AgentStops {
       return key && !this.tried.has(key) && !this.later.has(key) ? [{ session, repo, why, key }] : [];
     });
     if (!due.length) return Promise.resolve();
-    return this.running = (async () => { for (const item of due) await this.stop(item); })()
+    return this.running = this.each(due)
       .catch(error => console.error('Dashboard agent stop:', (error as Error).message))
       .finally(() => { this.running = undefined; });
   }
 
-  private async stop({ session, repo, why, key }: { session: Session; repo: RepoSnapshot; why: Why; key: string }) {
+  private async each(due: Due[]) {
+    for (const [index, item] of due.entries()) {
+      if (await this.stop(item)) continue;
+      // What holds this one holds every other one of its CLI, and each look takes seconds.
+      for (const { session, key } of due.slice(index)) if (session.host === item.session.host) this.later.set(key, this.now() + AGAIN);
+      return;
+    }
+  }
+
+  /** Answers false when no session of its CLI can be stopped now. */
+  private async stop({ session, repo, why, key }: Due): Promise<boolean> {
     const { host, id } = session;
+    let held = false;
     /** Each stop takes seconds, so everything is read again for each session. */
     const ready = async () => {
       const at = this.now();
@@ -108,7 +122,8 @@ export class AgentStops {
       // Read last, as the owner can open one at any moment.
       const terminals = await this.options.terminals();
       // The owner can have any agent open in Claude's own list.
-      if (terminals && !terminals.on(host, id) && !(host === 'claude' && terminals.list)) return true;
+      held = !terminals || host === 'claude' && terminals.list;
+      if (!held && !terminals!.on(host, id)) return true;
       this.later.set(key, at + AGAIN);
       return false;
     };
@@ -117,11 +132,12 @@ export class AgentStops {
     try {
       const reply = await this.options.act(host, id, ready);
       // The owner's own action on it, or a change since the scan: a later one decides again.
-      if (reply.status === 404 || reply.status === 409) { this.tried.delete(key); return; }
+      if (reply.status === 404 || reply.status === 409) { this.tried.delete(key); return !held; }
       if (reply.status !== 200) error = reply.body.message;
     } catch (problem) { error = (problem as Error).message; }
     const { closedPr, issue } = session;
     await this.options.log(repo, { kind: 'agent-stop', via: why, ...why === 'pr-closed' && { branch: closedPr!.branch, pr: closedPr!.number, merged: closedPr!.merged },
       ...issue !== undefined && { issue }, host, ...error && { error: error.slice(0, 300) } });
+    return true;
   }
 }

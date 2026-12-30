@@ -47,6 +47,10 @@ test('tells which sessions a terminal is on', () => {
   for (const [line, open] of [['"C:\\bin\\claude.exe" agents', true], ['claude agents --cwd /dev', true], ['claude agents --json --all', false], ['claude attach 6c509b42', false]] as const) {
     assert.equal(listOpen([line]), open, line);
   }
+  // An agent's prompt is part of its command.
+  const prompt = '"C:\\bin\\claude.exe" --session-id 1 -- "Why do my Claude agents stop? I ran claude attach 6c509b42 and codex resume 019a-b"';
+  assert.deepEqual([listOpen([prompt]), joinedBy([prompt], session), joinedBy([prompt], { host: 'codex', id: '019a-b' })], [false, false, false]);
+  assert.match(processList('win32')!.at(-1)!, /-replace '\\s\+', ' '/);
   const codex = { host: 'codex' as const, id: '019a-b' };
   assert.equal(joinedBy(['"C:\\bin\\codex.exe" resume --remote unix:// 019a-b'], codex), true);
   assert.equal(joinedBy(['codex app-server daemon', 'codex resume --remote unix:// 019a-c'], codex), false);

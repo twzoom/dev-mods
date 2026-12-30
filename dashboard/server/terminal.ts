@@ -47,27 +47,38 @@ export type Joined = { host: SessionHost; id: string; short?: string; name?: str
 
 /**
  * The processes in which a CLI can show a session. Only the CLIs and Node, as Windows Terminal repeats the command it was opened
- * with as long as its window is open.
+ * with as long as its window is open. One process is one line, as an agent's prompt is part of its command and can hold anything.
  */
 export function processList(platform: string): string[] | undefined {
   if (platform === 'win32') {
     return ['powershell', '-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
-      + `Get-CimInstance Win32_Process -Filter "Name='claude.exe' OR Name='codex.exe' OR Name='node.exe'" -ErrorAction Stop | ForEach-Object { $_.CommandLine }`];
+      + `Get-CimInstance Win32_Process -Filter "Name='claude.exe' OR Name='codex.exe' OR Name='node.exe'" -ErrorAction Stop | ForEach-Object { $_.CommandLine -replace '\\s+', ' ' }`];
   }
   if (platform === 'darwin') return ['ps', '-axww', '-o', 'command='];
+}
+
+/** The words after the CLI in a command line, which can run by itself or in Node. Never look for words further on: a prompt can hold them. */
+function wordsOf(line: string, cli: SessionHost) {
+  const words = (line.match(/"[^"]*"|\S+/g) ?? []).map(word => word.replaceAll('"', ''));
+  if (/(^|[\\/])node(\.exe)?$/i.test(words[0] ?? '')) words.shift();
+  return new RegExp(cli, 'i').test(words.shift() ?? '') ? words : [];
 }
 
 /** Whether one of the command lines is a terminal on the session. One opened from Claude's own list has no such line. */
 export function joinedBy(lines: string[], { host, id, short, name }: Joined) {
   return lines.some(line => {
-    if (host === 'codex') return /codex/i.test(line) && /\sresume\s/.test(line) && line.includes(id);
-    const word = /claude\S*?["']?\s+["']?attach["']?\s+["']?([^"']+?)["']?\s*$/i.exec(line)?.[1].toLowerCase();
-    return word !== undefined && (word === short || id.toLowerCase().startsWith(word) || Boolean(name?.toLowerCase().includes(word)));
+    const [command, ...rest] = wordsOf(line, host);
+    if (host === 'codex') return command === 'resume' && rest.includes(id);
+    const word = command === 'attach' && rest.join(' ').toLowerCase();
+    return Boolean(word) && (word === short || id.toLowerCase().startsWith(word as string) || Boolean(name?.toLowerCase().includes(word as string)));
   });
 }
 
 /** Whether Claude's own list of agents is open, which can show any of them without another process. */
-export const listOpen = (lines: string[]) => lines.some(line => /claude\S*?["']?\s+["']?agents["']?(\s|$)/i.test(line) && !/\s--(json|help)\b/.test(line));
+export const listOpen = (lines: string[]) => lines.some(line => {
+  const [command, ...rest] = wordsOf(line, 'claude');
+  return command === 'agents' && !rest.some(word => ['--json', '--help', '-h'].includes(word));
+});
 
 export function folderCommand(platform: string, folder: string): Open {
   if (platform === 'win32') return { file: 'explorer.exe', args: [folder], unchecked: true };

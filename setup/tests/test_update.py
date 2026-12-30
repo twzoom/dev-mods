@@ -30,18 +30,32 @@ state = Path(tool + ".updated")
 added = Path(tool + ".added")
 if tool == "agy":
     if args[1] == "list":
-        version = "2" if state.exists() else "1"
-        print(json.dumps([{"name": "py-flow", "version": version},
-                          {"name": "other", "version": "9"}]))
+        version = "2" if state.exists() else os.getenv("AGY_VERSION", "1")
+        print(json.dumps([] if not state.exists() and not os.getenv("IMPORTED") else
+                         [{"name": "py-flow", "version": version, "source": "claude-code"},
+                          {"name": "agent-events", "version": "1", "source": "local"},
+                          {"name": "other", "version": "9", "source": "claude-code"}]))
     elif os.getenv("FAIL_TOOL") == tool:
         sys.exit("offline")
-    else:
+    elif args[1] == "import" and not os.getenv("IMPORTED"):
+        state.touch()
+    elif args[1] == "import":
+        print("[skip] py-flow (already imported, use --force to re-import)")
+    elif args[1:] == ["install", str(Path.cwd() / "Claude cache"), "--force"] and not os.getenv("STALE"):
         state.touch()
 elif args[1] == "list":
     row = {"version": "2" if state.exists() else "1", "enabled": False}
     if tool == "claude":
         rows = [dict(row, id="a@claude-mods", scope="user"),
                 dict(row, id="b@other", scope="local")]
+        if os.getenv("IMPORTED"):
+            rows.extend(dict(id=plugin, scope=scope, version="2",
+                             installPath=str(Path.cwd() / "Claude cache"))
+                        for plugin, scope in [("py-flow@claude-mods", "user"),
+                                              ("py-flow@claude-mods", "project"),
+                                              ("py-flow@other", "user"),
+                                              ("agent-events@claude-mods", "user"),
+                                              ("other@claude-mods", "user")])
         if os.getenv("PARTIAL"):
             rows.insert(0, dict(id="first@claude-mods", scope="local", version="1"))
         if added.exists():
@@ -98,7 +112,8 @@ def invoke(folder: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def test_update(commands: Path) -> None:
     result = invoke(commands)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.count("1 -> 2") == 3
+    assert result.stdout.count("1 -> 2") == 2
+    assert "antigravity py-flow: missing -> 2" in result.stdout
     assert (commands / "calls").read_text(encoding="utf-8").splitlines() == [
         "claude plugin list --json",
         "claude plugin marketplace update claude-mods",
@@ -188,6 +203,7 @@ def test_dry_run_lists_install(commands: Path) -> None:
     assert "claude plugin install agent-events@claude-mods --scope user" in output
     assert "codex plugin add agent-events@claude-mods" in output
     assert "trust-hooks.ts" in output
+    assert "agy plugin install <Claude plugin directory> --force" in output
     assert not (commands / "calls").exists()
 
 
@@ -244,11 +260,36 @@ def test_tool_option(commands: Path) -> None:
 
 
 def test_antigravity(commands: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("IMPORTED", "1")
     result = invoke(commands, "--tool", "antigravity")
     assert result.returncode == 0, result.stderr
     assert "antigravity py-flow: 1 -> 2" in result.stdout
     assert "other" not in result.stdout
+    assert invoke(commands, "--tool", "antigravity").returncode == 0
+    assert (commands / "calls").read_text(encoding="utf-8").count("--force") == 1
     monkeypatch.setenv("FAIL_TOOL", "agy")
     failed = invoke(commands, "--tool", "antigravity")
     assert failed.returncode == 1
     assert failed.stderr.startswith("antigravity: ")
+
+
+def test_antigravity_still_stale(
+    commands: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("IMPORTED", "1")
+    monkeypatch.setenv("STALE", "1")
+    result = invoke(commands, "--tool", "antigravity")
+    assert result.returncode == 1
+    assert "antigravity: py-flow" in result.stderr
+    assert "expected 2" in result.stderr
+
+
+def test_antigravity_keeps_newer_import(
+    commands: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("IMPORTED", "1")
+    monkeypatch.setenv("AGY_VERSION", "10")
+    result = invoke(commands, "--tool", "antigravity")
+    assert result.returncode == 0, result.stderr
+    assert "antigravity py-flow: 10 -> 10" in result.stdout
+    assert "--force" not in (commands / "calls").read_text(encoding="utf-8")

@@ -204,6 +204,8 @@ export class MergeReady {
     // The agent's commit is new code, so the owner decides on it again: the others don't wait for that.
     if (outcome.state === 'conflict' && source.resolves?.(repo, number)) return { next: true };
     if (outcome.state !== 'current') return outcome.wait ? { wait: outcome.reason! } : { stop: outcome.reason! };
+    // Updated by someone else before its turn: these are the checks of the old commit.
+    if (source.replaced(repo, number, pr.head!)) return { wait: 'waiting for GitHub' };
 
     const status = mergeStatus(pr);
     const blocked = status.state === 'blocked' ? status.reasons.filter(reason => !PASSING.includes(reason)) : [];

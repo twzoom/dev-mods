@@ -34,6 +34,8 @@ export type Source = {
   log: (repo: Repo, line: Omit<ActivityLine, 'v' | 'at'>) => Promise<void>;
   /** Why a branch was not updated, logged once per commit and reason. */
   held: (repo: Repo, line: Pick<ActivityLine, 'branch' | 'pr' | 'head' | 'error'>) => Promise<void>;
+  /** Whether an update just moved a pull request on from this commit, so GitHub has to be read again first. */
+  replaced: (repo: Repo, number: number, head: string) => boolean;
   github: Pick<GitHub, 'viewer' | 'pull' | 'updateBranch' | 'assertAvailable' | 'pausedUntil'>;
   closed: () => boolean;
   sleep: (ms: number) => Promise<unknown>;
@@ -216,6 +218,8 @@ export async function contains(source: Source, context: KeepContext, pr: Pr) {
  * `behind`: whether the branch lacks the default branch, by default as of the last scan.
  */
 export async function bringCurrent(source: Source, context: KeepContext, pr: Pr, behind?: boolean): Promise<Outcome> {
+  // The pull request was read before this turn.
+  if (source.replaced(context.repo, pr.number, pr.head!)) return { state: 'current', head: pr.head! };
   let outcome: Outcome;
   try { outcome = await attempt(source, context, pr); }
   catch (error) {

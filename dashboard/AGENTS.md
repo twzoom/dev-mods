@@ -408,6 +408,7 @@ so a push to it within about a second of the merge goes unnoticed. Updates and m
 (`Refresh.serial`). Only `liveTools` creates both, so samples, previews and tests of `launch` never push or merge.
 
 A held or failed update is logged too (`held`, `via: update`), once per pull request, commit and reason, also across restarts.
+For 10 minutes after an update, the commit it replaced is left alone: GitHub was not read again yet.
 `server/activity.ts` logs them, one `"v": 1` line each, in `~/.dev-mods/activity/<host>/<owner>/<name>.jsonl`.
 
 ## Batches

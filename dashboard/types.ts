@@ -20,7 +20,8 @@ export type WorkIssue = Issue & {
 /** An issue closed as completed or, with `pr`, a merged pull request that belongs to no such issue. */
 export type FinishedTask = { number: number; title: string; url: string; at: number; pr?: true };
 export type MergePr = Pr & { merge: MergeStatus };
-export type MergeResult = { merged: boolean; message: string };
+/** `updated`: the branch was brought up to date and is merged later. `untested`: the page may offer to merge the commit as it is. */
+export type MergeResult = { merged: boolean; message: string; updated?: true; untested?: true };
 /** One line of a repository's activity log: a branch update, a merge, or a Merge ready run that stopped. */
 export type ActivityLine = {
   v: 1; at: number; kind: 'update' | 'held' | 'merge' | 'stopped' | 'agent-stop';

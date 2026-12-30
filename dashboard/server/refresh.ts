@@ -308,7 +308,7 @@ export class Refresh {
       refreshed: key => this.reread(key),
       log: (repo, line) => this.log(repo, line),
       held: async (repo, line) => { await this.activity?.once(repo, { ...line, v: 1, at: this.now(), kind: 'held', via: 'update' }); },
-      merge: (repo, number, head, hold) => this.merge(repo, number, head, 'merge-ready', hold),
+      merge: (repo, number, head, hold, via = 'merge-ready') => this.merge(repo, number, head, via, hold),
       made: (repo, number, commit) => this.activity?.lines(repo).some(line =>
         line.kind === 'update' && line.pr === number && line.commit === commit) ?? false,
     };

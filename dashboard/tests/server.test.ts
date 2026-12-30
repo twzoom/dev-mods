@@ -453,10 +453,15 @@ test('client routes fall back to index', async t => {
 test('merge asks the shared path and refuses blocked or changed PRs; search returns matching issues', async t => {
   const web = await fixture(t);
   const samples = sampleSnapshot(Date.now());
-  const merged: number[] = [];
+  const merged: number[] = [], confirmed: unknown[] = [];
+  let refuse = false;
   const app = await serve({
     web, port: 0, sample: true, repos: async () => sampleRepos, snapshot: async () => ({ repos: samples }),
-    actions: { ...sampleActions, merge: async (_repo, number) => { merged.push(number); return { merged: true, message: `Merged #${number}` }; } },
+    actions: { ...sampleActions, merge: async (_repo, number, _head, untested) => {
+      if (refuse) throw new Refused('changed since it was checked');
+      merged.push(number); confirmed.push(untested);
+      return { merged: true, message: `Merged #${number}` };
+    } },
   });
   t.after(app.close);
   const post = async (path: string, body: object, token = app.token) => {
@@ -476,6 +481,11 @@ test('merge asks the shared path and refuses blocked or changed PRs; search retu
   assert.deepEqual(merged, []);
   assert.deepEqual(await post('/api/merge', good), { status: 200, body: { merged: true, message: 'Merged #8' } });
   assert.deepEqual(merged, [8]);
+  assert.equal((await post('/api/merge', { ...good, untested: 'yes' })).status, 400);
+  await post('/api/merge', { ...good, untested: true });
+  assert.deepEqual(confirmed, [undefined, true]);
+  refuse = true;
+  assert.deepEqual(await post('/api/merge', good), { status: 409, body: { message: 'changed since it was checked' } });
   assert.deepEqual(await sampleActions.merge(samples[1], 8, 'sample-8'), { merged: false, message: 'Sample data: nothing merged' });
 
   for (const query of ['', '  ', 'x'.repeat(257)]) {

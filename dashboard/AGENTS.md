@@ -10,7 +10,10 @@ React, TypeScript and Vite render the dashboard. Keep the lockfile committed and
 Do not use Git or GitHub commands for repository discovery or sample data.
 
 Writes and searches are token-protected JSON posts. `/api/merge` takes `folder`, `number` and the PR's `head`, refuses
-a blocked or changed PR (409), and merges with gh-status's `mergePr` and defaults in the repo's main checkout.
+a blocked or changed PR (409), and merges with gh-status's `mergePr` and defaults in the repo's main checkout. A PR into the
+default branch is merged only if a new read of it shows that the PR contains it. Otherwise the branch is updated instead
+(`updated`), or nothing happens and the answer says why, with `untested` when the page may post again with `untested: true`
+to merge the commit as it is.
 `/api/merge-ready` takes `folder` and `prs` (`number` and `head` each) and starts a run that merges those `merge:manual` PRs one
 at a time, or `folder` and `stop: true` to stop it; a PR that changed or is not ready is a 409.
 `/api/batch` takes `folder`, `numbers` (1 to 50 open issues), `host` and optionally `preview: true`, which answers the order and
@@ -377,6 +380,10 @@ has a `--force-with-lease` on the old head, which the new commit descends from: 
 was deleted meanwhile is not created again. After the push everything is checked again before the worktree moves. A file that
 only the worktree has, ignored ones included, holds the update when the default branch adds the same path. Never rebase, use `--no-verify` or move a branch under a working agent.
 Branches without a local worktree go through GitHub's update-branch API.
+
+The Merge button (`MergeReady.press`) checks in the merge's own turn whether the PR contains the default branch. One that doesn't
+is updated as above: the merge workflow then merges a `merge:auto` PR, a run of that one PR a `merge:manual` one, and the owner any
+other. It never updates a fork or someone else's branch.
 
 `server/mergeReady.ts` keeps its runs in memory: one ends when the dashboard closes and never resumes by itself. A PR whose conflict
 `ConflictFixer.takes` leaves the run, which goes on with the next: its new commit needs the owner's Merge again. It uses the

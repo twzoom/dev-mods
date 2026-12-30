@@ -201,6 +201,16 @@ async function attempt(source: Source, context: KeepContext, pr: Pr): Promise<Ou
   return { state: 'updated', head: commit };
 }
 
+/** Whether the pull request's commit contains the default branch, from a new read of it. */
+export async function contains(source: Source, context: KeepContext, pr: Pr) {
+  const { path } = context.checkouts[0];
+  // Passing the pull request fetches its commit, from a fork too.
+  const remote = await remoteHeads(localGit(path), [pr], new Set(), () => source.github.assertAvailable(context.repo.host), [context.base]);
+  const main = remote.get(context.base);
+  if (!main) throw Error(`origin has no ${context.base}`);
+  return ancestor(path, main, pr.head!);
+}
+
 /**
  * Merges the newest default branch into one pull request's branch, if it is safe to, and logs why it did not.
  * `behind`: whether the branch lacks the default branch, by default as of the last scan.

@@ -47,6 +47,8 @@ export type HookSession = {
 export type Agent = { id: string; cwd: string; status: string; startedAt: number; name?: string; short?: string;
   /** Claude Code says that it needs the owner to go on. In a turn that can be left from the one before. */
   blocked?: boolean;
+  /** Claude Code says that it is done and needs nothing. In a turn that can be left from the one before. */
+  done?: boolean;
   /** The row told no status, so `done` is only a guess. */
   defaulted?: boolean };
 /** What an action on a listed session needs. The paths stay on the server. */
@@ -211,6 +213,7 @@ export function parseAgents(output: string): Agent[] {
     return [{ id, cwd: text(row.cwd) ?? '', status: text(row.status) ?? text(row.state) ?? 'done',
       startedAt: Number.isSafeInteger(row.startedAt) ? row.startedAt : 0, name: text(row.name),
       ...row.state === 'blocked' && { blocked: true },
+      ...row.state === 'done' && { done: true },
       ...!text(row.status) && !text(row.state) && { defaulted: true },
       short: row.kind === 'background' && /^[a-f0-9]{8}$/.test(row.id) ? row.id : undefined }];
   });
@@ -336,7 +339,7 @@ export function presence(rows: Session[], hooks: HookSession[], agents: Agent[],
  * only by a list of open issues from after its end.
  */
 export function outdated(row: Session, places: Place[], now: number): 'finished' | 'old' | undefined {
-  if (row.state !== 'ended' || row.group !== 'completed' || row.replies) return;
+  if (row.state !== 'ended' || row.group !== 'completed' || row.replies && row.unfinished) return;
   const place = row.issue === undefined ? undefined : places.find(item => item.repo.folder === row.repo);
   if (now - row.at > HIDE_AFTER) {
     // A listed agent may go on once its issue proves open.
@@ -408,6 +411,8 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       rested?: boolean;
       /** Its turn ended with something that only the owner can do. A merge from this time on counts as done. */
       blocked?: number;
+      /** Its turn ended with nothing left, by its CLI's word. */
+      done?: boolean;
       /** The owner's next message can go on in it, as far as its CLI is concerned. */
       open?: boolean; asks?: AgentAsk[];
       /** No turn began in it yet. */
@@ -448,13 +453,16 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own, blank }) };
     if (has.hooked && !blank && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
     classify(session, place, notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested, blank ? undefined : has.blocked);
-    // A review or an automatic fix is still under way after the turn, and a finished issue has nothing to go on with.
-    if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict', 'pr-closed', 'done'].includes(session.phase ?? '')
-      && (row.state === 'finished' || busy || session.phase === 'mockups' || isOpen(session, places))) {
+    if (isOpen(session, places)) session.unfinished = true;
+    // A review or an automatic fix is still under way after the turn.
+    if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict'].includes(session.phase ?? '')
+      // The owner can have more to ask of one that is over, also after the dashboard stopped it.
+      && (row.state === 'finished' || busy || session.phase === 'mockups' || row.state === 'ended' && session.repo !== undefined)) {
       session.replies = true;
       // A stopped one has only the time of its stop, so its cache notice can come a little late.
       if (has.hooked && !busy && !blank) session.idleSince ??= row.at;
     }
+    if (has.done && session.state === 'finished' && !blank) session.complete = true;
     rows.push(session);
   };
   for (const thread of threads) {
@@ -511,6 +519,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
         turnAt, confirmedIdle: agent?.status === 'idle' && agents!.readAt >= at,
         // `claude stop` ends a session with a hook line, which its service does not.
         rested, blocked: agent?.blocked && state === 'finished' && read !== undefined && read - at >= SETTLE ? at : undefined,
+        done: agent?.done && state === 'finished' && read !== undefined && read - at >= SETTLE,
         open: Boolean(agent?.short) && !hook.terminal && (state === 'finished' && process !== undefined || resting(agent)),
         asks: asks.get(hook.id),
         wait: state === 'ended' && !rested ? undefined : {
@@ -659,7 +668,7 @@ function offerResume(rows: Session[]) {
     // A session this dashboard does not follow never tells its end, so only a later sign of it counts.
     const others = rows.some(other => other !== row && row.issue !== undefined && other.repo === row.repo && other.issue === row.issue
       && (other.state !== 'ended' && !other.limited || other.at > row.at));
-    if (row.replies && !others) row.group = 'needs-input';
+    if (row.replies && row.unfinished && !others) row.group = 'needs-input';
     else { delete row.phase; delete row.waits; delete row.work; }
   }
   const issues = Map.groupBy(rows.filter(row => row.repo && row.issue), row => `${row.repo}#${row.issue}`);
@@ -710,7 +719,8 @@ export class Sessions {
     const left = this.rows.filter(row => why.get(row) === 'finished' && cleared?.since(sessionItem(row), row.at) === false).map(sessionItem);
     if (left.length) await cleared!.add(...left).catch((error: Error) => console.error('Dashboard dismissed items:', error.message));
     const paths = new Map(rows.flatMap(row => {
-      const path = row.replies ? this.target(row.host, row.id)?.transcript : undefined;
+      // Whether it ends with a question also decides if a complete agent is stopped.
+      const path = row.replies || row.state === 'finished' ? this.target(row.host, row.id)?.transcript : undefined;
       return path ? [[row, path] as const] : [];
     }));
     const said = await this.messages.read([...paths.values()]);

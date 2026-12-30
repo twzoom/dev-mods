@@ -68,6 +68,9 @@ export function BranchUpdates({ repo }: { repo: Repo }) {
 }
 
 function what({ kind, via, branch, pr, error, issue, host, merged }: ActivityLine, base: string) {
+  if (kind === 'agent-stop' && via === 'complete') {
+    return `Stopped ${host === 'codex' ? 'Codex' : 'Claude'}${issue ? ` on #${issue}` : ''}: complete, with nothing left for you${error ? `; ${error}` : ''}`;
+  }
   if (kind === 'agent-stop') {
     return `Stopped ${host === 'codex' ? 'Codex' : 'Claude'} on #${issue}: PR #${pr} ${merged ? 'merged' : 'closed'}${error ? `; ${error}` : ''}`;
   }

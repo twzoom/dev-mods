@@ -14,7 +14,7 @@ test('what Resume does for each agent', () => {
     assert.equal(kind({ host, state: 'waiting', group: 'needs-input' }), 'wait');
     assert.equal(kind({ host, phase: 'pr-open', replies: true }), 'reply');
     assert.equal(kind({ host, state: 'ended', group: 'completed', replies: true }), 'reply');
-    assert.equal(kind({ host, phase: 'pr-open', replies: true, terminal: true }), 'away');
+    assert.equal(kind({ host, phase: 'pr-open', replies: true, terminal: true }), 'reply');
     assert.equal(kind({ host, phase: 'pr-open' }), 'away');
     assert.deepEqual(nextFor([session({ host, state: 'ended', group: 'completed' })], 'garden', 6), { kind: 'start', host });
   }

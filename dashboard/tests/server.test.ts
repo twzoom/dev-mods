@@ -1274,7 +1274,7 @@ test('cleared sessions stay away, also after a restart, until something happens 
     const dismissed = new Dismissed(web);
     await dismissed.load();
     const app = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed,
-      snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: [row('one', { at }), row('two'), row('open', { replies: true }),
+      snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: [row('one', { at }), row('two'), row('open', { replies: true, unfinished: true }),
         row('held', { terminal: true }), row('busy', { state: 'working', group: 'working' })] as never }) });
     t.after(app.close);
     const headers = { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' };
@@ -1293,7 +1293,7 @@ test('cleared sessions stay away, also after a restart, until something happens 
   assert.deepEqual(await first.shown(), ['one', 'two', 'open', 'held', 'busy']);
   assert.equal((await first.clear(ids('one'), { 'X-Dashboard-Token': '' }))[0], 403);
   for (const wrong of [undefined, [], [null], [{ host: 'other', id: 'one' }], [{ host: 'claude' }]]) assert.equal((await first.clear(wrong))[0], 400);
-  // These run, wait for the owner's next message or are in a terminal.
+  // These run, can go on with their open issue or are in a terminal.
   assert.deepEqual(await first.clear(ids('open', 'held', 'busy', 'unknown')), [409, 'Those sessions are gone already']);
   assert.deepEqual(await first.clear(ids('one', 'two', 'busy')), [200, 'Cleared 2 ended sessions']);
   assert.deepEqual(await first.shown(), ['open', 'held', 'busy']);

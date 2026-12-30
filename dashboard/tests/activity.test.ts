@@ -10,6 +10,16 @@ const repo = { folder: 'r', host: 'github.com', owner: 'O', name: 'R.js' };
 const line = (at: number, more: Partial<ActivityLine> = {}): ActivityLine =>
   ({ v: 1, at, kind: 'update', via: 'worktree', branch: 'b', pr: 1, ...more });
 
+test('the stop of a complete agent has no pull request', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dashboard-activity-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const stop: ActivityLine = { v: 1, at: 1, kind: 'agent-stop', via: 'complete', host: 'claude' };
+  await new Activity(directory).add(repo, stop);
+  const again = new Activity(directory);
+  await again.load(repo);
+  assert.deepEqual(again.recent(repo), [stop]);
+});
+
 test('keeps one log per repo', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dashboard-activity-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

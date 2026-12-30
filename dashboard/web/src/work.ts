@@ -131,11 +131,11 @@ export function answerable({ sessions }: WorkItem) {
 }
 
 /**
- * Whether an agent in a turn could be answered here later, so that files can wait for it. One in a terminal, or that the
- * dashboard can't reach, never takes a message from the page.
+ * Whether an agent in a turn could be answered here later, so that files can wait for it. One that the dashboard can't
+ * reach never takes a message from the page.
  */
-export const holdsForAgent = (item: WorkItem) => item.sessions.some(({ host, state, limited, terminal, phase, actions }) =>
-  (state === 'started' || state === 'working' || state === 'waiting') && !limited && !terminal
+export const holdsForAgent = (item: WorkItem) => item.sessions.some(({ host, state, limited, phase, actions }) =>
+  (state === 'started' || state === 'working' || state === 'waiting') && !limited
   && phase !== 'pr-closed' && phase !== 'done' && (host === 'codex' || actions?.includes('stop')));
 
 /** Whether a session still holds the issue, so that no second agent starts on it. */

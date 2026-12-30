@@ -25,9 +25,10 @@ export type MergeResult = { merged: boolean; message: string; updated?: true; un
 /** One line of a repository's activity log: a branch update, a merge, or a Merge ready run that stopped. */
 export type ActivityLine = {
   v: 1; at: number; kind: 'update' | 'held' | 'merge' | 'stopped' | 'agent-stop';
-  via: 'worktree' | 'github' | 'button' | 'merge-ready' | 'pr-closed' | 'update';
-  branch: string; pr: number;
-  /** An `agent-stop`: the issue whose agent was stopped, its CLI, and whether the pull request was merged. */
+  via: 'worktree' | 'github' | 'button' | 'merge-ready' | 'pr-closed' | 'complete' | 'update';
+  /** Every line has both, except an `agent-stop` of a complete agent. */
+  branch?: string; pr?: number;
+  /** An `agent-stop`: the issue of the agent, if it has one, its CLI, and for `pr-closed` whether the pull request was merged. */
   issue?: number; host?: SessionHost; merged?: boolean;
   /** The pull request's commit before, and the commit the update or merge made. */
   head?: string; commit?: string; error?: string;
@@ -166,7 +167,11 @@ export type Session = {
   pr?: number;
   /** In `pr-closed`: the issue's pull request, and whether it was merged. */
   closedPr?: { number: number; merged: boolean; branch: string };
-  /** A terminal joined the session. */
+  /** Claude Code says that its last turn left nothing to do, for it or for the owner. */
+  complete?: true;
+  /** Its issue is open. */
+  unfinished?: true;
+  /** A terminal joined the session, at least once. */
   terminal?: boolean;
   /** When the last turn ended, or stopped to ask, by the session's hook lines; only while it waits. */
   idleSince?: number;
@@ -184,7 +189,7 @@ export type Session = {
   work?: AgentWork[];
   /** Only after a turn. */
   waits?: Waits;
-  /** Its turn ended, so the owner's next message goes on in the same session. `message` is what it said last. */
+  /** Its turn ended, so the owner's next message goes on in the same session. `message` is what it said last, also when it takes no reply. */
   replies?: boolean; message?: string;
 };
 export type AskQuestion = {

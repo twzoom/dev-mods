@@ -10,7 +10,7 @@ import { coding, DEFAULTS, fillTemplate, isPluginOff, ownOptions, session as lau
 import { agentEnv, findExecutable, type System } from './agents.ts';
 import { replaceFile } from './atomic.ts';
 import { isChoice } from './models.ts';
-import { folderCommand, open, terminalCommand, windowsTerminal, type Open } from './terminal.ts';
+import { folderCommand, joinedBy, open, processList, terminalCommand, windowsTerminal, type Joined, type Open } from './terminal.ts';
 import { wordless } from './names.ts';
 import type { Target } from './sessions.ts';
 import { Refused } from './git.ts';
@@ -52,6 +52,8 @@ const verbs = { work: 'Work', resume: 'Resume' } as const;
 /** `claude agents` takes a moment to list a new agent, so a second click could start another one. */
 const SETTLING = 30_000;
 const OPENING = 5000;
+/** The most the list of processes may take. */
+const LOOKING = 15_000;
 const execute = promisify(execFile);
 
 type Settings = { pluginConfigs?: unknown; enabledPlugins?: Record<string, unknown> };
@@ -102,6 +104,8 @@ export type AgentsOptions = {
   home?: string; now?: () => number;
   invoke?: (file: string, args: string[], options: object) => Promise<unknown>; open?: (command: Open) => Promise<void>;
   terminal?: () => string | undefined;
+  /** The command lines of the CLIs that run, or nothing when they can't be read. */
+  processes?: () => Promise<string[] | undefined>;
   available?: (host: string) => void;
   /** The repository in a folder. */
   repo?: (folder: string) => Repo | undefined;
@@ -117,13 +121,28 @@ export class Agents implements AgentRequests {
   private readonly opened = new Map<string, number>();
   private readonly recent = new Map<string, number>();
   private readonly acting = new Set<string>();
-  /** The Claude sessions this run opened in a terminal. Claude tells nothing of an attach, and a stop would end the owner's work. */
-  private readonly attached = new Set<string>();
 
   constructor(options: AgentsOptions) { this.options = options; this.now = options.now ?? Date.now; }
 
-  /** Whether this run opened the session in a terminal. */
-  inTerminal(host: SessionHost, id: string) { return host === 'claude' && this.attached.has(id); }
+  /** The command lines in which a terminal on a session shows, as neither CLI tells of one. */
+  private async processes(): Promise<string[] | undefined> {
+    if (this.options.processes) return this.options.processes();
+    const command = processList(this.options.system.platform);
+    if (!command) return;
+    const { stdout, exitCode } = await commandRunner(this.options.root, execute, LOOKING)(command);
+    return exitCode ? undefined : stdout.split(/\r?\n/).filter(Boolean);
+  }
+
+  /** Tells which sessions are open in a terminal now, or nothing when that can't be read. */
+  async terminals(): Promise<((host: SessionHost, id: string) => boolean) | undefined> {
+    const lines = await this.processes();
+    return lines && ((host, id) => joinedBy(lines, this.joined(host, id)));
+  }
+
+  private joined(host: SessionHost, id: string): Joined {
+    const target = this.options.session(host, id);
+    return { host, id, short: target?.short, name: target?.name };
+  }
 
   /** The Codex agents being started, which a stop of the dashboard would end. The console shows them. */
   pending() { return [...this.starting.values()].filter(name => name !== undefined).map(name => wordless(name)); }
@@ -165,8 +184,10 @@ export class Agents implements AgentRequests {
   }
 
   startSession({ repo, host, prompt, share, model, effort }: SessionStart): Promise<Reply<StartResult>> {
-    return this.sharing(share ? [share] : [], shared =>
-      this.beginSession(repo, host, prompt, { model, effort }, share && sharedBlock(shared.get(share)!)));
+    return this.sharing(share ? [share] : [], async shared => {
+      const { status, body } = await this.beginSession(repo, host, prompt, { model, effort }, share && sharedBlock(shared.get(share)!));
+      return { status, body };
+    });
   }
 
   /** What an empty session was started with. Its first message starts a new one, also after a restart of the dashboard. */
@@ -183,7 +204,7 @@ export class Agents implements AgentRequests {
   }
 
   /** Starts a session without an issue in the main checkout, one at a time per repository, so that a double click starts only one. */
-  private async beginSession(repo: Repo, host: SessionHost, prompt: string, choice: SessionChoice, files = ''): Promise<Reply<StartResult>> {
+  private async beginSession(repo: Repo, host: SessionHost, prompt: string, choice: SessionChoice, files = ''): Promise<Reply<StartResult> & { id?: string }> {
     const refusal = this.options.refuses?.(host, choice);
     if (refusal) return { status: 409, body: { message: refusal } };
     const chosen = Boolean(choice.model || choice.effort);
@@ -209,7 +230,7 @@ export class Agents implements AgentRequests {
         }
       }
       void this.options.changed().catch(() => {});
-      return { status: 200, body: { message: `${names[host]} started in ${repo.folder}${empty ? ` and waits for your first message${warning}` : ''}` } };
+      return { status: 200, id, body: { message: `${names[host]} started in ${repo.folder}${empty ? ` and waits for your first message${warning}` : ''}` } };
     } catch (error) {
       console.error('Dashboard session start:', failure.text || (error as Error).message);
       if (failure.slow) return { status: 502, body: { maybe: true, message: `The session in ${repo.folder} took too long and may still start. Look at the Agents tab first.` } };
@@ -226,14 +247,15 @@ export class Agents implements AgentRequests {
     const target = this.options.session(host, id);
     if (!repo || !target) throw new Refused('That agent changed. Look at it again.');
     const choice = await this.savedChoice(host, host === 'claude' ? target.short! : id);
-    const { status, body } = await this.beginSession(repo, host, text, choice, files);
+    const open = await this.hasTerminal(host, id);
+    const { status, body, id: next } = await this.beginSession(repo, host, text, choice, files);
     if (status !== 200) throw status === 409 ? new Refused(body.message) : new Error(body.message);
     try { await this.stop(host, id, target); }
     catch (error) {
       console.error('Dashboard agent:', (error as Error).message);
       return `${body.message}. The empty session could not be stopped.`;
     }
-    return body.message;
+    return body.message + (open && next ? await this.reopen(next, join(this.options.root, repo.folder)) : '');
   }
 
   /** The user's, the project's and the local settings that Claude reads in a repository. */
@@ -342,10 +364,6 @@ export class Agents implements AgentRequests {
    */
   held(session: Session | undefined, at: number, ends = false): string | undefined {
     if (!session) return 'That agent is gone. Look at it again.';
-    // Its process ends only after a while without a terminal.
-    if (session.terminal || (session.state !== 'ended' && this.inTerminal(session.host, session.id))) {
-      return 'You opened that agent in a terminal, so answer it there, or stop it first.';
-    }
     if (!session.replies || session.at !== at) return 'That agent went on since this page showed it. Look at it again.';
     if (session.host === 'claude' && !ends && hasWork(session)) {
       const kind = session.waits?.on?.kind;
@@ -369,26 +387,41 @@ export class Agents implements AgentRequests {
       if (other || this.startingOn(repo ?? '', issue ?? 0)) throw new Refused(`Another agent works on #${issue}.`);
       // No agent may start on the issue between the end of this one's process and its next turn.
       this.starting.set(key, host === 'codex' ? session!.name : undefined);
+      let more = '';
       try {
+        // A terminal on a Codex thread shows the turn by itself.
         if (host === 'codex') await this.options.threads.reply(id, text);
-        else await this.goOn(session!, text);
+        else more = await this.goOn(session!, text);
       } finally { this.starting.delete(key); }
-      return `${names[host]} goes on${issue ? ` with #${issue}` : ''}`;
+      return `${names[host]} goes on${issue ? ` with #${issue}` : ''}${more}`;
     }));
   }
 
-  /** The session's next turn. Claude Code takes a message only for a session without a process, else it starts a copy. */
-  private async goOn({ id, state, repo }: Session, text: string) {
+  private async hasTerminal(host: SessionHost, id: string) { return (await this.terminals())?.(host, id) ?? false; }
+
+  /** Opens the terminal again that a stop closed. The message arrived, so a failure is only told. */
+  private async reopen(short: string, folder: string) {
+    try { await this.window('claude', ['attach', short], folder); return ''; }
+    catch (error) {
+      console.error('Dashboard agent:', (error as Error).message);
+      return '. Its terminal closed and could not be opened again';
+    }
+  }
+
+  /**
+   * The session's next turn. Claude Code takes a message only for a session without a process, else it starts a copy. The stop
+   * closes a terminal on it, which is opened again.
+   */
+  private async goOn({ id, state, repo }: Session, text: string): Promise<string> {
     const target = this.options.session('claude', id);
     if (!target?.short) throw new Refused('That agent changed. Look at it again.');
     const home = join(this.options.root, repo ?? '');
     const folder = target.cwd && (await stat(target.cwd).catch(() => undefined))?.isDirectory() ? target.cwd : home;
     const { run, failure } = launcher(folder, this.options.invoke);
     const stop = (short: string) => run(['claude', 'stop', short]);
+    const open = state !== 'ended' && await this.hasTerminal('claude', id);
     try {
       if (state !== 'ended' && (await stop(target.short)).exitCode) throw new Error(`Claude did not take the message: ${failure.text || 'no answer'}`);
-      // No process, no terminal on it.
-      this.attached.delete(id);
       const result = await run(['claude', '--bg', '--resume', id, '--', text]);
       if (result.exitCode) {
         throw new Error(failure.slow ? 'Claude took too long and may still go on. Look at the agent first.'
@@ -401,6 +434,7 @@ export class Agents implements AgentRequests {
         throw new Error(stopped ? 'The agent was still running, so Claude started a copy. The copy was stopped; try again.'
           : `The agent was still running, so Claude started a copy that did not stop. Run claude stop ${short}.`);
       }
+      return open ? await this.reopen(short, folder) : '';
     } finally { await this.options.changed().catch(() => {}); }
   }
 
@@ -412,17 +446,19 @@ export class Agents implements AgentRequests {
 
   private show(command: Open) { return (this.options.open ?? open)(command); }
 
-  private async terminal(host: SessionHost, id: string, target: Target) {
-    if (!target.cwd) throw new Error('The folder of that agent is unknown');
+  /** Opens a terminal window that runs the CLI with `args`. */
+  private window(host: SessionHost, args: string[], folder: string) {
     const { platform } = this.options.system;
     const wt = platform === 'win32' ? (this.options.terminal ?? windowsTerminal)() : undefined;
-    const command = terminalCommand(platform, target.cwd, this.program(host),
-      host === 'claude' ? ['attach', target.short!] : ['resume', '--remote', 'unix://', id], wt);
+    return this.show(terminalCommand(platform, folder, this.program(host), args, wt));
+  }
+
+  private async terminal(host: SessionHost, id: string, target: Target) {
+    if (!target.cwd) throw new Error('The folder of that agent is unknown');
     if (host === 'codex' && this.now() - (this.opened.get(id) ?? -OPENING) < OPENING) {
       throw new Error('A terminal just opened for that Codex session');
     }
-    await this.show(command);
-    if (host === 'claude') this.attached.add(id);
+    await this.window(host, host === 'claude' ? ['attach', target.short!] : ['resume', '--remote', 'unix://', id], target.cwd);
     if (host === 'codex') {
       this.opened.set(id, this.now());
       await this.options.threads.handOver({ id, ...target });
@@ -436,7 +472,6 @@ export class Agents implements AgentRequests {
       const { run, failure } = launcher(this.options.root, this.options.invoke);
       const result = await run(['claude', 'stop', target.short!]);
       if (result.exitCode) throw new Error(`Claude did not stop: ${failure.text || 'no answer'}`);
-      this.attached.delete(id);
       await this.options.changed().catch(() => {});
     }
     // A file that stays is never read again.

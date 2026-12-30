@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { folderCommand, open, terminalCommand, windowsTerminal } from '../server/terminal.ts';
+import { folderCommand, open, terminalCommand, windowsTerminal, joinedBy, processList } from '../server/terminal.ts';
 
 const claude = 'C:\\Program Files\\claude.exe';
 const id = '6c509b42';
@@ -35,6 +35,21 @@ test('other words and systems are refused', () => {
   assert.throws(() => terminalCommand('linux', '/dev', '/opt/codex', ['resume', id]), /Windows or macOS/);
   assert.throws(() => folderCommand('linux', '/dev'), /Windows or macOS/);
   assert.deepEqual(folderCommand('darwin', '/dev').args, ['/dev']);
+});
+
+test('tells which sessions a terminal is on', () => {
+  const session = { host: 'claude' as const, id: '6c509b42-0000-4000-8000-000000000000', short: '6c509b42', name: 'orchard-7' };
+  for (const line of ['"C:\\Users\\me\\.local\\bin\\claude.exe" attach 6c509b42 ', '/opt/claude attach 6c509b42', 'claude attach "orchard-7"', 'claude attach 6C50',
+    'node /opt/claude-code/cli.js attach 6c509b42']) assert.equal(joinedBy([line], session), true, line);
+  for (const line of ['claude attach 7d61', 'claude stop 6c509b42', 'claude --bg --resume 6c509b42 -- attach it', 'git attach 6c509b42', 'claude']) {
+    assert.equal(joinedBy([line], session), false, line);
+  }
+  const codex = { host: 'codex' as const, id: '019a-b' };
+  assert.equal(joinedBy(['"C:\\bin\\codex.exe" resume --remote unix:// 019a-b'], codex), true);
+  assert.equal(joinedBy(['codex app-server daemon', 'codex resume --remote unix:// 019a-c'], codex), false);
+  // Windows Terminal keeps the command it was opened with.
+  assert.doesNotMatch(processList('win32')!.at(-1)!, /WindowsTerminal/);
+  assert.equal(processList('linux'), undefined);
 });
 
 test('finds the Windows Terminal alias on PATH', () => {

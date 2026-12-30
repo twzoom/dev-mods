@@ -210,7 +210,7 @@ agent", or "waits until Claude's turn ends" without a button. A draft whose pull
 ## Answering an agent
 
 An agent that waits is answered below its row, in a panel on the page color that lines up with the title. The answer goes to the
-same session. Open terminal stays beside it as a second choice.
+same session, also while a terminal is open on it. Open terminal stays beside it as a second choice.
 
 | Panel | Content | Buttons |
 |---|---|---|
@@ -224,7 +224,7 @@ also not offered while mockups wait, as that decision belongs on the issue. What
 when the row moves. A new permission ignores clicks for a moment, as one may be meant for the prompt before it.
 
 Claude's next turn begins in a new process. So while its subagents or commands run, Continue and Reply first ask, naming what
-that ends, and the mockup dialog says it above its buttons. Stop names it too. Codex goes on beside its work, so only Stop says it.
+that ends, and the mockup dialog says it above its buttons. A terminal open on it closes and opens again with the new turn. Stop names it too. Codex goes on beside its work, so only Stop says it.
 
 There is no "always allow". A call too long to show in full, a plan's approval and a session without these controls (started in a
 terminal, or by a Codex this dashboard does not follow) have only Open terminal.
@@ -276,6 +276,11 @@ Finished without stopping Codex; new activity brings the row back.
 For a live Codex session, the title of Open terminal explains that joining keeps the current turn running.
 
 An ended session leaves the page by itself: a day after its end when its issue is finished, else after a week. One on an open issue that can go on stays.
+
+An agent that is complete stops by itself five minutes after its turn: it asked nothing, nothing it launched runs, its issue and pull
+request are over, or it had none, and no terminal is open on it. Its row moves to Finished. One without an issue keeps its last message
+and takes a reply there. Activity says "Stopped Claude: complete, with nothing left for you".
+
 "Clear 3 ended sessions", below Finished and in the head of Elsewhere, hides them at once and without asking, as it deletes nothing; new activity brings a session back.
 Sessions in a terminal are left out. A session that Clean up… removed is gone from the page right away.
 
@@ -293,7 +298,7 @@ Sessions in a terminal are left out. A session that Clean up… removed is gone 
 | Idle | Needs input, asking | Confirmed idle, open issue, resumable session, no other phase | Yes, resume |
 | Idle | Inactive, muted | Finished or interrupted turn without a confirmed resume request, or a scheduled wake-up will start the next one | No |
 | PR open | Inactive, muted | Matched open PR, absent an explicit ask or active review | PR's own items |
-| PR merged / PR closed | Completed, muted | The issue's pull request closed after the current turn began, or after it ended for an agent that was waiting for you; the dashboard stops the agent unless a terminal has it | No |
+| PR merged / PR closed | Completed, muted | The issue's pull request closed after the current turn began, or after it ended for an agent that was waiting for you; the dashboard stops the agent once no terminal is open on it | No |
 | Activity unknown | Inactive, muted | Limited Codex session without current turn evidence | No |
 | Done | Completed, muted | Issue closed, or its PR merged before the dashboard saw it close | No |
 | Session ended / Moved to terminal | Completed, muted | Host ended or handed off session | No |
@@ -400,7 +405,7 @@ Shared paths alone do not trigger the red crack in Solar system.
 Branch updates, below it and hidden when empty, lists the branch being updated (the running color), own pull requests
 that are behind the default branch with the reason they were not updated, and, with "Pull" in the changes color, branches
 updated on GitHub that the machine they are worked on has to pull. Activity, the last section and hidden when empty, shows
-the last 10 updates, updates that did not happen, merges, stopped runs and agents stopped for a closed pull request, newest first, with their commit and age.
+the last 10 updates, updates that did not happen, merges, stopped runs and agents stopped because their pull request closed or they were complete, newest first, with their commit and age.
 
 Every open pull request has a small Merge button on its row. It is live only when the pull request is ready, and asks first.
 A pull request that does not contain the newest default branch is updated instead of merged, and the note says who merges it once

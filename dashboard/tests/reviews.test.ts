@@ -319,7 +319,7 @@ test('a review waits until its agent is told', async t => {
   await send();
   world.sessions = [session({ state: 'working', group: 'working' })];
   await assert.rejects(reviews.resume(repo, 8, 'claude'), /in a turn/);
-  world.sessions = [session({ replies: true, terminal: true })];
+  world.sessions = [session({ replies: true }), session({ id: 'two', replies: true })];
   await assert.rejects(reviews.resume(repo, 8, 'claude'), /in its terminal/);
   world.sessions = [session({ replies: true })];
   world.read = false;

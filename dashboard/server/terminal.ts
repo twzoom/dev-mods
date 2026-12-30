@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { agentEnv } from './agents.ts';
+import type { SessionHost } from '../types.ts';
 
 export type Open = { file: string; args: string[]; cwd?: string; env?: Record<string, string>;
   /** Windows would start a window hidden too, so only a helper without one is hidden. */
@@ -39,6 +40,30 @@ export function terminalCommand(platform: string, folder: string, program: strin
     args: ['-NoProfile', '-NonInteractive', '-Command',
       `Start-Process -FilePath $env:DASHBOARD_PROGRAM -ArgumentList ${args.map(word => `'${word}'`).join(',')} -ErrorAction Stop`],
   };
+}
+
+/** `short` is what `claude attach` takes, and a person can also give it the start of the ID or a part of the name. */
+export type Joined = { host: SessionHost; id: string; short?: string; name?: string };
+
+/**
+ * The processes in which a CLI can show a session. Only the CLIs and Node, as Windows Terminal repeats the command it was opened
+ * with as long as its window is open.
+ */
+export function processList(platform: string): string[] | undefined {
+  if (platform === 'win32') {
+    return ['powershell', '-NoProfile', '-NonInteractive', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
+      + `Get-CimInstance Win32_Process -Filter "Name='claude.exe' OR Name='codex.exe' OR Name='node.exe'" -ErrorAction Stop | ForEach-Object { $_.CommandLine }`];
+  }
+  if (platform === 'darwin') return ['ps', '-axww', '-o', 'command='];
+}
+
+/** Whether one of the command lines is a terminal on the session. An agent opened from Claude's own list of agents has no such line. */
+export function joinedBy(lines: string[], { host, id, short, name }: Joined) {
+  return lines.some(line => {
+    if (host === 'codex') return /codex/i.test(line) && /\sresume\s/.test(line) && line.includes(id);
+    const word = /claude\S*?["']?\s+["']?attach["']?\s+["']?([^"']+?)["']?\s*$/i.exec(line)?.[1].toLowerCase();
+    return word !== undefined && (word === short || id.toLowerCase().startsWith(word) || Boolean(name?.toLowerCase().includes(word)));
+  });
 }
 
 export function folderCommand(platform: string, folder: string): Open {

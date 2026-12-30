@@ -14,7 +14,7 @@ export type LiveThread = {
   /** The turn that runs now. */
   turn?: string;
   turnAt?: number;
-  /** A terminal joined this thread. Closing the dashboard must leave its turns alone. */
+  /** A terminal joined this thread, at least once. Closing the dashboard must leave its turns alone. */
   terminal?: boolean;
   /** Started without a prompt, and no turn began yet. */
   blank?: true;
@@ -239,7 +239,7 @@ export class Threads {
   }
 
   /** Whether the owner's next message can go on in this thread. */
-  static rests(thread: LiveThread) { return thread.state === 'finished' && !thread.turn && !thread.terminal; }
+  static rests(thread: LiveThread) { return thread.state === 'finished' && !thread.turn; }
 
   /** Starts the thread's next turn with the owner's message. Model and effort stay as they are. */
   async reply(id: string, text: string): Promise<void> {
@@ -337,9 +337,15 @@ export class Threads {
   }
 
   /** Stay subscribed so Stop, approvals, usage and the current turn still track the same agent. */
-  handOver(session: Line) {
-    const thread = this.live.get(session.id);
+  async handOver(session: Line) {
     this.lost.delete(session.id);
+    if (!this.live.has(session.id) && session.name) {
+      // It ended here before, so follow it again: its messages come from both sides from now on.
+      const at = this.now();
+      try { await this.rejoin(await this.connect(), { ...session, host: 'codex', event: 'finished', at, turnAt: session.turnAt ?? at, terminal: true }); }
+      catch (error) { console.error('Dashboard Codex rejoin:', (error as Error).message); }
+    }
+    const thread = this.live.get(session.id);
     if (thread) thread.terminal = true;
     return this.write(thread?.state ?? 'ended', { ...session, turnAt: thread?.turnAt }, { terminal: true });
   }

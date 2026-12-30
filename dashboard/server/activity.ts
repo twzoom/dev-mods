@@ -11,8 +11,9 @@ const kinds = ['update', 'held', 'merge', 'stopped', 'agent-stop'];
 function parse(text: string): ActivityLine | undefined {
   let line: any;
   try { line = JSON.parse(text); } catch { return; }
-  return line?.v === 1 && kinds.includes(line.kind) && Number.isSafeInteger(line.at) && Number.isSafeInteger(line.pr)
-    && typeof line.branch === 'string' ? line : undefined;
+  if (line?.v !== 1 || !kinds.includes(line.kind) || !Number.isSafeInteger(line.at)) return;
+  // The stop of a complete agent is about no pull request.
+  return line.kind === 'agent-stop' && line.via === 'complete' || Number.isSafeInteger(line.pr) && typeof line.branch === 'string' ? line : undefined;
 }
 
 type Log = { lines: ActivityLine[]; torn: boolean; work: Promise<void> };

@@ -27,7 +27,7 @@ import { MergeReady } from './mergeReady.ts';
 import { Batches } from './batches.ts';
 import { CiFixer } from './ciFix.ts';
 import { ConflictFixer } from './conflictFix.ts';
-import { PrStops } from './prStops.ts';
+import { AgentStops } from './agentStops.ts';
 import { MockupReviews } from './mockups.ts';
 import { ReviewFiles, Reviews } from './reviews.ts';
 import { sampleReviews } from './sampleReview.ts';
@@ -53,9 +53,9 @@ function browser(port: number, token: string) {
   child.unref();
 }
 
-type Live = { updates: Updates; usage: UsageReader; models?: ModelReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; conflictFixer?: ConflictFixer; prStops?: PrStops; batches?: Batches;
+type Live = { updates: Updates; usage: UsageReader; models?: ModelReader; keeper?: Keeper; mergeReady?: MergeReady; ciFixer?: CiFixer; conflictFixer?: ConflictFixer; agentStops?: AgentStops; batches?: Batches;
   mockups?: MockupReviews; shares?: Shares; reviews?: Reviews; voice?: Voice;
-  agents?: AgentRequests & { pending?: () => string[]; inTerminal?: Agents['inTerminal'] }; threads?: Threads };
+  agents?: AgentRequests & { pending?: () => string[] }; threads?: Threads };
 
 /** Defer updates during a live turn, including when Codex is waiting for an approval. */
 export const busyWith = (refresh: Pick<Refresh, 'working'>, threads: Pick<Threads, 'busy'>) => (host: SessionHost) =>
@@ -123,10 +123,10 @@ function liveTools(refresh: Refresh, root: string): Live {
   const conflictFixer = new ConflictFixer({ refresh, agents, github: refresh.github,
     sessions: () => refresh.source().sessions(true), settings: () => loadSettings(directory, checkout),
     wait: host => updates.updating(host) ? `waits for the update of ${host === 'codex' ? 'Codex' : 'Claude'}` : batches.usageWait(host)?.reason });
-  const prStops = new PrStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
-    log: refresh.source().log, inTerminal: (host, id) => agents.inTerminal(host, id) });
+  const agentStops = new AgentStops({ look: () => refresh.look(), act: (host, id) => agents.act(host, id, 'stop'),
+    log: refresh.source().log, terminals: () => agents.terminals() });
   const voice = new Voice(directory, async () => (await loadSettings(directory, checkout)).voice);
-  return { updates, usage, models, agents, threads, keeper, mergeReady, ciFixer, conflictFixer, prStops, batches, mockups, shares, reviews, voice };
+  return { updates, usage, models, agents, threads, keeper, mergeReady, ciFixer, conflictFixer, agentStops, batches, mockups, shares, reviews, voice };
 }
 
 /** Turns remote mode on in the dashboard that already runs, so that its agents go on. Answers what came of it. */
@@ -242,7 +242,7 @@ export async function launch(args: string[], options: Options = defaults) {
         // First, as a merge of the default branch also starts new CI runs.
         await live?.conflictFixer?.scan(state.repos, sessions);
         await live?.ciFixer?.scan(state.repos, sessions);
-        void live?.prStops?.scan(state.repos, sessions);
+        void live?.agentStops?.scan(state.repos, sessions);
         // The batches read where the automatic fixes stand.
         const found = await Promise.all(state.repos.map(async repo => ({ ...repo, ciFixes: live?.ciFixer?.state(repo.folder),
           conflictFixes: live?.conflictFixer?.state(repo.folder),

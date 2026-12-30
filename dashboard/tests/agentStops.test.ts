@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PrStops } from '../server/prStops.ts';
+import { AgentStops, asksOwner, COMPLETE } from '../server/agentStops.ts';
 import type { ActivityLine, RepoSnapshot, Session } from '../types.ts';
 
 const repo = { folder: 'atlas', host: 'github.com', owner: 'example', name: 'atlas' } as RepoSnapshot;
@@ -8,18 +8,19 @@ const row = (more: Partial<Session> = {}): Session => ({ host: 'claude', id: 'on
   at: 1, repo: 'atlas', issue: 12, name: 'atlas-12', phase: 'pr-closed', closedPr: { number: 30, merged: true, branch: 'issue/12-map' },
   limited: false, actions: ['terminal', 'stop'], ...more });
 
-function setup(sessions: Session[], options: { read?: boolean; failure?: number; attached?: string[] } = {}) {
+function setup(sessions: Session[], options: { read?: boolean; failure?: number; attached?: string[]; unseen?: boolean; now?: number } = {}) {
   const stopped: string[] = [];
   const lines: Omit<ActivityLine, 'v' | 'at'>[] = [];
   let looks = 0;
-  const stops = new PrStops({
+  const stops = new AgentStops({
     look: async () => { looks++; return { read: options.read ?? true, sessions }; },
     act: async (host, id) => {
       stopped.push(`${host}:${id}`);
       return options.failure ? { status: options.failure, body: { message: 'Claude did not stop: no answer' } } : { status: 200, body: { message: 'Stopped' } };
     },
     log: async (_repo, line) => { lines.push(line); },
-    inTerminal: (host, id) => host === 'claude' && Boolean(options.attached?.includes(id)),
+    terminals: async () => options.unseen ? undefined : (_host, id) => Boolean(options.attached?.includes(id)),
+    now: () => options.now ?? Date.now(),
   });
   return { stops, stopped, lines, looks: () => looks };
 }
@@ -42,11 +43,11 @@ test('stops the issue\'s agent when its pull request closes without a merge', as
   assert.equal(lines[0].merged, false);
 });
 
-test('does not stop a session a terminal took over or the dashboard did not start', async () => {
-  const sessions = [row({ id: 'a', terminal: true }), row({ id: 'b', limited: true, host: 'codex' }),
+test('does not stop a session that is open in a terminal or the dashboard did not start', async () => {
+  const sessions = [row({ id: 'a', host: 'codex', terminal: true }), row({ id: 'b', limited: true, host: 'codex' }),
     row({ id: 'c', name: 'something else' }), row({ id: 'd' }), row({ id: 'e', actions: ['terminal'] }),
     row({ id: 'f', phase: 'done', closedPr: undefined }), row({ id: 'g', host: 'codex', title: 'Tidy up' })];
-  const { stops, stopped, lines } = setup(sessions, { attached: ['d'] });
+  const { stops, stopped, lines } = setup(sessions, { attached: ['a', 'd'] });
   await stops.scan([repo], sessions);
   assert.deepEqual([stopped, lines], [[], []]);
 });
@@ -95,8 +96,8 @@ test('a busy or changed session is decided again on the next scan', async () => 
   const sessions = [row()];
   let status = 409;
   const lines: unknown[] = [];
-  const stops = new PrStops({ look: async () => ({ read: true, sessions }), log: async (_repo, line) => { lines.push(line); },
-    act: async () => ({ status, body: { message: 'Still busy with that agent' } }), inTerminal: () => false });
+  const stops = new AgentStops({ look: async () => ({ read: true, sessions }), log: async (_repo, line) => { lines.push(line); },
+    act: async () => ({ status, body: { message: 'Still busy with that agent' } }), terminals: async () => () => false });
   await stops.scan([repo], sessions);
   assert.deepEqual(lines, []);
   status = 200;
@@ -108,7 +109,7 @@ test('waits until Claude Code told whether the agent needs the owner', async () 
   let time = 10_000;
   let current = row({ at: 9900 });
   const stopped: string[] = [];
-  const stops = new PrStops({ look: async () => ({ read: true, sessions: [current] }), log: async () => {}, inTerminal: () => false, now: () => time,
+  const stops = new AgentStops({ look: async () => ({ read: true, sessions: [current] }), log: async () => {}, terminals: async () => () => false, now: () => time,
     act: async (_host, id) => { stopped.push(id); return { status: 200, body: { message: 'Stopped' } }; } });
   await stops.scan([repo], [current]);
   assert.deepEqual(stopped, []);
@@ -121,4 +122,72 @@ test('waits until Claude Code told whether the agent needs the owner', async () 
   current = before;
   await stops.scan([repo], [current]);
   assert.deepEqual(stopped, ['one']);
+});
+
+test('a closed terminal no longer holds the agent, and one that is open is looked at again after a minute', async () => {
+  const options = { attached: ['one'], now: 100_000 };
+  const { stops, stopped, looks } = setup([row({ terminal: true })], options);
+  await stops.scan([repo], [row()]);
+  options.attached = [];
+  await stops.scan([repo], [row()]);
+  assert.deepEqual([stopped, looks()], [[], 1]);
+  options.now += 60_000;
+  await stops.scan([repo], [row()]);
+  assert.deepEqual([stopped, looks()], [['claude:one'], 2]);
+});
+
+const over = (more: Partial<Session> = {}): Session => ({ host: 'claude', id: 'one', state: 'finished', group: 'review', last: 'finished', at: 1000, repo: 'atlas',
+  name: 'atlas: Look something up', title: 'Look something up', phase: 'idle', complete: true, waits: { state: 'none', since: 1000 }, replies: true,
+  message: 'It is in section 3.', limited: false, actions: ['terminal', 'stop'], ...more });
+const late = { now: 1000 + COMPLETE };
+
+test('stops a complete agent that left nothing for the owner, five minutes after its turn', async () => {
+  const early = setup([over()], { now: late.now - 1 });
+  await early.stops.scan([repo], [over()]);
+  assert.deepEqual([early.stopped, early.looks()], [[], 0]);
+  const { stops, stopped, lines } = setup([over()], late);
+  await stops.scan([repo], [over()]);
+  await stops.scan([repo], [over()]);
+  assert.deepEqual(stopped, ['claude:one']);
+  // The prompt's words stay out of the file.
+  assert.deepEqual(lines, [{ kind: 'agent-stop', via: 'complete', host: 'claude' }]);
+});
+
+test('also stops one whose issue is over, on both hosts', async () => {
+  const sessions = [over({ issue: 12, phase: 'done', group: 'completed', replies: undefined }), over({ id: 'two', issue: 12, phase: 'pr-closed', group: 'completed' }),
+    over({ id: 'three', host: 'codex', issue: 12, phase: 'done', group: 'completed', complete: undefined })];
+  const { stops, stopped, lines } = setup(sessions, late);
+  await stops.scan([repo], sessions);
+  assert.deepEqual(stopped, ['claude:one', 'claude:two', 'codex:three']);
+  assert.equal(lines[0].issue, 12);
+});
+
+test('leaves an agent alone while anything is left or in doubt', async () => {
+  const running = { id: 'b', kind: 'command' as const, state: 'running' as const };
+  const cases: Partial<Session>[] = [
+    { complete: undefined }, { message: undefined }, { message: 'Shall I go on?' }, { state: 'working' }, { state: 'waiting' }, { state: 'ended' },
+    { phase: 'blocked' }, { phase: 'mockups' }, { phase: 'stalled' }, { phase: 'plan-review' }, { phase: 'pr-open' }, { phase: 'unknown' }, { blank: true },
+    { pr: 3, phase: 'done' }, { issue: 12 }, { limited: true }, { actions: ['terminal'] }, { waits: undefined }, { waits: { state: 'unknown', since: 1 } },
+    { waits: { state: 'none', since: 1, scheduled: true } }, { waits: { state: 'running', since: 1 } }, { work: [running] }, { host: 'codex' }, { repo: 'elsewhere' },
+    { asks: [{ id: 'q', at: 1, kind: 'permission', tool: 'Bash', text: 'ls' }] },
+  ];
+  for (const more of cases) {
+    const { stops, stopped } = setup([over(more)], late);
+    await stops.scan([repo], [over(more)]);
+    assert.deepEqual(stopped, [], JSON.stringify(more));
+  }
+  for (const options of [{ attached: ['one'] }, { unseen: true }, { read: false }]) {
+    const { stops, stopped } = setup([over()], { ...late, ...options });
+    await stops.scan([repo], [over()]);
+    assert.deepEqual(stopped, [], JSON.stringify(options));
+  }
+  // It went on since the scan.
+  const { stops, stopped } = setup([over({ state: 'working' })], late);
+  await stops.scan([repo], [over()]);
+  assert.deepEqual(stopped, []);
+});
+
+test('a question near the end counts, a question mark in an address does not', () => {
+  for (const text of ['Shall I?', 'Which one?\n\n1. Red\n2. Blue', '**Want me to merge it?**', 'She asked "why?" and left.']) assert.equal(asksOwner(text), true, text);
+  for (const text of ['Done.', 'See https://example.com/?q=1 for more.', 'Why? ' + 'x'.repeat(700)]) assert.equal(asksOwner(text), false, text);
 });

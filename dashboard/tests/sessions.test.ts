@@ -4,6 +4,7 @@ import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'no
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Sessions, SessionsWatch, claudeAgents, locate, merge, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
+import { clearable } from '../ended.ts';
 import { Dismissed } from '../server/dismissed.ts';
 import { Threads } from '../server/threads.ts';
 import { CacheClock } from '../server/cache.ts';
@@ -1075,4 +1076,39 @@ test('the end of its process does not make a new request of a blocked session', 
   // An open prompt is another request, and so is what follows it.
   assert.deepEqual(await seen({ status: 'waiting', state: 'blocked' }), [7000, undefined]);
   assert.deepEqual(await seen({ status: 'idle', state: 'blocked' }), [8000, 9000]);
+});
+
+test('a complete agent says so, and still takes a message once it is stopped', async t => {
+  const { places, root, directory, open } = await setup(t);
+  const cwd = join(root, 'atlas'), at = 1000, DAY = 24 * 3600000;
+  const path = join(directory, 'one.jsonl');
+  await writeFile(path, JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'It is in section 3.' }] } }) + '\n');
+  const sessions = join(directory, 'events', 'sessions');
+  await mkdir(sessions, { recursive: true });
+  const line = (event: string, time: number) => JSON.stringify({ v: 1, event, session: 'one', cwd, time, transcript: path }) + '\n';
+  const file = join(sessions, 'claude-one.jsonl');
+  await writeFile(file, line('working', at - 1) + line('finished', at));
+  let now = at + 5000;
+  let output = { sessionId: 'one', id: 'aaaaaaaa', kind: 'background', name: 'atlas: Look it up', cwd, startedAt: 1, status: 'idle', state: 'done' } as object;
+  const agents = { update: async () => {}, current: () => ({ readAt: now, since: new Map([['one', 1]]), rows: parseAgents(JSON.stringify([output])) }) };
+  const list = new Sessions(directory, () => {}, () => now, agents as never);
+  open.push(list);
+  const row = async () => (await list.list([{ ...places[0], fetchedAt: now, issues: [], prs: [] }]))[0];
+  assert.deepEqual([(await row()).complete, (await row()).replies, (await row()).message], [true, true, 'It is in section 3.']);
+  // What was read right after the turn can be left from the one before.
+  now = at + 4999;
+  assert.equal((await row()).complete, undefined);
+  now = at + 5000;
+  output = { ...output, state: 'blocked' };
+  assert.equal((await row()).complete, undefined);
+  // Stopped: `claude agents` keeps `done` and drops the status.
+  await writeFile(file, line('working', at - 1) + line('finished', at) + line('ended', at + 1));
+  output = { ...output, state: 'done', status: undefined };
+  const stopped = await row();
+  assert.deepEqual([stopped.state, stopped.group, stopped.complete, stopped.replies, stopped.message], ['ended', 'completed', undefined, true, 'It is in section 3.']);
+  // It can be cleared, and leaves by itself after a week.
+  assert.equal(clearable(stopped), true);
+  assert.equal(clearable({ ...stopped, issue: 3 }), false);
+  now = at + 7 * DAY + 2;
+  assert.equal(await row(), undefined);
 });

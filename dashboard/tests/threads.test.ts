@@ -519,8 +519,28 @@ test('a reply starts the next turn of a resting thread only', async t => {
   assert.deepEqual(sent.at(-1), ['turn/start', { threadId: id, input: [{ type: 'text', text: '--say "hi"\nnow', text_elements: [] }] }]);
   assert.equal(threads.list()[0].state, 'working');
   emit('turn/completed', { threadId: id, turn: { id: 'turn-thread-1', status: 'completed' } });
+  // A terminal shares the thread, so both sides can go on in it.
   await threads.handOver(threads.list()[0]);
-  await assert.rejects(threads.reply(id, 'Proceed.'), /went on/);
+  await threads.reply(id, 'Proceed.');
+  assert.deepEqual([threads.list()[0].state, threads.list()[0].terminal], ['working', true]);
+});
+
+test('an ended session that opens in a terminal is followed again', async t => {
+  const { threads, emit, sent, line, clean } = await setup();
+  t.after(clean);
+  await threads.handOver({ id: 'old', cwd: '/orchard', name: 'orchard-7' });
+  assert.deepEqual(sent, [['thread/resume', { threadId: 'old' }]]);
+  assert.deepEqual([(await line('old')).event, (await line('old')).terminal], ['waiting', true]);
+  emit('turn/completed', { threadId: 'old', turn: { id: 'continuing', status: 'completed' } });
+  await threads.reply('old', 'Proceed.');
+  assert.equal(threads.list()[0].state, 'working');
+});
+
+test('one that Codex can not follow again stays with its terminal', async t => {
+  const { threads, line, clean } = await setup({ fail: 'thread/resume' });
+  t.after(clean);
+  await threads.handOver({ id: 'old', cwd: '/orchard', name: 'orchard-7' });
+  assert.deepEqual([threads.list(), (await line('old')).event, (await line('old')).terminal], [[], 'ended', true]);
 });
 
 const command = (id: string, more: object = {}) => ({ type: 'commandExecution', id, source: 'unifiedExecStartup', status: 'inProgress',

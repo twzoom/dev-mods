@@ -179,7 +179,7 @@ it('the drop box is on starts, replies, held rows and questions with own words',
   expect(labels({ ...working, host: 'codex', actions: ['terminal'] })).toEqual(['For the agent on #2']);
   // The page can't reach these.
   expect(labels({ ...working, actions: ['transcript'] })).toEqual([]);
-  expect(labels({ ...working, host: 'codex', terminal: true })).toEqual([]);
+  expect(labels({ ...working, host: 'codex', terminal: true })).toEqual(['For the agent on #2']);
   expect(labels({ ...working, phase: 'pr-closed' })).toEqual([]);
 });
 

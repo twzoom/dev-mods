@@ -23,10 +23,10 @@ after(() => rm(bin, { recursive: true, force: true }));
 for (const name of ['uv.exe', 'claude.exe']) await writeFile(join(bin, name), '');
 process.env.PATH = bin;
 
-async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', killed = false, target, platform = 'win32', available, sessions = [], read = true, resumed = '', shares, gate, refuses, directory }: {
+async function setup(t: import('node:test').TestContext, { preview = {}, receipt = {}, fail = '', killed = false, target, platform = 'win32', available, sessions = [], read = true, resumed = '', shares, gate, refuses, directory, processes }: {
   preview?: object; receipt?: object; fail?: string; killed?: boolean; target?: Target; platform?: string; available?: (host: string) => void;
   sessions?: Session[]; read?: boolean; resumed?: string; shares?: Pick<Shares, 'use'>; gate?: () => Promise<void>;
-  refuses?: (host: string, choice: SessionChoice) => string | undefined; directory?: string;
+  refuses?: (host: string, choice: SessionChoice) => string | undefined; directory?: string; processes?: () => Promise<string[] | undefined>;
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'starts-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -40,7 +40,7 @@ async function setup(t: import('node:test').TestContext, { preview = {}, receipt
   const threads: unknown[] = [];
   const clock = { now: 100_000 };
   const agents = new Agents({
-    root, home, refuses, directory: directory ?? join(root, 'state'), now: () => clock.now, terminal: () => 'C:\\wt.exe', available, shares, repo: folder => folder === repo.folder ? repo : undefined,
+    root, home, refuses, directory: directory ?? join(root, 'state'), now: () => clock.now, terminal: () => 'C:\\wt.exe', processes: processes ?? (async () => []), available, shares, repo: folder => folder === repo.folder ? repo : undefined,
     system: { platform, env: { PATH: platform === 'win32' ? 'C:\\bin' : '/bin' }, exists: () => true, realpath: path => path },
     threads: { start: async item => { log.push(`start ${item.name}`); threads.push(item); return 'one'; },
       stop: async id => {
@@ -183,8 +183,6 @@ test('opens, stops and shows only what a session offers', async t => {
   assert.equal((await claude.agents.act('claude', 'one', 'transcript')).status, 404);
   assert.equal((await claude.agents.act('claude', 'one', 'terminal')).status, 200);
   assert.deepEqual(claude.opened[0].args.slice(-3), ['C:\\bin\\claude.exe', 'attach', '6c509b42']);
-  // Claude tells nothing of an attach, so this run remembers its own.
-  assert.deepEqual([claude.agents.inTerminal('claude', 'one'), claude.agents.inTerminal('claude', 'two'), claude.agents.inTerminal('codex', 'one')], [true, false, false]);
   const mac = await setup(t, { target: { ...target, cwd: '/grove' }, platform: 'darwin' });
   await mac.agents.act('claude', 'one', 'terminal');
   assert.match(mac.opened[0].args.at(-1)!, /^cd '\/grove' && exec '\/bin\/claude' 'attach' '6c509b42'$/);
@@ -322,17 +320,28 @@ test('a reply that would end running work needs the owner\'s word', async t => {
   assert.equal((await codex.agents.reply('codex', 'one', 50, 'Proceed.')).status, 200);
 });
 
-test('a stopped session is no longer in the terminal that was opened on it', async t => {
-  const target: Target = { ...claudeTarget, actions: ['terminal', 'stop'], cwd: '/grove' };
-  const { agents } = await setup(t, { sessions: [resting], target, resumed: went('aaaaaaaa') });
-  await agents.act('claude', 'one', 'terminal');
-  assert.equal((await agents.reply('claude', 'one', 50, 'Proceed.')).status, 409);
-  await agents.act('claude', 'one', 'stop');
-  assert.equal((await agents.reply('claude', 'one', 50, 'Proceed.')).status, 200);
-  const rested = await setup(t, { sessions: [{ ...resting, state: 'ended' }], target, resumed: went('aaaaaaaa') });
-  await rested.agents.act('claude', 'one', 'terminal');
-  assert.equal((await rested.agents.reply('claude', 'one', 50, 'Proceed.')).status, 200);
-  assert.equal(rested.agents.inTerminal('claude', 'one'), false);
+test('a reply reaches an agent that is open in a terminal, which opens again', async t => {
+  const processes = async () => ['"C:\\bin\\claude.exe" attach aaaaaaaa '];
+  const options = { sessions: [resting], target: claudeTarget, resumed: went('aaaaaaaa'), processes };
+  const { agents, calls, opened } = await setup(t, options);
+  assert.deepEqual(await agents.reply('claude', 'one', 50, 'Proceed.'), { status: 200, body: { message: 'Claude goes on with #7' } });
+  assert.deepEqual(calls, [['stop', 'aaaaaaaa'], ['--bg', '--resume', 'one', '--', 'Proceed.']]);
+  assert.deepEqual(opened.map(command => command.args.slice(-2)), [['attach', 'aaaaaaaa']]);
+  // The message arrived, whatever comes of the window.
+  const shut = await setup(t, { ...options, fail: 'open' });
+  assert.deepEqual(await shut.agents.reply('claude', 'one', 50, 'Proceed.'),
+    { status: 200, body: { message: 'Claude goes on with #7. Its terminal closed and could not be opened again' } });
+  // One that was opened and closed again, one of another agent, a stopped agent, and a list that can't be read.
+  for (const more of [{ processes: async () => [] }, { processes: async () => ['claude attach bbbbbbbb'] }, { sessions: [{ ...resting, state: 'ended' as const }] },
+    { processes: async () => undefined }]) {
+    const other = await setup(t, { ...options, ...more });
+    assert.equal((await other.agents.reply('claude', 'one', 50, 'Proceed.')).status, 200);
+    assert.deepEqual(other.opened, []);
+  }
+  // Codex shows the turn in the terminal by itself.
+  const codex = await setup(t, { sessions: [{ ...resting, host: 'codex', terminal: true }], processes: async () => ['codex resume --remote unix:// one'] });
+  assert.equal((await codex.agents.reply('codex', 'one', 50, 'Proceed.')).status, 200);
+  assert.deepEqual(codex.opened, []);
 });
 
 test('a resumed session gets no login or session of the environment around the dashboard', async t => {
@@ -361,12 +370,11 @@ test('a copy is stopped and a failed resume says that the agent is kept', async 
   assert.match((await silent.agents.reply('claude', 'one', 50, 'Proceed.')).body.message, /did not say whether it went on/);
 });
 
-test('a reply is refused while the agent works, moved on or has a terminal or company', async t => {
+test('a reply is refused while the agent works, moved on or has company', async t => {
   const cases: [Parameters<typeof setup>[1], RegExp][] = [
     [{ sessions: [] }, /is gone/],
     [{ sessions: [{ ...resting, at: 51 }] }, /went on since/],
     [{ sessions: [{ ...resting, replies: undefined, state: 'working' }] }, /went on since/],
-    [{ sessions: [{ ...resting, terminal: true }] }, /in a terminal/],
     [{ sessions: [resting], read: false }, /could not be read/],
     [{ sessions: [resting, { ...resting, id: 'two', state: 'working' }] }, /Another agent works on #7/],
   ];
@@ -377,10 +385,6 @@ test('a reply is refused while the agent works, moved on or has a terminal or co
     assert.match(reply.body.message, reason);
     assert.deepEqual(calls, []);
   }
-  const { agents, calls } = await setup(t, { sessions: [resting], target: { ...claudeTarget, cwd: '/grove' } });
-  await agents.act('claude', 'one', 'terminal');
-  assert.match((await agents.reply('claude', 'one', 50, 'Proceed.')).body.message, /in a terminal/);
-  assert.deepEqual(calls, []);
 });
 
 const share = '0123456789abcdef';
@@ -503,6 +507,11 @@ test('the first message to an empty session starts a new one and stops the empty
     assert.deepEqual(calls[0], sessionCall(host, 'Prune'));
     if (host === 'claude') assert.deepEqual(calls[1], ['stop', 'aaaaaaaa']);
     else assert.ok(log.includes('stop one'));
+    if (host === 'claude') {
+      const open = await setup(t, { sessions: [blank], target, processes: async () => ['claude attach aaaaaaaa'] });
+      assert.equal((await open.agents.reply(host, 'one', 5, 'Prune')).status, 200);
+      assert.deepEqual(open.opened.map(command => command.args.slice(-2)), [['attach', '6c509b42']]);
+    }
     // The empty one stays when nothing took its place, so that the message can be sent again.
     const failing = await setup(t, { sessions: [blank], target, fail: 'session' });
     assert.equal((await failing.agents.reply(host, 'one', 5, 'Prune')).status, 502);

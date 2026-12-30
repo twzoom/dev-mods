@@ -119,7 +119,7 @@ Sessions are grouped Needs input, Working, Inactive, Completed, newest first. A 
 joins the one listed agent in its folder when both are alone there. Sessions of one `<repo>-<issue>` agent on one host are one
 row, the newest; older ones stay only while they need the owner or a terminal holds them.
 An ended session leaves the page 24 hours after its end once its issue is not open any more, and any other after 7 days, also while `claude agents`
-still lists it (`outdated`). One that the owner's next message can go on in stays, and so does a listed one while its repo's issues are not read. `Sessions.list` leaves
+still lists it (`outdated`). One on an open issue that the owner's next message can go on in stays, and so does a listed one while its repo's issues are not read. `Sessions.list` leaves
 them out; Clean up and actions still know them. Those that left with their issue are stored as cleared, as only `claude agents` tells a session's issue.
 `Refresh.working({ repo, host })` says whether a repository or CLI has a session working,
 as of the last scan.
@@ -151,7 +151,7 @@ looks at agents that wait for the owner needs `hasWork`.
 - Claude Code sets `state` to `blocked` within a second of a turn that ended with a request, such as a step only the owner can do (2.1.358). No
   hook tells of it. With a process the row also has a `status`, `idle` or `busy`; without one `blocked` is all it has, and `claude stop`
   still clears it. It can also be set in a turn, so only a read from `SETTLE` (5 s) after the
-  turn on counts, and `prStops.ts` stops no Claude agent before that. A blocked session has the phase `blocked`, also while its work runs
+  turn on counts, and `agentStops.ts` stops no Claude agent before that. `state: done` is the opposite (`complete`), read under the same rule. A blocked session has the phase `blocked`, also while its work runs
   and when its PR merged or its issue closed before the turn ended. Its PR merging or closing after that counts as the answer.
 - A `finished` line without `tasks` (an older hook) leaves it to the transcript. A transcript that can't be read means "can't tell".
 - Claude's service restarts a session whose process was lost, with a `started` line of source `resume` and without a turn. The
@@ -195,7 +195,7 @@ Such a session is named `<repo>: <start of the prompt>`. The colon tells it from
 makes it the row's title, and the branch of the main checkout never gives it an issue. A successful `pr-flow start` links it to that issue
 even from the main checkout. The `in-work` note's filename is the SHA-256 of UTF-8 `<lowercase repo slug>:in-work:<host>:<session ID>`
 plus `.json`. The latest start in that session wins. An actual worktree takes precedence. The session keeps its title so a merged PR
-does not stop it. The name has the owner's words, so `server/names.ts` takes them out for `events/` and the
+does not stop it right away, only once it is complete (see Stopping agents). The name has the owner's words, so `server/names.ts` takes them out for `events/` and the
 console; a rejoined Codex thread gets its title back from Codex, and an ended one is only a "Codex session".
 Without a prompt the name is `<repo>: New session`, which the launcher gives to no other one. While its hook lines show no turn it is `blank`. Claude keeps nothing
 of such a session, so `claude --resume` crashes on it (2.1.358). Its first message therefore starts a new session, and only then the empty one is stopped.
@@ -254,8 +254,14 @@ What agents ask and say goes to the page only: never to `events/`, the activity 
   so look again before turning on Codex's `exec_permission_approvals`, which is off by default in 0.180.
 - A reply to Claude is `claude stop <short>` and then `claude --bg --resume <id> -- <text>`, which keeps the session, its name and its
   settings. Without the stop, Claude Code starts a copy; one that starts anyway is stopped. A reply to Codex starts a turn.
+- An open terminal does not stand in the way. The stop ends `claude attach`, so the dashboard opens the terminal again after the resume; what was
+  typed there but not sent is lost. Codex shows the new turn in its terminal by itself, and an ended Codex thread that is opened in a terminal is
+  followed again (`handOver`).
+- Neither CLI tells of an open terminal, so `Agents.terminals()` looks for `claude attach` and `codex resume` in the process list (about
+  0.5 s), only when a message or an automatic stop needs it. Never remember it: the owner closes the window without a word. An agent opened
+  from the list of `claude agents` does not show there. Codex's `terminal` flag only says that one joined at some time.
   Both commands run without the inherited login and session variables (`agentEnv`), as a new session does.
-- `Agents.reply` asks `claude agents` again first and refuses when the session went on, has a terminal, or another agent works on the
+- `Agents.reply` asks `claude agents` again first and refuses when the session went on or another agent works on the
   issue. The stop's own hook line and the new turn's are ordinary ones, so nothing else needs to know of a reply.
 - `server/messages.ts` reads the last message from the end of the transcript, only for sessions that take a reply.
 - `server/mockups.ts` shows PNG images of the issue's own repository at a full commit ID, read through the API. It posts the decision with a
@@ -385,11 +391,21 @@ refreshes once what is shown turns out wrong. An issue that is open stays listed
 holds it. These reads stop below 5% of the quota, and an issue that can't be read keeps its last answer,
 which is forgotten once the list no longer holds it: listed again, it was reopened.
 
-`server/prStops.ts` stops those agents, once per session and pull request: `claude stop` or `Threads.stop`, through
-`Agents.act`. It leaves alone `limited` sessions, sessions a terminal took over (Codex's `terminal`; for Claude, the ones this
-run opened with Open terminal, as `claude agents` shows no attach) and Claude sessions not named `<repo>-<issue>`. A session in a turn (it may be running its own merge and cleanup) is stopped after the turn ends, unless it is `blocked`. Before
-stopping it asks `claude agents` again. Each attempt appends an `agent-stop` line (`via: pr-closed`, `issue`, `host`,
-`merged`, and `error` when it failed) to the activity file. Only `liveTools` creates it, so samples and previews stop nothing.
+## Stopping agents
+
+`server/agentStops.ts` stops agents by itself, through `Agents.act` (`claude stop` or `Threads.stop`), for one of two reasons:
+
+- `pr-closed`: the agent's pull request closed. Once per session and pull request, as soon as its turn ended and Claude Code told whether it is
+  `blocked`. Only for the issue's own agent: a session with a title and a Claude session not named `<repo>-<issue>` are left to the next rule.
+- `complete`: nothing is left for the agent or the owner, for `COMPLETE` (5 min) after the turn. Once per turn. Claude Code must say `done`, no issue of
+  it may be open and no pull request, nothing may run or be scheduled as far as can be told, and its last message must not ask anything
+  near its end (`asksOwner`). Codex has nothing like `done`, and no message goes on in a thread that was let go, so there only the end of its issue counts.
+
+Both leave alone `limited` sessions, anything with running work and what is open in a terminal, which is looked at again after a minute. In
+doubt nothing is stopped. Before stopping it asks `claude agents` again. Each attempt appends an `agent-stop` line (`via`, `host`, `issue` if any,
+for `pr-closed` also `pr`, `branch` and `merged`, and `error` when it failed) to the activity file, without the session's title, as
+that has the owner's words. Only `liveTools` creates it, so samples and previews stop nothing.
+A stopped Claude session stays `done` in `claude agents`. One without an issue keeps taking messages and can be cleared all the same.
 
 ## Branch updates and Merge ready
 

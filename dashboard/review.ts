@@ -15,7 +15,7 @@ export function reviewIssue(repo: Pick<RepoSnapshot, 'folder' | 'issues' | 'prs'
 
 /**
  * `wait`: an agent is in a turn or asks something. `reply`: the message goes on in this session. `start`: a new one, with the CLI
- * of the last. `away`: only the owner can tell the agent, in its terminal.
+ * of the last. `away`: only the owner can tell the agent, in its terminal, as no message from here reaches it.
  */
 export type Next = { kind: 'wait' | 'reply' | 'away'; session: Session } | { kind: 'start'; host?: SessionHost };
 
@@ -25,7 +25,7 @@ export function nextFor(all: Session[], folder: string, issue: number): Next {
   if (working) return { kind: 'wait', session: working };
   const live = sessions.filter(session => session.state !== 'ended');
   const [session] = live.length ? live : sessions;
-  if (live.length > 1 || (live.length && session.terminal)) return { kind: 'away', session };
+  if (live.length > 1) return { kind: 'away', session };
   if (session?.replies) return { kind: 'reply', session };
   if (live.length) return { kind: session.state === 'waiting' ? 'wait' : 'away', session };
   return { kind: 'start', host: session?.host };

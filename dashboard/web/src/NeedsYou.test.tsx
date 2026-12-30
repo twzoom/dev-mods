@@ -95,7 +95,7 @@ it('writes ask first', () => {
   shown.dialog!.props.onAnswer(false);
   expect(merge).not.toHaveBeenCalled();
   shown.dialog!.props.onAnswer(true);
-  expect(merge).toHaveBeenCalledExactlyOnceWith('garden', 8, 'x');
+  expect(merge).toHaveBeenCalledExactlyOnceWith('garden', 8, 'x', undefined);
 });
 
 it('says so when the PR is gone', () => {

@@ -9,7 +9,8 @@ import type { AgentRequests } from './starts.ts';
 import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPlan, CleanupResult, HostModels, InboxItem, MergeResult, MockupImage, MockupReview, Mockups, RepoSnapshot, ReviewChange, Session, SessionAction,
   SessionHost, RemoteState, StartAction, ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
-import { Dismissed } from './dismissed.ts';
+import { clearable } from '../ended.ts';
+import { Dismissed, sessionItem } from './dismissed.ts';
 import { inboxItems } from './inbox.ts';
 import { Outdated } from './mockups.ts';
 import type { Reviews } from './reviews.ts';
@@ -148,7 +149,10 @@ export async function serve(options: {
     homeView: options.homeView ?? 'list', planets: options.planets ?? {}, page: options.page,
   };
   const clients = new Set<ServerResponse>();
+  /** A new turn or another end is later than the dismissal, so the session is back. */
+  const cleared = (session: Session) => clearable(session) && dismissed.since(sessionItem(session), session.at);
   const shown = (): State => ({ ...state, inbox: state.inbox.filter(item => !dismissed.has(item.id)),
+    sessions: state.sessions?.filter(session => !cleared(session)),
     ...options.remote && { remote: options.remote.state() } });
   const behind = new Set<ServerResponse>();
   const send = (response: ServerResponse) => {
@@ -378,6 +382,23 @@ export async function serve(options: {
     if (!options.agents) { response.writeHead(404).end(); return; }
     const reply = await options.agents.act(host, id, action);
     answer(response, reply.status, reply.body);
+  }
+  /** Hides ended sessions until something happens in them again. One that went on since the page was drawn stays. */
+  async function clearSessions(request: IncomingMessage, response: ServerResponse) {
+    const listed = (await readJson(request, 64 * 1024))?.sessions;
+    if (!Array.isArray(listed) || !listed.length || !listed.every(item => hosts.includes(item?.host) && typeof item.id === 'string')) {
+      response.writeHead(400).end(); return;
+    }
+    const wanted = new Set(listed.map(sessionItem));
+    const found = (state.sessions ?? []).filter(session => wanted.has(sessionItem(session)) && clearable(session) && !cleared(session));
+    if (!found.length) { answer(response, 409, { message: 'Those sessions are gone already' }); return; }
+    try { await dismissed.add(...found.map(sessionItem)); }
+    catch (error) {
+      console.error('Dashboard dismissed items:', (error as Error).message);
+      answer(response, 500, { message: 'The sessions could not be cleared' }); return;
+    }
+    broadcast();
+    answer(response, 200, { message: `Cleared ${found.length} ended ${found.length === 1 ? 'session' : 'sessions'}` });
   }
   /** Only a cache warning can go without anything being done about it. The agent's next turn makes a new one, with another ID. */
   async function dismiss(request: IncomingMessage, response: ServerResponse) {
@@ -654,6 +675,7 @@ export async function serve(options: {
       if (request.method === 'POST' && pathname === '/api/start') { await guarded(start, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/session-start') { await guarded(startSession, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/agent') { await guarded(act, request, response); return; }
+      if (request.method === 'POST' && pathname === '/api/sessions-clear') { await clearSessions(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/inbox-dismiss') { await dismiss(request, response); return; }
       if (request.method === 'POST' && pathname === '/api/answer') { await guarded(answerAsk, request, response); return; }
       if (request.method === 'POST' && pathname === '/api/reply') { await guarded(reply, request, response); return; }

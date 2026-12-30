@@ -36,6 +36,7 @@ It starts a session without an issue. One at a time per repository; a second one
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
 `dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
 `/api/inbox-dismiss` takes the `id` of a cache warning in `state.inbox` and hides it on every page until the agent's next turn; one that is gone is a 409.
+`/api/sessions-clear` takes `sessions` (`host` and `id` each) and hides those that are `clearable` (`ended.ts`) on every page until something happens in them; with none left it is a 409. It deletes nothing.
 `/api/answer` takes `host`, `id`, the `ask` it answers and either `answers` (per question ID the picked labels and own words, with an optional `shares`: per question ID the ID of dropped files) or
 `allow` with an optional `reason` for a denial. `/api/reply` takes `host`, `id`, `text`, `at`, the session's time as the page
 shows it, and `ends: true` when the owner knows that this ends work the agent still runs; without it that is a 409. An optional `share` allows an empty `text`. `/api/mockups` (`folder`, `number`), `/api/mockup-image` (also `comment`, `index`) and `/api/mockup-review` (also `comment`,
@@ -61,7 +62,7 @@ a phone. `/api/pair` and `/api/session` exist for phones only (see Phone access)
 UI changes follow [the design](docs/design.md); colors and sizes come from `web/src/tokens.ts`.
 
 `state.inbox` lists what needs the owner. `server/inbox.ts` derives it from each scan with one producer per kind;
-only the IDs of dismissed items are stored (`server/dismissed.ts`). A new kind adds a producer, its `InboxKind` in `types.ts` and its status in `web/src/WorkRow.tsx`.
+only the IDs of dismissed items and cleared sessions are stored, each with its time (`server/dismissed.ts`). A new kind adds a producer, its `InboxKind` in `types.ts` and its status in `web/src/WorkRow.tsx`.
 
 `web/src/work.ts` joins issues, sessions, pull requests and Inbox items into the rows of Home and the repo screens, and gives each
 one stage. Every session and Inbox item must end up on a row. `RepoCard.tsx` is a repo on Home; what belongs to none is under Elsewhere. `web/src/useWork.tsx` holds what a row can do, `Answer.tsx` the forms
@@ -116,6 +117,8 @@ session's repository, coalescing GitHub reads within two minutes while updating 
 Sessions are grouped Needs input, Working, Inactive, Completed, newest first. A hook line whose ID `claude agents` does not list
 joins the one listed agent in its folder when both are alone there. Sessions of one `<repo>-<issue>` agent on one host are one
 row, the newest; older ones stay only while they need the owner or a terminal holds them.
+An ended session leaves the page 24 hours after its end once its issue is not open any more, and after 7 days in any case, also while `claude agents`
+still lists it (`outdated`). One that the owner's next message can go on in stays. Only the list for the page leaves them out: Clean up and actions still know them.
 `Refresh.working({ repo, host })` says whether a repository or CLI has a session working,
 as of the last scan.
 
@@ -348,7 +351,7 @@ Threads append named lines to `events/sessions/`, as Codex has no hook for an en
 `terminal: true` records a terminal joining. On reconnection, rejoin named sessions still loaded by the daemon.
 An update of Codex refuses connections, so `recover` tries again until it was answered about each of them.
 Session paths never go to the page. Never call `claude rm`: it can delete a worktree. The one
-exception is Clean up (below).
+exception is Clean up (below). The hook lines of a removed session stay, so Clean up also clears its row.
 
 ## Finished tasks and the next issue
 

@@ -1,4 +1,5 @@
 import { issuePr } from '../../ci';
+import { clearable } from '../../ended';
 import { liveAgent } from './sessions';
 import type { InboxItem, InboxKind, Pr, Repo, Session, WorkIssue } from './state';
 
@@ -118,6 +119,9 @@ export function workItems({ repos, sessions = [], inbox = [] }: { repos: Repo[];
 /** The sessions worth naming on a row: those not over, or all of a finished one. */
 export const shownSessions = (item: WorkItem) =>
   item.stage === 'done' ? item.sessions : item.sessions.filter(session => session.group !== 'completed');
+
+/** The ended sessions of finished rows, which the owner can clear. */
+export const endedSessions = (items: WorkItem[]) => items.filter(item => item.stage === 'done').flatMap(item => item.sessions.filter(clearable));
 
 /** The sessions the owner can answer from the row: any that asks something, and the one that a message would go on with. */
 export function answerable({ sessions }: WorkItem) {

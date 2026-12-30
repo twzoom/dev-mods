@@ -159,4 +159,17 @@ test('removes only stopped main-checkout sessions', async t => {
   assert.deepEqual((await cleanupPlan(value)).items.map(item => item.session!.short), ['aaaaaaa1']);
   await cleanupRun(value, await removable(value));
   assert.deepEqual(calls, [['claude', 'rm', 'aaaaaaa1']]);
+
+  // The page hears of each session that is gone, by the ID of its row.
+  const told: string[] = [];
+  const stopped = [{ id: 'row-1', short: 'aaaaaaa1', cwd: path }];
+  let exitCode = 1;
+  const next = context(path, {}, { removed: async id => { told.push(id); throw Error('disk full'); },
+    run: async () => ({ exitCode, stdout: 'said', stderr: '' }) }, () => ({ places: [], stopped, fresh: true })).value;
+  await cleanupRun(next, await removable(next));
+  assert.deepEqual(told, []);
+  exitCode = 0;
+  const error = t.mock.method(console, 'error', () => {});
+  assert.deepEqual((await cleanupRun(next, await removable(next))).lines, ['Session aaaaaaa1: said']);
+  assert.deepEqual([told, error.mock.callCount()], [['row-1'], 1]);
 });

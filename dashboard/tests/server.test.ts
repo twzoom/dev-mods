@@ -1259,6 +1259,47 @@ test('a dismissed cache warning stays away, also after a restart, until the agen
   assert.deepEqual((await (await run()).shown()).sort(), ['agent-cache:claude:one:9', asks]);
 });
 
+test('cleared sessions stay away, also after a restart, until something happens in them', async t => {
+  const web = await fixture(t);
+  let at = 1;
+  const row = (id: string, more = {}) => ({ host: 'claude', id, state: 'ended', group: 'completed', last: 'ended', at: 1, repo: 'garden', limited: false, ...more });
+  const run = async () => {
+    const dismissed = new Dismissed(web);
+    await dismissed.load();
+    const app = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed,
+      snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: [row('one', { at }), row('two'), row('open', { replies: true }),
+        row('held', { terminal: true }), row('busy', { state: 'working', group: 'working' })] as never }) });
+    t.after(app.close);
+    const headers = { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' };
+    const address = `http://127.0.0.1:${app.port}/api/`;
+    return {
+      close: app.close,
+      shown: async () => (await (await fetch(address + 'state', { headers })).json() as State).sessions!.map(item => item.id),
+      clear: async (sessions: unknown, more = {}) => {
+        const response = await fetch(address + 'sessions-clear', { method: 'POST', headers: { ...headers, ...more }, body: JSON.stringify({ sessions }) });
+        return [response.status, (await response.json().catch(() => undefined) as { message: string } | undefined)?.message];
+      },
+    };
+  };
+  const ids = (...names: string[]) => names.map(id => ({ host: 'claude', id }));
+  const first = await run();
+  assert.deepEqual(await first.shown(), ['one', 'two', 'open', 'held', 'busy']);
+  assert.equal((await first.clear(ids('one'), { 'X-Dashboard-Token': '' }))[0], 403);
+  for (const wrong of [undefined, [], [null], [{ host: 'other', id: 'one' }], [{ host: 'claude' }]]) assert.equal((await first.clear(wrong))[0], 400);
+  // These run, wait for the owner's next message or are in a terminal.
+  assert.deepEqual(await first.clear(ids('open', 'held', 'busy', 'unknown')), [409, 'Those sessions are gone already']);
+  assert.deepEqual(await first.clear(ids('one', 'two', 'busy')), [200, 'Cleared 2 ended sessions']);
+  assert.deepEqual(await first.shown(), ['open', 'held', 'busy']);
+  assert.equal((await first.clear(ids('one')))[0], 409);
+  await first.close();
+
+  const second = await run();
+  assert.deepEqual(await second.shown(), ['open', 'held', 'busy']);
+  await second.close();
+  at = Date.now() + 1;
+  assert.deepEqual(await (await run()).shown(), ['one', 'open', 'held', 'busy']);
+});
+
 test('dismissals are dropped after a month, and a broken file only shows the items again', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dismissed-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

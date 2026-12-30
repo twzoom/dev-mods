@@ -9,6 +9,7 @@ import { ViewContext } from './phone';
 import type { ReviewActions } from './Review';
 import { useWork, type TalkActions, type Work } from './useWork';
 import { workItems } from './work';
+import { ClearEnded } from './WorkRow';
 
 const session = (id: string, group: Session['group'], more: Partial<Session> = {}): Session => ({
   host: 'claude', id, group, state: 'working', last: 'working', at: 0, repo: 'atlas', limited: false, ...more,
@@ -41,7 +42,7 @@ it('offers batch controls alongside other requests, previews the scope and confi
     let shown: Work | undefined;
     const resolveBatch = vi.fn(async () => 'done');
     function Harness() {
-      const work = useWork([current], [], { resolveBatch, dismiss: vi.fn(), act: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+      const work = useWork([current], [], { resolveBatch, dismiss: vi.fn(), clear: vi.fn(), act: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
       if (!shown) work.resolveBatch(current, defer);
       shown = work;
       return work.dialog;
@@ -98,7 +99,7 @@ it('a filter opens what is folded, and the name of a repo shows all of it', () =
   const current: Repo = { ...repo, issues: [issue(1), issue(2, { title: 'Draw the coast' }), issue(3)] };
   const card = (text: string) => {
     function Harness() {
-      const work = useWork([current], ['claude'], { act: vi.fn(), start: vi.fn(), merge: vi.fn(), resolveBatch: vi.fn(), dismiss: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+      const work = useWork([current], ['claude'], { act: vi.fn(), start: vi.fn(), merge: vi.fn(), resolveBatch: vi.fn(), dismiss: vi.fn(), clear: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
       return <RepoCard repo={current} items={workItems({ repos: [current] })} sessions={[]} work={work} actions={{ mergeReady: vi.fn(), stopMergeReady: vi.fn() }}
         now={0} text={text} hash="" onGo={vi.fn()} onSession={vi.fn()} />;
     }
@@ -175,7 +176,7 @@ it('Stop, Merge and Resume for a conflict ask on a phone as they do on the compu
     (work: Work) => work.fix({ type: 'conflict', folder: 'atlas', conflict: { branches: ['issue/4-x', 'issue/5-y'], files: ['a.py'], since: 0 }, issues: [4] }, 4)]) {
     let shown: Work | undefined;
     function Harness() {
-      const work = useWork([current], ['claude'], { act, merge, start, resolveBatch: vi.fn(), dismiss: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+      const work = useWork([current], ['claude'], { act, merge, start, resolveBatch: vi.fn(), dismiss: vi.fn(), clear: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
       if (!shown) step(work);
       shown = work;
       return work.dialog;
@@ -193,6 +194,27 @@ it('an address can lead to a row, also to a finished one', () => {
   expect(page('atlas#7')).toMatch(/class="work named" data-row="atlas#7"/);
   expect(page('atlas#7')).toContain('All closed issues on GitHub');
   expect(page()).not.toContain('named');
+});
+
+it('clears the ended sessions of a list at once, and only those', () => {
+  const over = { state: 'ended' } as const;
+  const sessions = [session('a', 'completed', { issue: 7, ...over }), session('b', 'completed', { issue: 7, ...over }), session('c', 'completed', { issue: 8, phase: 'done' }),
+    session('d', 'completed', { issue: 9, ...over, terminal: true }), session('e', 'completed', { repo: undefined, folder: 'notes', ...over })];
+  const page = render({ sessions }, 'list', { row: 'atlas#7' });
+  const [card, elsewhere] = page.split('aria-label="Elsewhere"');
+  expect(card).toContain('>Clear 2 ended sessions</button>');
+  expect(elsewhere).toContain('>Clear 1 ended session</button>');
+  expect(render({ sessions: sessions.slice(2, 4) }, 'list', { row: 'atlas#8' })).not.toContain('>Clear ');
+
+  const clear = vi.fn(async () => 'Cleared 2 ended sessions');
+  function Harness() {
+    const work = useWork([repo], ['claude'], { clear, act: vi.fn(), merge: vi.fn(), start: vi.fn(), resolveBatch: vi.fn(), dismiss: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+    const button = ClearEnded({ items: workItems({ repos: [repo], sessions: sessions.slice(0, 4) }), work });
+    if (!clear.mock.calls.length) button!.props.onClick();
+    return button;
+  }
+  renderToStaticMarkup(<Harness />);
+  expect(clear).toHaveBeenCalledExactlyOnceWith([sessions[0], sessions[1]]);
 });
 
 it('tells two agents on one issue apart', () => {
@@ -264,7 +286,7 @@ it('stops an agent only after the owner confirms', () => {
   let clicked = false;
   let running: Session['work'] = [];
   function Harness() {
-    shown = useWork([repo], ['claude'], { act, resolveBatch: vi.fn(), dismiss: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
+    shown = useWork([repo], ['claude'], { act, resolveBatch: vi.fn(), dismiss: vi.fn(), clear: vi.fn(), start: vi.fn(), merge: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions });
     if (!clicked) { clicked = true; shown.act(session('a', 'working', { issue: 7, work: running }), 'stop'); }
     return shown.dialog ?? null;
   }
@@ -307,7 +329,7 @@ it('warns on individual starts without replacing the file overlap check or addin
   expect(actions(page)).toEqual([['Start']]);
   const start = vi.fn(async () => ({ message: 'Started' }));
   function Harness({ overlap }: { overlap: boolean }) {
-    const work = useWork([repo], ['claude'], { start, merge: vi.fn(), resolveBatch: vi.fn(), dismiss: vi.fn(), act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions }, [], usage);
+    const work = useWork([repo], ['claude'], { start, merge: vi.fn(), resolveBatch: vi.fn(), dismiss: vi.fn(), clear: vi.fn(), act: vi.fn(), talk: {} as TalkActions, reviews: {} as ReviewActions }, [], usage);
     if (!work.busy && !work.dialog) work.start(repo, issue(1, overlap ? { overlaps: [{ path: 'map.py', branches: ['one'] }] } : {}), 'work');
     return work.dialog ?? null;
   }

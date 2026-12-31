@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Confirm } from './Confirm';
 import { hostNames } from './host';
-import type { InboxItem, Repo, StartRequest, StartResult, WorkIssue } from './state';
+import { DismissedError, type InboxItem, type Repo, type StartRequest, type StartResult, type WorkIssue } from './state';
 
 export type Launch = (request: StartRequest) => Promise<StartResult>;
 export type ConflictAction = Extract<InboxItem['action'], { type: 'conflict' }>;
@@ -50,7 +50,9 @@ export function useStart(launch: Launch, note: (text: string) => void, fail: (te
       note((await launch(request)).message);
     } catch (problem) {
       note('');
-      fail((problem as Error).message);
+      if (problem instanceof DismissedError) {
+        setAsking({ request: { ...request, dismissed: true }, question: `${problem.message}. Start another one anyway? This uses tokens.`, answer: 'Start anyway' });
+      } else fail((problem as Error).message);
     } finally { setBusy(false); }
   }
 

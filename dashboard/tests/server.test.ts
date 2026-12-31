@@ -1336,6 +1336,37 @@ test('a Claude request is dismissed without the agent, and only one that is aske
   assert.equal(acted, 0);
 });
 
+test('a hidden agent is off the page, and Start asks before it adds another one', async t => {
+  const web = await fixture();
+  const sessions = [{ host: 'claude', id: 'one', state: 'working', group: 'working', last: 'working', at: 1, repo: 'garden', issue: 4, limited: false, actions: ['stop', 'hide'], hidden: true },
+    { host: 'codex', id: 'two', state: 'finished', group: 'review', last: 'finished', at: 5, repo: 'garden', limited: true, actions: ['dismiss'] }];
+  let started = 0, acted = 0;
+  const app = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed: new Dismissed(web),
+    agents: { ...sampleAgents, start: async () => { started += 1; return { status: 200, body: { message: 'Started' } }; },
+      act: async () => { acted += 1; return { status: 200, body: { message: '' } }; } },
+    snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: sessions as never }) });
+  t.after(app.close);
+  const headers = { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' };
+  const address = `http://127.0.0.1:${app.port}/api/`;
+  const post = async (path: string, body: object) => {
+    const response = await fetch(address + path, { method: 'POST', headers, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json().catch(() => undefined) };
+  };
+  const state = await (await fetch(address + 'state', { headers })).json() as State;
+  assert.deepEqual(state.sessions!.map(session => session.id), ['two']);
+  const issue = sampleSnapshot(Date.now()).find(repo => repo.folder === 'garden')!.issues![0].number;
+  sessions[0].issue = issue;
+  const request = { folder: 'garden', number: issue, action: 'resume', host: 'claude' };
+  await app.scan();
+  assert.deepEqual(await post('start', request), { status: 409, body: { message: `A dismissed agent may still work on #${issue}`, dismissed: true } });
+  assert.equal(started, 0);
+  assert.equal((await post('start', { ...request, dismissed: true })).status, 200);
+  assert.equal(started, 1);
+  // A Codex dismissal of an older page does nothing.
+  assert.equal((await post('agent', { host: 'codex', id: 'two', action: 'dismiss', at: 4 })).status, 409);
+  assert.equal(acted, 0);
+});
+
 test('dismissals are dropped after a month, and a broken file only shows the items again', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dismissed-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

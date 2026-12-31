@@ -1179,6 +1179,20 @@ test('the list marks a hidden session and still holds it', async t => {
   assert.deepEqual((await sessions.list(places, [], dismissed)).map(row => row.hidden), [true]);
 });
 
+test('a new turn of an agent without hook lines shows again, also with the flag of the last one still set', async () => {
+  let time = 1000;
+  let row: object = { status: 'idle', state: 'blocked' };
+  const agents = claudeAgents('.', () => time, async () => ({ stdout: JSON.stringify([{ sessionId: 'one', startedAt: 10, ...row }]), stderr: '', exitCode: 0 }));
+  const seen = async (next: object) => {
+    row = next; time += 1000;
+    await agents.update(true);
+    return agents.current()!.renewed!.get('one');
+  };
+  await seen({ status: 'idle', state: 'blocked' });
+  await seen({ status: 'busy', state: 'blocked' });
+  assert.equal(await seen({ status: 'idle', state: 'blocked' }), 4000);
+});
+
 test('a hidden row is off the list until something happens in its session', async t => {
   const { row } = await blocked(t);
   const done = row({ event: 'ended', status: 'done' });

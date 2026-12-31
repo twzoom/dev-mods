@@ -142,7 +142,8 @@ export async function serve(options: {
   const readSnapshot = async (): Promise<Snapshot & { inbox: InboxItem[] }> => {
     const repos = await options.repos();
     const snapshot = options.snapshot ? await options.snapshot(repos) : { repos };
-    return { ...snapshot, inbox: inboxItems(snapshot) };
+    // A hidden session asks for nothing on the page, while the server still knows that it is there.
+    return { ...snapshot, inbox: inboxItems({ ...snapshot, sessions: snapshot.sessions?.filter(session => !session.hidden) }) };
   };
   let state: State = {
     sample: options.sample, ...await readSnapshot(), updated: Date.now(), error: '',
@@ -152,7 +153,7 @@ export async function serve(options: {
   /** A new turn or another end is later than the dismissal, so the session is back. */
   const cleared = (session: Session) => clearable(session) && dismissed.since(sessionItem(session), session.at);
   const shown = (): State => ({ ...state, inbox: state.inbox.filter(item => !dismissed.has(item.id)),
-    sessions: state.sessions?.filter(session => !cleared(session)),
+    sessions: state.sessions?.filter(session => !session.hidden && !cleared(session)),
     ...options.remote && { remote: options.remote.state() } });
   const behind = new Set<ServerResponse>();
   const send = (response: ServerResponse) => {
@@ -339,21 +340,26 @@ export async function serve(options: {
     }
   }
   async function start(request: IncomingMessage, response: ServerResponse) {
-    const { folder, number, context, share: files, ...body } = await readJson(request) ?? {};
+    const { folder, number, context, share: files, dismissed: anyway, ...body } = await readJson(request) ?? {};
     const action = startActions.find(item => item === body.action);
     const host = hosts.find(item => item === body.host);
     if (typeof folder !== 'string' || !Number.isSafeInteger(number) || !action || !host
       || (context !== undefined && !(typeof context === 'string' && CONTEXT.test(context)))
-      || (files !== undefined && (!isShare(files) || context !== undefined))) {
+      || (files !== undefined && (!isShare(files) || context !== undefined)) || !yes(anyway)) {
       response.writeHead(400).end(); return;
     }
     const repo = state.repos.find(item => item.folder === folder);
     const issue = repo?.issues?.find(item => item.number === number);
     if (!repo || !issue || !options.agents) { response.writeHead(404).end(); return; }
     // A Codex session from elsewhere never reports its end, so it can't hold up a start.
-    if (state.sessions?.some(session => session.repo === folder && session.issue === number && !session.limited
-      && session.state !== 'ended')) {
+    const there = state.sessions?.filter(session => session.repo === folder && session.issue === number && !session.limited
+      && session.state !== 'ended') ?? [];
+    if (there.some(session => !session.hidden)) {
       answer(response, 409, { message: `An agent already works on #${number}. Open it in the Agents tab.` }); return;
+    }
+    // Its row is off the page, so only the owner can tell whether it still matters.
+    if (there.length && !anyway) {
+      answer(response, 409, { message: `A dismissed agent may still work on #${number}`, dismissed: true }); return;
     }
     const reply = await options.agents.start({ repo, issue, action, host,
       context: context as string | undefined, ...files !== undefined && { share: files as string } });

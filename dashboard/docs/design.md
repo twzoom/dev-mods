@@ -187,6 +187,8 @@ not in the ⋯ menu. It sends the agent nothing and keeps its conversation.
 Every agent row offers Dismiss, so that none can get stuck, also when Stop fails. Unless it dismisses a request (above), it takes
 the row off the page until something happens in that agent, and stops nothing. It is a button on a row under Needs you whose
 agent has no Stop, else it is in the ⋯ menu.
+Start on an issue whose only agent was dismissed and may still work asks first: "A dismissed agent may still work on #12. Start
+another one anyway?"
 
 Every pull request has a Review button after Merge, or "Continue review · 2" with a draft, which the details also name. "Dismiss
 review" in the ⋯ menu drops a sent review that the agent need not be told of.

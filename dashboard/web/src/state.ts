@@ -132,6 +132,8 @@ export class GoneError extends Error {
 
 /** What the page showed is no longer how it is, so nothing was done. */
 export class OutdatedError extends Error {}
+/** Nothing started, as a dismissed agent may still work there. The owner can start one anyway. */
+export class DismissedError extends Error {}
 
 /** Posts an action; a refusal carries the server's own message, unless `accept` takes its answer. */
 async function post<T>(token: string, path: string, body: object, fallback: string,
@@ -147,7 +149,7 @@ async function post<T>(token: string, path: string, body: object, fallback: stri
 async function answerOf<T>(response: Response, fallback: string, accept: (data: Partial<T>) => boolean = () => false): Promise<T> {
   const data = await response.json().catch(() => undefined);
   if (data?.gone) throw new GoneError(data.message ?? fallback, data.share);
-  if (!data || (!response.ok && !accept(data))) throw new (data?.outdated ? OutdatedError : Error)(data?.message ?? fallback);
+  if (!data || (!response.ok && !accept(data))) throw new (data?.outdated ? OutdatedError : data?.dismissed ? DismissedError : Error)(data?.message ?? fallback);
   return data as T;
 }
 
@@ -204,7 +206,7 @@ export const update = (token: string, tool?: string) =>
   post<{ message: string }>(token, '/api/update', { tool }, 'Could not start the update')
     .then(data => data.message);
 
-export type StartRequest = { folder: string; number: number; action: StartAction; host: SessionHost; context?: string; share?: string };
+export type StartRequest = { folder: string; number: number; action: StartAction; host: SessionHost; context?: string; share?: string; dismissed?: true };
 
 export const startAgent = (token: string, request: StartRequest) =>
   post<StartResult>(token, '/api/start', request, `Could not start #${request.number}`);
@@ -216,7 +218,7 @@ export const startSession = (token: string, request: SessionStart) =>
   post<StartResult>(token, '/api/session-start', request, 'Could not start the session');
 
 export const actOn = (token: string, session: Session, action: SessionAction) =>
-  post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action }, 'Could not reach that agent')
+  post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action, at: session.at }, 'Could not reach that agent')
     .then(data => data.message);
 
 /** Hides an Inbox item. Only a cache warning can be dismissed. */

@@ -1,4 +1,4 @@
-/** Remembers which Inbox items and ended sessions the owner dismissed, also after a restart. */
+/** Remembers which Inbox items, ended sessions and requests of agents the owner dismissed, also after a restart. */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { replaceFile, whenFree } from './atomic.ts';
@@ -6,9 +6,14 @@ import type { Session } from '../types.ts';
 
 /** How long a dismissal is kept. Its item is long gone by then. */
 const KEPT = 30 * 86_400_000;
+const DAY = 86_400_000;
 
 /** The ID of a session among them. */
 export const sessionItem = ({ host, id }: Pick<Session, 'host' | 'id'>) => `session:${host}:${id}`;
+/** The ID of a row the owner hid. Its own, as `sessionItem` is also written for sessions that leave with their issue. */
+export const hiddenItem = ({ host, id }: Pick<Session, 'host' | 'id'>) => `hidden:${host}:${id}`;
+/** The ID of what a blocked Claude session asked of the owner. */
+export const requestItem = (id: string) => `request:claude:${id}`;
 
 /** `~/.dev-mods/dismissed/inbox.json`. Without a folder nothing is written. */
 export class Dismissed {
@@ -36,6 +41,16 @@ export class Dismissed {
 
   /** Whether it was dismissed at `time` or later, so that anything newer shows it again. */
   since(id: string, time: number) { return (this.items.get(id) ?? -Infinity) >= time; }
+
+  /**
+   * As `since`, for an item that can outlive `KEPT`: an agent stays blocked as long as it is listed, so asking keeps the
+   * dismissal.
+   */
+  holds(id: string, time: number) {
+    if (!this.since(id, time)) return false;
+    if (this.now() - this.items.get(id)! > DAY) void this.add(id).catch((error: Error) => console.error('Dashboard dismissed items:', error.message));
+    return true;
+  }
 
   /** One call at a time, as each rewrites the file. The items stay when they can't be saved. */
   add(...ids: string[]) {

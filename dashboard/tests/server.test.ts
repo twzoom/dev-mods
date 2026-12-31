@@ -7,7 +7,7 @@ import { ciSettings, conflictSettings, defaults, loadSettings, savePlanet, saveS
 import { wordless } from '../server/names.ts';
 import { discover, parseRepo } from '../server/repos.ts';
 import { sampleRepos, sampleSnapshot, sampleActions, sampleAgents, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
-import { Dismissed } from '../server/dismissed.ts';
+import { Dismissed, hiddenItem, requestItem } from '../server/dismissed.ts';
 import { inboxItems } from '../server/inbox.ts';
 import { loadBaseline } from '../server/setup.ts';
 import { fileURLToPath } from 'node:url';
@@ -1305,6 +1305,66 @@ test('cleared sessions stay away, also after a restart, until something happens 
   await second.close();
   at = Date.now() + 1;
   assert.deepEqual(await (await run()).shown(), ['one', 'open', 'held', 'busy']);
+});
+
+test('a Claude request is dismissed without the agent, and only one that is asked', async t => {
+  const web = await fixture();
+  const dismissed = new Dismissed(web);
+  const sessions = [{ host: 'claude', id: 'one', state: 'finished', group: 'needs-input', phase: 'blocked', last: 'finished', at: 1, repo: 'garden', limited: false, actions: ['dismiss'] }];
+  let acted = 0;
+  const app = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed,
+    agents: { ...sampleAgents, act: async () => { acted += 1; return { status: 200, body: { message: '' } }; } },
+    snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: sessions as never }) });
+  t.after(app.close);
+  const post = async (id: string, at: unknown = 1, action = 'dismiss') => (await fetch(`http://127.0.0.1:${app.port}/api/agent`, { method: 'POST',
+    headers: { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ host: 'claude', id, action, at }) })).status;
+  assert.equal(await post('two'), 409);
+  assert.equal(await post('one', 'x'), 400);
+  // The page shows an older request than the server has.
+  assert.equal(await post('one', 0), 409);
+  assert.equal(await post('one', 1, 'hide'), 409);
+  assert.equal(await post('one'), 200);
+  assert.equal(dismissed.since(requestItem('one'), 1), true);
+  sessions[0].actions = ['hide'];
+  const again = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed,
+    snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: sessions as never }) });
+  t.after(again.close);
+  const hide = await fetch(`http://127.0.0.1:${again.port}/api/agent`, { method: 'POST',
+    headers: { 'X-Dashboard-Token': again.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ host: 'claude', id: 'one', action: 'hide', at: 1 }) });
+  assert.equal(hide.status, 200);
+  assert.equal(dismissed.since(hiddenItem({ host: 'claude', id: 'one' }), 1), true);
+  assert.equal(acted, 0);
+});
+
+test('a hidden agent is off the page, and Start asks before it adds another one', async t => {
+  const web = await fixture();
+  const sessions = [{ host: 'claude', id: 'one', state: 'working', group: 'working', last: 'working', at: 1, repo: 'garden', issue: 4, limited: false, actions: ['stop', 'hide'], hidden: true },
+    { host: 'codex', id: 'two', state: 'finished', group: 'review', last: 'finished', at: 5, repo: 'garden', limited: true, actions: ['dismiss'] }];
+  let started = 0, acted = 0;
+  const app = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed: new Dismissed(web),
+    agents: { ...sampleAgents, start: async () => { started += 1; return { status: 200, body: { message: 'Started' } }; },
+      act: async () => { acted += 1; return { status: 200, body: { message: '' } }; } },
+    snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: sessions as never }) });
+  t.after(app.close);
+  const headers = { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' };
+  const address = `http://127.0.0.1:${app.port}/api/`;
+  const post = async (path: string, body: object) => {
+    const response = await fetch(address + path, { method: 'POST', headers, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json().catch(() => undefined) };
+  };
+  const state = await (await fetch(address + 'state', { headers })).json() as State;
+  assert.deepEqual(state.sessions!.map(session => session.id), ['two']);
+  const issue = sampleSnapshot(Date.now()).find(repo => repo.folder === 'garden')!.issues![0].number;
+  sessions[0].issue = issue;
+  const request = { folder: 'garden', number: issue, action: 'resume', host: 'claude' };
+  await app.scan();
+  assert.deepEqual(await post('start', request), { status: 409, body: { message: `A dismissed agent may still work on #${issue}`, dismissed: true } });
+  assert.equal(started, 0);
+  assert.equal((await post('start', { ...request, dismissed: true })).status, 200);
+  assert.equal(started, 1);
+  // A Codex dismissal of an older page does nothing.
+  assert.equal((await post('agent', { host: 'codex', id: 'two', action: 'dismiss', at: 4 })).status, 409);
+  assert.equal(acted, 0);
 });
 
 test('dismissals are dropped after a month, and a broken file only shows the items again', async t => {

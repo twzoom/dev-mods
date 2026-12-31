@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Sessions, SessionsWatch, claudeAgents, locate, merge, outdated, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
+import { Sessions, SessionsWatch, claudeAgents, hidden, locate, merge, outdated, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
 import { clearable } from '../ended.ts';
 import { inboxItems } from '../server/inbox.ts';
-import { Dismissed } from '../server/dismissed.ts';
+import { Dismissed, hiddenItem, requestItem, sessionItem } from '../server/dismissed.ts';
 import { Threads } from '../server/threads.ts';
 import { CacheClock } from '../server/cache.ts';
 import { NotesWatch } from '../server/watch.ts';
@@ -334,19 +334,19 @@ test('agents started here name their issue and offer actions', async t => {
   const hook = (id: string, event: 'working' | 'ended', more = {}) =>
     ({ host: 'codex' as const, id, event, at: 1, cwd: atlas, transcript: '/rollout', ...more });
   const thread = { id: 'mine', name: 'atlas-9', cwd: atlas, state: 'waiting' as const, at: 2 };
-  assert.deepEqual(merge([], undefined, places, 10, [{ ...thread, state: 'started' }])[0].actions, []);
+  assert.deepEqual(merge([], undefined, places, 10, [{ ...thread, state: 'started' }])[0].actions, ['hide']);
   const merged = merge([hook('mine', 'working'), hook('elsewhere', 'working'), hook('over', 'ended', { name: 'atlas-8' }),
     hook('moved', 'ended', { name: 'atlas-8', terminal: true })],
     agents, places, 10, [thread]);
   const found = Object.fromEntries(merged.map(row => [row.id, [row.group, row.issue, row.limited, row.actions]]));
   assert.deepEqual(found, {
-    mine: ['needs-input', 9, false, ['terminal', 'stop']],
+    mine: ['needs-input', 9, false, ['terminal', 'stop', 'hide']],
     elsewhere: ['review', undefined, true, ['transcript', 'dismiss']],
-    over: ['completed', 8, false, ['terminal', 'transcript']],
-    moved: ['completed', 8, false, ['transcript']],
-    bg: ['working', 7, false, ['terminal', 'stop']],
-    done: ['completed', undefined, false, ['terminal']],
-    window: ['working', undefined, false, []],
+    over: ['completed', 8, false, ['terminal', 'transcript', 'hide']],
+    moved: ['completed', 8, false, ['transcript', 'hide']],
+    bg: ['working', 7, false, ['terminal', 'stop', 'hide']],
+    done: ['completed', undefined, false, ['terminal', 'hide']],
+    window: ['working', undefined, false, ['hide']],
   });
   assert.equal(merged.find(row => row.id === 'moved')!.last, 'moved to a terminal');
   // The main checkout's own branch says nothing about an agent that only starts there.
@@ -370,7 +370,7 @@ test('a dismissed session is over, also after a terminal had it, until it does s
   assert.deepEqual(await row(), ['review', 'finished', ['transcript', 'dismiss']]);
   const threads = new Threads(async () => { throw new Error('not needed'); }, directory, () => 3);
   await threads.dismiss({ id: 'old', cwd: join(root, 'atlas'), transcript: '/rollout', name: 'atlas-8' });
-  assert.deepEqual(await row(), ['completed', 'ended', ['terminal', 'transcript']]);
+  assert.deepEqual(await row(), ['completed', 'ended', ['terminal', 'transcript', 'hide']]);
   await appendFile(path, line('finished', 4));
   assert.deepEqual(await row(), ['review', 'finished', ['transcript', 'dismiss']]);
 });
@@ -392,7 +392,7 @@ test('an action finds its session, and a forced read does not wait', async t => 
   await sessions.reread();
   assert.equal(reads, 2);
   await sessions.list(places);
-  assert.deepEqual(sessions.target('claude', 'bg'), { actions: ['terminal', 'stop', 'transcript'], short: '6c509b42',
+  assert.deepEqual(sessions.target('claude', 'bg'), { actions: ['terminal', 'stop', 'transcript', 'hide'], short: '6c509b42',
     cwd: join(root, 'atlas'), transcript: '/transcripts/bg.jsonl', name: undefined });
   assert.equal(sessions.target('codex', 'bg'), undefined);
 });
@@ -841,7 +841,7 @@ test('a session without an issue has a title and never an issue of the main chec
   // `garden` has the branch of issue 4 checked out.
   assert.deepEqual([blank.title, blank.blank, blank.issue, blank.state, blank.replies], ['New session', true, undefined, 'finished', true]);
   // Nothing waits for its cache, and it launched nothing.
-  assert.deepEqual([blank.idleSince, blank.waits, blank.actions], [undefined, undefined, ['terminal', 'stop']]);
+  assert.deepEqual([blank.idleSince, blank.waits, blank.actions], [undefined, undefined, ['terminal', 'stop', 'hide']]);
   name = 'garden: 4';
   await write('working', 90_000);
   await write('finished', 80_000);
@@ -927,7 +927,7 @@ test('a prompt that never became a turn keeps its row, and unknown use offers no
   const [starting] = merge([hook], agents('atlas: Fix it', 'idle'), places, 10);
   assert.equal(starting.blank, undefined);
   const [unknown] = merge([], agents('atlas: New session', 'idle'), places, 10);
-  assert.deepEqual([unknown.replies, unknown.blank, unknown.actions], [undefined, undefined, ['terminal', 'stop']]);
+  assert.deepEqual([unknown.replies, unknown.blank, unknown.actions], [undefined, undefined, ['terminal', 'stop', 'hide']]);
 });
 
 test('an empty session leaves no row once it is over', async t => {
@@ -947,7 +947,7 @@ test('an empty session leaves no row once it is over', async t => {
   assert.deepEqual((await list.list(places)).map(row => row.id), ['three']);
   const thread = { id: 'two', name: 'atlas: New session', cwd: join(root, 'atlas'), state: 'finished' as const, at: 5, blank: true as const };
   const [live] = merge([], undefined, places, 10, [thread]);
-  assert.deepEqual([live.blank, live.replies, live.actions], [true, true, ['stop']]);
+  assert.deepEqual([live.blank, live.replies, live.actions], [true, true, ['stop', 'hide']]);
 });
 
 test('an ended session leaves a day after its finished issue, and any other after a week, also while claude agents lists it', async t => {
@@ -1010,13 +1010,13 @@ async function blocked(t: import('node:test').TestContext) {
   place.issues = [openIssue(12)];
   place.fetchedAt = 500;
   type Options = { status?: string; event?: import('../types.ts').SessionState; tasks?: { id: string; type?: string }[]; readAt?: number; hooked?: boolean;
-    more?: Partial<Parameters<typeof merge>[0][number]>[]; asks?: Parameters<typeof merge>[6]; notes?: Parameters<typeof merge>[5] };
+    more?: Partial<Parameters<typeof merge>[0][number]>[]; asks?: Parameters<typeof merge>[6]; notes?: Parameters<typeof merge>[5]; dismissed?: Dismissed };
   const parts = ({ status = 'idle', event = 'finished', tasks = [], readAt = 10_000, hooked = true }: Options) => ({
     hooks: hooked ? [{ host: 'claude' as const, id: 'one', event, cwd, at: 200, turnAt: 100, snapshot: { at: 200, tasks, crons: 0 } }] : [],
     agents: { rows: [{ id: 'one', short: 'aaaaaaaa', name: 'atlas-12', status, cwd, startedAt: 50, blocked: true }], readAt, since: new Map([['one', 90]]) } });
   const row = (options: Options = {}) => {
     const { hooks, agents } = parts(options);
-    return merge(hooks, agents, places, 11_000, [], options.notes, options.asks, new Map([['one', []]]))[0];
+    return merge(hooks, agents, places, 11_000, [], options.notes, options.asks, new Map([['one', []]]), undefined, options.dismissed)[0];
   };
   return { place, places, parts, row, cwd };
 }
@@ -1026,7 +1026,7 @@ test('an agent that ended its turn with a request needs the owner', async t => {
   const shown = ({ phase, group, state, replies }: ReturnType<typeof row>) => [phase, group, state, replies];
   assert.deepEqual(shown(row()), ['blocked', 'needs-input', 'finished', true]);
   // Its process ended meanwhile, which Clean up must not take for the end of the session.
-  assert.deepEqual([...shown(row({ status: 'blocked' })), row({ status: 'blocked' }).actions], ['blocked', 'needs-input', 'finished', true, ['terminal', 'stop']]);
+  assert.deepEqual([...shown(row({ status: 'blocked' })), row({ status: 'blocked' }).actions], ['blocked', 'needs-input', 'finished', true, ['terminal', 'stop', 'dismiss']]);
   const { hooks, agents } = parts({ status: 'blocked' });
   const found = presence([row({ status: 'blocked' })], hooks, agents.rows, [], true);
   assert.deepEqual([found.places[0].busy, found.stopped], [true, []]);
@@ -1069,6 +1069,174 @@ test('a request outlasts the merge before it, but not one after it', async t => 
   assert.equal(row({ hooked: false }).phase, 'done');
   place.closed.set(12, { pr: 50, branch: 'issue/12-map', merged: true, at: 300 });
   assert.deepEqual([row().phase, row().group], ['pr-closed', 'completed']);
+});
+
+/** As the owner's Dismiss at `at` leaves it. */
+async function dismissedAt(at: number) {
+  const dismissed = new Dismissed(undefined, () => at);
+  await dismissed.add(requestItem('one'));
+  return dismissed;
+}
+
+test('a dismissed request asks for nothing until the agent asks again', async t => {
+  const { row, place, parts, places } = await blocked(t);
+  const dismissed = await dismissedAt(5000);
+  assert.deepEqual(row().actions, ['terminal', 'stop', 'dismiss']);
+  for (const hooked of [true, false]) for (const status of ['idle', 'blocked']) {
+    const options = { hooked, status };
+    const open = row({ ...options, dismissed });
+    assert.notEqual(open.group, 'needs-input', JSON.stringify(options));
+    assert.notEqual(open.phase, 'blocked');
+    // Neither a resume nor a cache warning takes the request's place.
+    assert.deepEqual([open.resume ?? false, open.idleSince, open.actions?.includes('dismiss')], [false, undefined, false], JSON.stringify(options));
+    // A message still reaches it.
+    assert.equal(open.replies, true, JSON.stringify(options));
+    place.issues = [];
+    assert.equal(row({ ...options, dismissed }).group, 'completed', JSON.stringify(options));
+    place.issues = [openIssue(12)];
+  }
+  // Without a process it is over, so it can be cleared. Undismissed it stays, also with its issue closed.
+  place.issues = [];
+  for (const hooked of [true, false]) {
+    assert.equal(clearable(row({ hooked, status: 'blocked', dismissed })), true);
+    assert.equal(row({ hooked, status: 'blocked' }).phase, 'blocked');
+  }
+  place.issues = [openIssue(12)];
+  // A later turn's request: its hook line is newer than the dismissal.
+  const early = await dismissedAt(150);
+  assert.equal(row({ dismissed: early }).phase, 'blocked');
+  // Without hook lines, one seen to be made after it.
+  const { hooks, agents } = parts({ hooked: false });
+  const again = (at: number) => merge(hooks, { ...agents, renewed: new Map([['one', at]]) }, places, 11_000, [], [], undefined, new Map(), undefined, dismissed)[0];
+  assert.deepEqual([again(4000).phase, again(6000).phase], ['idle', 'blocked']);
+});
+
+test('a dismissed request stays dismissed while what the agent launched runs, ends or is lost', async t => {
+  const { row, places, parts } = await blocked(t);
+  const dismissed = await dismissedAt(5000);
+  const tasks = [{ id: 'b1', type: 'shell' }];
+  // Still running: it shows as working.
+  assert.deepEqual([row({ status: 'busy', tasks, dismissed }).phase, row({ status: 'busy', tasks, dismissed }).group], [undefined, 'working']);
+  // Over without a turn: no stall takes the request's place, with a process or without one.
+  for (const status of ['idle', 'blocked']) {
+    const over = row({ status, tasks, dismissed });
+    assert.notEqual(over.group, 'needs-input', status);
+    assert.equal(over.waits?.state === 'stalled', false, status);
+  }
+  // A read that only saw the status change tells nothing about a session with hook lines.
+  const { hooks, agents } = parts({});
+  assert.equal(merge(hooks, { ...agents, renewed: new Map([['one', 9000]]) }, places, 11_000, [], [], undefined, new Map(), undefined, dismissed)[0].phase, 'idle');
+  // Clean up still knows a dismissed agent that is old and has no hook lines.
+  const old = parts({ status: 'blocked', hooked: false });
+  const later = 8 * 86_400_000;
+  const kept = merge(old.hooks, old.agents, places, later, [], [], undefined, new Map(), undefined, await dismissedAt(later));
+  assert.equal(presence(kept, old.hooks, old.agents.rows, [], true).places[0]?.busy, true);
+});
+
+test('every agent row can be stopped or dismissed', async t => {
+  const { places, root } = await setup(t);
+  const [place] = places;
+  const cwd = join(root, 'atlas');
+  place.fetchedAt = 500;
+  const stuck: string[] = [];
+  for (const event of ['started', 'working', 'waiting', 'finished', 'ended', undefined] as const)
+  for (const status of ['idle', 'busy', 'waiting', 'done', 'stopped', 'failed', 'blocked', 'unlisted'])
+  for (const asks of [false, true])
+  for (const short of ['aaaaaaaa', undefined])
+  for (const open of [true, false])
+  for (const tasks of [[], [{ id: 'b1', type: 'shell' }]])
+  for (const note of [undefined, 'mockups' as const])
+  for (const terminal of [false, true]) {
+    place.issues = open ? [openIssue(12)] : [];
+    const hooks = event ? [{ host: 'claude' as const, id: 'one', event, cwd, at: 200, turnAt: 100, name: 'atlas-12', used: true, terminal, snapshot: { at: 200, tasks, crons: 0 } }] : [];
+    const rows = status === 'unlisted' ? [] : [{ id: 'one', short, name: 'atlas-12', status, cwd, startedAt: 50, ...asks && { blocked: true } }];
+    const notes = note ? [{ repo: 'github.com/example/atlas', number: 12, kind: note, at: 150 }] : [];
+    const found = merge(hooks, { rows, readAt: 10_000, since: new Map([['one', 90]]) }, places, 11_000, [], notes);
+    for (const row of found) {
+      // Stop can fail, so it is not counted on.
+      if (!row.actions?.some(action => action === 'dismiss' || action === 'hide')) stuck.push(JSON.stringify({ event, status, asks, short, open, terminal }));
+    }
+  }
+  assert.deepEqual(stuck, []);
+  // Codex: followed threads, and sessions only their hook lines tell of.
+  const codex = (['started', 'working', 'waiting', 'finished', 'ended'] as const).flatMap(state => [false, true].flatMap(terminal => [
+    ...merge([{ host: 'codex', id: 'one', event: state, cwd, at: 200, terminal }], undefined, places, 11_000),
+    ...merge([], undefined, places, 11_000, [{ id: 'one', state, at: 200, cwd }]),
+  ]));
+  assert.ok(codex.length > 10);
+  assert.deepEqual(codex.filter(row => !row.actions?.some(action => action === 'dismiss' || action === 'hide')), []);
+});
+
+test('the list marks a hidden session and still holds it', async t => {
+  const { directory, root, sessions: folder, places, open } = await setup(t);
+  await writeFile(join(folder, 'codex-one.jsonl'), JSON.stringify({ v: 1, event: 'ended', session: 'one', cwd: join(root, 'atlas'), time: Date.now() }) + '\n');
+  const sessions = new Sessions(directory, () => {}, Date.now, claudeAgents(directory, Date.now, async () => ({ stdout: '[]', stderr: '', exitCode: 0 })));
+  open.push(sessions);
+  const dismissed = new Dismissed();
+  const [before] = await sessions.list(places, [], dismissed);
+  assert.equal(before.hidden, undefined);
+  await dismissed.add(hiddenItem(before));
+  assert.deepEqual((await sessions.list(places, [], dismissed)).map(row => row.hidden), [true]);
+});
+
+test('a new turn of an agent without hook lines shows again, also with the flag of the last one still set', async () => {
+  let time = 1000;
+  let row: object = { status: 'idle', state: 'blocked' };
+  const agents = claudeAgents('.', () => time, async () => ({ stdout: JSON.stringify([{ sessionId: 'one', startedAt: 10, ...row }]), stderr: '', exitCode: 0 }));
+  const seen = async (next: object) => {
+    row = next; time += 1000;
+    await agents.update(true);
+    return agents.current()!.renewed!.get('one');
+  };
+  await seen({ status: 'idle', state: 'blocked' });
+  await seen({ status: 'busy', state: 'blocked' });
+  assert.equal(await seen({ status: 'idle', state: 'blocked' }), 4000);
+});
+
+test('a hidden row is off the list until something happens in its session', async t => {
+  const { row } = await blocked(t);
+  const done = row({ event: 'ended', status: 'done' });
+  assert.deepEqual(done.actions?.includes('hide'), true);
+  const dismissed = new Dismissed(undefined, () => 5000);
+  assert.equal(hidden(done, dismissed), false);
+  await dismissed.add(hiddenItem(done));
+  assert.equal(hidden(done, dismissed), true);
+  assert.equal(hidden({ ...done, at: 6000 }, dismissed), false);
+  // Leaving with its issue is stored apart, so a reopened issue shows its session again.
+  const left = new Dismissed(undefined, () => 5000);
+  await left.add(sessionItem(done));
+  assert.equal(hidden(done, left), false);
+});
+
+test('a dismissal of a request is kept as long as it is asked about', async () => {
+  const DAY = 86_400_000;
+  let time = 1000;
+  const directory = await mkdtemp(join(tmpdir(), 'dismissed-'));
+  const dismissed = new Dismissed(directory, () => time);
+  await dismissed.add(requestItem('one'));
+  for (let day = 2; day <= 70; day += 2) {
+    time = day * DAY;
+    assert.equal(dismissed.holds(requestItem('one'), 500), true, String(day));
+    await dismissed.add('other');
+  }
+  assert.equal(dismissed.holds(requestItem('one'), time + 1), false);
+  await rm(directory, { recursive: true, force: true });
+});
+
+test('only a request that was seen to be made is newer than the first read', async () => {
+  let time = 1000;
+  let row: object = { status: 'idle', state: 'blocked' };
+  const agents = claudeAgents('.', () => time, async () => ({ stdout: JSON.stringify([{ sessionId: 'one', startedAt: 10, ...row }]), stderr: '', exitCode: 0 }));
+  const seen = async (next: object) => {
+    row = next; time += 1000;
+    await agents.update(true);
+    return agents.current()!.renewed!.get('one');
+  };
+  assert.equal(await seen({ status: 'idle', state: 'blocked' }), undefined);
+  assert.equal(await seen({ state: 'blocked' }), undefined);
+  assert.equal(await seen({ status: 'busy', state: 'working' }), undefined);
+  assert.equal(await seen({ status: 'idle', state: 'blocked' }), 5000);
+  assert.equal(await seen({ state: 'blocked' }), 5000);
 });
 
 test('the end of its process does not make a new request of a blocked session', async () => {

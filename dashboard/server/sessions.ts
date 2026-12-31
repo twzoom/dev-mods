@@ -11,7 +11,7 @@ import { Messages } from './messages.ts';
 import { Threads, type LiveThread } from './threads.ts';
 import { FIX_WINDOW } from '../ci.ts';
 import { clearable } from '../ended.ts';
-import { sessionItem, type Dismissed } from './dismissed.ts';
+import { hiddenItem, requestItem, sessionItem, type Dismissed } from './dismissed.ts';
 import { hasWork, SETTLE, waitOf, type Snapshot, type WaitInput } from '../waits.ts';
 import type { AgentAsk, CiStart, ClosedPr, ConflictStart, Launch, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
 import type { FlowNote } from './watch.ts';
@@ -58,7 +58,9 @@ export type Agents = { rows: Agent[]; readAt: number; since: Map<string, number>
   /** When each session's latest observed turn began. */
   turns?: Map<string, number>;
   /** Since which read each blocked session is known to be blocked. */
-  asked?: Map<string, number> };
+  asked?: Map<string, number>;
+  /** When a blocked session was seen to ask anew, for those seen without the request before. */
+  renewed?: Map<string, number> };
 /** For Clean up and branch updates: where each session works, and the stopped background Claude sessions. */
 export type Presence = {
   /** `busy`: it may still run. `working`: it is in a turn or a review, so its branch must not move. */
@@ -250,7 +252,13 @@ export function claudeAgents(directory: string, now = Date.now, run = commandRun
       if (!blocked(row)) return [];
       return [[row.id, latest?.asked?.get(row.id) ?? started] as const];
     }));
-    latest = { rows, readAt: started, since, turns, asked };
+    // Only a request that was seen to be made. One that was there at the first read can be of any age.
+    const renewed = new Map(rows.flatMap(row => {
+      const before = latest?.rows.find(item => item.id === row.id);
+      const at = !blocked(row) || !before ? undefined : blocked(before) ? latest!.renewed?.get(row.id) : started;
+      return at === undefined ? [] : [[row.id, at] as const];
+    }));
+    latest = { rows, readAt: started, since, turns, asked, renewed };
   };
   return {
     current: () => latest,
@@ -300,6 +308,9 @@ const groupOf = (state: SessionState): SessionGroup =>
 const stateOf = (status: string): SessionState =>
   // A background session has only `state` until its process answers.
   status === 'idle' || status === 'blocked' ? 'finished' : status === 'waiting' ? 'waiting' : STOPPED.includes(status) ? 'ended' : 'working';
+
+/** A blocked agent without its request: one whose process ended is then like any that is done. */
+const settled = ({ blocked, ...agent }: Agent): Agent => ({ ...agent, status: agent.status === 'blocked' ? 'done' : agent.status });
 
 /** Statuses that say a session's process is gone. A `blocked` one goes on once the owner did what it needs. */
 const STOPPED = ['done', 'stopped', 'failed'];
@@ -368,6 +379,13 @@ function titleOf(name: string | undefined, places: Place[]) {
   return repo === undefined ? undefined : name!.slice(repo.length + 2);
 }
 
+/** The owner can take every row off the page. Stop can fail or change nothing, so only Dismiss makes hiding needless. */
+export const withWayOut = (actions: SessionAction[]): SessionAction[] => actions.includes('dismiss') ? actions : [...actions, 'hide'];
+
+/** Whether the owner hid this row and nothing happened in its session since. */
+export const hidden = (row: Session, dismissed?: Pick<Dismissed, 'holds'>) =>
+  row.actions?.includes('hide') === true && (dismissed?.holds(hiddenItem(row), row.at) ?? false);
+
 function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short?: string; live: boolean; transcript?: string; terminal?: boolean; blank?: boolean }) {
   const ended = row.state === 'ended';
   const actions: SessionAction[] = [];
@@ -398,11 +416,16 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
   threads: LiveThread[] = [], notes: FlowNote[] = [], asks = new Map<string, AgentAsk[]>(),
   launches = new Map<string, Launch[]>(),
   /** When each session was last seen with an open prompt of `asks`. */
-  seen = new Map<string, number>()): Session[] {
+  seen = new Map<string, number>(),
+  /** The requests of blocked agents that the owner dismissed. */
+  dismissed?: Pick<Dismissed, 'holds'>): Session[] {
   const live = new Map(threads.map(thread => [thread.id, thread]));
   const listed = new Map(agents?.rows.map(row => [row.id, row]));
   const claimed = sameFolder(hooks, listed);
   const rows: Session[] = [];
+  /** Whether the owner dismissed what this agent asks for, and it asked nothing since `at`. */
+  const dealtWith = (agent: Agent, session: string, at: number) => agent.blocked === true
+    && (dismissed?.holds(requestItem(session), at) ?? false);
   const add = (row: Omit<Session, 'group' | 'limited' | 'terminal' | 'repo' | 'issue' | 'branch' | 'worktree' | 'folder' | 'actions'>,
     cwd?: string, has: { short?: string; transcript?: string; terminal?: boolean; turnAt?: number; confirmedIdle?: boolean;
       /** Hook lines tell of this session, so `at` is when its turn ended. */
@@ -411,6 +434,8 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       rested?: boolean;
       /** Its turn ended with something that only the owner can do. A merge from this time on counts as done. */
       blocked?: number;
+      /** The owner dismissed what its turn ended with, so it asks for nothing. */
+      dealt?: boolean;
       /** Its turn ended with nothing left, by its CLI's word. */
       done?: boolean;
       /** The owner's next message can go on in it, as far as its CLI is concerned. */
@@ -451,8 +476,11 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     const session: Session = { ...row, ...at, ...title !== undefined && { title }, ...blank && { blank },
       issue, folder: cwd ? basename(cwd) : undefined,
       group: groupOf(row.state), terminal: has.terminal || undefined, limited: row.host === 'codex' && !own && row.state !== 'ended', actions: actionsOf(row, { ...has, live: own, blank }) };
-    if (has.hooked && !blank && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
-    classify(session, place, notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested, blank ? undefined : has.blocked);
+    // Without the time it has no cache warning, as one that was dismissed waits for nobody.
+    if (has.hooked && !blank && !has.dealt && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
+    classify(session, place, notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested, blank ? undefined : has.blocked, has.dealt);
+    if (session.phase === 'blocked') session.actions = [...session.actions!, 'dismiss'];
+    session.actions = withWayOut(session.actions!);
     if (isOpen(session, places)) session.unfinished = true;
     // A review or an automatic fix is still under way after the turn.
     if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict'].includes(session.phase ?? '')
@@ -460,7 +488,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       && (row.state === 'finished' || busy || session.phase === 'mockups' || row.state === 'ended' && session.repo !== undefined)) {
       session.replies = true;
       // A stopped one has only the time of its stop, so its cache notice can come a little late.
-      if (has.hooked && !busy && !blank) session.idleSince ??= row.at;
+      if (has.hooked && !busy && !blank && !has.dealt) session.idleSince ??= row.at;
     }
     if (has.done && session.state === 'finished' && !blank) session.complete = true;
     rows.push(session);
@@ -473,8 +501,10 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
   }
   for (const hook of hooks) {
     if (hook.host === 'codex' && live.has(hook.id)) continue;
-    const agent = hook.host === 'claude' ? listed.get(claimed.get(hook.id) ?? hook.id) : undefined;
-    if (agent) listed.delete(agent.id);
+    const found = hook.host === 'claude' ? listed.get(claimed.get(hook.id) ?? hook.id) : undefined;
+    if (found) listed.delete(found.id);
+    const dealt = found !== undefined && dealtWith(found, hook.id, hook.overAt ?? hook.at);
+    const agent = dealt ? settled(found) : found;
     let state = hook.event;
     let last: string = hook.event === 'ended' && hook.terminal ? 'moved to a terminal' : hook.event;
     let at = hook.at;
@@ -518,7 +548,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
         // A read from before the turn finished says nothing about the session being idle now.
         turnAt, confirmedIdle: agent?.status === 'idle' && agents!.readAt >= at,
         // `claude stop` ends a session with a hook line, which its service does not.
-        rested, blocked: agent?.blocked && state === 'finished' && read !== undefined && read - at >= SETTLE ? at : undefined,
+        rested, dealt, blocked: agent?.blocked && state === 'finished' && read !== undefined && read - at >= SETTLE ? at : undefined,
         done: agent?.done && state === 'finished' && read !== undefined && read - at >= SETTLE,
         open: Boolean(agent?.short) && !hook.terminal && (state === 'finished' && process !== undefined || resting(agent)),
         asks: asks.get(hook.id),
@@ -527,12 +557,16 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
           launches: launches.get(hook.id), snapshot: hook.snapshot, bornAt: hook.bornAt,
           process: process && { status: process, readAt: read!, since: agent && agents!.since.get(agent.id) } } });
   }
-  for (const agent of listed.values()) {
+  for (const found of listed.values()) {
+    // Only reads of `claude agents` tell when it asked: since it began, unless a later request was seen.
+    const dealt = stateOf(found.status) === 'finished' && dealtWith(found, found.id, Math.max(found.startedAt, agents!.renewed?.get(found.id) ?? 0));
+    const agent = dealt ? settled(found) : found;
     const state = stateOf(agent.status);
     const at = agents!.since.get(agent.id)!;
-    if (state === 'ended' && now - at > HIDE_AFTER) continue;
+    // A dismissed one stays known to Clean up, as before; `outdated` takes it off the page.
+    if (state === 'ended' && !dealt && now - at > HIDE_AFTER) continue;
     add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd,
-      { ...agent, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle', blocked: agent.blocked && state === 'finished' ? agents!.asked?.get(agent.id) ?? agents!.readAt : undefined,
+      { ...agent, dealt, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle', blocked: agent.blocked && state === 'finished' ? agents!.asked?.get(agent.id) ?? agents!.readAt : undefined,
         // Whether an empty one was used is unknown, and Claude can't go on in one that was not. Its terminal can.
         open: Boolean(agent.short) && !untitled(agent.name) && (state === 'finished' || resting(agent)), asks: asks.get(agent.id),
         // Without a hook line its transcript is not known.
@@ -587,7 +621,9 @@ function oneRowPerAgent(rows: Session[], places: Place[]) {
 }
 
 function classify(session: Session, place: Place | undefined, notes: FlowNote[], turnAt: number, confirmedIdle: boolean, rested = false,
-  blocked?: number) {
+  blocked?: number, dealt = false) {
+  // What it waited on when it asked went with its request.
+  if (dealt && session.waits?.state === 'stalled') { delete session.waits; delete session.work; }
   if (session.state === 'ended' && !rested) return;
   const number = session.issue;
   const issue = place?.issues?.find(item => item.number === number);
@@ -656,7 +692,7 @@ function classify(session: Session, place: Place | undefined, notes: FlowNote[],
   if (session.limited) { session.phase = 'unknown'; session.group = 'review'; return; }
   if (session.state === 'finished') {
     session.phase = 'idle';
-    session.resume = Boolean(confirmedIdle && fresh && issue && session.actions?.includes('terminal') && !waits?.scheduled);
+    session.resume = Boolean(!dealt && confirmedIdle && fresh && issue && session.actions?.includes('terminal') && !waits?.scheduled);
   }
 }
 
@@ -687,6 +723,7 @@ export class Sessions {
   private readonly now: () => number;
   private readonly threads: () => LiveThread[];
   private rows: Session[] = [];
+  private dismissed?: Pick<Dismissed, 'holds'>;
   readonly asks: Asks;
   private readonly messages = new Messages();
   private readonly launches = new Launches();
@@ -708,7 +745,8 @@ export class Sessions {
   }
 
   /** `cleared` remembers the sessions that left with their issue: only `claude agents` tells the issue, and it can stop listing them. */
-  async list(places: Place[], notes: FlowNote[] = [], cleared?: Pick<Dismissed, 'since' | 'add'>): Promise<Session[]> {
+  async list(places: Place[], notes: FlowNote[] = [], cleared?: Pick<Dismissed, 'since' | 'add' | 'holds'>): Promise<Session[]> {
+    this.dismissed = cleared ?? this.dismissed;
     await this.watch.reconcile().catch(() => {});
     // The command can take seconds; this list uses the last answer and the next one the new.
     void this.agents.update();
@@ -716,6 +754,8 @@ export class Sessions {
     const now = this.now();
     const why = new Map(this.rows.map(row => [row, outdated(row, places, now)]));
     const rows = this.rows.filter(row => !why.get(row));
+    // Only the page leaves a hidden one out: batches, fixes and Clean up must know that its agent is there.
+    for (const row of rows) if (hidden(row, cleared)) row.hidden = true;
     const left = this.rows.filter(row => why.get(row) === 'finished' && cleared?.since(sessionItem(row), row.at) === false).map(sessionItem);
     if (left.length) await cleared!.add(...left).catch((error: Error) => console.error('Dashboard dismissed items:', error.message));
     const paths = new Map(rows.flatMap(row => {
@@ -741,7 +781,7 @@ export class Sessions {
     }));
     const read = await this.launches.read([...paths.values()]);
     const launches = new Map([...paths].flatMap(([id, path]) => { const found = read.get(path); return found ? [[id, found] as const] : []; }));
-    return merge(hooks, agents, places, this.now(), this.threads(), notes, asks, launches, this.asks.seen);
+    return merge(hooks, agents, places, this.now(), this.threads(), notes, asks, launches, this.asks.seen, this.dismissed);
   }
 
   /** The sessions as their hook lines tell them. */

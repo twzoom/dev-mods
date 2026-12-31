@@ -1,3 +1,4 @@
+import { withWayOut } from './sessions.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
 import { randomBytes } from 'node:crypto';
@@ -293,6 +294,10 @@ export const sampleShares: ShareRequests = {
 };
 
 export function sampleSessions(now = Date.now()): Session[] {
+  return madeUpSessions(now).map(session => ({ ...session, actions: withWayOut(session.actions ?? []) }));
+}
+
+function madeUpSessions(now: number): Session[] {
   const ago = (minutes: number) => now - minutes * 60000;
   const reviewer = (minutes: number): AgentWork =>
     ({ id: 'sample-review', kind: 'subagent', type: 'py-flow:reviewer', description: 'Review the branch', state: 'running', startedAt: ago(minutes) });
@@ -359,7 +364,7 @@ export function sampleSessions(now = Date.now()): Session[] {
       ...waiting('running', [{ id: 'sample-d', kind: 'command', description: 'Run the full test suite', state: 'running', startedAt: ago(12) }]) },
     // Its pull request merged, and the next step is the owner's.
     { host: 'claude', id: 'sample-17', state: 'finished', group: 'needs-input', phase: 'blocked', last: 'finished', at: ago(17), name: 'atlas-20',
-      repo: 'atlas', issue: 20, branch: 'issue/20-publish-the-map', limited: false, actions: ['terminal', 'stop', 'transcript'],
+      repo: 'atlas', issue: 20, branch: 'issue/20-publish-the-map', limited: false, actions: ['terminal', 'stop', 'transcript', 'dismiss'],
       replies: true, message: 'The pull request is merged, but the map is not online yet. Please run ./publish.sh on the server and tell me when it is done. Then I check the page.',
       waits: { state: 'none', since: ago(17) }, idleSince: ago(17) },
     // Its reviewer ended, and it never went on.

@@ -48,10 +48,16 @@ export function statusOf(item: WorkItem): [string, string] {
   return [shownSessions(item)[0] ? stateName(shownSessions(item)[0]) : 'No agent', 'muted'];
 }
 
-const labels: Record<SessionAction, string> = { terminal: 'Open terminal', stop: 'Stop…', transcript: 'Open transcript folder', dismiss: 'Dismiss' };
+const labels: Record<SessionAction, string> = { terminal: 'Open terminal', stop: 'Stop…', transcript: 'Open transcript folder', dismiss: 'Dismiss', hide: 'Dismiss' };
 const hints = (session: Session, action: SessionAction) =>
   action === 'terminal' && session.host === 'codex' && session.actions?.includes('stop') ? 'Joins the same Codex session without interrupting its work'
-    : action === 'dismiss' ? 'Moves it to Finished. This does not stop Codex, and new activity brings it back' : undefined;
+    : action === 'hide' ? 'Takes it off the page until something happens in it. Nothing is sent to the agent or deleted'
+    : action !== 'dismiss' ? undefined : session.host === 'claude' ? 'Marks its request as dealt with. Nothing is sent to the agent, and a new request shows again'
+    : 'Moves it to Finished. This does not stop Codex, and new activity brings it back';
+/** Where an agent needs the owner, its Dismiss is a button on the row, not an entry of its ⋯ menu. */
+const onRow = (session: Session): SessionAction | undefined =>
+  session.phase === 'blocked' && session.actions?.includes('dismiss') ? 'dismiss'
+    : session.group === 'needs-input' && session.actions?.includes('hide') && !session.actions.includes('stop') ? 'hide' : undefined;
 
 function PrLine({ pr, resolving }: { pr: Pr; resolving: boolean }) {
   // What its agent takes care of is not a failure.
@@ -176,6 +182,11 @@ export function WorkRow({ item, now, work, pick, onHome = false, suggested = fal
   }
   if (ask) buttons.push(...askButtons(ask));
   if (terminal && !asking) buttons.push(terminal);
+  for (const session of item.sessions) {
+    const action = onRow(session);
+    if (action) buttons.push(<button key={`${action}-${session.id}`} type="button" className="small" disabled={work.busy}
+      title={hints(session, action)} onClick={act(session, action)}>{labels[action]}</button>);
+  }
   // Not every agent can be reached from here, and its owner may be done with it.
   const warnings = asks.filter(entry => entry.kind === 'agent-cache').map(entry => entry.id);
   if (warnings.length) buttons.push(<button key="dismiss-cache" type="button" className="small" disabled={work.busy}
@@ -215,7 +226,8 @@ export function WorkRow({ item, now, work, pick, onHome = false, suggested = fal
   }
 
   const extra = item.sessions.flatMap(session => (session.actions ?? []).filter(action => away ? action !== 'terminal' && !(action === 'transcript' && session === reachable)
-    : !(action === 'terminal' && session === reachable)).map(action => ({ session, action })));
+    : !(action === 'terminal' && session === reachable))
+    .filter(action => action !== onRow(session)).map(action => ({ session, action })));
   const several = new Set(extra.map(({ session }) => session)).size > 1;
   const whose = (session: Session) => several && <span className="muted"> {hostNames[session.host]} · {stateName(session)}</span>;
   const place = onHome && !repo && item.place;

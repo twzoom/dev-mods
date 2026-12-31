@@ -328,6 +328,9 @@ test('a stuck issue holds the later ones and says why', async t => {
   assert.equal(await first(), 'asks: its agent stopped without a pull request');
   world.sessions = [session(1, { state: 'finished', phase: 'code-review' })];
   assert.equal(await first(), 'started');
+  // Off the page is not gone.
+  world.sessions = [session(1, { hidden: true })];
+  assert.equal(await first(), 'started');
   world.sessions = [];
   world.prs = [pr(30, 1, { checks: 'pending' })];
   assert.equal(await reason(1), 'PR #30 waits: checks running');

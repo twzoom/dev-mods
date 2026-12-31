@@ -181,6 +181,8 @@ export type Session = {
   limited: boolean;
   /** What the owner can do with it here. */
   actions?: SessionAction[];
+  /** The owner took it off the page, until something newer happens in it. */
+  hidden?: boolean;
   /** What it waits for, when the page can show and answer it. */
   asks?: AgentAsk[];
   /** It asks, but its turn goes on meanwhile. */
@@ -267,7 +269,7 @@ export type TranscriptEntry = { key: string; at?: number } & (
   | { kind: 'result'; call: string; failed: boolean; text: string });
 /** `reset`: these replace what was shown. `earlier`: the file has more before them. `problem`: it can't be read now. */
 export type TranscriptPart = { reset?: true; entries: TranscriptEntry[]; earlier?: true; problem?: string };
-export type SessionAction = 'terminal' | 'stop' | 'transcript' | 'dismiss';
+export type SessionAction = 'terminal' | 'stop' | 'transcript' | 'dismiss' | 'hide';
 export type StartAction = 'work' | 'resume';
 /** `maybe` marks a start that failed to answer and may still happen. */
 export type StartResult = { message: string; maybe?: boolean };

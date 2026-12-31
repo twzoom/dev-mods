@@ -10,7 +10,7 @@ import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPl
   SessionHost, RemoteState, StartAction, ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { clearable } from '../ended.ts';
-import { Dismissed, sessionItem } from './dismissed.ts';
+import { Dismissed, hiddenItem, requestItem, sessionItem } from './dismissed.ts';
 import { inboxItems } from './inbox.ts';
 import { Outdated } from './mockups.ts';
 import type { Reviews } from './reviews.ts';
@@ -60,7 +60,7 @@ export type ReviewRequests = Pick<Reviews, 'open' | 'change' | 'send' | 'resume'
 
 const hosts: SessionHost[] = ['claude', 'codex'];
 const startActions: StartAction[] = ['work', 'resume'];
-const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript', 'dismiss'];
+const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript', 'dismiss', 'hide'];
 /** One line that becomes part of a prompt. */
 const CONTEXT = /^[^\p{Cc}\u2028\u2029]{1,300}$/u;
 
@@ -142,7 +142,8 @@ export async function serve(options: {
   const readSnapshot = async (): Promise<Snapshot & { inbox: InboxItem[] }> => {
     const repos = await options.repos();
     const snapshot = options.snapshot ? await options.snapshot(repos) : { repos };
-    return { ...snapshot, inbox: inboxItems(snapshot) };
+    // A hidden session asks for nothing on the page, while the server still knows that it is there.
+    return { ...snapshot, inbox: inboxItems({ ...snapshot, sessions: snapshot.sessions?.filter(session => !session.hidden) }) };
   };
   let state: State = {
     sample: options.sample, ...await readSnapshot(), updated: Date.now(), error: '',
@@ -152,7 +153,7 @@ export async function serve(options: {
   /** A new turn or another end is later than the dismissal, so the session is back. */
   const cleared = (session: Session) => clearable(session) && dismissed.since(sessionItem(session), session.at);
   const shown = (): State => ({ ...state, inbox: state.inbox.filter(item => !dismissed.has(item.id)),
-    sessions: state.sessions?.filter(session => !cleared(session)),
+    sessions: state.sessions?.filter(session => !session.hidden && !cleared(session)),
     ...options.remote && { remote: options.remote.state() } });
   const behind = new Set<ServerResponse>();
   const send = (response: ServerResponse) => {
@@ -339,21 +340,26 @@ export async function serve(options: {
     }
   }
   async function start(request: IncomingMessage, response: ServerResponse) {
-    const { folder, number, context, share: files, ...body } = await readJson(request) ?? {};
+    const { folder, number, context, share: files, dismissed: anyway, ...body } = await readJson(request) ?? {};
     const action = startActions.find(item => item === body.action);
     const host = hosts.find(item => item === body.host);
     if (typeof folder !== 'string' || !Number.isSafeInteger(number) || !action || !host
       || (context !== undefined && !(typeof context === 'string' && CONTEXT.test(context)))
-      || (files !== undefined && (!isShare(files) || context !== undefined))) {
+      || (files !== undefined && (!isShare(files) || context !== undefined)) || !yes(anyway)) {
       response.writeHead(400).end(); return;
     }
     const repo = state.repos.find(item => item.folder === folder);
     const issue = repo?.issues?.find(item => item.number === number);
     if (!repo || !issue || !options.agents) { response.writeHead(404).end(); return; }
     // A Codex session from elsewhere never reports its end, so it can't hold up a start.
-    if (state.sessions?.some(session => session.repo === folder && session.issue === number && !session.limited
-      && session.state !== 'ended')) {
+    const there = state.sessions?.filter(session => session.repo === folder && session.issue === number && !session.limited
+      && session.state !== 'ended') ?? [];
+    if (there.some(session => !session.hidden)) {
       answer(response, 409, { message: `An agent already works on #${number}. Open it in the Agents tab.` }); return;
+    }
+    // Its row is off the page, so only the owner can tell whether it still matters.
+    if (there.length && !anyway) {
+      answer(response, 409, { message: `A dismissed agent may still work on #${number}`, dismissed: true }); return;
     }
     const reply = await options.agents.start({ repo, issue, action, host,
       context: context as string | undefined, ...files !== undefined && { share: files as string } });
@@ -379,9 +385,33 @@ export async function serve(options: {
     const host = hosts.find(item => item === body.host);
     const action = sessionActions.find(item => item === body.action);
     if (typeof id !== 'string' || !host || !action) { response.writeHead(400).end(); return; }
+    // A Claude request and a hidden row are only the dashboard's to forget: nothing reaches the agent.
+    if (action === 'hide' || action === 'dismiss') {
+      if (!whole(body.at)) { response.writeHead(400).end(); return; }
+      if (action === 'hide' || host === 'claude') { await forget(response, host, id, action, body.at); return; }
+      // As for those: nothing newer than what the page shows is dismissed.
+      if (state.sessions?.find(session => session.host === host && session.id === id)?.at !== body.at) {
+        answer(response, 409, { message: 'That agent went on. Look at it again.' }); return;
+      }
+    }
     if (!options.agents) { response.writeHead(404).end(); return; }
     const reply = await options.agents.act(host, id, action);
     answer(response, reply.status, reply.body);
+  }
+  /**
+   * The next scan shows a dismissed session as one that asks for nothing, and a hidden one not at all, until something newer
+   * happens in it. `at` is the session's time as the page shows it, so that nothing newer goes unseen.
+   */
+  async function forget(response: ServerResponse, host: SessionHost, id: string, action: 'hide' | 'dismiss', at: number) {
+    const found = state.sessions?.find(session => session.host === host && session.id === id && session.actions?.includes(action));
+    if (found?.at !== at) { answer(response, 409, { message: 'That agent went on. Look at it again.' }); return; }
+    try { await dismissed.add(action === 'hide' ? hiddenItem(found) : requestItem(id)); }
+    catch (error) {
+      console.error('Dashboard dismissed items:', (error as Error).message);
+      answer(response, 500, { message: 'That could not be dismissed' }); return;
+    }
+    answer(response, 200, { message: action === 'hide' ? 'Dismissed the agent' : 'Dismissed the request' });
+    void scan();
   }
   /** Hides ended sessions until something happens in them again. One that went on since the page was drawn stays. */
   async function clearSessions(request: IncomingMessage, response: ServerResponse) {

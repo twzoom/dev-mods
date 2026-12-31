@@ -34,7 +34,15 @@ with the balanced tier when the issue has no clear model label.
 `/api/session-start` takes `folder`, `host` and optionally `prompt` (at most 8,000 characters, passed on exactly as typed), `share`, `model` and `effort`.
 It starts a session without an issue. One at a time per repository; a second one meanwhile is a 409.
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
-`dismiss` (records that a Codex session the dashboard does not follow is over; it stops nothing).
+`dismiss`. It sends the agent nothing: for Codex it records that a session the dashboard does not follow is over, for Claude that the
+owner dealt with what a `blocked` session asked for (`request:claude:<id>` in `dismissed/`; see What an agent waits on). Both take
+the session's `at` as the page shows it; a newer one is a 409.
+
+Every row must have a way off the page, and Stop can fail. So every one without `dismiss` gets `hide` (`withWayOut` in `server/sessions.ts`), which
+also takes `at`: it stores `hidden:<host>:<id>`, and the page leaves the row out until the session's time is newer. It
+stops and deletes nothing, and batches, fixes and Clean up still see the session (`Session.hidden`). So does the server's own state:
+only `shown()` and the Inbox leave it out. `/api/start` answers `dismissed: true` with its 409 when only hidden agents are on the
+issue, and the page may post again with `dismissed: true`. A test goes through the states and fails on a row without a way out.
 `/api/inbox-dismiss` takes the `id` of a cache warning in `state.inbox` and hides it on every page until the agent's next turn; one that is gone is a 409.
 `/api/sessions-clear` takes `sessions` (`host` and `id` each) and hides those that are `clearable` (`ended.ts`) on every page until something happens in them; with none left it is a 409. It deletes nothing.
 `/api/answer` takes `host`, `id`, the `ask` it answers and either `answers` (per question ID the picked labels and own words, with an optional `shares`: per question ID the ID of dropped files) or
@@ -153,6 +161,12 @@ looks at agents that wait for the owner needs `hasWork`.
   still clears it. It can also be set in a turn, so only a read from `SETTLE` (5 s) after the
   turn on counts, and `agentStops.ts` stops no Claude agent before that. `state: done` is the opposite (`complete`), read under the same rule. A blocked session has the phase `blocked`, also while its work runs
   and when its PR merged or its issue closed before the turn ended. Its PR merging or closing after that counts as the answer.
+- The owner's Dismiss (`merge` in `server/sessions.ts`) takes `blocked` off the row. One without a process then counts as `done`. No
+  Resume, cache warning or stall takes the request's place. It holds until a later end of a turn: the hook line's, or without one the
+  process's start or the read that saw the agent ask anew. Such an agent's turn can go unnoticed while the dashboard is closed, and
+  when it begins and ends between two reads.
+  `claude agents` lists a blocked agent for longer than dismissals are kept, so `Dismissed.holds` renews it. Clean up still takes the
+  agent as one that may run.
 - A `finished` line without `tasks` (an older hook) leaves it to the transcript. A transcript that can't be read means "can't tell".
 - Claude's service restarts a session whose process was lost, with a `started` line of source `resume` and without a turn. The
   work it ran is then recorded as stopped, so that agent stalls. Only a `working` line begins a turn.

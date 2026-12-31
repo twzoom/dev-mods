@@ -558,7 +558,7 @@ def test_standing_instructions_name_real_skills() -> None:
 
 def test_standing_instructions_start_a_requested_issue() -> None:
     assert '"make a bug issue for this", asks for the change too' in launch.STANDING
-    assert "only when the owner says in so many words not to start" in launch.STANDING
+    assert "Asking for an issue is by itself no request to leave it" in launch.STANDING
     # Read as an exception, this left every requested issue unstarted.
     assert "only to create an issue" not in launch.STANDING
 

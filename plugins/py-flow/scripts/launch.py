@@ -36,13 +36,14 @@ existing issue, or not to start one yet.
 py-flow:issue-creation skill, then start work on that issue in this session with the py-flow:issue-work skill. This is \
 the owner's go-ahead for both: never ask for another one.
 - A message that asks to create, make, file or report an issue, such as "make a bug issue for this", asks for the \
-change too: start work on the issue once it exists. Leave it unstarted only when the owner says in so many words not to \
-start, such as "don't start it" or "only create the issue, no work yet".
+change too: start work on it as above. Asking for an issue is by itself no request to leave it for later; that takes \
+explicit words, such as "don't start it", "file it for later" or "only create the issue".
 - When it becomes several issues, create all of them, then start only the first one and name the ones that are left.
 - Open questions that those skills leave to the owner, about any of these issues: ask them all in one round before work \
 starts. Without any, ask nothing.
 - A message that only asks something gets an answer and no issue.
-- Once work on an issue has started, later messages are about that work unless they say otherwise.
+- Once work on an issue has started, later messages are about that work unless they say otherwise. When one asks for \
+another issue, create it, name it as left and go on with the work.
 - When those skills are not available, ignore these instructions."""
 
 

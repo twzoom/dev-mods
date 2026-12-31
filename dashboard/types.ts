@@ -267,7 +267,7 @@ export type TranscriptEntry = { key: string; at?: number } & (
   | { kind: 'result'; call: string; failed: boolean; text: string });
 /** `reset`: these replace what was shown. `earlier`: the file has more before them. `problem`: it can't be read now. */
 export type TranscriptPart = { reset?: true; entries: TranscriptEntry[]; earlier?: true; problem?: string };
-export type SessionAction = 'terminal' | 'stop' | 'transcript' | 'dismiss';
+export type SessionAction = 'terminal' | 'stop' | 'transcript' | 'dismiss' | 'hide';
 export type StartAction = 'work' | 'resume';
 /** `maybe` marks a start that failed to answer and may still happen. */
 export type StartResult = { message: string; maybe?: boolean };

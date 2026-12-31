@@ -1316,9 +1316,13 @@ test('a Claude request is dismissed without the agent, and only one that is aske
     agents: { ...sampleAgents, act: async () => { acted += 1; return { status: 200, body: { message: '' } }; } },
     snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: sessions as never }) });
   t.after(app.close);
-  const post = async (id: string) => (await fetch(`http://127.0.0.1:${app.port}/api/agent`, { method: 'POST',
-    headers: { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ host: 'claude', id, action: 'dismiss' }) })).status;
+  const post = async (id: string, at: unknown = 1, action = 'dismiss') => (await fetch(`http://127.0.0.1:${app.port}/api/agent`, { method: 'POST',
+    headers: { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ host: 'claude', id, action, at }) })).status;
   assert.equal(await post('two'), 409);
+  assert.equal(await post('one', 'x'), 400);
+  // The page shows an older request than the server has.
+  assert.equal(await post('one', 0), 409);
+  assert.equal(await post('one', 1, 'hide'), 409);
   assert.equal(await post('one'), 200);
   assert.equal(dismissed.since(requestItem('one'), 1), true);
   assert.equal(acted, 0);

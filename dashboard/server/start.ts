@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { cacheSettings, loadSettings, savePlanet, saveSettings } from './settings.ts';
 import { cacheStep } from './cache.ts';
 import { Dismissed, requestItem, sessionItem } from './dismissed.ts';
+import { hidden } from './sessions.ts';
 import { discover } from './repos.ts';
 import { sampleRepos, samplePlanets, sampleBudgets, sampleSnapshot, sampleActions, sampleSessions,
   sampleAgents, sampleBatch, sampleModels, sampleRemote, sampleSetup, sampleShares, sampleTools, sampleTranscripts, sampleUpdate, sampleUsage, sampleVoice, sampleVoiceState } from './sample.ts';
@@ -254,7 +255,8 @@ export async function launch(args: string[], options: Options = defaults) {
       } : async () => {
         const usage = sampleUsage();
         const sessions = sampleSessions(sampleAt).map(session => session.phase === 'blocked' && dismissed.since(requestItem(session.id), session.at)
-          ? { ...session, phase: 'idle' as const, group: 'review' as const, idleSince: undefined, actions: session.actions!.filter(action => action !== 'dismiss') } : session);
+          ? { ...session, phase: 'idle' as const, group: 'review' as const, idleSince: undefined, actions: session.actions!.filter(action => action !== 'dismiss') } : session)
+          .filter(session => !hidden(session, dismissed));
         const repos = await Promise.all(samples.map(async repo => ({ ...repo, reviews: await sampled.state(repo, sessions),
           ...repo.batch && { batch: sampleBatch(sampleAt, usage) } })));
         return { repos, budgets: sampleBudgets, pauses: samplePauses, sessions, tools: sampleTools(), usage, voice: sampleVoiceState, models: sampleModels };

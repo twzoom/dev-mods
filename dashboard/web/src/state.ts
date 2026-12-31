@@ -216,7 +216,7 @@ export const startSession = (token: string, request: SessionStart) =>
   post<StartResult>(token, '/api/session-start', request, 'Could not start the session');
 
 export const actOn = (token: string, session: Session, action: SessionAction) =>
-  post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action }, 'Could not reach that agent')
+  post<{ message: string }>(token, '/api/agent', { host: session.host, id: session.id, action, at: session.at }, 'Could not reach that agent')
     .then(data => data.message);
 
 /** Hides an Inbox item. Only a cache warning can be dismissed. */

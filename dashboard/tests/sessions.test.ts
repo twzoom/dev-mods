@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Sessions, SessionsWatch, claudeAgents, locate, merge, outdated, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
+import { Sessions, SessionsWatch, claudeAgents, hidden, locate, merge, outdated, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
 import { clearable } from '../ended.ts';
 import { inboxItems } from '../server/inbox.ts';
-import { Dismissed, requestItem } from '../server/dismissed.ts';
+import { Dismissed, requestItem, sessionItem } from '../server/dismissed.ts';
 import { Threads } from '../server/threads.ts';
 import { CacheClock } from '../server/cache.ts';
 import { NotesWatch } from '../server/watch.ts';
@@ -334,7 +334,7 @@ test('agents started here name their issue and offer actions', async t => {
   const hook = (id: string, event: 'working' | 'ended', more = {}) =>
     ({ host: 'codex' as const, id, event, at: 1, cwd: atlas, transcript: '/rollout', ...more });
   const thread = { id: 'mine', name: 'atlas-9', cwd: atlas, state: 'waiting' as const, at: 2 };
-  assert.deepEqual(merge([], undefined, places, 10, [{ ...thread, state: 'started' }])[0].actions, []);
+  assert.deepEqual(merge([], undefined, places, 10, [{ ...thread, state: 'started' }])[0].actions, ['hide']);
   const merged = merge([hook('mine', 'working'), hook('elsewhere', 'working'), hook('over', 'ended', { name: 'atlas-8' }),
     hook('moved', 'ended', { name: 'atlas-8', terminal: true })],
     agents, places, 10, [thread]);
@@ -342,11 +342,11 @@ test('agents started here name their issue and offer actions', async t => {
   assert.deepEqual(found, {
     mine: ['needs-input', 9, false, ['terminal', 'stop']],
     elsewhere: ['review', undefined, true, ['transcript', 'dismiss']],
-    over: ['completed', 8, false, ['terminal', 'transcript']],
-    moved: ['completed', 8, false, ['transcript']],
+    over: ['completed', 8, false, ['terminal', 'transcript', 'hide']],
+    moved: ['completed', 8, false, ['transcript', 'hide']],
     bg: ['working', 7, false, ['terminal', 'stop']],
-    done: ['completed', undefined, false, ['terminal']],
-    window: ['working', undefined, false, []],
+    done: ['completed', undefined, false, ['terminal', 'hide']],
+    window: ['working', undefined, false, ['hide']],
   });
   assert.equal(merged.find(row => row.id === 'moved')!.last, 'moved to a terminal');
   // The main checkout's own branch says nothing about an agent that only starts there.
@@ -370,7 +370,7 @@ test('a dismissed session is over, also after a terminal had it, until it does s
   assert.deepEqual(await row(), ['review', 'finished', ['transcript', 'dismiss']]);
   const threads = new Threads(async () => { throw new Error('not needed'); }, directory, () => 3);
   await threads.dismiss({ id: 'old', cwd: join(root, 'atlas'), transcript: '/rollout', name: 'atlas-8' });
-  assert.deepEqual(await row(), ['completed', 'ended', ['terminal', 'transcript']]);
+  assert.deepEqual(await row(), ['completed', 'ended', ['terminal', 'transcript', 'hide']]);
   await appendFile(path, line('finished', 4));
   assert.deepEqual(await row(), ['review', 'finished', ['transcript', 'dismiss']]);
 });
@@ -1109,6 +1109,69 @@ test('a dismissed request asks for nothing until the agent asks again', async t 
   const { hooks, agents } = parts({ hooked: false });
   const again = (at: number) => merge(hooks, { ...agents, renewed: new Map([['one', at]]) }, places, 11_000, [], [], undefined, new Map(), undefined, dismissed)[0];
   assert.deepEqual([again(4000).phase, again(6000).phase], ['idle', 'blocked']);
+});
+
+test('a dismissed request stays dismissed while what the agent launched runs, ends or is lost', async t => {
+  const { row, places, parts } = await blocked(t);
+  const dismissed = await dismissedAt(5000);
+  const tasks = [{ id: 'b1', type: 'shell' }];
+  // Still running: it shows as working.
+  assert.deepEqual([row({ status: 'busy', tasks, dismissed }).phase, row({ status: 'busy', tasks, dismissed }).group], [undefined, 'working']);
+  // Over without a turn: no stall takes the request's place, with a process or without one.
+  for (const status of ['idle', 'blocked']) {
+    const over = row({ status, tasks, dismissed });
+    assert.notEqual(over.group, 'needs-input', status);
+    assert.equal(over.waits?.state === 'stalled', false, status);
+  }
+  // A read that only saw the status change tells nothing about a session with hook lines.
+  const { hooks, agents } = parts({});
+  assert.equal(merge(hooks, { ...agents, renewed: new Map([['one', 9000]]) }, places, 11_000, [], [], undefined, new Map(), undefined, dismissed)[0].phase, 'idle');
+  // Clean up still knows a dismissed agent that is old and has no hook lines.
+  const old = parts({ status: 'blocked', hooked: false });
+  const later = 8 * 86_400_000;
+  const kept = merge(old.hooks, old.agents, places, later, [], [], undefined, new Map(), undefined, await dismissedAt(later));
+  assert.equal(presence(kept, old.hooks, old.agents.rows, [], true).places[0]?.busy, true);
+});
+
+test('every agent row can be stopped or dismissed', async t => {
+  const { places, root } = await setup(t);
+  const [place] = places;
+  const cwd = join(root, 'atlas');
+  place.fetchedAt = 500;
+  const stuck: string[] = [];
+  for (const event of ['started', 'working', 'waiting', 'finished', 'ended', undefined] as const)
+  for (const status of ['idle', 'busy', 'waiting', 'done', 'stopped', 'failed', 'blocked', 'unlisted'])
+  for (const asks of [false, true])
+  for (const short of ['aaaaaaaa', undefined])
+  for (const open of [true, false])
+  for (const tasks of [[], [{ id: 'b1', type: 'shell' }]])
+  for (const note of [undefined, 'mockups' as const])
+  for (const terminal of [false, true]) {
+    place.issues = open ? [openIssue(12)] : [];
+    const hooks = event ? [{ host: 'claude' as const, id: 'one', event, cwd, at: 200, turnAt: 100, name: 'atlas-12', used: true, terminal, snapshot: { at: 200, tasks, crons: 0 } }] : [];
+    const rows = status === 'unlisted' ? [] : [{ id: 'one', short, name: 'atlas-12', status, cwd, startedAt: 50, ...asks && { blocked: true } }];
+    const notes = note ? [{ repo: 'github.com/example/atlas', number: 12, kind: note, at: 150 }] : [];
+    const found = merge(hooks, { rows, readAt: 10_000, since: new Map([['one', 90]]) }, places, 11_000, [], notes);
+    for (const row of found) {
+      // Without a process, Stop alone is not counted on.
+      const ways = status === 'blocked' ? ['dismiss', 'hide'] : ['stop', 'dismiss', 'hide'];
+      if (!row.actions?.some(action => ways.includes(action))) stuck.push(JSON.stringify({ event, status, asks, short, open, terminal }));
+    }
+  }
+  assert.deepEqual(stuck, []);
+});
+
+test('a hidden row is off the list until something happens in its session', async t => {
+  const { row } = await blocked(t);
+  const done = row({ event: 'ended', status: 'done' });
+  assert.deepEqual(done.actions?.includes('hide'), true);
+  const dismissed = new Dismissed(undefined, () => 5000);
+  assert.equal(hidden(done, dismissed), false);
+  await dismissed.add(sessionItem(done));
+  assert.equal(hidden(done, dismissed), true);
+  assert.equal(hidden({ ...done, at: 6000 }, dismissed), false);
+  // One that can be stopped has no such way off.
+  assert.equal(hidden({ ...done, actions: ['stop'] }, dismissed), false);
 });
 
 test('a dismissal of a request is kept as long as it is asked about', async () => {

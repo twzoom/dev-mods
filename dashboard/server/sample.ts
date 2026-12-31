@@ -1,3 +1,4 @@
+import { withWayOut } from './sessions.ts';
 import { mergeStatus } from '../../plugins/gh-status/hooks/gh.ts';
 import type { Pr, Run } from '../../plugins/gh-status/types/index.d.ts';
 import { randomBytes } from 'node:crypto';
@@ -293,6 +294,10 @@ export const sampleShares: ShareRequests = {
 };
 
 export function sampleSessions(now = Date.now()): Session[] {
+  return madeUpSessions(now).map(session => ({ ...session, actions: withWayOut(session.actions ?? []) }));
+}
+
+function madeUpSessions(now: number): Session[] {
   const ago = (minutes: number) => now - minutes * 60000;
   const reviewer = (minutes: number): AgentWork =>
     ({ id: 'sample-review', kind: 'subagent', type: 'py-flow:reviewer', description: 'Review the branch', state: 'running', startedAt: ago(minutes) });

@@ -35,7 +35,12 @@ with the balanced tier when the issue has no clear model label.
 It starts a session without an issue. One at a time per repository; a second one meanwhile is a 409.
 `/api/agent` takes `host`, `id` and an `action` that session lists in `actions`: `terminal`, `stop`, `transcript` or
 `dismiss`. It sends the agent nothing: for Codex it records that a session the dashboard does not follow is over, for Claude that the
-owner dealt with what a `blocked` session asked for (`request:claude:<id>` in `dismissed/`; see What an agent waits on).
+owner dealt with what a `blocked` session asked for (`request:claude:<id>` in `dismissed/`; see What an agent waits on). Both take
+the session's `at` as the page shows it; a newer one is a 409.
+
+Every row must have a way off the page. One without `stop` or `dismiss`, or listed without a process, gets `hide` (`withWayOut` in `server/sessions.ts`), which
+also takes `at`: it stores `session:<host>:<id>`, and `Sessions.list` leaves the row out until the session's time is newer. It
+stops and deletes nothing, and Clean up still knows the session. A test goes through the states and fails on a row without a way out.
 `/api/inbox-dismiss` takes the `id` of a cache warning in `state.inbox` and hides it on every page until the agent's next turn; one that is gone is a 409.
 `/api/sessions-clear` takes `sessions` (`host` and `id` each) and hides those that are `clearable` (`ended.ts`) on every page until something happens in them; with none left it is a 409. It deletes nothing.
 `/api/answer` takes `host`, `id`, the `ask` it answers and either `answers` (per question ID the picked labels and own words, with an optional `shares`: per question ID the ID of dropped files) or
@@ -156,7 +161,8 @@ looks at agents that wait for the owner needs `hasWork`.
   and when its PR merged or its issue closed before the turn ended. Its PR merging or closing after that counts as the answer.
 - The owner's Dismiss (`merge` in `server/sessions.ts`) takes `blocked` off the row. One without a process then counts as `done`. No
   Resume, cache warning or stall takes the request's place. It holds until a later end of a turn: the hook line's, or without one the
-  process's start or the read that saw the agent ask anew, so a turn of such an agent while the dashboard is closed can go unnoticed.
+  process's start or the read that saw the agent ask anew. Such an agent's turn can go unnoticed while the dashboard is closed, and
+  when it begins and ends between two reads.
   `claude agents` lists a blocked agent for longer than dismissals are kept, so `Dismissed.holds` renews it. Clean up still takes the
   agent as one that may run.
 - A `finished` line without `tasks` (an older hook) leaves it to the transcript. A transcript that can't be read means "can't tell".

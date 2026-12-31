@@ -60,7 +60,7 @@ export type ReviewRequests = Pick<Reviews, 'open' | 'change' | 'send' | 'resume'
 
 const hosts: SessionHost[] = ['claude', 'codex'];
 const startActions: StartAction[] = ['work', 'resume'];
-const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript', 'dismiss'];
+const sessionActions: SessionAction[] = ['terminal', 'stop', 'transcript', 'dismiss', 'hide'];
 /** One line that becomes part of a prompt. */
 const CONTEXT = /^[^\p{Cc}\u2028\u2029]{1,300}$/u;
 
@@ -379,23 +379,28 @@ export async function serve(options: {
     const host = hosts.find(item => item === body.host);
     const action = sessionActions.find(item => item === body.action);
     if (typeof id !== 'string' || !host || !action) { response.writeHead(400).end(); return; }
-    // A Claude request is only the dashboard's to forget: nothing reaches the agent.
-    if (action === 'dismiss' && host === 'claude') { await dismissRequest(response, id); return; }
+    // A Claude request and a hidden row are only the dashboard's to forget: nothing reaches the agent.
+    if (action === 'hide' || action === 'dismiss' && host === 'claude') {
+      if (!whole(body.at)) { response.writeHead(400).end(); return; }
+      await forget(response, host, id, action, body.at); return;
+    }
     if (!options.agents) { response.writeHead(404).end(); return; }
     const reply = await options.agents.act(host, id, action);
     answer(response, reply.status, reply.body);
   }
-  /** The next scan shows the session as one that asks for nothing, until a turn of it ends with a new request. */
-  async function dismissRequest(response: ServerResponse, id: string) {
-    if (!state.sessions?.some(session => session.host === 'claude' && session.id === id && session.actions?.includes('dismiss'))) {
-      answer(response, 409, { message: 'That request is gone already' }); return;
-    }
-    try { await dismissed.add(requestItem(id)); }
+  /**
+   * The next scan shows a dismissed session as one that asks for nothing, and a hidden one not at all, until something newer
+   * happens in it. `at` is the session's time as the page shows it, so that nothing newer goes unseen.
+   */
+  async function forget(response: ServerResponse, host: SessionHost, id: string, action: 'hide' | 'dismiss', at: number) {
+    const found = state.sessions?.find(session => session.host === host && session.id === id && session.actions?.includes(action));
+    if (found?.at !== at) { answer(response, 409, { message: 'That agent went on. Look at it again.' }); return; }
+    try { await dismissed.add(action === 'hide' ? sessionItem(found) : requestItem(id)); }
     catch (error) {
       console.error('Dashboard dismissed items:', (error as Error).message);
-      answer(response, 500, { message: 'The request could not be dismissed' }); return;
+      answer(response, 500, { message: 'That could not be dismissed' }); return;
     }
-    answer(response, 200, { message: 'Dismissed the request' });
+    answer(response, 200, { message: action === 'hide' ? 'Dismissed the agent' : 'Dismissed the request' });
     void scan();
   }
   /** Hides ended sessions until something happens in them again. One that went on since the page was drawn stays. */

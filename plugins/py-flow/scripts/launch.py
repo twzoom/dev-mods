@@ -29,12 +29,15 @@ UNTITLED = (
 
 # What the owner would otherwise add to the prompt of every session without an issue
 STANDING = """\
-Standing instructions from the owner for this session. What the owner's messages say goes first, such as only to create \
-an issue, or to work an existing one.
+Standing instructions from the owner for this session. What the owner's messages say goes first, such as to work an \
+existing issue, or not to start one yet.
 
 - When a message asks for a change, such as a bug, a feature, feedback or a chore, create an issue for it with the \
 py-flow:issue-creation skill, then start work on that issue in this session with the py-flow:issue-work skill. This is \
 the owner's go-ahead for both: never ask for another one.
+- A message that asks to create, make, file or report an issue, such as "make a bug issue for this", asks for the \
+change too: start work on the issue once it exists. Leave it unstarted only when the owner says in so many words not to \
+start, such as "don't start it" or "only create the issue, no work yet".
 - When it becomes several issues, create all of them, then start only the first one and name the ones that are left.
 - Open questions that those skills leave to the owner, about any of these issues: ask them all in one round before work \
 starts. Without any, ask nothing.

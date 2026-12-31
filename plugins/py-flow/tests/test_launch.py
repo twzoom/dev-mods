@@ -556,6 +556,13 @@ def test_standing_instructions_name_real_skills() -> None:
     assert all((skills / name / "SKILL.md").is_file() for name in named)
 
 
+def test_standing_instructions_start_a_requested_issue() -> None:
+    assert '"make a bug issue for this", asks for the change too' in launch.STANDING
+    assert "only when the owner says in so many words not to start" in launch.STANDING
+    # Read as an exception, this left every requested issue unstarted.
+    assert "only to create an issue" not in launch.STANDING
+
+
 def test_session_name_of_files() -> None:
     assert launch.session_name("orchard", "", "Files: a") == "orchard: Shared files"
 

@@ -326,6 +326,7 @@ models are being read or could not be read, only Default is there, a line says w
 prompt as its title. Without a prompt it is titled "New session" with the status Ready, and its open reply box says "Claude is ready for
 your first message." and has Send instead of Reply and Continue. After a turn it is under Paused, as other sessions without an issue.
 A prompt that asks for a change becomes an issue, and the agent starts it without asking. When it becomes several, the agent starts the first one.
+A prompt that asks to create an issue starts it too, unless it says not to, such as "don't start it".
 Open questions for the owner come first. A question gets only an answer, and what the prompt says otherwise goes first.
 Filing an issue leaves the session on its own row. When it starts work on the issue, the two share the issue's row on Home and in the repo.
 

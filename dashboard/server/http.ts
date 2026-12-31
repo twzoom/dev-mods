@@ -10,7 +10,7 @@ import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPl
   SessionHost, RemoteState, StartAction, ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { clearable } from '../ended.ts';
-import { Dismissed, sessionItem } from './dismissed.ts';
+import { Dismissed, requestItem, sessionItem } from './dismissed.ts';
 import { inboxItems } from './inbox.ts';
 import { Outdated } from './mockups.ts';
 import type { Reviews } from './reviews.ts';
@@ -379,9 +379,24 @@ export async function serve(options: {
     const host = hosts.find(item => item === body.host);
     const action = sessionActions.find(item => item === body.action);
     if (typeof id !== 'string' || !host || !action) { response.writeHead(400).end(); return; }
+    // A Claude request is only the dashboard's to forget: nothing reaches the agent.
+    if (action === 'dismiss' && host === 'claude') { await dismissRequest(response, id); return; }
     if (!options.agents) { response.writeHead(404).end(); return; }
     const reply = await options.agents.act(host, id, action);
     answer(response, reply.status, reply.body);
+  }
+  /** The next scan shows the session as one that asks for nothing, until a turn of it ends with a new request. */
+  async function dismissRequest(response: ServerResponse, id: string) {
+    if (!state.sessions?.some(session => session.host === 'claude' && session.id === id && session.actions?.includes('dismiss'))) {
+      answer(response, 409, { message: 'That request is gone already' }); return;
+    }
+    try { await dismissed.add(requestItem(id)); }
+    catch (error) {
+      console.error('Dashboard dismissed items:', (error as Error).message);
+      answer(response, 500, { message: 'The request could not be dismissed' }); return;
+    }
+    answer(response, 200, { message: 'Dismissed the request' });
+    void scan();
   }
   /** Hides ended sessions until something happens in them again. One that went on since the page was drawn stays. */
   async function clearSessions(request: IncomingMessage, response: ServerResponse) {

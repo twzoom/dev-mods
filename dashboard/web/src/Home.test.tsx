@@ -291,6 +291,10 @@ it('an agent that needs the owner to go on shows its request, but a pull request
   expect(page).toMatch(/class="primary small"[^>]*>Continue</);
   expect(page).not.toContain('but no turn followed');
   expect(page).not.toContain('Claude needs you to go on');
+  expect(page).not.toContain('>Dismiss<');
+  const dismissable = render({ repos: [{ ...repo, issues: [issue(3, { inWork: true })] }], sessions: [{ ...blocked, actions: ['terminal', 'dismiss'] }], inbox });
+  // A button on the row, and not a second time in its menu.
+  expect(dismissable.split('>Dismiss<')).toHaveLength(2);
   const mergeable = render({ repos: [{ ...repo, issues: [issue(3, { inWork: true })], prs: [pr({ state: 'ready', reasons: [] }, { labels: ['merge:manual'] })] }], sessions: [blocked],
     inbox: [...inbox, { id: 'pr-ready:atlas#4', kind: 'pr-ready', repo: 'atlas', number: 4, title: 'Change', since: 9, action: { type: 'merge', folder: 'atlas', number: 4, head: 'abc' } }] });
   expect(mergeable).toContain('<span class="status passing">Ready to merge</span>');

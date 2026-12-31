@@ -7,7 +7,7 @@ import { ciSettings, conflictSettings, defaults, loadSettings, savePlanet, saveS
 import { wordless } from '../server/names.ts';
 import { discover, parseRepo } from '../server/repos.ts';
 import { sampleRepos, sampleSnapshot, sampleActions, sampleAgents, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
-import { Dismissed } from '../server/dismissed.ts';
+import { Dismissed, requestItem } from '../server/dismissed.ts';
 import { inboxItems } from '../server/inbox.ts';
 import { loadBaseline } from '../server/setup.ts';
 import { fileURLToPath } from 'node:url';
@@ -1305,6 +1305,23 @@ test('cleared sessions stay away, also after a restart, until something happens 
   await second.close();
   at = Date.now() + 1;
   assert.deepEqual(await (await run()).shown(), ['one', 'open', 'held', 'busy']);
+});
+
+test('a Claude request is dismissed without the agent, and only one that is asked', async t => {
+  const web = await fixture();
+  const dismissed = new Dismissed(web);
+  const sessions = [{ host: 'claude', id: 'one', state: 'finished', group: 'needs-input', phase: 'blocked', last: 'finished', at: 1, repo: 'garden', limited: false, actions: ['dismiss'] }];
+  let acted = 0;
+  const app = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed,
+    agents: { ...sampleAgents, act: async () => { acted += 1; return { status: 200, body: { message: '' } }; } },
+    snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: sessions as never }) });
+  t.after(app.close);
+  const post = async (id: string) => (await fetch(`http://127.0.0.1:${app.port}/api/agent`, { method: 'POST',
+    headers: { 'X-Dashboard-Token': app.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ host: 'claude', id, action: 'dismiss' }) })).status;
+  assert.equal(await post('two'), 409);
+  assert.equal(await post('one'), 200);
+  assert.equal(dismissed.since(requestItem('one'), 1), true);
+  assert.equal(acted, 0);
 });
 
 test('dismissals are dropped after a month, and a broken file only shows the items again', async t => {

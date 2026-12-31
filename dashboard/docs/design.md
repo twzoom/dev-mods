@@ -177,8 +177,12 @@ The next step is the first button, filled only when the row needs the owner:
 Conflicting branch tips that already merged appear under Already merged on the repo screen, with a link to the PR
 and a way to review the branches. They leave Needs you until the branch changes or a new PR opens.
 
-While an agent works, its Transcript (the live view) is a button on the row, else it is in the ⋯ menu. Stop (asks first), Open transcript folder, Dismiss and the terminals of further agents are in the row's ⋯ menu, which names
+While an agent works, its Transcript (the live view) is a button on the row, else it is in the ⋯ menu. Stop (asks first), Open transcript folder, a Codex session's Dismiss and the terminals of further agents are in the row's ⋯ menu, which names
 the agent when there is more than one. A row that needs the owner but has no button of its own offers Open repo.
+
+A row with an agent that is Waiting for you after its turn has Dismiss beside its other buttons, also without a process and
+whether the issue is open or closed. It is one of the two ways to finish such a request, the other being a message, so it is
+not in the ⋯ menu. It sends the agent nothing and keeps its conversation.
 
 Every pull request has a Review button after Merge, or "Continue review · 2" with a draft, which the details also name. "Dismiss
 review" in the ⋯ menu drops a sent review that the agent need not be told of.
@@ -271,7 +275,7 @@ dictation and nothing else. Meanwhile the box's own send buttons and the other D
 Sessions show on their issue's row (see Rows). The group below is the session's own, which decides the row's section and color. A Codex session this dashboard did not start adds "start and stop only", as
 Codex reports nothing else for it and it never shows as waiting.
 
-Dismiss is for those sessions, as nothing tells when they close. It moves the row to
+A Codex session's Dismiss is for those sessions, as nothing tells when they close. It moves the row to
 Finished without stopping Codex; new activity brings the row back.
 For a live Codex session, the title of Open terminal explains that joining keeps the current turn running.
 
@@ -297,6 +301,7 @@ Sessions in a terminal are left out. A session that Clean up… removed is gone 
 | Stalled | Needs input, asking | What it waited on finished, failed, stopped or is gone, nothing else runs and no turn followed within a minute. Also when its process ended meanwhile, while the session can go on and no newer one is on the issue | Yes, continue |
 | Idle | Needs input, asking | Confirmed idle, open issue, resumable session, no other phase | Yes, resume |
 | Idle | Inactive, muted | Finished or interrupted turn without a confirmed resume request, or a scheduled wake-up will start the next one | No |
+| Idle, PR open | Inactive, muted | A request of Claude that the owner dismissed, with the issue still open. No Resume, cache warning or stall takes its place | No |
 | PR open | Inactive, muted | Matched open PR, absent an explicit ask or active review | PR's own items |
 | PR merged / PR closed | Completed, muted | The issue's pull request closed after the current turn began, or after it ended for an agent that was waiting for you; the dashboard stops the agent once no terminal is open on it | No |
 | Activity unknown | Inactive, muted | Limited Codex session without current turn evidence | No |
@@ -429,7 +434,7 @@ stopped Merge ready run and a failed update in the failing color. A kind without
 | Inbox kind | When shown | Clears when | Owner needed |
 |---|---|---|---|
 | agent-waiting | Real permission or question wait, one item per prompt | Answered or work ends | Yes |
-| agent-blocked | A Claude agent that ended its turn with a request (Waiting for you, see Agents), one item per turn. A PR ready to merge goes first | New turn, Stop, its PR closes, or a newer agent takes the issue over, such as an automatic fix | Yes |
+| agent-blocked | A Claude agent that ended its turn with a request (Waiting for you, see Agents), one item per turn. A PR ready to merge goes first | Dismiss, a new turn, Stop, its PR closes, or a newer agent takes the issue over, such as an automatic fix | Yes |
 | agent-resume | Confirmed idle agent with open unfinished work and available terminal | New turn, review, PR open or completion | Yes |
 | agent-stalled | A stalled agent (see Agents), one item per stall. It never names the work | New turn, or the session ends for good | Yes |
 | mockups | Current mockup comment awaiting owner reply | Owner replies, next turn or phase clears | Yes |

@@ -57,7 +57,7 @@ const hints = (session: Session, action: SessionAction) =>
 /** Where an agent needs the owner, its Dismiss is a button on the row, not an entry of its ⋯ menu. */
 const onRow = (session: Session): SessionAction | undefined =>
   session.phase === 'blocked' && session.actions?.includes('dismiss') ? 'dismiss'
-    : session.group === 'needs-input' && session.actions?.includes('hide') ? 'hide' : undefined;
+    : session.group === 'needs-input' && session.actions?.includes('hide') && !session.actions.includes('stop') ? 'hide' : undefined;
 
 function PrLine({ pr, resolving }: { pr: Pr; resolving: boolean }) {
   // What its agent takes care of is not a failure.

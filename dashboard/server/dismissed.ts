@@ -10,6 +10,8 @@ const DAY = 86_400_000;
 
 /** The ID of a session among them. */
 export const sessionItem = ({ host, id }: Pick<Session, 'host' | 'id'>) => `session:${host}:${id}`;
+/** The ID of a row the owner hid. Its own, as `sessionItem` is also written for sessions that leave with their issue. */
+export const hiddenItem = ({ host, id }: Pick<Session, 'host' | 'id'>) => `hidden:${host}:${id}`;
 /** The ID of what a blocked Claude session asked of the owner. */
 export const requestItem = (id: string) => `request:claude:${id}`;
 

@@ -11,7 +11,7 @@ import { Messages } from './messages.ts';
 import { Threads, type LiveThread } from './threads.ts';
 import { FIX_WINDOW } from '../ci.ts';
 import { clearable } from '../ended.ts';
-import { requestItem, sessionItem, type Dismissed } from './dismissed.ts';
+import { hiddenItem, requestItem, sessionItem, type Dismissed } from './dismissed.ts';
 import { hasWork, SETTLE, waitOf, type Snapshot, type WaitInput } from '../waits.ts';
 import type { AgentAsk, CiStart, ClosedPr, ConflictStart, Launch, Repo, Session, SessionAction, SessionGroup, SessionHost, SessionState } from '../types.ts';
 import type { FlowNote } from './watch.ts';
@@ -255,7 +255,7 @@ export function claudeAgents(directory: string, now = Date.now, run = commandRun
     // Only a request that was seen to be made. One that was there at the first read can be of any age.
     const renewed = new Map(rows.flatMap(row => {
       const before = latest?.rows.find(item => item.id === row.id);
-      const at = !row.blocked || !before ? undefined : before.blocked ? latest!.renewed?.get(row.id) : started;
+      const at = !blocked(row) || !before ? undefined : blocked(before) ? latest!.renewed?.get(row.id) : started;
       return at === undefined ? [] : [[row.id, at] as const];
     }));
     latest = { rows, readAt: started, since, turns, asked, renewed };
@@ -379,16 +379,12 @@ function titleOf(name: string | undefined, places: Place[]) {
   return repo === undefined ? undefined : name!.slice(repo.length + 2);
 }
 
-/**
- * The owner can take every row off the page: by stopping or dismissing its agent, or else by hiding it. `gone` says that its
- * process is over already, so that Stop alone may change nothing.
- */
-export const withWayOut = (actions: SessionAction[], gone = false): SessionAction[] =>
-  actions.includes('dismiss') || actions.includes('stop') && !gone ? actions : [...actions, 'hide'];
+/** The owner can take every row off the page. Stop can fail or change nothing, so only Dismiss makes hiding needless. */
+export const withWayOut = (actions: SessionAction[]): SessionAction[] => actions.includes('dismiss') ? actions : [...actions, 'hide'];
 
 /** Whether the owner hid this row and nothing happened in its session since. */
 export const hidden = (row: Session, dismissed?: Pick<Dismissed, 'holds'>) =>
-  row.actions?.includes('hide') === true && (dismissed?.holds(sessionItem(row), row.at) ?? false);
+  row.actions?.includes('hide') === true && (dismissed?.holds(hiddenItem(row), row.at) ?? false);
 
 function actionsOf(row: { host: SessionHost; state: SessionState }, has: { short?: string; live: boolean; transcript?: string; terminal?: boolean; blank?: boolean }) {
   const ended = row.state === 'ended';
@@ -444,8 +440,6 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
       done?: boolean;
       /** The owner's next message can go on in it, as far as its CLI is concerned. */
       open?: boolean; asks?: AgentAsk[];
-      /** `claude agents` lists it without a process. */
-      gone?: boolean;
       /** No turn began in it yet. */
       unused?: boolean;
       /** Nothing told its name yet. */
@@ -486,7 +480,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     if (has.hooked && !blank && !has.dealt && (row.state === 'waiting' || row.state === 'finished' || has.rested)) session.idleSince = row.at;
     classify(session, place, notes, has.turnAt ?? row.at, Boolean(has.confirmedIdle), has.rested, blank ? undefined : has.blocked, has.dealt);
     if (session.phase === 'blocked') session.actions = [...session.actions!, 'dismiss'];
-    session.actions = withWayOut(session.actions!, has.gone);
+    session.actions = withWayOut(session.actions!);
     if (isOpen(session, places)) session.unfinished = true;
     // A review or an automatic fix is still under way after the turn.
     if (has.open && !row.asks && !['plan-review', 'code-review', 'fixing-ci', 'fixing-conflict'].includes(session.phase ?? '')
@@ -554,7 +548,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
         // A read from before the turn finished says nothing about the session being idle now.
         turnAt, confirmedIdle: agent?.status === 'idle' && agents!.readAt >= at,
         // `claude stop` ends a session with a hook line, which its service does not.
-        rested, dealt, gone: agent?.status === 'blocked', blocked: agent?.blocked && state === 'finished' && read !== undefined && read - at >= SETTLE ? at : undefined,
+        rested, dealt, blocked: agent?.blocked && state === 'finished' && read !== undefined && read - at >= SETTLE ? at : undefined,
         done: agent?.done && state === 'finished' && read !== undefined && read - at >= SETTLE,
         open: Boolean(agent?.short) && !hook.terminal && (state === 'finished' && process !== undefined || resting(agent)),
         asks: asks.get(hook.id),
@@ -572,7 +566,7 @@ export function merge(hooks: HookSession[], agents: Agents | undefined, places: 
     // A dismissed one stays known to Clean up, as before; `outdated` takes it off the page.
     if (state === 'ended' && !dealt && now - at > HIDE_AFTER) continue;
     add({ host: 'claude', id: agent.id, state, last: agent.status, at, name: agent.name }, agent.cwd,
-      { ...agent, dealt, gone: agent.status === 'blocked', turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle', blocked: agent.blocked && state === 'finished' ? agents!.asked?.get(agent.id) ?? agents!.readAt : undefined,
+      { ...agent, dealt, turnAt: agents!.turns?.get(agent.id) ?? agent.startedAt, confirmedIdle: agent.status === 'idle', blocked: agent.blocked && state === 'finished' ? agents!.asked?.get(agent.id) ?? agents!.readAt : undefined,
         // Whether an empty one was used is unknown, and Claude can't go on in one that was not. Its terminal can.
         open: Boolean(agent.short) && !untitled(agent.name) && (state === 'finished' || resting(agent)), asks: asks.get(agent.id),
         // Without a hook line its transcript is not known.
@@ -759,8 +753,9 @@ export class Sessions {
     this.rows = await this.merged(places, notes);
     const now = this.now();
     const why = new Map(this.rows.map(row => [row, outdated(row, places, now)]));
-    // Clean up and actions still know the hidden ones.
-    const rows = this.rows.filter(row => !why.get(row) && !hidden(row, cleared));
+    const rows = this.rows.filter(row => !why.get(row));
+    // Only the page leaves a hidden one out: batches, fixes and Clean up must know that its agent is there.
+    for (const row of rows) if (hidden(row, cleared)) row.hidden = true;
     const left = this.rows.filter(row => why.get(row) === 'finished' && cleared?.since(sessionItem(row), row.at) === false).map(sessionItem);
     if (left.length) await cleared!.add(...left).catch((error: Error) => console.error('Dashboard dismissed items:', error.message));
     const paths = new Map(rows.flatMap(row => {

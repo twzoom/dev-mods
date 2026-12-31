@@ -184,9 +184,9 @@ A row with an agent that is Waiting for you after its turn has Dismiss beside it
 whether the issue is open or closed. It is one of the two ways to finish such a request, the other being a message, so it is
 not in the ⋯ menu. It sends the agent nothing and keeps its conversation.
 
-Every agent row offers Stop or Dismiss, so that none can get stuck. Where neither is sure to work (no process to stop, or not a
-background agent), Dismiss takes the row off the page until something happens in that agent. It is a button on the row under
-Needs you, else it is in the ⋯ menu. After Stop a row can be dismissed this way.
+Every agent row offers Dismiss, so that none can get stuck, also when Stop fails. Unless it dismisses a request (above), it takes
+the row off the page until something happens in that agent, and stops nothing. It is a button on a row under Needs you whose
+agent has no Stop, else it is in the ⋯ menu.
 
 Every pull request has a Review button after Merge, or "Continue review · 2" with a draft, which the details also name. "Dismiss
 review" in the ⋯ menu drops a sent review that the agent need not be told of.

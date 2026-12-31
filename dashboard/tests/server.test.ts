@@ -7,7 +7,7 @@ import { ciSettings, conflictSettings, defaults, loadSettings, savePlanet, saveS
 import { wordless } from '../server/names.ts';
 import { discover, parseRepo } from '../server/repos.ts';
 import { sampleRepos, sampleSnapshot, sampleActions, sampleAgents, sampleSetup, sampleTools, sampleUpdate } from '../server/sample.ts';
-import { Dismissed, requestItem } from '../server/dismissed.ts';
+import { Dismissed, hiddenItem, requestItem } from '../server/dismissed.ts';
 import { inboxItems } from '../server/inbox.ts';
 import { loadBaseline } from '../server/setup.ts';
 import { fileURLToPath } from 'node:url';
@@ -1325,6 +1325,14 @@ test('a Claude request is dismissed without the agent, and only one that is aske
   assert.equal(await post('one', 1, 'hide'), 409);
   assert.equal(await post('one'), 200);
   assert.equal(dismissed.since(requestItem('one'), 1), true);
+  sessions[0].actions = ['hide'];
+  const again = await serve({ web, port: 0, sample: false, repos: async () => sampleRepos, dismissed,
+    snapshot: async () => ({ repos: sampleSnapshot(Date.now()), sessions: sessions as never }) });
+  t.after(again.close);
+  const hide = await fetch(`http://127.0.0.1:${again.port}/api/agent`, { method: 'POST',
+    headers: { 'X-Dashboard-Token': again.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ host: 'claude', id: 'one', action: 'hide', at: 1 }) });
+  assert.equal(hide.status, 200);
+  assert.equal(dismissed.since(hiddenItem({ host: 'claude', id: 'one' }), 1), true);
   assert.equal(acted, 0);
 });
 

@@ -181,6 +181,8 @@ export type Session = {
   limited: boolean;
   /** What the owner can do with it here. */
   actions?: SessionAction[];
+  /** The owner took it off the page, until something newer happens in it. */
+  hidden?: boolean;
   /** What it waits for, when the page can show and answer it. */
   asks?: AgentAsk[];
   /** It asks, but its turn goes on meanwhile. */

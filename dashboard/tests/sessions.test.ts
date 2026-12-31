@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { Sessions, SessionsWatch, claudeAgents, hidden, locate, merge, outdated, parseAgents, presence, promptOver, type Agents, type Place } from '../server/sessions.ts';
 import { clearable } from '../ended.ts';
 import { inboxItems } from '../server/inbox.ts';
-import { Dismissed, requestItem, sessionItem } from '../server/dismissed.ts';
+import { Dismissed, hiddenItem, requestItem, sessionItem } from '../server/dismissed.ts';
 import { Threads } from '../server/threads.ts';
 import { CacheClock } from '../server/cache.ts';
 import { NotesWatch } from '../server/watch.ts';
@@ -340,11 +340,11 @@ test('agents started here name their issue and offer actions', async t => {
     agents, places, 10, [thread]);
   const found = Object.fromEntries(merged.map(row => [row.id, [row.group, row.issue, row.limited, row.actions]]));
   assert.deepEqual(found, {
-    mine: ['needs-input', 9, false, ['terminal', 'stop']],
+    mine: ['needs-input', 9, false, ['terminal', 'stop', 'hide']],
     elsewhere: ['review', undefined, true, ['transcript', 'dismiss']],
     over: ['completed', 8, false, ['terminal', 'transcript', 'hide']],
     moved: ['completed', 8, false, ['transcript', 'hide']],
-    bg: ['working', 7, false, ['terminal', 'stop']],
+    bg: ['working', 7, false, ['terminal', 'stop', 'hide']],
     done: ['completed', undefined, false, ['terminal', 'hide']],
     window: ['working', undefined, false, ['hide']],
   });
@@ -392,7 +392,7 @@ test('an action finds its session, and a forced read does not wait', async t => 
   await sessions.reread();
   assert.equal(reads, 2);
   await sessions.list(places);
-  assert.deepEqual(sessions.target('claude', 'bg'), { actions: ['terminal', 'stop', 'transcript'], short: '6c509b42',
+  assert.deepEqual(sessions.target('claude', 'bg'), { actions: ['terminal', 'stop', 'transcript', 'hide'], short: '6c509b42',
     cwd: join(root, 'atlas'), transcript: '/transcripts/bg.jsonl', name: undefined });
   assert.equal(sessions.target('codex', 'bg'), undefined);
 });
@@ -841,7 +841,7 @@ test('a session without an issue has a title and never an issue of the main chec
   // `garden` has the branch of issue 4 checked out.
   assert.deepEqual([blank.title, blank.blank, blank.issue, blank.state, blank.replies], ['New session', true, undefined, 'finished', true]);
   // Nothing waits for its cache, and it launched nothing.
-  assert.deepEqual([blank.idleSince, blank.waits, blank.actions], [undefined, undefined, ['terminal', 'stop']]);
+  assert.deepEqual([blank.idleSince, blank.waits, blank.actions], [undefined, undefined, ['terminal', 'stop', 'hide']]);
   name = 'garden: 4';
   await write('working', 90_000);
   await write('finished', 80_000);
@@ -927,7 +927,7 @@ test('a prompt that never became a turn keeps its row, and unknown use offers no
   const [starting] = merge([hook], agents('atlas: Fix it', 'idle'), places, 10);
   assert.equal(starting.blank, undefined);
   const [unknown] = merge([], agents('atlas: New session', 'idle'), places, 10);
-  assert.deepEqual([unknown.replies, unknown.blank, unknown.actions], [undefined, undefined, ['terminal', 'stop']]);
+  assert.deepEqual([unknown.replies, unknown.blank, unknown.actions], [undefined, undefined, ['terminal', 'stop', 'hide']]);
 });
 
 test('an empty session leaves no row once it is over', async t => {
@@ -947,7 +947,7 @@ test('an empty session leaves no row once it is over', async t => {
   assert.deepEqual((await list.list(places)).map(row => row.id), ['three']);
   const thread = { id: 'two', name: 'atlas: New session', cwd: join(root, 'atlas'), state: 'finished' as const, at: 5, blank: true as const };
   const [live] = merge([], undefined, places, 10, [thread]);
-  assert.deepEqual([live.blank, live.replies, live.actions], [true, true, ['stop']]);
+  assert.deepEqual([live.blank, live.replies, live.actions], [true, true, ['stop', 'hide']]);
 });
 
 test('an ended session leaves a day after its finished issue, and any other after a week, also while claude agents lists it', async t => {
@@ -1153,12 +1153,30 @@ test('every agent row can be stopped or dismissed', async t => {
     const notes = note ? [{ repo: 'github.com/example/atlas', number: 12, kind: note, at: 150 }] : [];
     const found = merge(hooks, { rows, readAt: 10_000, since: new Map([['one', 90]]) }, places, 11_000, [], notes);
     for (const row of found) {
-      // Without a process, Stop alone is not counted on.
-      const ways = status === 'blocked' ? ['dismiss', 'hide'] : ['stop', 'dismiss', 'hide'];
-      if (!row.actions?.some(action => ways.includes(action))) stuck.push(JSON.stringify({ event, status, asks, short, open, terminal }));
+      // Stop can fail, so it is not counted on.
+      if (!row.actions?.some(action => action === 'dismiss' || action === 'hide')) stuck.push(JSON.stringify({ event, status, asks, short, open, terminal }));
     }
   }
   assert.deepEqual(stuck, []);
+  // Codex: followed threads, and sessions only their hook lines tell of.
+  const codex = (['started', 'working', 'waiting', 'finished', 'ended'] as const).flatMap(state => [false, true].flatMap(terminal => [
+    ...merge([{ host: 'codex', id: 'one', event: state, cwd, at: 200, terminal }], undefined, places, 11_000),
+    ...merge([], undefined, places, 11_000, [{ id: 'one', state, at: 200, cwd }]),
+  ]));
+  assert.ok(codex.length > 10);
+  assert.deepEqual(codex.filter(row => !row.actions?.some(action => action === 'dismiss' || action === 'hide')), []);
+});
+
+test('the list marks a hidden session and still holds it', async t => {
+  const { directory, root, sessions: folder, places, open } = await setup(t);
+  await writeFile(join(folder, 'codex-one.jsonl'), JSON.stringify({ v: 1, event: 'ended', session: 'one', cwd: join(root, 'atlas'), time: Date.now() }) + '\n');
+  const sessions = new Sessions(directory, () => {}, Date.now, claudeAgents(directory, Date.now, async () => ({ stdout: '[]', stderr: '', exitCode: 0 })));
+  open.push(sessions);
+  const dismissed = new Dismissed();
+  const [before] = await sessions.list(places, [], dismissed);
+  assert.equal(before.hidden, undefined);
+  await dismissed.add(hiddenItem(before));
+  assert.deepEqual((await sessions.list(places, [], dismissed)).map(row => row.hidden), [true]);
 });
 
 test('a hidden row is off the list until something happens in its session', async t => {
@@ -1167,11 +1185,13 @@ test('a hidden row is off the list until something happens in its session', asyn
   assert.deepEqual(done.actions?.includes('hide'), true);
   const dismissed = new Dismissed(undefined, () => 5000);
   assert.equal(hidden(done, dismissed), false);
-  await dismissed.add(sessionItem(done));
+  await dismissed.add(hiddenItem(done));
   assert.equal(hidden(done, dismissed), true);
   assert.equal(hidden({ ...done, at: 6000 }, dismissed), false);
-  // One that can be stopped has no such way off.
-  assert.equal(hidden({ ...done, actions: ['stop'] }, dismissed), false);
+  // Leaving with its issue is stored apart, so a reopened issue shows its session again.
+  const left = new Dismissed(undefined, () => 5000);
+  await left.add(sessionItem(done));
+  assert.equal(hidden(done, left), false);
 });
 
 test('a dismissal of a request is kept as long as it is asked about', async () => {

@@ -10,7 +10,7 @@ import type { AskAnswer, BatchPlan, BatchResolution, Budgets, Changes, CleanupPl
   SessionHost, RemoteState, StartAction, ToolsState, TranscriptPart, UsageState, VoiceState, WorkIssue, WriteResult } from '../types.ts';
 import { Refused, say, type CommitRequest } from './git.ts';
 import { clearable } from '../ended.ts';
-import { Dismissed, requestItem, sessionItem } from './dismissed.ts';
+import { Dismissed, hiddenItem, requestItem, sessionItem } from './dismissed.ts';
 import { inboxItems } from './inbox.ts';
 import { Outdated } from './mockups.ts';
 import type { Reviews } from './reviews.ts';
@@ -380,9 +380,13 @@ export async function serve(options: {
     const action = sessionActions.find(item => item === body.action);
     if (typeof id !== 'string' || !host || !action) { response.writeHead(400).end(); return; }
     // A Claude request and a hidden row are only the dashboard's to forget: nothing reaches the agent.
-    if (action === 'hide' || action === 'dismiss' && host === 'claude') {
+    if (action === 'hide' || action === 'dismiss') {
       if (!whole(body.at)) { response.writeHead(400).end(); return; }
-      await forget(response, host, id, action, body.at); return;
+      if (action === 'hide' || host === 'claude') { await forget(response, host, id, action, body.at); return; }
+      // As for those: nothing newer than what the page shows is dismissed.
+      if (state.sessions?.find(session => session.host === host && session.id === id)?.at !== body.at) {
+        answer(response, 409, { message: 'That agent went on. Look at it again.' }); return;
+      }
     }
     if (!options.agents) { response.writeHead(404).end(); return; }
     const reply = await options.agents.act(host, id, action);
@@ -395,7 +399,7 @@ export async function serve(options: {
   async function forget(response: ServerResponse, host: SessionHost, id: string, action: 'hide' | 'dismiss', at: number) {
     const found = state.sessions?.find(session => session.host === host && session.id === id && session.actions?.includes(action));
     if (found?.at !== at) { answer(response, 409, { message: 'That agent went on. Look at it again.' }); return; }
-    try { await dismissed.add(action === 'hide' ? sessionItem(found) : requestItem(id)); }
+    try { await dismissed.add(action === 'hide' ? hiddenItem(found) : requestItem(id)); }
     catch (error) {
       console.error('Dashboard dismissed items:', (error as Error).message);
       answer(response, 500, { message: 'That could not be dismissed' }); return;

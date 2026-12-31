@@ -250,7 +250,7 @@ export async function launch(args: string[], options: Options = defaults) {
           reviews: await live?.reviews?.state(repo, sessions) })));
         const readings = await usage?.state(repos.map(({ folder }) => ({ folder, path: join(settings!.root, folder) })));
         const scanned = await live?.batches?.scan(found, { sessions, read: refresh!.agentsRead() });
-        return { ...state, repos: scanned ?? found, sessions, tools: updates?.state(), voice: await live?.voice?.state(), models: live?.models?.state(),
+        return { ...state, repos: scanned ?? found, sessions: sessions.filter(session => !session.hidden), tools: updates?.state(), voice: await live?.voice?.state(), models: live?.models?.state(),
           usage: readings && { ...readings, startLimits: live?.batches?.limits } };
       } : async () => {
         const usage = sampleUsage();
